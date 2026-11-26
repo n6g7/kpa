@@ -19,6 +19,7 @@ the doc or the module that owns it:
 | [`passkeys.md`](./passkeys.md) | passkey sign-in as a whole: the path of a sign-in through the browser extension, how a passkey is read, cached and approved, why each rule is what it is, and where each part of the code lives. `browser.md` has the wire and the extension's rules |
 | [`threat-model.md`](./threat-model.md) | what kpa claims to protect, against whom |
 | [`portability.md`](./portability.md) | the OS seams, and the rules for keeping them replaceable |
+| [`android.md`](./android.md) | the Android app: its fill and credential services, and unlocking and locking on a phone. Designed, not built yet: nothing else in this doc describes it |
 | [`config.example.toml`](../config.example.toml) | every config key |
 
 ## Scope
