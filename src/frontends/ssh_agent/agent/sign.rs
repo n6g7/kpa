@@ -214,8 +214,10 @@ impl Agent {
                 request
                     .destination
                     .as_ref()
-                    .and_then(|host| host.name.clone()),
-                request.forwarding_host().and_then(|host| host.name.clone()),
+                    .and_then(|host| host.escaped_name()),
+                request
+                    .forwarding_host()
+                    .and_then(|host| host.escaped_name()),
             );
             approval
         });
@@ -1835,6 +1837,47 @@ mod tests {
                     other.fingerprint(HashAlg::Sha256)
                 ),
             ]
+        );
+    }
+
+    /// A host's name is escaped once wherever the flow shows it: the prompt
+    /// writes the name `known_hosts` gives it, not a copy already escaped
+    /// for one line, and the approval keeps it escaped for one line.
+    #[test]
+    fn a_host_name_is_escaped_once() {
+        let key = test_key(1);
+        let dest = test_key(2).public_key().clone();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let known_hosts = dir.path().join("known_hosts");
+        std::fs::write(
+            &known_hosts,
+            format!("evil\u{202e}host {}\n", dest.to_openssh().expect("encodes")),
+        )
+        .expect("write known_hosts");
+        let fx = Fixture::unlocked_with(
+            &key,
+            SshKeyConfirm::Once,
+            Options {
+                known_hosts: vec![known_hosts],
+                ..Options::default()
+            },
+        );
+        fx.confirms.push(Step::allow());
+        let bound = ConnectionClass::LocalBound {
+            dest: dest.key_data().clone().into(),
+        };
+
+        assert!(signed(&sign_as(&fx, &key, &bound)));
+        assert_eq!(
+            fx.confirms.shown(),
+            ["Approve use of key \"github\" on evil\\u202ehost?"]
+        );
+        assert_eq!(
+            fx.grants()[0]
+                .scope
+                .destination()
+                .and_then(|host| host.name.as_deref()),
+            Some("evil\\u202ehost")
         );
     }
 
