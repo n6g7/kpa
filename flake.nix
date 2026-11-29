@@ -35,6 +35,12 @@
         packages.extension-chromium = extension.chromium;
         packages.extension-firefox = extension.firefox;
 
+        # The extension's find script on the test pages, in headless Chromium
+        # and Firefox: `nix build .#checks.<system>.extension-find`.
+        checks = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+          extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             cargo

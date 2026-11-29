@@ -25,7 +25,7 @@ test('logins: one request on the host `kpa`, for the tab\'s origin', async () =>
   assert.equal(background.chrome.ports.length, 1);
   assert.equal(port.name, 'kpa');
   assert.deepEqual(port.posted, [{ v: 1, origin: 'https://example.com', op: 'logins' }]);
-  assert.deepEqual(reply, LOGINS_ANSWER);
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: null });
 });
 
 test('the connection closes once the host has answered', async () => {
@@ -106,6 +106,108 @@ test('a message of a type it doesn\'t know is refused', async () => {
   const reply = await background.send({ type: 'fill', tabId: 3 });
   assert.deepEqual(reply, { v: 1, ok: false, error: 'malformed_request' });
   assert.equal(background.chrome.ports.length, 0);
+});
+
+const FOUND = {
+  signup: false,
+  fields: [{ kind: 'username', color: '#1a73e8' }, { kind: 'password', color: '#e37400' }],
+};
+
+function loadBackgroundWithFind(tabs) {
+  const background = loadBackground(tabs);
+  background.chrome.injectionResult = (file) => (file === 'find.js' ? FOUND : undefined);
+  return background;
+}
+
+test('a match: the find script runs in the tab, and the popup gets what it found', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  background.openPopup();
+  const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: FOUND });
+});
+
+test('the find script runs only after kpa has answered with a match', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  background.openPopup();
+  const answered = background.send({ type: 'logins', tabId: 3 });
+  await settle();
+  assert.deepEqual(background.chrome.injections, []);
+  background.chrome.ports[0].answer(LOGINS_ANSWER);
+  await answered;
+  assert.equal(background.chrome.injections.length, 1);
+});
+
+test('nothing is injected when kpa has no login, or an error', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/', 4: 'chrome://settings/' });
+  background.openPopup();
+  const answers = [
+    { v: 1, ok: true, logins: [], locked: ['work'] },
+    { v: 1, ok: false, error: 'no_display' },
+    { v: 1, ok: false, error: 'daemon_unreachable' },
+  ];
+  for (const answer of answers) {
+    await exchange(background, { type: 'logins', tabId: 3 }, answer);
+  }
+  await background.send({ type: 'logins', tabId: 4 });
+  await exchange(background, { type: 'unlock', tabId: 3, db: 'work' }, { v: 1, ok: true });
+  assert.deepEqual(background.chrome.injections, []);
+});
+
+test('a page the script can\'t run in leaves the logins, with no page', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  background.openPopup();
+  background.chrome.injectionResult = () => {
+    throw new Error('Cannot access contents of the page.');
+  };
+  const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: null });
+});
+
+test('the outlines go when the popup closes', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  const popup = background.openPopup();
+  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js']);
+  popup.close();
+  await settle();
+  assert.deepEqual(background.chrome.injections.slice(1), [{ tabId: 3, files: ['clear.js'] }]);
+});
+
+test('a popup closed with nothing outlined touches no page', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  const popup = background.openPopup();
+  await exchange(background, { type: 'logins', tabId: 3 }, { v: 1, ok: true, logins: [], locked: [] });
+  popup.close();
+  await settle();
+  assert.deepEqual(background.chrome.injections, []);
+});
+
+test('a popup closed before the answer comes leaves no outlines behind', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  const popup = background.openPopup();
+  const answered = background.send({ type: 'logins', tabId: 3 });
+  await settle();
+  popup.close();
+  background.chrome.ports[0].answer(LOGINS_ANSWER);
+  await answered;
+  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js', 'clear.js']);
+});
+
+test('the outlines stay while another popup is open', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  const first = background.openPopup();
+  background.openPopup();
+  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  first.close();
+  await settle();
+  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js']);
+});
+
+test('a connection that isn\'t the popup\'s is closed, and holds no outlines', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  const port = background.openPopup({ id: 'abcdefgh', url: 'https://example.com/', tab: { id: 3 } });
+  assert.equal(port.disconnected, true);
 });
 
 test('a script in a web page is refused: its message has a tab', async () => {

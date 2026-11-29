@@ -11,7 +11,7 @@ function manifest(name) {
 test('the shared manifest asks for no more than the popup uses', () => {
   const shared = manifest('manifest.json');
   assert.equal(shared.manifest_version, 3);
-  assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging']);
+  assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging', 'scripting']);
   assert.equal(shared.host_permissions, undefined);
   assert.equal(shared.optional_permissions, undefined);
   assert.equal(shared.content_scripts, undefined);

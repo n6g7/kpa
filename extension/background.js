@@ -2,6 +2,9 @@
 // it reads the tab's origin from the browser, asks kpa through the native
 // messaging host and relays the answer.
 //
+// A `logins` answer with a match carries `page`: what the find script found in
+// the tab's page (`{signup, fields}`), or null if it couldn't run there.
+//
 // Every answer, kpa's or ours, has kpa's shape: `{v, ok: true, ...}` or
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
 // raise are `unsupported_page` (the tab isn't an http or https page) and
@@ -82,10 +85,48 @@ async function askAboutTab(tabId, request) {
   return answer;
 }
 
+// The tabs whose page holds outlines, and the popups open. The outlines go
+// when the last popup closes.
+const outlinedTabs = new Set();
+const openPopups = new Set();
+
+// Finds the fields a pick would fill in the tab's page and outlines them, for
+// as long as a popup is open. Null when the script couldn't run in the page.
+async function lookAtPage(tabId) {
+  try {
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['find.js'] });
+    outlinedTabs.add(tabId);
+    if (openPopups.size === 0) {
+      await clearOutlines();
+    }
+    return injection.result || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function clearOutlines() {
+  const tabIds = [...outlinedTabs];
+  outlinedTabs.clear();
+  await Promise.all(tabIds.map((tabId) => chrome.scripting
+    .executeScript({ target: { tabId }, files: ['clear.js'] })
+    .catch(() => {})));
+}
+
+// The page's fields are looked at only once kpa has a login for the site,
+// since the script touches the page.
+async function listLogins(tabId) {
+  const answer = await askAboutTab(tabId, { op: 'logins' });
+  if (!answer.ok || answer.logins.length === 0) {
+    return answer;
+  }
+  return { ...answer, page: await lookAtPage(tabId) };
+}
+
 function handle(message) {
   switch (message.type) {
     case 'logins':
-      return askAboutTab(message.tabId, { op: 'logins' });
+      return listLogins(message.tabId);
     case 'unlock':
       return askAboutTab(message.tabId, { op: 'unlock', db: message.db });
     default:
@@ -99,6 +140,20 @@ function handle(message) {
 function isPopup(sender) {
   return !sender.tab && sender.url === chrome.runtime.getURL('popup.html');
 }
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (!isPopup(port.sender)) {
+    port.disconnect();
+    return;
+  }
+  openPopups.add(port);
+  port.onDisconnect.addListener(() => {
+    openPopups.delete(port);
+    if (openPopups.size === 0) {
+      clearOutlines();
+    }
+  });
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!isPopup(sender)) {

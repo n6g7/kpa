@@ -13,11 +13,17 @@
     .login { display: flex; gap: 8px; }
     .title { font-weight: bold; }
     .db { margin-left: auto; opacity: 0.7; }
+    #key { display: flex; gap: 12px; padding-bottom: 4px; }
+    #key li { display: flex; align-items: center; gap: 4px; }
+    .swatch { width: 8px; height: 8px; border: 2px solid; }
+    .fills { opacity: 0.7; }
+    .unpickable { opacity: 0.5; }
     button { font: inherit; }
   </style>
 </head>
 <body>
   <p id="status"></p>
+  <ul id="key"></ul>
   <ul id="logins"></ul>
   <ul id="locked"></ul>
   <script src="popup.js"></script>

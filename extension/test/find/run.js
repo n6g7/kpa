@@ -1,0 +1,153 @@
+// Runs find.js, as the background injects it, on every test page in headless
+// Chromium and Firefox, and checks the fields each outlines.
+//
+// The browsers and the extension's trees come from the environment:
+//   KPA_TEST_CHROMIUM, KPA_TEST_FIREFOX: the browsers' executables;
+//   KPA_TREE_CHROMIUM, KPA_TREE_FIREFOX: each browser's extension tree.
+//
+// A tree is loaded as it ships, plus two things for the test: a host
+// permission for the test pages, which stands in for the toolbar click that
+// grants a tab's access, and the driver page that injects the scripts. The
+// driver page is web-accessible, for the browser that can only reach it
+// from a web page.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { startChromium } = require('./chromium');
+const { startFirefox } = require('./firefox');
+const { pages } = require('./pages');
+const { startServer } = require('./server');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function required(name) {
+  if (!process.env[name]) {
+    throw new Error(`${name} is not set`);
+  }
+  return process.env[name];
+}
+
+// The shipped tree with the test's additions, in a directory of its own.
+function testTree(shipped, scratch) {
+  const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
+  for (const file of fs.readdirSync(shipped)) {
+    fs.writeFileSync(path.join(tree, file), fs.readFileSync(path.join(shipped, file)));
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
+  manifest.host_permissions = ['http://localhost/*'];
+  manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://localhost/*'] }];
+  fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
+  for (const file of ['driver.html', 'driver.js']) {
+    fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
+  }
+  return tree;
+}
+
+// What the driver page reports once the scripts have run.
+async function driverOutput(browser, server, pageUrl) {
+  const driver = await browser.visitExtensionPage(
+    `${browser.extensionUrl}/driver.html?url=${encodeURIComponent(pageUrl)}`,
+  );
+  try {
+    return await server.result(pageUrl);
+  } finally {
+    await driver.close();
+  }
+}
+
+// The ids of the fields outlined, by kind.
+function outlinedIds(fields, kind) {
+  return fields.filter((field) => field.kind === kind).map((field) => field.id);
+}
+
+function check(page, output) {
+  assert.equal(output.error, undefined, output.error);
+  const { expect } = page;
+  assert.equal(output.found.signup, Boolean(expect.signup), 'signup');
+  assert.deepEqual(outlinedIds(output.fields, 'username'), [expect.username].filter(Boolean), 'username');
+  assert.deepEqual(outlinedIds(output.fields, 'password'), [expect.password].filter(Boolean), 'password');
+  assert.deepEqual(outlinedIds(output.fields, 'totp'), expect.totp || [], 'totp');
+
+  const kinds = ['username', 'password', 'totp'].filter((kind) => outlinedIds(output.fields, kind).length > 0);
+  assert.deepEqual(output.found.fields.map((field) => field.kind), kinds, 'the kinds reported');
+  assert.ok(output.found.fields.every((field) => /^#[0-9a-f]{6}$/.test(field.color)), 'colours');
+
+  // The outlines are set `!important`, drawn inside the border.
+  for (const field of output.fields) {
+    assert.deepEqual(field.priorities, Array(4).fill('important'), `${field.id} priorities`);
+    assert.equal(field.offset, '-2px', `${field.id} offset`);
+  }
+  assert.deepEqual(output.foundAgain, output.found, 'a second run finds the same');
+  assert.deepEqual(output.after, output.before, 'the page\'s own styles are put back');
+  assert.equal(output.left, 0, 'no outline is kept');
+}
+
+async function runBrowser(browser, server) {
+  const failures = [];
+  for (const [name, page] of Object.entries(pages)) {
+    const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
+    const tab = await browser.visit(pageUrl);
+    try {
+      check(page, await driverOutput(browser, server, pageUrl));
+      console.log(`ok     ${browser.name}: ${name}`);
+    } catch (error) {
+      failures.push(`${browser.name}: ${name}: ${error.message}`);
+      console.log(`FAILED ${browser.name}: ${name}: ${error.message}`);
+    } finally {
+      await tab.close();
+    }
+  }
+  return failures;
+}
+
+async function main() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-find-'));
+  const { server, port, result } = await startServer();
+  const pageBase = `http://localhost:${port}`;
+  const starts = [
+    ['chromium', () => startChromium({
+      binary: required('KPA_TEST_CHROMIUM'),
+      tree: testTree(required('KPA_TREE_CHROMIUM'), scratch),
+      profile: path.join(scratch, 'chromium-profile'),
+    })],
+    ['firefox', () => startFirefox({
+      binary: required('KPA_TEST_FIREFOX'),
+      tree: testTree(required('KPA_TREE_FIREFOX'), scratch),
+      profile: path.join(scratch, 'firefox-profile'),
+      pageBase,
+    })],
+  ];
+
+  const failures = [];
+  for (const [name, start] of starts) {
+    const began = Date.now();
+    let browser;
+    try {
+      browser = await start();
+      browser.pageBase = pageBase;
+      failures.push(...await runBrowser(browser, { result }));
+    } catch (error) {
+      failures.push(`${name}: ${error.message}`);
+      console.log(`FAILED ${name}: ${error.message}`);
+    } finally {
+      if (browser) {
+        await browser.stop();
+      }
+    }
+    console.log(`${name}: ${Math.round((Date.now() - began) / 1000)}s`);
+  }
+  server.close();
+  fs.rmSync(scratch, { recursive: true, force: true });
+  if (failures.length > 0) {
+    console.log(`\n${failures.length} failed:\n${failures.join('\n')}`);
+    process.exit(1);
+  }
+  console.log(`\nall ${Object.keys(pages).length} pages pass in both browsers`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
