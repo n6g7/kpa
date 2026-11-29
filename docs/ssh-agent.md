@@ -265,8 +265,9 @@ entry names a key in the first file that has one for it, and `@cert-authority`
 and `@revoked` lines count from every file, so a key revoked in one file is
 revoked. A file that is missing or can't be read is skipped.
 
-A name is untrusted text, even a principal a trusted CA signed: it is
-escaped as the other texts of a prompt are, and cut to 56 bytes (T-25).
+A name is untrusted text, even a principal a trusted CA signed: the message
+writes it with only the characters of a host name or address as they are and
+every other character escaped (§ 6.7), and cuts it to 56 bytes (T-25).
 
 Each connection is classified as one of:
 
@@ -563,6 +564,16 @@ bytes for the key name, 32 for the user and the namespace) count what the
 message shows, and it cuts a piece between whole characters and whole
 escapes. `KPA_PROMPT_DATA` holds each piece escaped for a terminal as the CLI
 does, not quoted and not escaped further, as JSON holds it.
+
+A host's name is written the way the user is: the characters of a host name or
+address (ASCII letters and digits, `.`, `-`, `_`, `:`, `[` and `]`) as they
+are, every other character as a `\uXXXX` escape, cut to 56 bytes. A name a
+certificate's principal gave a host can be any text its CA signed, so a name
+with a space, a quote or a `?` in it can't carry on the sentence, and a real
+host name reads as it is. The destination, the forwarding host and each hop of
+a chain are written so. The data, the tables of `kpa ssh pending` and `kpa ssh
+grants` and the log keep the name escaped for a terminal, as they keep every
+other piece.
 
 A connection forwarded through further hosts (§ 6.2, the forwarding chain)
 says the hosts it came through: the forwarding host as above, then the hosts

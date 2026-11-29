@@ -94,6 +94,18 @@ pub fn shown_user(text: &str, max_len: usize) -> String {
     })
 }
 
+/// A host's name for a sentence, at most `max_len` bytes of it: a character a
+/// host name or address is made of (an ASCII letter or digit, `.`, `-`, `_`,
+/// `:`, `[` or `]`) as it is, and every other one as a `\uXXXX` escape, one
+/// per UTF-16 unit. A name a certificate's principal gave a host is text its
+/// issuer chose, so no word break, quote or punctuation of it survives to
+/// carry on the sentence, and a real host name reads as it is.
+pub fn shown_host(text: &str, max_len: usize) -> String {
+    escaped_outside(text, max_len, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']')
+    })
+}
+
 /// `text` with every character `plain` refuses written as `\uXXXX`, one per
 /// UTF-16 unit, at most `max_len` bytes of it.
 fn escaped_outside(text: &str, max_len: usize, plain: impl Fn(char) -> bool) -> String {
@@ -127,7 +139,7 @@ fn cut(text: &str, max_len: usize, piece: impl Fn(char) -> String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_for_terminal, quoted, shown_user};
+    use super::{escape_for_terminal, quoted, shown_host, shown_user};
     use crate::frontends::control::proto::{ListResponse, Response, WireEntry};
 
     /// The characters `escape_for_terminal` must never let through, written
@@ -247,5 +259,26 @@ mod tests {
         assert_eq!(quoted("a\" b\\", usize::MAX), "a\\\" b\\\\");
         assert_eq!(quoted("a\nb\\u000ac", usize::MAX), "a\\u000ab\\\\u000ac");
         assert_eq!(quoted("\"\"\"", 5), "\\\"\\\"");
+    }
+
+    /// A host name or address is shown as it is, and every other character
+    /// as a `\uXXXX` escape per UTF-16 unit.
+    #[test]
+    fn a_host_is_bare_when_it_is_a_name_or_an_address() {
+        for plain in [
+            "github.com",
+            "build-box_1.example.org",
+            "127.0.0.1",
+            "[::1]:2222",
+            "[2001:db8::1]",
+        ] {
+            assert_eq!(shown_host(plain, usize::MAX), plain);
+        }
+        assert_eq!(
+            shown_host("x\" to log in to root@evil.example? #", usize::MAX),
+            "x\\u0022\\u0020to\\u0020log\\u0020in\\u0020to\\u0020root\\u0040evil.example\\u003f\\u0020\\u0023"
+        );
+        assert_eq!(shown_host("h\u{f6}st", usize::MAX), "h\\u00f6st");
+        assert_eq!(shown_host("a b c", 8), "a\\u0020b");
     }
 }

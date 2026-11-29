@@ -890,6 +890,13 @@ prompt's message and data, or, for a request kept pending, what
   files trust for that name signed it and it is a host certificate, valid
   now, with no critical options. A key the files revoke has no name. Any
   other host is shown by its fingerprint.
+- A host's name is shown in the message the way a user is: only the
+  characters of a host name or address as they are, every other one escaped,
+  cut to a budget. A hostile name needs a CA the user trusts to have signed
+  the principal (ASM-3 trusts a CA line to name hosts under its patterns,
+  not the text of the name), or a `known_hosts` entry the user wrote, which
+  can't hold whitespace, `*`, `?` or `,`. The data, the tables and the log
+  keep the name escaped for a terminal.
 - The purpose is read from the data to be signed: a login and its user,
   an `SSHSIG` namespace, or neither.
 - Every piece that isn't kpa's own text, a host's name included, is
