@@ -945,10 +945,11 @@ scope, or at most hardening.
   shows other users' command lines.
 - **NG-4 Plaintext inside dependencies' memory.** `keepass` does not
   zeroize its decrypted payload buffers, KDF intermediates, or keyfile
-  parser copies, and keeps the unprotected values of an entry's old versions
-  as plain strings, out of reach of kpa's wipe; these can survive a lock. So can whatever `ssh-key` allocates while it decodes a
-  private key, and what it leaves on a thread's stack while it decodes one
-  or signs with it: kpa does not wipe stacks. This covers memory hygiene
+  parser copies, and keeps the unprotected values of an entry's old
+  versions as plain strings, out of reach of kpa's wipe; these can survive
+  a lock. So can whatever `ssh-key` allocates while it decodes a private
+  key, and what it leaves on a thread's stack while it decodes one or
+  signs with it: kpa does not wipe stacks. This covers memory hygiene
   only: parser bugs are in scope (G-9, G-11, ASM-5). A finding that kpa
   could avoid such a copy (a different API, not cloning) is hardening.
 - **NG-5 What other programs do with data kpa handed them**: the prompt
