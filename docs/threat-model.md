@@ -247,12 +247,29 @@ for a channel and G-4 for anything persistent:
      either.
   5. A TOTP seed never leaves the process: what `copy` offers for `totp` is
      the code of the moment. "TOTP seed" means the entry's `otp` field, the
-     one kpa generates codes from, and `copy` answers `field_empty` for that
-     key, asked as `otp` or `custom:otp`. A seed stored under another name (such as
+     one kpa generates codes from: `list` never names it and `copy` answers
+     `field_empty` for `otp`. A seed stored under another name (such as
      `TimeOtp-Secret-Base32` or `TOTP Seed`) is an ordinary custom field,
-     which `copy` may offer.
+     which `copy` may offer. `databases` hands the seed out only as a
+     derive-only value, and the code that makes the code from it (`otp`) is
+     the only reader outside tests that the build allows (below).
   6. SSH private keys never leave the process: only signatures do, only on
-     the agent socket, only for keys in databases that opt in.
+     the agent socket, only for keys in databases that opt in. `databases`
+     hands every attachment out only as a derive-only value, and the code
+     that parses a key from one and signs with it (`ssh`) is the only reader
+     outside tests that the build allows (below).
+
+  What makes clauses 5 and 6 a rule of the build and not of review: a
+  derive-only value is a `Secret`, which is not a reference to its contents
+  and has no `Debug`, `Display`, `Serialize` or `Clone`. Its contents come
+  out through `Secret::reveal` alone, which `clippy.toml` disallows, so
+  `clippy -D warnings`, which CI runs, fails on any call that does not carry
+  an `#[allow(clippy::disallowed_methods)]` with a comment saying what it
+  derives. Outside tests, those allows are `otp`'s and, in `ssh`, the one on
+  the helper in `ssh::keys` that every read of an attachment goes through.
+  `databases` decides only what KeePass's own convention decides
+  (the field keyed `otp` and every attachment are derive-only), and applies
+  no rule about what a front end may show.
 
   **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is
   part of A-2, but the pinned `keepass` crate cannot see it. Its XML
@@ -316,9 +333,14 @@ for a channel and G-4 for anything persistent:
   8. A pending request expires five minutes after it was last refused, and
      an approval for one signature after `ssh_agent.retry_window`.
 - **G-6 Lock clears what kpa owns.** On lock, every copy of A-2 that kpa
-  itself made or controls is zeroized, the agent's private keys included.
-  A-1 is not held that long: kpa's copies go once the key is derived.
-  (Copies inside dependencies: NG-4.)
+  itself made or controls is zeroized, the agent's private keys included, and
+  so is every field value and attachment of the open database: a protected
+  one by its `SecretBox` when it drops, an unprotected one overwritten in
+  place before the database is dropped, which every lock, every unlock thrown
+  away and every reload does. Old versions of entries are the exception: the
+  `keepass` crate gives no mutable access to an entry's history. A-1 is not
+  held that long: kpa's copies go once the key is derived. (Copies inside
+  dependencies: NG-4.)
 - **G-7 Clipboard hygiene.** Every copy carries the
   `x-kde-passwordManagerHint: secret` tag; expiry never clears a clipboard
   kpa no longer owns.
@@ -530,13 +552,17 @@ after the lock gets the secret).
 Response: protected values and every kpa-made copy (prompt buffer,
 `list` entries, serialized responses, the clipboard's copy, the agent's
 private keys) are zeroized on drop; the prompt buffer never reallocates;
-an attachment is read where it lies, never copied. In scope: clones,
+an attachment is read where it lies, never copied; every field value and
+attachment of an open database is wiped in place when the database is
+dropped, old versions of entries excepted. In scope: clones,
 reallocating buffers, serde or formatting intermediates, convenience
 getters that copy a protected value into an unprotected type, kpa's own
 use of `keepass` types whose `Clone`, `Debug` or `Serialize` expose
 protected values, and a private key or the attachment it came from copied
-into a buffer nobody wipes. Residual: copies inside `keepass` and
-`ssh-key`, and what they leave on a thread's stack (NG-4).
+into a buffer nobody wipes. Residual: the values of old versions of
+entries, which stay as they were until the allocator reuses them; copies
+inside `keepass` and `ssh-key`, and what they leave on a thread's stack
+(NG-4).
 
 **T-10 · Spoofed D-Bus input** (S, D) — ACT-1, ACT-6 · TB-6 · A-2, A-3 → G-5, G-12  
 Response: logind's signals are accepted only from the unique name that owns
@@ -604,11 +630,13 @@ and Unicode bidi/format characters before writing to a terminal (JSON
 escaping covers only C0). `kpa pick` gives `fzf` one line per entry,
 escaped the same way with tab and newline escaped too, and reads the
 answer back through an index it put in front of the line, never out of
-the text shown. A custom field's key is entry content too: the
-collision rule (`docs/protocol.md`) makes a bare name that spells
-a built-in case-insensitively always mean the built-in, by type rather than
-by convention, so a custom key crafted to spell `password` or `title`
-cannot stand in for the real field or intercept a `copy` meant for it. A
+the text shown. A field's key is entry content too: `copy` offers an entry's
+fields under their exact keys, from one list that `list` prints and `copy`
+matches a name against exactly (`docs/protocol.md`), so a key crafted to
+spell `Password`, `totp` or `title` in another case or another way is a
+field of its own and cannot stand in for the real field or intercept a
+`copy` meant for it; `totp` is reserved for the code, `Title` and `otp`
+are never offered. A
 title that names an SSH key is escaped the same way wherever it is shown
 (an identity comment, a prompt's message and data, a listing), with tab
 and newline escaped too and a length cap of its own (T-25). An attachment
@@ -625,9 +653,9 @@ digit count that overflows it. In scope:
 terminal escape or control sequences reaching the CLI's terminal output,
 an identity comment or a prompt unescaped; a field breaking framing; a
 title or UUID collision across databases that makes a `copy` resolve to a
-different entry than the one listed; a custom field's key reaching a
-built-in's `copy` target or vice versa; entry text that adds a line to
-`kpa pick`'s list, or makes it copy from an entry or field other than
+different entry than the one listed; a field's key reaching another
+field's `copy` target, or a name `list` shows copying another field; entry
+text that adds a line to `kpa pick`'s list, or makes it copy from an entry or field other than
 those of the line chosen; entry content that panics or hangs a request,
 an unlock or the key scan, or makes an unlock take memory out of
 proportion to its file (an attachment the scan parses, a field `copy`
@@ -915,12 +943,13 @@ scope, or at most hardening.
 - **NG-3 Host configuration (ASM-6).** Swap, hibernation, zram writeback,
   ptrace scope, `suid_dumpable`, unencrypted disks, a process list that
   shows other users' command lines.
-- **NG-4 Plaintext inside dependencies' memory.** `keepass` keeps
-  unprotected fields as plain strings, and does not zeroize its decrypted
-  payload buffers, KDF intermediates, or keyfile parser copies; these can
-  survive a lock. So can whatever `ssh-key` allocates while it decodes a
-  private key, and what it leaves on a thread's stack while it decodes one
-  or signs with it: kpa does not wipe stacks. This covers memory hygiene
+- **NG-4 Plaintext inside dependencies' memory.** `keepass` does not
+  zeroize its decrypted payload buffers, KDF intermediates, or keyfile
+  parser copies, and keeps the unprotected values of an entry's old
+  versions as plain strings, out of reach of kpa's wipe; these can survive
+  a lock. So can whatever `ssh-key` allocates while it decodes a private
+  key, and what it leaves on a thread's stack while it decodes one or
+  signs with it: kpa does not wipe stacks. This covers memory hygiene
   only: parser bugs are in scope (G-9, G-11, ASM-5). A finding that kpa
   could avoid such a copy (a different API, not cloning) is hardening.
 - **NG-5 What other programs do with data kpa handed them**: the prompt

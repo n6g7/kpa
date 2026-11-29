@@ -121,11 +121,28 @@ starts are listed in `daemon.rs`.
 
 `Databases` is one mutex over a slot per configured database, `Send + Sync`,
 shared as an `Arc`. An unlocked database is read through the `Open` guard,
-which holds the core's lock and carries the reads the front ends need (the
-index, one entry's field, TOTP and attachments, `touch` for activity) and never
-hands out the `keepass` database. No public signature names a `keepass` type
-and no other subsystem imports the crate, so the audit of what reads vault
-content is the call sites of those methods.
+which holds the core's lock and carries the reads the front ends need (every
+entry, one entry by uuid, `touch` for activity) and never hands out the
+`keepass` database. An entry hands out its string fields that have a value and
+its attachments, borrowed from the open database while the guard lives, so
+nothing is copied until a front end copies the one value it serves. No public
+signature names a `keepass` type and no other subsystem imports the crate.
+
+Each value comes out as `Shareable`, which may leave the process as it is, or
+`DeriveOnly`, which may only be used to derive something new from it. The core
+decides that by KeePass's convention alone: the field keyed `otp` (the TOTP
+seed) and every attachment are `DeriveOnly`, and the rest are `Shareable`. A
+`DeriveOnly` value is a `Secret`, which is not a reference to its contents and
+has no `Debug`, `Display`, `Serialize` or `Clone`: the contents come out through
+`Secret::reveal`, which `clippy.toml` disallows. Outside tests, two places
+derive and carry an `#[allow]` with their reason: `otp` (making a code) and
+`ssh::keys` (parsing a key and signing, through one private helper that every
+read of an attachment goes through). Any other reader fails `clippy -D
+warnings` in CI, so the audit of what reads a seed or a key is those two allows
+and the callers of the helper in `ssh::keys`. The core makes no
+code and applies no rule about what a front end may show: which entries and
+fields `list` names, what `copy` offers, and that a protected title is not
+shown are the control front end's, and the SSH agent's title rule is `ssh`'s.
 
 Per database it owns the `Database` while unlocked, the file's fingerprint
 taken when it was read, the idle timer, an unlock-in-progress flag, and a
@@ -302,7 +319,7 @@ asked for, never a value.
 A `list` or `ssh keys` for every database reads each one under its own guard of
 the core, one after another, so a lock can land between two of them.
 
-Requests, responses, errors, the field collision rule and version skew are in
+Requests, responses, errors, the names `copy` takes and version skew are in
 [`protocol.md`](./protocol.md).
 
 ## Files and freshness
@@ -393,9 +410,9 @@ and `copy`. `QUERY` is fzf's initial query.
 
 | Key | Copies |
 |---|---|
-| Enter | `password` |
-| Ctrl+U | `username` |
-| Ctrl+L | `url` |
+| Enter | `Password` |
+| Ctrl+U | `UserName` |
+| Ctrl+L | `URL` |
 | Ctrl+T | `totp` |
 | Ctrl+O | a field chosen in a second fzf over the entry's own `fields`, custom ones included, headed by the entry's title: the first line of the list on the pipe, which fzf shows and can't choose (`--header-lines=1`), cut to 64 bytes. No text of an entry is ever on fzf's command line |
 
@@ -433,8 +450,12 @@ and the CLI never holds it.
 **What a lock clears.** Every copy kpa itself makes (protected field values,
 `DatabaseKey`'s copies of the password and keyfile, the prompt's output buffer,
 `list` entries, the serialized response buffer, the agent's private keys) is
-zeroized on drop, and the unlock's clipboard offers are ended. Not cleared,
-upstream: unprotected field values, `keepass`'s decrypted payload buffers, its
+zeroized on drop, and the unlock's clipboard offers are ended. The database
+itself is owned by a type that overwrites every unprotected field value and
+attachment in place when it is dropped, as a lock, an unlock thrown away and a
+reload all do; a protected value is wiped by its own `SecretBox`. Not cleared,
+upstream: the unprotected values of an entry's old versions, which `keepass`
+gives no mutable access to, `keepass`'s decrypted payload buffers, its
 key-derivation intermediates and its XML keyfile parser's working copies persist
 in freed heap pages until the allocator reuses them. Lock stops serving the
 database and clears what kpa owns; it does not promise that no trace of the

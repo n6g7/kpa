@@ -28,18 +28,17 @@ pub struct ListResponse {
     pub entries: Vec<WireEntry>,
 }
 
-/// A `vault::EntrySummary` plus the database it came from. `list` can span
-/// every unlocked database at once (`docs/protocol.md`'s example response
-/// tags each entry with `"db"`), but `vault::EntrySummary` itself has no
-/// notion of which database it came from.
+/// One entry of the index `list` answers, with the database it came from:
+/// `list` can span every unlocked database at once (`docs/protocol.md`'s
+/// example response tags each entry with `"db"`).
 ///
-/// Carries no secret: no password, no notes, and any field the user marked
-/// protected is absent rather than de-protected — `vault::list_entries`
-/// does that filtering, per `docs/protocol.md` § What `list` returns ("`list` never
-/// returns secrets"). `fields` is the one exception to "no secret-shaped
-/// content": it carries *names* only, never values, and a field's
-/// protectedness never hides its name here — only `title`/`username`/`url`
-/// above stay filtered by it, because those three carry values.
+/// Carries no secret: no password, no notes, and any title, username or URL
+/// the user marked protected is absent rather than de-protected, per
+/// `docs/protocol.md` § What `list` returns ("`list` never returns
+/// secrets"); the control front end does that filtering. `fields` is the one
+/// exception to "no secret-shaped content": it carries *names* only, never
+/// values, and a field's protectedness never hides its name here, because
+/// only `title`/`username`/`url` above carry values.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct WireEntry {
     pub db: String,
@@ -52,13 +51,11 @@ pub struct WireEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     pub group: String,
-    /// Field names `copy` can be asked for on this entry: the built-ins
-    /// present and non-empty on it, in the fixed order `username`,
-    /// `password`, `url`, `notes`, then its custom (user-defined) fields
-    /// by their KeePass key — `custom:`-prefixed when that key collides
-    /// case-insensitively with a built-in name or with `title`
-    /// (`docs/protocol.md`'s collision rule). Omitted from the
-    /// wire when empty, like the `Option` fields above.
+    /// Field names `copy` can be asked for on this entry, exactly as `copy`
+    /// takes them: the standard fields present and non-empty (`UserName`,
+    /// `Password`, `URL`, `Notes`), `totp` when the entry has a seed, then
+    /// every other stored key, sorted (`docs/protocol.md`). Omitted from
+    /// the wire when empty, like the `Option` fields above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
 }
