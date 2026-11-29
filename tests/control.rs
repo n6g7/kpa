@@ -123,6 +123,28 @@ fn in_process_slow(password: &str) -> InProcessDaemon {
     in_process_with_prompt(&format!("sleep 1; printf %s '{password}'"))
 }
 
+/// Without `--json`, `status` prints a line per database, with no colour
+/// when stdout is not a terminal.
+#[test]
+fn status_prints_text_without_colour_off_a_terminal() {
+    let daemon = in_process(common::PASSWORD);
+    let status = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+            .arg("--socket")
+            .arg(&daemon.socket)
+            .arg("status")
+            .output()
+            .expect("failed to spawn kpa client");
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).expect("client stdout is not valid UTF-8")
+    };
+
+    assert_eq!(status(), "personal  ○ locked\n");
+
+    daemon.unlock("personal");
+    assert_eq!(status(), "personal  ● unlocked  1 entry\n");
+}
+
 #[test]
 fn full_lifecycle() {
     let daemon = in_process(common::PASSWORD);
