@@ -11,7 +11,7 @@ use crate::socket::{self, Received};
 /// read into. A request names a database or an entry, a few hundred bytes at
 /// most, so this is far more than any needs: it bounds what a client can
 /// make the daemon hold.
-pub(super) const MAX_REQUEST_LEN: usize = 64 * 1024;
+pub const MAX_REQUEST_LEN: usize = 64 * 1024;
 
 /// What `read_request` found on the socket.
 pub(super) enum RequestLine {

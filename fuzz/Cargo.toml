@@ -40,3 +40,10 @@ path = "fuzz_targets/browser_request.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "browser_host_frames"
+path = "fuzz_targets/browser_host_frames.rs"
+test = false
+doc = false
+bench = false

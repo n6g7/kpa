@@ -6,6 +6,7 @@
 //! What matches a page is [`matching`]'s decision, over the page's
 //! [`origin`]; [`Api`] answers each request against the databases.
 
+pub mod host;
 pub mod proto;
 
 mod logins;

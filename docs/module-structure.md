@@ -1,6 +1,6 @@
 # kpa — module structure
 
-kpa is one library crate and a CLI binary, divided into **subsystems**.
+kpa is one library crate and two binaries, divided into **subsystems**.
 Rust has no term for this, so this doc defines it: a subsystem is a
 top-level module (one declared in `src/lib.rs`) together with everything
 below it, such as `ssh/`, `clipboard/`, `databases/` or `prompt/`.
@@ -22,6 +22,7 @@ are the dependency graph; there is no arrow between two front ends.
 |---|---|---|
 | `paths` | the per-user base directories, read from the environment once | nothing |
 | `config` | the config file's types and parser | nothing |
+| `hardening` | what every process does about its own memory first: no core dumps | nothing |
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the prompt queue, backends, outcomes, `PromptOn` | nothing |
 | `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted | `prompt` |
@@ -33,12 +34,13 @@ are the dependency graph; there is no arrow between two front ends.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins | `databases`, `otp`, `authz`, `authn`, `display_session`, `transport` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins; and the native messaging host's relay (`host`) | `databases`, `otp`, `authz`, `authn`, `display_session`, `transport` (its request cap and `Handler`) |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
 | `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
-| `main` (the binary) | arguments, hardening, dispatch | `daemon`, `config`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path), `frontends::auto_lock` (`Source`) |
+| `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path), `frontends::auto_lock` (`Source`) |
+| `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
 
 ## Between subsystems
 
@@ -91,15 +93,19 @@ to follow them. The graph above has no cycles.
 
 ## Layout
 
-kpa is one Cargo package with two crates: the library (`src/lib.rs`), which
-holds every module above but `main`, and the binary (`src/main.rs`), which
-parses arguments, hardens the process and dispatches: `kpa serve` goes to
-`daemon::serve`, and every client subcommand goes to `control`'s client.
+kpa is one Cargo package with three crates: the library (`src/lib.rs`), which
+holds every module above but the binaries' own, and two binaries. `src/main.rs`
+is `kpa`: it parses arguments, hardens the process and dispatches: `kpa serve`
+goes to `daemon::serve`, and every client subcommand goes to `control`'s client.
+`src/bin/kpa-browser-host.rs` is the native messaging host the browser starts
+(`docs/browser.md` § 7.1): it hardens the process, then runs the relay.
 
 ```
 src/
   main.rs               arguments, hardening, dispatch
+  bin/kpa-browser-host.rs  hardening, then the host's relay
   lib.rs
+  hardening.rs          forbid_core_dumps, the first call of both binaries
   daemon.rs             wiring: builds everything, starts the threads
   databases/            the core
     mod.rs              Databases and its slots; Open, the guard with the read methods
@@ -131,6 +137,7 @@ src/
       origin.rs         the page's origin, and an entry URL's scheme, host and port
       matching.rs       which entries are offered for an origin, and how closely
       logins.rs         the `logins` op: the listing and its order
+      host.rs           kpa-browser-host's relay: frames in and out, one connection each
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve
       agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
                         identities, the sign flow, prompts, signing
