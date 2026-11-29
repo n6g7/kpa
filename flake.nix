@@ -94,6 +94,20 @@
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
 
+        # What .github/workflows/extension-release.yml runs: packing the
+        # extension's trees and signing the Firefox one. `actionlint` checks
+        # the workflows themselves. Kept apart from `devShells.default` so
+        # nobody building kpa downloads them.
+        devShells.release = pkgs.mkShell {
+          packages = with pkgs; [
+            web-ext
+            zip
+            unzip
+            jq
+            actionlint
+          ];
+        };
+
         # fuzz/: `nix develop .#fuzz -c cargo fuzz run
         # decode_request -- -max_total_time=180`, from the repo root. Kept
         # separate from `devShells.default` so the nightly toolchain and
