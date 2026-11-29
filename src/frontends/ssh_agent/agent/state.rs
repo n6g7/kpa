@@ -169,7 +169,7 @@ mod tests {
 
     use super::*;
     use crate::databases::testing::TestEntry;
-    use crate::ssh::testing::{database, key_entry, test_key};
+    use crate::ssh::testing::{database, filler_rsa_key_file, key_entry, test_key};
 
     const IDLE: Duration = Duration::from_secs(3600);
 
@@ -206,6 +206,32 @@ mod tests {
         let cached = keys::read_cache(dir.path(), "personal");
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].key_data(), test_key(1).public_key().key_data());
+    }
+
+    /// A cache an older build wrote may hold an RSA key over OpenSSH's
+    /// largest size, which breaks a client's whole identity list. Such a key
+    /// is not listed while the database is locked, and the next unlock's
+    /// scan, which skips it, rewrites the cache without it.
+    #[test]
+    fn an_unlock_rewrites_a_cache_that_holds_an_oversized_rsa_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let big = keys::parse_private_key(filler_rsa_key_file(16392).as_bytes())
+            .expect("a key that parses");
+        let old = [big.public_key().clone(), test_key(1).public_key().clone()];
+        keys::write_cache(dir.path(), "personal", &old).expect("write cache");
+        let on_disk = || std::fs::read_to_string(dir.path().join("personal")).expect("cache");
+        assert_eq!(on_disk().lines().count(), 2);
+        assert_eq!(keys::read_cache(dir.path(), "personal").len(), 1);
+
+        let (databases, state) = fixture(Some(dir.path().to_path_buf()));
+        let mut entries = github(1);
+        entries.push(
+            TestEntry::new("huge").attachment("id_rsa", filler_rsa_key_file(16392).into_bytes()),
+        );
+        databases.install_for_test("personal", entries);
+
+        assert_eq!(scanned_keys(&state, "personal"), Some(1));
+        assert_eq!(on_disk().lines().count(), 1, "{}", on_disk());
     }
 
     #[test]

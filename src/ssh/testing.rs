@@ -57,6 +57,72 @@ pub(crate) fn key_entry(title: &str, key: &PrivateKey) -> TestEntry {
     TestEntry::new(title).attachment("id_ed25519", pem.as_bytes().to_vec())
 }
 
+/// An unencrypted OpenSSH `ssh-rsa` key file whose modulus is `bits` bits
+/// and whose other components are filler: it parses, and could not sign.
+pub(crate) fn filler_rsa_key_file(bits: usize) -> String {
+    use base64::Engine as _;
+
+    fn string(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend((bytes.len() as u32).to_be_bytes());
+        out.extend(bytes);
+    }
+    fn mpint(out: &mut Vec<u8>, bytes: &[u8]) {
+        let mut value = Vec::new();
+        if bytes[0] & 0x80 != 0 {
+            value.push(0);
+        }
+        value.extend(bytes);
+        string(out, &value);
+    }
+    let filler = |len: usize| {
+        let mut bytes = vec![0xA5; len];
+        bytes[0] |= 0x80;
+        bytes[len - 1] |= 1;
+        bytes
+    };
+    let (n, d) = (filler(bits / 8), filler(bits / 8));
+    let (p, q, iqmp) = (filler(bits / 16), filler(bits / 16), filler(bits / 16));
+
+    let mut public = Vec::new();
+    string(&mut public, b"ssh-rsa");
+    mpint(&mut public, &[1, 0, 1]);
+    mpint(&mut public, &n);
+    let mut private = Vec::new();
+    private.extend(0x0102_0304_u32.to_be_bytes());
+    private.extend(0x0102_0304_u32.to_be_bytes());
+    string(&mut private, b"ssh-rsa");
+    mpint(&mut private, &n);
+    mpint(&mut private, &[1, 0, 1]);
+    mpint(&mut private, &d);
+    mpint(&mut private, &iqmp);
+    mpint(&mut private, &p);
+    mpint(&mut private, &q);
+    string(&mut private, b"");
+    let mut pad = 1u8;
+    while private.len() % 8 != 0 {
+        private.push(pad);
+        pad += 1;
+    }
+    let mut file = b"openssh-key-v1\0".to_vec();
+    string(&mut file, b"none");
+    string(&mut file, b"none");
+    string(&mut file, b"");
+    file.extend(1u32.to_be_bytes());
+    string(&mut file, &public);
+    string(&mut file, &private);
+
+    let body = base64::engine::general_purpose::STANDARD.encode(file);
+    let lines: Vec<&str> = body
+        .as_bytes()
+        .chunks(70)
+        .map(|line| std::str::from_utf8(line).expect("base64 is ASCII"))
+        .collect();
+    format!(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+        lines.join("\n")
+    )
+}
+
 /// A `serve_ssh_keys` database named `name`, with `ssh_keys` as its
 /// `[[database.ssh_key]]` overrides.
 pub(crate) fn database(name: &str, ssh_keys: Vec<SshKeyConfig>) -> DatabaseConfig {
