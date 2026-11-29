@@ -24,11 +24,16 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         };
+        extension = pkgs.callPackage ./nix/extension.nix { };
       in
       {
         packages.default = pkgs.callPackage ./nix/package.nix {
           rev = self.dirtyShortRev or self.shortRev or null;
         };
+
+        # The browser extension, one tree per browser (nix/extension.nix).
+        packages.extension-chromium = extension.chromium;
+        packages.extension-firefox = extension.firefox;
 
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
@@ -65,6 +70,9 @@
             # see assets/tray/render.sh. Not a Rust dependency, and not
             # needed for a normal build: the PNGs it produces are committed.
             resvg
+            # extension/'s tests: `node --test "extension/test/*.test.js"`. The extension itself
+            # has no dependencies; Node is only its test runner.
+            nodejs
           ];
 
           # rust-analyzer and clippy both want to find the sysroot's source;

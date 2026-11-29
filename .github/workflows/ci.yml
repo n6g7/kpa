@@ -58,6 +58,15 @@ jobs:
           nix develop -c bash assets/tray/render.sh
           git diff --exit-code assets/tray
 
+      # The browser extension is plain JavaScript with no dependencies;
+      # Node is only its test runner. Building both trees checks that each
+      # browser's manifest merges.
+      - name: extension tests
+        run: nix develop -c node --test "extension/test/*.test.js"
+
+      - name: extension trees build
+        run: nix build .#extension-chromium .#extension-firefox --no-link
+
       - name: cargo clippy
         run: nix develop -c cargo clippy --all-targets -- -D warnings
 

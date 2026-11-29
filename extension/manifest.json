@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "kpa",
+  "description": "Fills logins from kpa, a read-only KeePass agent.",
+  "permissions": ["activeTab", "nativeMessaging"],
+  "action": {
+    "default_title": "kpa",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      }
+    }
+  }
+}
