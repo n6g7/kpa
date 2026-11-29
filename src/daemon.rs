@@ -114,7 +114,11 @@ pub fn build(
         backends.unlock_prompt,
         &config,
     ));
-    let browser = Arc::new(browser::Api::new(Arc::clone(&databases), display.clone()));
+    let browser = Arc::new(browser::Api::new(
+        Arc::clone(&databases),
+        display.clone(),
+        Arc::clone(&screen_unlock),
+    ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
         ssh,

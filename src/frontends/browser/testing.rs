@@ -1,9 +1,11 @@
-//! A real `Databases` with the browser socket's handlers on it, and a display
-//! session the test sets.
+//! A real `Databases` with the browser socket's handlers on it, scripted
+//! prompts, and a display session the test sets.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+use zeroize::Zeroizing;
 
 use super::Api;
 use super::origin::Origin;
@@ -12,6 +14,7 @@ use crate::config::DatabaseConfig;
 use crate::databases::Databases;
 use crate::databases::testing::TestEntry;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::prompt::{Prompt, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.
@@ -21,6 +24,8 @@ pub(super) struct Fixture {
     pub api: Api,
     pub databases: Arc<Databases>,
     pub display: DisplayWriter,
+    /// The unlock prompt: what it was asked, and how it answers.
+    pub prompts: Scripted<Zeroizing<String>>,
 }
 
 fn config(name: &str, serve_logins: bool) -> DatabaseConfig {
@@ -47,10 +52,17 @@ pub(super) fn fixture(databases: &[(&str, bool)]) -> Fixture {
         id: SESSION.to_string(),
         active: true,
     });
+    let prompts = Scripted::new();
+    let screen_unlock = Arc::new(Prompt::new(
+        Arc::new(PromptQueue::new()),
+        prompts.clone(),
+        Duration::from_secs(60),
+    ));
     Fixture {
-        api: Api::new(Arc::clone(&databases), handle),
+        api: Api::new(Arc::clone(&databases), handle, screen_unlock),
         databases,
         display,
+        prompts,
     }
 }
 

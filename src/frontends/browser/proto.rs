@@ -23,6 +23,16 @@ pub enum Request {
     Logins(LoginsRequest),
     /// The values of some fields of one of them.
     Fill(FillRequest),
+    /// Unlocks a database, asking on screen, to find a login for a page.
+    Unlock(UnlockRequest),
+}
+
+/// What `unlock` asks for: the database `db` unlocked, for the page at
+/// `origin`, whose host the prompt names.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct UnlockRequest {
+    pub origin: Origin,
+    pub db: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -159,6 +169,18 @@ pub enum Error {
     NotFound { db: String },
     /// A field asked for is one the entry lacks.
     FieldEmpty { db: String },
+    /// Another unlock of the database is already asking for the password.
+    UnlockInProgress { db: String },
+    /// The prompt ended without a password: it was cancelled, nothing was
+    /// entered in time, or a lock ended it.
+    PromptCancelled { db: String },
+    /// The password, or the keyfile, doesn't open the database.
+    WrongCredentials { db: String },
+    /// The database can't be opened for a reason that isn't the password:
+    /// its file is missing, unreadable, not a database kpa reads or above
+    /// its limits, or the prompt couldn't be shown. `detail` says why in
+    /// words of kpa's own, never anything from inside the file.
+    UnlockFailed { db: String, detail: Option<String> },
 }
 
 impl Error {
@@ -175,6 +197,10 @@ impl Error {
             Error::Stale { .. } => "stale",
             Error::NotFound { .. } => "not_found",
             Error::FieldEmpty { .. } => "field_empty",
+            Error::UnlockInProgress { .. } => "unlock_in_progress",
+            Error::PromptCancelled { .. } => "prompt_cancelled",
+            Error::WrongCredentials { .. } => "wrong_credentials",
+            Error::UnlockFailed { .. } => "unlock_failed",
         }
     }
 
@@ -185,7 +211,11 @@ impl Error {
             | Error::Locked { db }
             | Error::Stale { db }
             | Error::NotFound { db }
-            | Error::FieldEmpty { db } => Some(db),
+            | Error::FieldEmpty { db }
+            | Error::UnlockInProgress { db }
+            | Error::PromptCancelled { db }
+            | Error::WrongCredentials { db }
+            | Error::UnlockFailed { db, .. } => Some(db),
             Error::VersionMismatch { .. }
             | Error::MalformedRequest
             | Error::NoDisplay
@@ -201,11 +231,15 @@ impl Error {
                 "client sent v{client_v}; this daemon speaks v{VERSION}"
             )),
             Error::Stale { .. } => Some("database changed on disk".to_string()),
+            Error::UnlockFailed { detail, .. } => detail.clone(),
             Error::MalformedRequest
             | Error::UnknownDb { .. }
             | Error::Locked { .. }
             | Error::NotFound { .. }
-            | Error::FieldEmpty { .. } => None,
+            | Error::FieldEmpty { .. }
+            | Error::UnlockInProgress { .. }
+            | Error::PromptCancelled { .. }
+            | Error::WrongCredentials { .. } => None,
             Error::NoDisplay => {
                 Some("no active, unlocked display session for the requester".to_string())
             }
@@ -220,6 +254,8 @@ impl Error {
 pub enum Response {
     Logins(Logins),
     Fill(Values),
+    /// The database is unlocked.
+    Unlocked,
     Error(Error),
 }
 
@@ -235,6 +271,7 @@ impl Serialize for Response {
                 map.serialize_entry("logins", &answer.logins)?;
                 map.serialize_entry("locked", &answer.locked)?;
             }
+            Response::Unlocked => map.serialize_entry("ok", &true)?,
             Response::Fill(values) => {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("values", &WireValues(values))?;
@@ -432,6 +469,60 @@ mod tests {
     }
 
     #[test]
+    fn an_unlock_request_names_an_origin_and_a_database() {
+        let line = r#"{"v":1,"op":"unlock","origin":"https://example.com","db":"work"}"#;
+
+        assert_eq!(
+            decode_request(line),
+            Ok(Request::Unlock(UnlockRequest {
+                origin: origin("https://example.com"),
+                db: "work".to_string(),
+            }))
+        );
+        for line in [
+            r#"{"v":1,"op":"unlock","db":"work"}"#,
+            r#"{"v":1,"op":"unlock","origin":"https://example.com"}"#,
+            r#"{"v":1,"op":"unlock","origin":"file:///x","db":"work"}"#,
+            r#"{"v":1,"op":"unlock","origin":"https://example.com","db":7}"#,
+        ] {
+            assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_unlock_answers_ok_and_nothing_else() {
+        assert_eq!(
+            serde_json::to_value(Response::Unlocked).unwrap(),
+            json!({"v": 1, "ok": true})
+        );
+    }
+
+    #[test]
+    fn an_unlock_that_failed_for_another_reason_than_the_password_says_why_in_words_of_kpas() {
+        let failed = Error::UnlockFailed {
+            db: "work".to_string(),
+            detail: Some("the database file could not be read".to_string()),
+        };
+
+        assert_eq!(
+            serde_json::to_value(Response::Error(failed)).unwrap(),
+            json!({
+                "v": 1,
+                "ok": false,
+                "error": "unlock_failed",
+                "db": "work",
+                "detail": "the database file could not be read",
+            })
+        );
+        let unexplained = Error::UnlockFailed {
+            db: "work".to_string(),
+            detail: None,
+        };
+        let value = serde_json::to_value(Response::Error(unexplained)).unwrap();
+        assert!(value.get("detail").is_none(), "{value}");
+    }
+
+    #[test]
     fn a_fill_answers_with_the_values_by_field_name() {
         let answer = Response::Fill(Values(vec![
             (Field::Password, Zeroizing::new("hunter2".to_string())),
@@ -491,6 +582,24 @@ mod tests {
                     db: "work".to_string(),
                 },
                 "field_empty",
+            ),
+            (
+                Error::UnlockInProgress {
+                    db: "work".to_string(),
+                },
+                "unlock_in_progress",
+            ),
+            (
+                Error::PromptCancelled {
+                    db: "work".to_string(),
+                },
+                "prompt_cancelled",
+            ),
+            (
+                Error::WrongCredentials {
+                    db: "work".to_string(),
+                },
+                "wrong_credentials",
             ),
         ] {
             let value = serde_json::to_value(Response::Error(err)).unwrap();
