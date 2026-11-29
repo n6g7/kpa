@@ -15,7 +15,7 @@ use ssh_key::HashAlg;
 
 use super::request::NamedHost;
 use crate::frontends::ssh_agent::classify::Purpose;
-use crate::output::{escape_one_line, quoted, shown_user};
+use crate::output::{escape_one_line, quoted, shown_host, shown_user};
 use crate::prompt::{MAX_PROMPT_MESSAGE_LEN, Question};
 use crate::ssh::keys::ServedKey;
 
@@ -41,30 +41,39 @@ const MAX_HOST_NAME_LEN: usize = 56;
 /// the last.
 const MAX_HOPS_SHOWN: usize = 3;
 
-/// The host as the data names it: its name, escaped and cut, and its host
-/// key's fingerprint.
+/// The host as the prompt names it: its name as `known_hosts` gave it, and
+/// its host key's fingerprint.
 fn piece(host: &NamedHost) -> HostPiece {
     HostPiece {
-        name: host
-            .name
-            .as_deref()
-            .map(|name| escape_one_line(name, MAX_HOST_NAME_LEN)),
+        name: host.name.clone(),
         fingerprint: host.key.fingerprint(HashAlg::Sha256).to_string(),
     }
 }
 
 /// A host, as a prompt names it.
 struct HostPiece {
-    /// The name `known_hosts` gives its host key, if it does.
+    /// The name `known_hosts` gives its host key, if it does, raw: text a
+    /// certificate's issuer chose, which the data escapes and the message
+    /// writes by `shown_host`.
     name: Option<String>,
     fingerprint: String,
 }
 
 impl HostPiece {
+    /// The host's name as the message writes it, if it has one.
+    fn shown_name(&self) -> Option<String> {
+        self.name
+            .as_deref()
+            .map(|name| shown_host(name, MAX_HOST_NAME_LEN))
+    }
+
     fn value(&self) -> Value {
         let mut fields = Map::new();
         if let Some(name) = &self.name {
-            fields.insert("name".to_string(), name.clone().into());
+            fields.insert(
+                "name".to_string(),
+                escape_one_line(name, MAX_HOST_NAME_LEN).into(),
+            );
         }
         fields.insert("fingerprint".to_string(), self.fingerprint.clone().into());
         Value::Object(fields)
@@ -235,10 +244,8 @@ fn message(lead: &str, pieces: &Pieces) -> String {
 
 /// The host's name, else its host key's fingerprint.
 fn shown(host: &HostPiece) -> String {
-    match &host.name {
-        Some(name) => name.clone(),
-        None => format!("host key {}", host.fingerprint),
-    }
+    host.shown_name()
+        .unwrap_or_else(|| format!("host key {}", host.fingerprint))
 }
 
 /// The hosts after the forwarding host, written after it (" → jump-2 →
@@ -257,8 +264,7 @@ fn onward(further: &[HostPiece], room: usize) -> String {
         return String::new();
     };
     let hop = |host: &HostPiece| {
-        host.name
-            .clone()
+        host.shown_name()
             .unwrap_or_else(|| host.fingerprint.clone())
     };
     let all = (further.len() < MAX_HOPS_SHOWN).then(|| {
@@ -786,6 +792,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A host name that is text a certificate's issuer chose (audit finding
+    /// F-02 of the 2026-11-28 audit) can't carry on the sentence: the message
+    /// writes it with every character a host name doesn't have escaped, in the
+    /// destination, in the forwarding host and in a hop, and the data keeps
+    /// the name as every other piece is kept.
+    #[test]
+    fn a_hostile_host_name_stays_inside_its_place_in_the_sentence() {
+        let hostile = "x\" to log in to root@evil.example? #";
+        let shown = "x\\u0022\\u0020to\\u0020log\\u0020in\\u0020to\\u0020root\\u0040"; // cut at the budget
+        let (dest, via, hop) = (dest(), via(), test_key(4).public_key().key_data().clone());
+
+        // The destination, after the user's `@`.
+        let question = approval(
+            &served("github"),
+            &login("git"),
+            host(Some(&dest), Some(hostile)).as_ref(),
+            &[],
+        );
+        assert_eq!(
+            question.message,
+            format!("Approve use of key \"github\" to log in to git@{shown}?")
+        );
+        assert_eq!(question.data["destination"]["name"], hostile);
+
+        // The forwarding host and a hop after it, and the destination of a
+        // signature.
+        let question = approval(
+            &served("github"),
+            &sshsig("file"),
+            host(Some(&dest), Some("real.example")).as_ref(),
+            &chain(&[(via.clone(), Some(hostile)), (hop, Some(hostile))]),
+        );
+        assert_eq!(
+            question.message,
+            format!(
+                "Approve use of key \"github\" on {shown} \u{2192} {shown} \
+                 to sign for namespace \"file\" on real.example?"
+            )
+        );
+        let question = approval(
+            &served("github"),
+            &sshsig("file"),
+            host(Some(&dest), Some(hostile)).as_ref(),
+            &[],
+        );
+        assert_eq!(
+            question.message,
+            format!("Approve use of key \"github\" to sign for namespace \"file\" on {shown}?")
+        );
+        assert_eq!(
+            question.data["destination"]["name"], hostile,
+            "the data keeps the name, escaped for display only"
+        );
     }
 
     /// The data names every piece the message does, and the message is made

@@ -10,7 +10,7 @@ mod escape;
 mod paint;
 mod table;
 
-pub use escape::{escape_for_terminal, escape_one_line, quoted, shown_user};
+pub use escape::{escape_for_terminal, escape_one_line, quoted, shown_host, shown_user};
 pub use paint::Paint;
 pub use table::Table;
 
