@@ -22,13 +22,14 @@ use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock::{self, Source};
-use crate::frontends::control::{self, Api, CopyState};
+use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::frontends::tray::{self, Tray};
 use crate::paths::Paths;
 use crate::prompt::{self, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram};
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
+use crate::transport;
 
 /// What tests replace: the clipboard, and how the unlock and confirm
 /// prompts ask on screen.
@@ -134,7 +135,7 @@ pub fn build(
 impl Daemon {
     /// Serves kpa's own socket on the calling thread, forever.
     pub fn serve_control(&self, listener: UnixListener) {
-        control::serve(Arc::clone(&self.api), listener);
+        transport::serve(Arc::clone(&self.api), listener);
     }
 
     /// Serves the SSH agent's socket on the calling thread, forever.
@@ -260,7 +261,7 @@ mod tests {
             &format!("0::/user.slice/user-{uid}.slice/session-1.scope\n"),
         );
         let listener = UnixListener::bind(&socket).expect("bind");
-        std::thread::spawn(move || control::serve(api, listener));
+        std::thread::spawn(move || transport::serve(api, listener));
         socket
     }
 

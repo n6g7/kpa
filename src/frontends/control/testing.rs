@@ -89,7 +89,7 @@ pub(super) fn serve(fx: &Fixture, on_desktop: bool) -> (tempfile::TempDir, std::
     crate::authn::assume_cgroup(&socket, &cgroup_in(on_desktop));
     let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
     let api = Arc::clone(&fx.api);
-    std::thread::spawn(move || super::serve(api, listener));
+    std::thread::spawn(move || crate::transport::serve(api, listener));
     (dir, socket)
 }
 

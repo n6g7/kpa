@@ -1,16 +1,15 @@
 //! kpa's own socket: the front end `kpa status`, `unlock`, `lock`, `list`,
-//! `copy` and `ssh keys` talk to. [`serve`](fn@serve) is the transport, [`Api`] answers
-//! each request against the databases, and [`CopyState`] ends a clipboard
-//! offer when the unlock it came from is locked.
+//! `copy` and `ssh keys` talk to. [`Api`] answers each request against the
+//! databases, and [`CopyState`] ends a clipboard offer when the unlock it came
+//! from is locked. The connections are the [`transport`](crate::transport)'s.
 
 pub mod client;
 pub mod proto;
 
 mod authz;
 mod copy;
-mod deadline;
+mod handler;
 mod offer;
-mod serve;
 #[cfg(test)]
 mod testing;
 mod unlock;
@@ -37,7 +36,6 @@ use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
 
 pub use copy::CopyState;
-pub use serve::serve;
 
 /// What the control socket's handlers share.
 pub struct Api {
