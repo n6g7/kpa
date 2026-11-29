@@ -9,6 +9,7 @@ use keepass::DatabaseKey;
 use keepass::config::KdfConfig;
 use keepass::db::{Value, fields};
 
+use super::decrypted::Decrypted;
 use super::vault;
 use super::{Databases, Slot};
 use crate::config::DatabaseConfig;
@@ -132,7 +133,7 @@ impl Databases {
             let mut slots = self.slots();
             let slot: &mut Slot = &mut slots[index];
             let token = slot.source.token();
-            assert!(slot.install(&token, build(entries), stamp));
+            assert!(slot.install(&token, Decrypted::new(build(entries)), stamp));
             token
         };
         self.installed(index, &token);

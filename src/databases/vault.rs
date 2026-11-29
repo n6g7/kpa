@@ -17,6 +17,8 @@ use keepass::config::DatabaseVersion;
 use keepass::db::DatabaseOpenError;
 use keepass::error::{CryptographyError, DatabaseKeyError};
 use keepass::{Database, DatabaseKey};
+
+use super::decrypted::Decrypted;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -269,7 +271,7 @@ pub fn open(
     path: &Path,
     password: Option<&Zeroizing<String>>,
     keyfile: Option<&Path>,
-) -> Result<(Database, Fingerprint), VaultError> {
+) -> Result<(Decrypted, Fingerprint), VaultError> {
     let mut file = open_regular(path, VaultFile::Database, VaultError::NotFound)?;
     // The whole file is read here, not inside `keepass`, so the fstat calls
     // can bracket the read. The fd is closed before key derivation.
@@ -347,7 +349,7 @@ pub fn open(
         Database::open(&mut Cursor::new(&data), key)
     }))
     .map_err(|_| VaultError::Corrupt("keepass panicked while parsing".to_string()))?
-    .map(|db| (db, before))
+    .map(|db| (Decrypted::new(db), before))
     .map_err(VaultError::from)
 }
 

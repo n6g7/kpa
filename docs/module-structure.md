@@ -103,6 +103,7 @@ src/
     mod.rs              Databases and its slots; Open, the guard with the read methods
     entry.rs            Entry, Field, Attachment: an entry's fields and attachments, borrowed from the open database
     secret.rs           Value (shareable, or derive-only) and Secret
+    decrypted.rs        Decrypted: the open database, wiped when it is dropped
     unlock.rs           begin_unlock, Unlocking, finish
     observer.rs         Observer, and telling observers in their order
     freshness.rs        the freshness guard: a changed file locks the database

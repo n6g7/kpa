@@ -450,8 +450,12 @@ and the CLI never holds it.
 **What a lock clears.** Every copy kpa itself makes (protected field values,
 `DatabaseKey`'s copies of the password and keyfile, the prompt's output buffer,
 `list` entries, the serialized response buffer, the agent's private keys) is
-zeroized on drop, and the unlock's clipboard offers are ended. Not cleared,
-upstream: unprotected field values, `keepass`'s decrypted payload buffers, its
+zeroized on drop, and the unlock's clipboard offers are ended. The database
+itself is owned by a type that overwrites every unprotected field value and
+attachment in place when it is dropped, as a lock, an unlock thrown away and a
+reload all do; a protected value is wiped by its own `SecretBox`. Not cleared,
+upstream: the unprotected values of an entry's old versions, which `keepass`
+gives no mutable access to, `keepass`'s decrypted payload buffers, its
 key-derivation intermediates and its XML keyfile parser's working copies persist
 in freed heap pages until the allocator reuses them. Lock stops serving the
 database and clears what kpa owns; it does not promise that no trace of the

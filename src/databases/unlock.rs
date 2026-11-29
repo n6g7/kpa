@@ -2,6 +2,7 @@
 
 use zeroize::Zeroizing;
 
+use super::decrypted::Decrypted;
 use super::{Databases, vault};
 use crate::cancel::CancelToken;
 use crate::log;
@@ -91,7 +92,7 @@ impl Unlocking<'_> {
     /// tells observers.
     pub(super) fn install(
         mut self,
-        db: keepass::Database,
+        db: Decrypted,
         stamp: vault::Fingerprint,
     ) -> Result<(), UnlockFailure> {
         let installed = {

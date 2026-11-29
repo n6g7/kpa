@@ -333,9 +333,14 @@ for a channel and G-4 for anything persistent:
   8. A pending request expires five minutes after it was last refused, and
      an approval for one signature after `ssh_agent.retry_window`.
 - **G-6 Lock clears what kpa owns.** On lock, every copy of A-2 that kpa
-  itself made or controls is zeroized, the agent's private keys included.
-  A-1 is not held that long: kpa's copies go once the key is derived.
-  (Copies inside dependencies: NG-4.)
+  itself made or controls is zeroized, the agent's private keys included, and
+  so is every field value and attachment of the open database: a protected
+  one by its `SecretBox` when it drops, an unprotected one overwritten in
+  place before the database is dropped, which every lock, every unlock thrown
+  away and every reload does. Old versions of entries are the exception: the
+  `keepass` crate gives no mutable access to an entry's history. A-1 is not
+  held that long: kpa's copies go once the key is derived. (Copies inside
+  dependencies: NG-4.)
 - **G-7 Clipboard hygiene.** Every copy carries the
   `x-kde-passwordManagerHint: secret` tag; expiry never clears a clipboard
   kpa no longer owns.
@@ -547,13 +552,17 @@ after the lock gets the secret).
 Response: protected values and every kpa-made copy (prompt buffer,
 `list` entries, serialized responses, the clipboard's copy, the agent's
 private keys) are zeroized on drop; the prompt buffer never reallocates;
-an attachment is read where it lies, never copied. In scope: clones,
+an attachment is read where it lies, never copied; every field value and
+attachment of an open database is wiped in place when the database is
+dropped, old versions of entries excepted. In scope: clones,
 reallocating buffers, serde or formatting intermediates, convenience
 getters that copy a protected value into an unprotected type, kpa's own
 use of `keepass` types whose `Clone`, `Debug` or `Serialize` expose
 protected values, and a private key or the attachment it came from copied
-into a buffer nobody wipes. Residual: copies inside `keepass` and
-`ssh-key`, and what they leave on a thread's stack (NG-4).
+into a buffer nobody wipes. Residual: the values of old versions of
+entries, which stay as they were until the allocator reuses them; copies
+inside `keepass` and `ssh-key`, and what they leave on a thread's stack
+(NG-4).
 
 **T-10 · Spoofed D-Bus input** (S, D) — ACT-1, ACT-6 · TB-6 · A-2, A-3 → G-5, G-12  
 Response: logind's signals are accepted only from the unique name that owns
@@ -934,10 +943,10 @@ scope, or at most hardening.
 - **NG-3 Host configuration (ASM-6).** Swap, hibernation, zram writeback,
   ptrace scope, `suid_dumpable`, unencrypted disks, a process list that
   shows other users' command lines.
-- **NG-4 Plaintext inside dependencies' memory.** `keepass` keeps
-  unprotected fields as plain strings, and does not zeroize its decrypted
-  payload buffers, KDF intermediates, or keyfile parser copies; these can
-  survive a lock. So can whatever `ssh-key` allocates while it decodes a
+- **NG-4 Plaintext inside dependencies' memory.** `keepass` does not
+  zeroize its decrypted payload buffers, KDF intermediates, or keyfile
+  parser copies, and keeps the unprotected values of an entry's old versions
+  as plain strings, out of reach of kpa's wipe; these can survive a lock. So can whatever `ssh-key` allocates while it decodes a
   private key, and what it leaves on a thread's stack while it decodes one
   or signs with it: kpa does not wipe stacks. This covers memory hygiene
   only: parser bugs are in scope (G-9, G-11, ASM-5). A finding that kpa

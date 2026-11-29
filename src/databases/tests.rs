@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use super::decrypted::Decrypted;
 use super::testing::{PASSWORD, TestEntry, build};
 use super::vault::{self, Fingerprint};
 use super::{
@@ -44,14 +45,17 @@ fn started<'a>(databases: &'a Databases, name: &str) -> Unlocking<'a> {
 }
 
 /// What `finish` would install, for an unlock that skips the file read.
-fn opened(databases: &Databases, name: &str) -> (keepass::Database, Fingerprint) {
+fn opened(databases: &Databases, name: &str) -> (Decrypted, Fingerprint) {
     let path = &databases
         .configs()
         .iter()
         .find(|c| c.name == name)
         .unwrap()
         .path;
-    (build(Vec::new()), Fingerprint::from_file(path).unwrap())
+    (
+        Decrypted::new(build(Vec::new())),
+        Fingerprint::from_file(path).unwrap(),
+    )
 }
 
 fn is_unlocked(databases: &Databases, name: &str) -> bool {

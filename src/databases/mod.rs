@@ -14,6 +14,7 @@
 //! - What must die with a lock lives in the front ends, which register an
 //!   [`Observer`] and are told after the core's lock is released.
 
+mod decrypted;
 mod entry;
 mod freshness;
 mod kdf;
@@ -35,6 +36,7 @@ use crate::cancel::{CancelSource, CancelToken};
 use crate::clock::Moment;
 use crate::config::DatabaseConfig;
 use crate::log;
+use decrypted::Decrypted;
 use vault::Fingerprint;
 
 pub use entry::{Attachment, Entry, Field};
@@ -76,7 +78,7 @@ struct Slot {
 
 /// What an unlocked database holds.
 struct Loaded {
-    db: keepass::Database,
+    db: Decrypted,
     /// The file's fingerprint when `db` was read.
     stamp: Fingerprint,
     /// Where this database's idle timer runs from, on a clock that counts
@@ -97,7 +99,7 @@ impl Slot {
     }
 
     /// Installs `db` unless a lock has ended the unlock `token` belongs to.
-    fn install(&mut self, token: &CancelToken, db: keepass::Database, stamp: Fingerprint) -> bool {
+    fn install(&mut self, token: &CancelToken, db: Decrypted, stamp: Fingerprint) -> bool {
         if token.is_cancelled() {
             return false;
         }
