@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadBackground, settle } = require('./helpers');
+const { POPUP_SENDER, loadBackground, settle } = require('./helpers');
 
 const LOGINS_ANSWER = {
   v: 1,
@@ -108,6 +108,32 @@ test('a message of a type it doesn\'t know is refused', async () => {
   assert.equal(background.chrome.ports.length, 0);
 });
 
+test('a script in a web page is refused: its message has a tab', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  const sender = { ...POPUP_SENDER, tab: { id: 3, url: 'https://example.com/' } };
+  const refused = background.refused({ type: 'logins', tabId: 3 }, sender);
+  await settle();
+  assert.equal(refused.kept, false);
+  assert.equal(refused.answered, false);
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('another page of the extension is refused: only the popup asks', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  for (const url of [
+    'chrome-extension://abcdefgh/other.html',
+    'chrome-extension://abcdefgh/popup.html?x=1',
+    'https://example.com/popup.html',
+    undefined,
+  ]) {
+    const refused = background.refused({ type: 'unlock', tabId: 3, db: 'work' }, { id: 'abcdefgh', url });
+    await settle();
+    assert.equal(refused.kept, false, String(url));
+    assert.equal(refused.answered, false, String(url));
+  }
+  assert.equal(background.chrome.ports.length, 0);
+});
+
 test('kpa not running: the host\'s own answer comes through', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
   const unreachable = { v: 1, ok: false, error: 'daemon_unreachable' };
@@ -189,7 +215,7 @@ test('an unlock outlives the popup', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
   const replies = [];
   const [listener] = background.chrome.messageListeners;
-  listener({ type: 'unlock', tabId: 3, db: 'work' }, {}, (answer) => replies.push(answer));
+  listener({ type: 'unlock', tabId: 3, db: 'work' }, POPUP_SENDER, (answer) => replies.push(answer));
   await settle();
   const [port] = background.chrome.ports;
 

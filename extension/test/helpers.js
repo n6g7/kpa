@@ -76,6 +76,7 @@ function fakeBackgroundChrome(tabs) {
     messageListeners: [],
     runtime: {
       lastError: undefined,
+      getURL: (file) => `chrome-extension://abcdefgh/${file}`,
       onMessage: { addListener: (fn) => chrome.messageListeners.push(fn) },
       connectNative: (name) => {
         const port = new FakePort(chrome, name);
@@ -95,19 +96,26 @@ function fakeBackgroundChrome(tabs) {
   return chrome;
 }
 
-// Loads background.js; `send` is a message from the popup, resolving to what
-// the background answers it.
+const POPUP_SENDER = { id: 'abcdefgh', url: 'chrome-extension://abcdefgh/popup.html' };
+
+// Loads background.js; `send` is a message from the popup (or from `sender`),
+// resolving to what the background answers it.
 function loadBackground(tabs) {
   const chrome = fakeBackgroundChrome(tabs);
   run('background.js', { chrome });
   const [listener] = chrome.messageListeners;
-  const send = (message) => new Promise((resolve) => {
-    const answersLater = listener(message, {}, (answer) => resolve(plain(answer)));
+  const refused = (message, sender) => {
+    let answered = false;
+    const kept = listener(message, sender, () => { answered = true; });
+    return { kept, answered };
+  };
+  const send = (message, sender = POPUP_SENDER) => new Promise((resolve) => {
+    const answersLater = listener(message, sender, (answer) => resolve(plain(answer)));
     if (answersLater !== true) {
       throw new Error('the listener must keep the channel open for its answer');
     }
   });
-  return { chrome, send };
+  return { chrome, send, refused };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a
@@ -192,4 +200,4 @@ async function loadPopup({ tabId = 7, ask }) {
   };
 }
 
-module.exports = { loadBackground, loadPopup, plain, settle };
+module.exports = { POPUP_SENDER, loadBackground, loadPopup, plain, settle };

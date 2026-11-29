@@ -93,7 +93,17 @@ function handle(message) {
   }
 }
 
+// Only the extension's own popup may ask. A script running in a web page is
+// an internal sender too, and has a tab; the popup has none, and its URL is
+// the popup page's.
+function isPopup(sender) {
+  return !sender.tab && sender.url === chrome.runtime.getURL('popup.html');
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!isPopup(sender)) {
+    return false;
+  }
   handle(message).then(sendResponse);
   // The answer comes later. If the popup has gone by then, the browser drops
   // it, and the request has run to its end all the same.
