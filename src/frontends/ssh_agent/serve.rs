@@ -56,8 +56,8 @@ impl Limits {
 }
 
 /// Holds one place under a cap of `cap` counted by `count`; gives it back
-/// when dropped. A near-duplicate of `transport`'s `ConnectionSlot`: this socket
-/// has caps of its own, and the two are small enough not to share.
+/// when dropped. A near-duplicate of `transport`'s `ConnectionSlot`: this
+/// socket has caps of its own, and the two are small enough not to share.
 struct CapSlot(Arc<AtomicUsize>);
 
 impl CapSlot {

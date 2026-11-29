@@ -1,11 +1,11 @@
 //! A Unix socket that serves one line of JSON and gives one answer per
-//! connection, to the daemon's own user only. The control socket and the
-//! browser socket are both served by it: a front end writes a [`Handler`],
-//! and the transport owns the connection.
+//! connection, to the daemon's own user only. The control socket is served
+//! by it: a front end writes a [`Handler`], and the transport owns the
+//! connection.
 //!
 //! The limits below (request size, I/O deadlines, concurrent connections)
 //! exist because one crashed daemon loses every unlocked database at once:
-//! nothing a client sends, and nothing the host refuses, should be able to
+//! nothing a client sends, and nothing the system refuses, should be able to
 //! take it down (`docs/threat-model.md` G-11). A peer whose uid is not the
 //! daemon's is dropped unanswered, whatever the socket's mode; a request
 //! over the size cap, or with more than one file descriptor attached, is

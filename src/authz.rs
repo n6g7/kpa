@@ -3,10 +3,10 @@
 //! (`docs/headless.md` §§ 2, 3 and 5).
 //!
 //! These are the checks every front end shares (`may_connect`, `on_desktop`,
-//! `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret`). Each front end builds its
-//! own policy on them: `control::authz` for kpa's own socket,
-//! `ssh_agent::authz` for the agent, and the tray (which has no requester)
-//! asks `display_allows_prompt` alone.
+//! `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret`).
+//! Each front end builds its own policy on them: `control::authz` for kpa's
+//! own socket, `ssh_agent::authz` for the agent, and the tray (which has no
+//! requester) asks `display_allows_prompt` alone.
 //!
 //! A requester holds facts read from its socket. Whether it runs on the
 //! desktop is not one of them: it depends on which session is the display
@@ -51,8 +51,7 @@ pub fn may_prompt_on_screen(requester: &Requester, display_session: &DisplaySess
 
 /// Whether a secret may go to `requester`: it runs on the desktop, and the
 /// display session is active and not locked (`docs/headless.md` § 5), so
-/// that whoever receives it is at the desk. The gate of `copy`, and of every
-/// other front end whose answer carries a secret.
+/// that whoever receives it is at the desk. The gate of `copy`.
 pub fn may_receive_secret(requester: &Requester, display_session: &DisplaySession) -> bool {
     matches!(
         display_session,
