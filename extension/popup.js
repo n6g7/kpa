@@ -65,6 +65,8 @@ function failureText(answer, db) {
       return `The unlock prompt for ${db} was dismissed.`;
     case 'wrong_credentials':
       return `${db} did not open with what was entered.`;
+    case 'unlock_failed':
+      return `${db} could not be unlocked` + (answer.detail ? `: ${answer.detail}` : '.');
     default:
       return `kpa answered ${answer.error}` + (answer.detail ? `: ${answer.detail}` : '.');
   }

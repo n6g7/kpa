@@ -153,6 +153,11 @@ test('while kpa asks for the password, the popup says so', async () => {
 const unlockFailures = [
   [{ v: 1, ok: false, error: 'prompt_cancelled' }, 'The unlock prompt for work was dismissed.'],
   [{ v: 1, ok: false, error: 'wrong_credentials' }, 'work did not open with what was entered.'],
+  [
+    { v: 1, ok: false, error: 'unlock_failed', db: 'work', detail: 'the database file could not be read' },
+    'work could not be unlocked: the database file could not be read',
+  ],
+  [{ v: 1, ok: false, error: 'unlock_failed', db: 'work' }, 'work could not be unlocked.'],
   [{ v: 1, ok: false, error: 'unlock_in_progress' }, 'The unlock prompt for work is already open.'],
   [{ v: 1, ok: false, error: 'no_display' }, /can't fill here/],
   [{ v: 1, ok: false, error: 'daemon_unreachable' }, /not reachable/],
