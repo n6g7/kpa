@@ -53,7 +53,7 @@ its `save_kdbx4` feature, so no code path can modify a database.
 | 3   | **Single binary, two roles** — `kpa serve` + client subcommands | No client/daemon version skew within a release; one build artifact. |
 | 4   | **No `get` — `copy` only** | The daemon owns the clipboard, so the secret never enters the client's address space. `get` would print secrets to stdout, into shell history and scrollback. |
 | 5   | **Keys: master password + keyfile only** | Challenge-response isn't supported. |
-| 6   | **TOTP via `keepass`'s `totp` feature, read-only** | `copy` generates the current code from the `otp` field at copy time; the seed never leaves the process. HOTP is permanently out — counters need writes. |
+| 6   | **TOTP via `keepass`'s `totp` feature, read-only** | `copy` generates the current code from the `otp` field, or from one of KeePass 2.x's `TimeOtp-Secret*` fields and its `TimeOtp-Length`, `-Period` and `-Algorithm` settings, at copy time; the seed never leaves the process. HOTP is permanently out — counters need writes. |
 | 7   | **Idle timeout 30 min per database**, config-overridable | logind's `Lock` signal already covers screen-lock; this only catches walking away without locking. |
 | 8   | **Daemon autostarts locked** | A tray should show state from login onward, and nothing prompts until something actually asks. |
 | 9   | **The daemon asks for the password, never the client**: on screen through a configured `--dmenu`-style program (e.g. `fuzzel --password --dmenu`), or on the terminal the request passed | Trivial to wire up and fits most Wayland setups out of the box. The prompt is a command in config, so any program that prints the password works, `pinentry` included through a short wrapper that speaks its Assuan protocol. A request from outside the desktop is never asked on screen; the daemon asks on the terminal `kpa unlock` passed, so the password never crosses the socket (§ Unlocking). |
@@ -130,8 +130,8 @@ signature names a `keepass` type and no other subsystem imports the crate.
 
 Each value comes out as `Shareable`, which may leave the process as it is, or
 `DeriveOnly`, which may only be used to derive something new from it. The core
-decides that by KeePass's convention alone: the field keyed `otp` (the TOTP
-seed) and every attachment are `DeriveOnly`, and the rest are `Shareable`. A
+decides that by KeePass's convention alone: the fields keyed `otp` and
+`TimeOtp-Secret*` (the TOTP seeds) and every attachment are `DeriveOnly`, and the rest are `Shareable`. A
 `DeriveOnly` value is a `Secret`, which is not a reference to its contents and
 has no `Debug`, `Display`, `Serialize` or `Clone`: the contents come out through
 `Secret::reveal`, which `clippy.toml` disallows. Outside tests, two places

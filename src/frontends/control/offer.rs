@@ -3,7 +3,7 @@
 //! them by exact match, so a name `list` shows is a name `copy` resolves to
 //! the same thing, whatever the entry's keys are spelled like.
 //!
-//! Only a field that may leave the process is offered under its own key. The
+//! Only a field that may leave the process is offered under its own key. A
 //! one-time-password seed, which only derives, is never offered: `totp` is
 //! the code made from it.
 
@@ -204,6 +204,29 @@ mod tests {
                 assert_eq!(find(entry, "otp"), None);
                 assert_eq!(find(entry, "totp"), Some(Copyable::Totp));
                 assert!(Copyable::Totp.value(entry).is_none());
+            },
+        );
+    }
+
+    /// A KeePass 2.x seed, in any encoding, is a seed like `otp`: `totp` is its code, it is
+    /// never offered under its own key, and its settings are ordinary
+    /// fields.
+    #[test]
+    fn a_time_otp_seed_is_offered_as_the_code_alone() {
+        with_entry(
+            &[
+                ("TimeOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"),
+                ("TimeOtp-Secret-Hex", "3132"),
+                ("TimeOtp-Secret-Base64", "MTI="),
+                ("TimeOtp-Secret", "12"),
+                ("TimeOtp-Period", "60"),
+            ],
+            |entry| {
+                assert_eq!(names(entry), ["totp", "TimeOtp-Period"]);
+                for seed in fields::TIME_OTP_SEEDS {
+                    assert_eq!(find(entry, seed), None, "{seed}");
+                }
+                assert!(Copyable::Totp.value(entry).is_some());
             },
         );
     }

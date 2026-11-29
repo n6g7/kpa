@@ -31,8 +31,8 @@ pub struct Entry<'a> {
 /// A string field of an entry that has a value.
 pub struct Field<'a> {
     pub key: &'a str,
-    /// Shareable, except for the one-time-password seed (the field keyed
-    /// `otp`), which only derives.
+    /// Shareable, except for a one-time-password seed (the field keyed `otp`
+    /// or one of KeePass 2.x's `TimeOtp-Secret*`), which only derives.
     pub value: Value<'a, str>,
     /// Whether the user marked the field protected in their KeePass client.
     /// What that is worth is for the front end to decide.
@@ -76,7 +76,7 @@ impl<'a> Entry<'a> {
             if text.is_empty() {
                 return None;
             }
-            let value = if key == fields::OTP {
+            let value = if key == fields::OTP || fields::TIME_OTP_SEEDS.contains(&key.as_str()) {
                 Value::DeriveOnly(Secret::new(text))
             } else {
                 Value::Shareable(text)
@@ -215,7 +215,8 @@ pub(super) fn count(db: &Database) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use keepass::db::{Value as KeepassValue, fields};
+    use super::super::fields;
+    use keepass::db::Value as KeepassValue;
 
     use super::*;
 
@@ -333,17 +334,22 @@ mod tests {
         );
     }
 
-    /// The field keyed `otp` holds the one-time-password seed and only
-    /// derives; a key that differs from `otp` only in case is an ordinary
-    /// field, and an empty seed is no field.
+    /// The fields keyed `otp` and `TimeOtp-Secret*` hold a
+    /// one-time-password seed and only derive; a key that differs only in
+    /// case is an ordinary field, and an empty seed is no field.
     #[test]
-    fn only_the_otp_field_derives() {
+    fn only_the_seed_fields_derive() {
         let mut db = Database::new();
         let (with_seed, empty_seed) = {
             let mut root = db.root_mut();
             let mut entry = root.add_entry();
             entry.set_unprotected(fields::OTP, "otpauth://totp/x?secret=ABC");
             entry.set_unprotected("OTP", "not the seed");
+            for key in fields::TIME_OTP_SEEDS {
+                entry.set_unprotected(key, "JBSWY3DPEHPK3PXP");
+            }
+            entry.set_unprotected("timeotp-secret-base32", "not the seed either");
+            entry.set_unprotected(fields::TIME_OTP_PERIOD, "60");
             let with_seed = entry.id().uuid();
             let mut entry = root.add_entry();
             entry.set_unprotected(fields::OTP, "");
@@ -354,7 +360,13 @@ mod tests {
             seen_fields(&find(&db, with_seed).expect("entry")),
             [
                 shared("OTP", "not the seed", false),
+                shared("TimeOtp-Period", "60", false),
+                ("TimeOtp-Secret".to_string(), None, false),
+                ("TimeOtp-Secret-Base32".to_string(), None, false),
+                ("TimeOtp-Secret-Base64".to_string(), None, false),
+                ("TimeOtp-Secret-Hex".to_string(), None, false),
                 ("otp".to_string(), None, false),
+                shared("timeotp-secret-base32", "not the seed either", false),
             ]
         );
         assert!(seen_fields(&find(&db, empty_seed).expect("entry")).is_empty());

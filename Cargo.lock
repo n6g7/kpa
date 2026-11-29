@@ -1284,6 +1284,7 @@ name = "kpa"
 version = "0.3.0"
 dependencies = [
  "aes",
+ "base32",
  "base64 0.22.1",
  "cbc",
  "chrono",

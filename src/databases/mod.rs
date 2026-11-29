@@ -45,9 +45,32 @@ pub use secret::{Secret, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can
-/// have, and the one-time-password seed.
+/// have, and the one-time-password seeds and settings.
 pub mod fields {
     pub use keepass::db::fields::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
+
+    /// The seed of KeePass 2.x's built-in TOTP, as the text's own bytes.
+    pub const TIME_OTP_SECRET: &str = "TimeOtp-Secret";
+    /// The seed of KeePass 2.x's built-in TOTP, in hex.
+    pub const TIME_OTP_SECRET_HEX: &str = "TimeOtp-Secret-Hex";
+    /// The seed of KeePass 2.x's built-in TOTP, in base32.
+    pub const TIME_OTP_SECRET_BASE32: &str = "TimeOtp-Secret-Base32";
+    /// The seed of KeePass 2.x's built-in TOTP, in base64.
+    pub const TIME_OTP_SECRET_BASE64: &str = "TimeOtp-Secret-Base64";
+    /// The keys of KeePass 2.x's seeds, in the order an entry that has more
+    /// than one is read in.
+    pub const TIME_OTP_SEEDS: [&str; 4] = [
+        TIME_OTP_SECRET_BASE32,
+        TIME_OTP_SECRET_HEX,
+        TIME_OTP_SECRET_BASE64,
+        TIME_OTP_SECRET,
+    ];
+    /// The number of digits of a code made from a `TimeOtp-Secret*` seed.
+    pub const TIME_OTP_LENGTH: &str = "TimeOtp-Length";
+    /// The seconds a code made from a `TimeOtp-Secret*` seed lasts.
+    pub const TIME_OTP_PERIOD: &str = "TimeOtp-Period";
+    /// The hash of a code made from a `TimeOtp-Secret*` seed.
+    pub const TIME_OTP_ALGORITHM: &str = "TimeOtp-Algorithm";
 }
 pub use kdf::KdfCeiling;
 pub use vault::{VaultError, VaultFile};
