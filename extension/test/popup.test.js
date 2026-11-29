@@ -190,11 +190,6 @@ for (const [answer, text] of unlockFailures) {
   });
 }
 
-test('the popup stays connected to the background while it is open', async () => {
-  const popup = await loadPopup(answering(loginsAnswer([])));
-  assert.equal(popup.connections(), 1);
-});
-
 test('a colour key names each outline\'s kind', async () => {
   const popup = await loadPopup(answering(loginsAnswer(
     [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
@@ -243,13 +238,13 @@ test('a sign-up page: nothing outlined, and the popup says so', async () => {
   assert.deepEqual(popup.pickable(), [false]);
 });
 
-test('a page with no field to fill says so', async () => {
+test('a page with no field it can see says so, and to scroll', async () => {
   const popup = await loadPopup(answering(loginsAnswer(
     [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
     [],
     { signup: false, fields: [] },
   )));
-  assert.equal(popup.status(), 'kpa found no field to fill on this page.');
+  assert.match(popup.status(), /^kpa found no field it can see on this page\. .*scroll to it/);
   assert.deepEqual(popup.pickable(), [false]);
 });
 

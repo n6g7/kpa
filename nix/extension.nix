@@ -33,7 +33,6 @@ let
       ../extension/manifest.firefox.json
       ../extension/background.js
       ../extension/find.js
-      ../extension/clear.js
       ../extension/popup.html
       ../extension/popup.js
     ];
@@ -43,7 +42,7 @@ let
     browser:
     runCommand "kpa-extension-${browser}-${version}" { nativeBuildInputs = [ jq ]; } ''
       mkdir $out
-      cp ${src}/background.js ${src}/find.js ${src}/clear.js ${src}/popup.html ${src}/popup.js $out/
+      cp ${src}/background.js ${src}/find.js ${src}/popup.html ${src}/popup.js $out/
       jq --slurp --arg version ${lib.escapeShellArg version} \
         '.[0] * .[1] * { $version }' \
         ${src}/manifest.json ${src}/manifest.${browser}.json > $out/manifest.json

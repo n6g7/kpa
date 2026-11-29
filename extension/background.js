@@ -85,32 +85,15 @@ async function askAboutTab(tabId, request) {
   return answer;
 }
 
-// The tabs whose page holds outlines, and the popups open. The outlines go
-// when the last popup closes.
-const outlinedTabs = new Set();
-const openPopups = new Set();
-
-// Finds the fields a pick would fill in the tab's page and outlines them, for
-// as long as a popup is open. Null when the script couldn't run in the page.
+// Finds the fields a pick would fill in the tab's page and outlines them. The
+// page takes the outlines off itself. Null when the script couldn't run there.
 async function lookAtPage(tabId) {
   try {
     const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['find.js'] });
-    outlinedTabs.add(tabId);
-    if (openPopups.size === 0) {
-      await clearOutlines();
-    }
     return injection.result || null;
   } catch (e) {
     return null;
   }
-}
-
-async function clearOutlines() {
-  const tabIds = [...outlinedTabs];
-  outlinedTabs.clear();
-  await Promise.all(tabIds.map((tabId) => chrome.scripting
-    .executeScript({ target: { tabId }, files: ['clear.js'] })
-    .catch(() => {})));
 }
 
 // The page's fields are looked at only once kpa has a login for the site,
@@ -140,20 +123,6 @@ function handle(message) {
 function isPopup(sender) {
   return !sender.tab && sender.url === chrome.runtime.getURL('popup.html');
 }
-
-chrome.runtime.onConnect.addListener((port) => {
-  if (!isPopup(port.sender)) {
-    port.disconnect();
-    return;
-  }
-  openPopups.add(port);
-  port.onDisconnect.addListener(() => {
-    openPopups.delete(port);
-    if (openPopups.size === 0) {
-      clearOutlines();
-    }
-  });
-});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!isPopup(sender)) {

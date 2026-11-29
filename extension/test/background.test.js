@@ -121,7 +121,6 @@ function loadBackgroundWithFind(tabs) {
 
 test('a match: the find script runs in the tab, and the popup gets what it found', async () => {
   const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  background.openPopup();
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
   assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
   assert.deepEqual(reply, { ...LOGINS_ANSWER, page: FOUND });
@@ -129,7 +128,6 @@ test('a match: the find script runs in the tab, and the popup gets what it found
 
 test('the find script runs only after kpa has answered with a match', async () => {
   const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  background.openPopup();
   const answered = background.send({ type: 'logins', tabId: 3 });
   await settle();
   assert.deepEqual(background.chrome.injections, []);
@@ -140,7 +138,6 @@ test('the find script runs only after kpa has answered with a match', async () =
 
 test('nothing is injected when kpa has no login, or an error', async () => {
   const background = loadBackgroundWithFind({ 3: 'https://example.com/', 4: 'chrome://settings/' });
-  background.openPopup();
   const answers = [
     { v: 1, ok: true, logins: [], locked: ['work'] },
     { v: 1, ok: false, error: 'no_display' },
@@ -156,58 +153,11 @@ test('nothing is injected when kpa has no login, or an error', async () => {
 
 test('a page the script can\'t run in leaves the logins, with no page', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
-  background.openPopup();
   background.chrome.injectionResult = () => {
     throw new Error('Cannot access contents of the page.');
   };
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
   assert.deepEqual(reply, { ...LOGINS_ANSWER, page: null });
-});
-
-test('the outlines go when the popup closes', async () => {
-  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  const popup = background.openPopup();
-  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
-  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js']);
-  popup.close();
-  await settle();
-  assert.deepEqual(background.chrome.injections.slice(1), [{ tabId: 3, files: ['clear.js'] }]);
-});
-
-test('a popup closed with nothing outlined touches no page', async () => {
-  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  const popup = background.openPopup();
-  await exchange(background, { type: 'logins', tabId: 3 }, { v: 1, ok: true, logins: [], locked: [] });
-  popup.close();
-  await settle();
-  assert.deepEqual(background.chrome.injections, []);
-});
-
-test('a popup closed before the answer comes leaves no outlines behind', async () => {
-  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  const popup = background.openPopup();
-  const answered = background.send({ type: 'logins', tabId: 3 });
-  await settle();
-  popup.close();
-  background.chrome.ports[0].answer(LOGINS_ANSWER);
-  await answered;
-  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js', 'clear.js']);
-});
-
-test('the outlines stay while another popup is open', async () => {
-  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  const first = background.openPopup();
-  background.openPopup();
-  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
-  first.close();
-  await settle();
-  assert.deepEqual(background.chrome.injections.map((i) => i.files[0]), ['find.js']);
-});
-
-test('a connection that isn\'t the popup\'s is closed, and holds no outlines', async () => {
-  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
-  const port = background.openPopup({ id: 'abcdefgh', url: 'https://example.com/', tab: { id: 3 } });
-  assert.equal(port.disconnected, true);
 });
 
 test('a script in a web page is refused: its message has a tab', async () => {

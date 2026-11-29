@@ -1,6 +1,8 @@
 // Part of the test extension only: a page of it that injects the shipped
-// scripts into the tab showing a test page, as the background does once kpa
-// has matched a login, and reports what they did to the test. The tab's access comes from the test manifest's host
+// find script into the tab showing a test page, as the background does once
+// kpa has matched a login, and reports what it did to the test. The outlines
+// are left on the page: the test takes the focus back to the page, as closing
+// the popup does, and checks they go. The tab's access comes from the test manifest's host
 // permission, standing in for the toolbar click.
 //
 // The test page's URL is the `url` parameter.
@@ -46,10 +48,7 @@ async function run() {
   const found = await inject(tabId, { files: ['find.js'] });
   const foundAgain = await inject(tabId, { files: ['find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });
-  await inject(tabId, { files: ['clear.js'] });
-  const after = await inject(tabId, { func: inlineStyles });
-  const left = await inject(tabId, { func: () => globalThis.kpaOutlines.entries.length });
-  return { found, foundAgain, fields, before, after, left };
+  return { found, foundAgain, fields, before };
 }
 
 // The result goes to the test's server, since the browsers don't let the test

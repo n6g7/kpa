@@ -12,6 +12,7 @@
 // from a web page.
 
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -45,13 +46,14 @@ function testTree(shipped, scratch) {
   return tree;
 }
 
-// What the driver page reports once the scripts have run.
-async function driverOutput(browser, server, pageUrl) {
+// What the driver page reports once the script has run, with the driver's tab
+// still open over the test page, as the popup is.
+async function withDriver(browser, server, pageUrl, use) {
   const driver = await browser.visitExtensionPage(
     `${browser.extensionUrl}/driver.html?url=${encodeURIComponent(pageUrl)}`,
   );
   try {
-    return await server.result(pageUrl);
+    return await use(await server.result(pageUrl));
   } finally {
     await driver.close();
   }
@@ -80,8 +82,26 @@ function check(page, output) {
     assert.equal(field.offset, '-2px', `${field.id} offset`);
   }
   assert.deepEqual(output.foundAgain, output.found, 'a second run finds the same');
-  assert.deepEqual(output.after, output.before, 'the page\'s own styles are put back');
-  assert.equal(output.left, 0, 'no outline is kept');
+}
+
+// The inline style of every element of the page that has an id.
+const INLINE_STYLES = "JSON.stringify(Object.fromEntries([...document.querySelectorAll('[id]')]"
+  + '.map((element) => [element.id, element.style.cssText])))';
+
+// The outlines are on the page (the driver reported them); the focus goes
+// back to it, as when the popup closes; they go, and the styles are as they
+// were.
+async function checkOutlinesGo(tab, before) {
+  await tab.focus();
+  let after;
+  for (let i = 0; i < 50 && !after; i++) {
+    const styles = JSON.parse(await tab.evaluate(INLINE_STYLES));
+    after = isDeepStrictEqual(styles, before) ? styles : null;
+    if (!after) {
+      await sleep(100);
+    }
+  }
+  assert.ok(after, 'the page\'s own styles are put back when it gets the focus back');
 }
 
 async function runBrowser(browser, server) {
@@ -90,7 +110,10 @@ async function runBrowser(browser, server) {
     const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
     const tab = await browser.visit(pageUrl);
     try {
-      check(page, await driverOutput(browser, server, pageUrl));
+      await withDriver(browser, server, pageUrl, async (output) => {
+        check(page, output);
+        await checkOutlinesGo(tab, output.before);
+      });
       console.log(`ok     ${browser.name}: ${name}`);
     } catch (error) {
       failures.push(`${browser.name}: ${name}: ${error.message}`);

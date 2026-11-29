@@ -41,12 +41,15 @@ function startServer() {
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
   });
-  // The result the driver page posted for `page`.
+  // The result the driver page posted for `page`, which is then forgotten, so
+  // the same page can be run again in another browser.
   const result = (page) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), 15000);
     const done = () => {
       clearTimeout(timer);
       resolve(results.get(page));
+      results.delete(page);
+      waiting.delete(page);
     };
     if (results.has(page)) {
       done();

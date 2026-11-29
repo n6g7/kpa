@@ -94,6 +94,8 @@ async function startChromium({ binary, tree, profile }) {
       }
       return {
         evaluate,
+        // Brings the tab to the front, so its window gets the focus back.
+        focus: () => tab.send('Page.bringToFront'),
         close: async () => {
           tab.close();
           await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`);

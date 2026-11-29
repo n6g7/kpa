@@ -74,7 +74,6 @@ function fakeBackgroundChrome(tabs) {
   const chrome = {
     ports: [],
     messageListeners: [],
-    connectListeners: [],
     injections: [],
     // What injecting a file into a tab gives back, from the file's name; throwing
     // makes the injection fail.
@@ -83,7 +82,6 @@ function fakeBackgroundChrome(tabs) {
       lastError: undefined,
       getURL: (file) => `chrome-extension://abcdefgh/${file}`,
       onMessage: { addListener: (fn) => chrome.messageListeners.push(fn) },
-      onConnect: { addListener: (fn) => chrome.connectListeners.push(fn) },
       connectNative: (name) => {
         const port = new FakePort(chrome, name);
         chrome.ports.push(port);
@@ -116,19 +114,6 @@ function loadBackground(tabs) {
   const chrome = fakeBackgroundChrome(tabs);
   run('background.js', { chrome });
   const [listener] = chrome.messageListeners;
-  // A popup opens: the port it connects with, which closes it when called.
-  const openPopup = (sender = POPUP_SENDER) => {
-    const port = {
-      sender,
-      disconnected: false,
-      disconnectListeners: [],
-      onDisconnect: { addListener: (fn) => port.disconnectListeners.push(fn) },
-      disconnect: () => { port.disconnected = true; },
-      close: () => port.disconnectListeners.forEach((fn) => fn(port)),
-    };
-    chrome.connectListeners.forEach((fn) => fn(port));
-    return port;
-  };
   const refused = (message, sender) => {
     let answered = false;
     const kept = listener(message, sender, () => { answered = true; });
@@ -140,7 +125,7 @@ function loadBackground(tabs) {
       throw new Error('the listener must keep the channel open for its answer');
     }
   });
-  return { chrome, send, refused, openPopup };
+  return { chrome, send, refused };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a
@@ -205,13 +190,9 @@ function fakeDocument() {
 async function loadPopup({ tabId = 7, ask }) {
   const document = fakeDocument();
   const sent = [];
-  let connections = 0;
   const chrome = {
     tabs: { query: async () => [{ id: tabId }] },
     runtime: {
-      connect: () => {
-        connections += 1;
-      },
       sendMessage: async (message) => {
         sent.push(plain(message));
         return ask(message);
@@ -223,7 +204,6 @@ async function loadPopup({ tabId = 7, ask }) {
   const { status, logins, locked, key } = document.elements;
   return {
     sent,
-    connections: () => connections,
     // Each colour key line as its kind's name and its colour.
     key: () => key.children.map((line) => [line.children[1].textContent, line.children[0].style.borderColor]),
     // Whether each login line can be picked.

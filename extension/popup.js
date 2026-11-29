@@ -61,7 +61,7 @@ function pageText(page) {
   if (page.signup) {
     return 'This page looks like a sign-up form: kpa fills nothing here.';
   }
-  return 'kpa found no field to fill on this page.';
+  return 'kpa found no field it can see on this page. If the form is further down, scroll to it and open kpa again.';
 }
 
 function unlockLine(db) {
@@ -151,9 +151,6 @@ async function unlock(db) {
 }
 
 async function start() {
-  // The background outlines the page's fields while this port is open, and
-  // takes the outlines off when the popup closes.
-  chrome.runtime.connect();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab.id;
   await listLogins();

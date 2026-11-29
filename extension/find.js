@@ -5,7 +5,10 @@
 // username, password, totp.
 //
 // The outlined fields stay in `globalThis.kpaOutlines`, with what each
-// field's style held before, until `restore()` puts it back.
+// field's style held before, until `restore()` puts it back. That happens by
+// itself when the page's window gets the focus back or the user clicks into
+// the page, which is what closing the popup does, and when the tab is shown
+// or hidden. Nothing outside the page has to remember the outlines.
 (() => {
   const COLORS = { username: '#1a73e8', password: '#e37400', totp: '#9334e6' };
   const KINDS = Object.keys(COLORS);
@@ -312,7 +315,18 @@
     return { element, kind, saved };
   }
 
+  // What ends the outlines: the target, the event and whether it is listened
+  // to in the capture phase.
+  const ENDS_OUTLINES = [
+    [window, 'focus', false],
+    [window, 'pointerdown', true],
+    [document, 'visibilitychange', false],
+  ];
+
   function restore() {
+    for (const [target, type, capture] of ENDS_OUTLINES) {
+      target.removeEventListener(type, restore, capture);
+    }
     for (const { element, saved } of globalThis.kpaOutlines.entries) {
       for (const [property, value, priority] of saved) {
         if (value === '') {
@@ -331,6 +345,9 @@
     entries: fields.map(({ element, kind }) => outline(element, kind)),
     restore,
   };
+  for (const [target, type, capture] of ENDS_OUTLINES) {
+    target.addEventListener(type, restore, capture);
+  }
   return {
     signup: Boolean(plan.signup),
     fields: KINDS.filter((kind) => fields.some((field) => field.kind === kind))

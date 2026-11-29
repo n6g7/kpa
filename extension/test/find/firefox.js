@@ -119,6 +119,8 @@ async function startFirefox({ binary, tree, profile, pageBase }) {
           });
           return value;
         },
+        // Brings the tab to the front, so its window gets the focus back.
+        focus: select,
         close: async () => {
           await select();
           const remaining = await marionette.call('WebDriver:CloseWindow');
