@@ -485,8 +485,9 @@ pub fn write_cache(dir: &Path, database: &str, keys: &[PublicKey]) -> std::io::R
 /// Reads back what `write_cache` wrote for `database`. Tolerant: a missing
 /// or unreadable file, or a line that fails to parse, is dropped rather
 /// than failing the read — "nothing listed, never a crash"
-/// (`docs/ssh-agent.md` § 6.4). An RSA key over `MAX_RSA_BITS`, which a
-/// scan no longer serves but an older cache may hold, is dropped as well.
+/// (`docs/ssh-agent.md` § 6.4). So is a key `unsupported` refuses, so the
+/// cache never lists what a scan wouldn't serve: an older cache may hold one
+/// (an RSA key over `MAX_RSA_BITS`, say).
 pub fn read_cache(dir: &Path, database: &str) -> Vec<PublicKey> {
     let Ok(text) = std::fs::read_to_string(dir.join(database)) else {
         return Vec::new();
@@ -494,7 +495,7 @@ pub fn read_cache(dir: &Path, database: &str) -> Vec<PublicKey> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
         .filter_map(|line| PublicKey::from_openssh(line).ok())
-        .filter(|key| !matches!(key.key_data(), KeyData::Rsa(rsa) if rsa.key_size() > MAX_RSA_BITS))
+        .filter(|key| unsupported(key.algorithm(), key.key_data()).is_none())
         .collect()
 }
 
@@ -836,15 +837,20 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
     }
 
     /// A cache written before oversized keys were skipped may hold one: it
-    /// is not listed from the cache while its database is locked, and the
-    /// next unlock's scan, which `write_cache`s what it serves, leaves it
-    /// out of the file.
+    /// is not listed from the cache while its database is locked (nor is any
+    /// key a scan would skip), and the next unlock's scan, which
+    /// `write_cache`s what it serves, leaves it out of the file.
     #[test]
-    fn an_oversized_rsa_key_in_an_older_cache_is_not_listed() {
+    fn the_cache_lists_only_keys_a_scan_would_serve() {
         let dir = tempfile::tempdir().expect("tempdir");
         let big = parse_private_key(filler_rsa_key_file(16392).as_bytes()).expect("parses");
+        let small = parse_private_key(RSA_1024.as_bytes()).expect("parses");
         let ed25519 = parse_private_key(ED25519.as_bytes()).expect("parses");
-        let keys = [big.public_key().clone(), ed25519.public_key().clone()];
+        let keys = [
+            big.public_key().clone(),
+            small.public_key().clone(),
+            ed25519.public_key().clone(),
+        ];
         write_cache(dir.path(), "personal", &keys).expect("write_cache");
 
         let read_back = read_cache(dir.path(), "personal");
