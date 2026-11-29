@@ -629,7 +629,11 @@ needs an approval is refused, and kpa remembers it as pending:
   lock.
 
 `kpa ssh pending` lists them, one line each, with the id, and `kpa ssh
-approve <id>` approves one. Neither needs a terminal: they send
+approve <id>` approves one. Its request column shows the user and the
+namespace the way the confirm prompt does (§ 6.7): a user bare if it is made
+of ASCII letters, digits, `.`, `_` and `-` and with every other character
+escaped, a namespace quoted, so neither can read as a destination, a
+question or a column of the table. Neither needs a terminal: they send
 `ssh_pending` and `ssh_approve`. A request nobody approves just expires
 after 5 minutes; nothing is blocked meanwhile. One request `ssh_pending`
 lists is its id, `refused_at` (when it was last refused, in Unix

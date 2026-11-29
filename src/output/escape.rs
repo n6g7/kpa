@@ -1,5 +1,6 @@
 //! Escaping text from the vault or the user for a terminal
-//! (`docs/threat-model.md` T-13).
+//! (`docs/threat-model.md` T-13), and the rules for writing text that a
+//! requester or a vault chose into a sentence a person reads (T-25).
 
 use std::fmt::Write as _;
 
@@ -67,9 +68,66 @@ pub fn escape_one_line(text: &str, max_len: usize) -> String {
     line
 }
 
+/// `text` to write between a pair of quotes in a sentence, at most `max_len`
+/// bytes of it: escaped as [`escape_one_line`] does, with a `"` written as `\"`
+/// and a `\` as `\\`, so the text can't end its own quotation, nor make the
+/// closing quote look escaped, and carry on the sentence. It works from the
+/// raw text, not from what [`escape_one_line`] made of it, where a `\` of the
+/// text and the one that begins a `\uXXXX` escape can't be told apart. The cut
+/// falls between whole characters and whole escapes, after quoting.
+pub fn quoted(text: &str, max_len: usize) -> String {
+    cut(text, max_len, |c| match c {
+        '"' => "\\\"".to_string(),
+        '\\' => "\\\\".to_string(),
+        c => escape_one_line(c.encode_utf8(&mut [0; 4]), "\\u0000".len()),
+    })
+}
+
+/// A login's user for a sentence, at most `max_len` bytes of it, with no
+/// quotes: a character a user name is made of (an ASCII letter or digit, `.`,
+/// `_` or `-`) as it is, and every other one as a `\uXXXX` escape. So no
+/// word break, host or punctuation of the requester's survives to carry on
+/// the sentence, and a plain user reads as it is.
+pub fn shown_user(text: &str, max_len: usize) -> String {
+    escaped_outside(text, max_len, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+    })
+}
+
+/// `text` with every character `plain` refuses written as `\uXXXX`, one per
+/// UTF-16 unit, at most `max_len` bytes of it.
+fn escaped_outside(text: &str, max_len: usize, plain: impl Fn(char) -> bool) -> String {
+    cut(text, max_len, |c| {
+        if plain(c) {
+            c.to_string()
+        } else {
+            c.encode_utf16(&mut [0; 2])
+                .iter()
+                .map(|unit| format!("\\u{unit:04x}"))
+                .collect()
+        }
+    })
+}
+
+/// What `piece` makes of each character of `text`, put together, at most
+/// `max_len` bytes of it. The cut falls between the pieces of whole
+/// characters, so it never splits an escape, and it counts what is shown, so
+/// quoting or escaping can't push the rest of a sentence out.
+fn cut(text: &str, max_len: usize, piece: impl Fn(char) -> String) -> String {
+    let mut shown = String::new();
+    for c in text.chars() {
+        let piece = piece(c);
+        if shown.len() + piece.len() > max_len {
+            break;
+        }
+        shown.push_str(&piece);
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
-    use super::escape_for_terminal;
+    use super::{escape_for_terminal, quoted, shown_user};
     use crate::frontends::control::proto::{ListResponse, Response, WireEntry};
 
     /// The characters `escape_for_terminal` must never let through, written
@@ -149,5 +207,45 @@ mod tests {
         assert_eq!(entry["title"], title);
         assert_eq!(entry["username"], "alice\u{2067}");
         assert_eq!(entry["group"], "Web\u{9b}");
+    }
+
+    /// A user made of the characters a user name uses is shown as it is, and
+    /// every other character as a `\uXXXX` escape per UTF-16 unit, so no word
+    /// break, `@`, quote or `?` of it survives.
+    #[test]
+    fn a_user_is_bare_when_plain_and_escaped_otherwise() {
+        for (user, shown) in [
+            ("git", "git"),
+            ("alice.b_c-9", "alice.b_c-9"),
+            ("root@prod.example", "root\\u0040prod.example"),
+            ("root on x", "root\\u0020on\\u0020x"),
+            ("a\"b\\c?", "a\\u0022b\\u005cc\\u003f"),
+            ("caf\u{e9}", "caf\\u00e9"),
+            ("\u{1f600}", "\\ud83d\\ude00"),
+        ] {
+            assert_eq!(shown_user(user, usize::MAX), shown, "{user:?}");
+        }
+    }
+
+    /// The cut counts what is shown and falls between whole escapes.
+    #[test]
+    fn a_user_is_cut_between_whole_escapes() {
+        assert_eq!(shown_user("ab cd", 7), "ab");
+        assert_eq!(shown_user("ab cd", 8), "ab\\u0020");
+        assert_eq!(
+            shown_user(&"\u{1f600}".repeat(5), 30),
+            "\\ud83d\\ude00".repeat(2)
+        );
+    }
+
+    /// Quoted text escapes `"` and `\` and keeps the escapes it makes for
+    /// control characters, once: a `\` of the text is doubled, a newline is
+    /// one `\u000a`.
+    #[test]
+    fn quoted_text_cannot_end_its_own_quotation() {
+        assert_eq!(quoted("f? x", usize::MAX), "f? x");
+        assert_eq!(quoted("a\" b\\", usize::MAX), "a\\\" b\\\\");
+        assert_eq!(quoted("a\nb\\u000ac", usize::MAX), "a\\u000ab\\\\u000ac");
+        assert_eq!(quoted("\"\"\"", 5), "\\\"\\\"");
     }
 }

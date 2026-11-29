@@ -1080,7 +1080,7 @@ mod pending {
         assert!(listed.status.success());
         let listed = stdout(&listed);
         let row = listed.lines().nth(1).expect("one request listed");
-        for cell in ["Ed25519", "personal", "sign (test)"] {
+        for cell in ["Ed25519", "personal", "sign (\"test\")"] {
             assert!(row.contains(cell), "{listed}");
         }
         assert!(listed.contains("kpa ssh approve <id>"), "{listed}");
