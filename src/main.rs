@@ -259,7 +259,7 @@ fn run_serve(
 ) -> ExitCode {
     // `dispatch` already marked this process non-dumpable, before it ever
     // reached this subcommand.
-    let config = match Config::load(config_path.as_deref()) {
+    let config = match Config::load(config_path.as_deref(), &paths) {
         Ok(config) => config,
         Err(err) => {
             report_error(err);

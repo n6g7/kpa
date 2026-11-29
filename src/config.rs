@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::log::Level;
+use crate::paths::Paths;
 
 /// Top-level config, `$XDG_CONFIG_HOME/kpa/config.toml`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -344,19 +345,19 @@ impl Config {
     }
 
     /// Find, read, parse and resolve the config: `path` if given (from
-    /// `--config`), otherwise `$XDG_CONFIG_HOME/kpa/config.toml`, falling
-    /// back to `~/.config/kpa/config.toml`.
+    /// `--config`), otherwise `kpa/config.toml` under `paths`' config
+    /// directory (`$XDG_CONFIG_HOME`, else `~/.config`).
     ///
     /// A leading `~/` in any database or keyfile path is expanded to
-    /// `$HOME`. `~user/...` is an error rather than a literal directory
+    /// `paths`' home directory. `~user/...` is an error rather than a literal directory
     /// name: nobody means a directory called `~user`, and silently looking
     /// for one is exactly the failure expansion exists to prevent. Other
     /// relative paths are left as written, and resolve against the
     /// daemon's working directory.
-    pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
+    pub fn load(path: Option<&Path>, paths: &Paths) -> Result<Config, ConfigError> {
         let path = match path {
             Some(path) => path.to_path_buf(),
-            None => default_path()?,
+            None => default_path(paths)?,
         };
         let text = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
             path: path.clone(),
@@ -366,8 +367,7 @@ impl Config {
             path: path.clone(),
             source,
         })?;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let config = config.expand_home(home.as_deref(), &path)?;
+        let config = config.expand_home(paths.home_dir.as_deref(), &path)?;
         config.validate(&path)?;
         Ok(config)
     }
@@ -490,19 +490,20 @@ impl Config {
     }
 }
 
-fn default_path() -> Result<PathBuf, ConfigError> {
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-        return Ok(PathBuf::from(dir).join("kpa/config.toml"));
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".config/kpa/config.toml"))
+fn default_path(paths: &Paths) -> Result<PathBuf, ConfigError> {
+    paths
+        .config_dir
+        .as_ref()
+        .map(|dir| dir.join("kpa/config.toml"))
         .ok_or(ConfigError::NoDefaultPath)
 }
 
 /// Everything `Config::load` can fail with. Each names the file involved.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("no config path given, and neither XDG_CONFIG_HOME nor HOME is set")]
+    #[error(
+        "no config path given, and neither XDG_CONFIG_HOME nor HOME is set to an absolute path"
+    )]
     NoDefaultPath,
     #[error("reading {}: {source}", path.display())]
     Read {
@@ -796,9 +797,38 @@ mod tests {
         )
         .expect("write");
 
-        let config = Config::load(Some(&path)).expect("should load");
+        let config = Config::load(Some(&path), &Paths::default()).expect("should load");
         assert_eq!(config.idle_timeout, Duration::from_secs(10));
         assert_eq!(config.databases[0].path, PathBuf::from("/v.kdbx"));
+    }
+
+    /// With no `--config`, the file is `kpa/config.toml` under the config
+    /// directory, and `~/` is the home directory, both from `Paths`.
+    #[test]
+    fn load_finds_the_default_file_and_the_home_through_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("kpa")).expect("mkdir");
+        std::fs::write(
+            dir.path().join("kpa/config.toml"),
+            "[[database]]\nname = \"p\"\npath = \"~/v.kdbx\"\n",
+        )
+        .expect("write");
+        let paths = Paths {
+            config_dir: Some(dir.path().to_path_buf()),
+            home_dir: Some(PathBuf::from("/home/alice")),
+            ..Paths::default()
+        };
+
+        let config = Config::load(None, &paths).expect("should load");
+
+        assert_eq!(
+            config.databases[0].path,
+            PathBuf::from("/home/alice/v.kdbx")
+        );
+        assert!(matches!(
+            Config::load(None, &Paths::default()),
+            Err(ConfigError::NoDefaultPath)
+        ));
     }
 
     /// Every failure names the file, so the daemon's startup error says
@@ -808,13 +838,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
 
         let missing = dir.path().join("missing.toml");
-        let err = Config::load(Some(&missing)).expect_err("a missing file should fail");
+        let err = Config::load(Some(&missing), &Paths::default())
+            .expect_err("a missing file should fail");
         assert!(matches!(err, ConfigError::Read { .. }));
         assert!(err.to_string().contains("missing.toml"), "{err}");
 
         let bad = dir.path().join("bad.toml");
         std::fs::write(&bad, "idle_timeout = [").expect("write");
-        let err = Config::load(Some(&bad)).expect_err("bad TOML should fail");
+        let err = Config::load(Some(&bad), &Paths::default()).expect_err("bad TOML should fail");
         assert!(matches!(err, ConfigError::Parse { .. }));
         assert!(err.to_string().contains("bad.toml"), "{err}");
 
@@ -824,7 +855,7 @@ mod tests {
             "[[database]]\nname = \"p\"\npath = \"~bob/v.kdbx\"\n",
         )
         .expect("write");
-        let err = Config::load(Some(&tilde)).expect_err("~user should fail");
+        let err = Config::load(Some(&tilde), &Paths::default()).expect_err("~user should fail");
         assert!(matches!(
             err,
             ConfigError::Path {
@@ -1246,8 +1277,8 @@ socket = "/custom/sock"
         )
         .expect("write");
 
-        let err =
-            Config::load(Some(&path)).expect_err("missing ssh_agent.confirm_prompt should fail");
+        let err = Config::load(Some(&path), &Paths::default())
+            .expect_err("missing ssh_agent.confirm_prompt should fail");
         assert!(matches!(err, ConfigError::SshAgentConfirmRequired { .. }));
     }
 }

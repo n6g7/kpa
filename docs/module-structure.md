@@ -20,8 +20,8 @@ are the dependency graph; there is no arrow between two front ends.
 
 | Subsystem | Is | Uses |
 |---|---|---|
-| `paths` | the per-user base directories, read from the environment once | nothing |
-| `config` | the config file's types and parser | nothing |
+| `paths` | the per-user base directories (runtime, cache, config, home), read from the environment once | nothing |
+| `config` | the config file's types and parser | `paths` |
 | `hardening` | what every process does about its own memory first: no core dumps | nothing |
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the prompt queue, backends, outcomes, `PromptOn` | nothing |
