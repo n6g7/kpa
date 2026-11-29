@@ -34,7 +34,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins; and the native messaging host's relay (`host`) | `databases`, `otp`, `authz`, `authn`, `display_session`, `transport` (its request cap and `Handler`) |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the fill; and the native messaging host's relay (`host`) | `databases`, `otp`, `authz`, `authn`, `display_session`, `transport` (its request cap and `Handler`) |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
@@ -138,6 +138,7 @@ src/
       matching.rs       which entries are offered for an origin, and how closely
       logins.rs         the `logins` op: the listing and its order
       host.rs           kpa-browser-host's relay: frames in and out, one connection each
+      fill.rs           the `fill` op: the values of the fields asked for
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve
       agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
                         identities, the sign flow, prompts, signing

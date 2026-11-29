@@ -2,11 +2,11 @@
 //! database that serves logins, in the order they are shown (`docs/browser.md`
 //! § 4.5, § 5.1), and the locked databases the user could unlock to see more.
 
-use super::Api;
 use super::matching::{Closeness, offered};
 use super::origin::Origin;
 use super::proto::{Login, Logins};
-use crate::databases::{Entry, OpenError, fields};
+use super::{Api, unprotected};
+use crate::databases::{OpenError, fields};
 
 impl Api {
     /// The logins for `origin`. Nothing is counted as activity: opening the
@@ -58,60 +58,21 @@ fn sort_key(title: Option<&str>) -> String {
     title.unwrap_or_default().to_lowercase()
 }
 
-/// The value of the entry's field `key`, unless the user marked it protected
-/// in their KeePass client: what is shown of an entry leaves a protected
-/// field out, as `list` does.
-fn unprotected<'a>(entry: &'a Entry<'_>, key: &str) -> Option<&'a str> {
-    entry
-        .fields()
-        .find(|field| field.key == key && !field.protected)
-        .and_then(|field| field.value.shareable())
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;
 
+    use super::super::testing::{fixture, origin, site};
     use super::*;
-    use crate::config::DatabaseConfig;
     use crate::databases::Databases;
     use crate::databases::testing::TestEntry;
-    use crate::display_session;
-
-    fn config(name: &str, serve_logins: bool) -> DatabaseConfig {
-        DatabaseConfig {
-            name: name.to_string(),
-            path: PathBuf::new(),
-            keyfile: None,
-            serve_ssh_keys: false,
-            serve_logins,
-            ssh_keys: Vec::new(),
-        }
-    }
 
     /// An `Api` over databases named, in order, with `serve_logins` as
     /// given. None is unlocked until a test installs entries.
     fn api(databases: &[(&str, bool)]) -> (Api, Arc<Databases>) {
-        let configs = databases
-            .iter()
-            .map(|(name, serve)| config(name, *serve))
-            .collect();
-        let core = Arc::new(Databases::for_test(configs, Duration::from_secs(3600)));
-        let (_writer, display) = display_session::channel();
-        (Api::new(Arc::clone(&core), display), core)
-    }
-
-    fn site(title: &str, url: &str) -> TestEntry {
-        TestEntry::new(title)
-            .field("URL", url)
-            .field("UserName", "alice")
-            .field("Password", "hunter2")
-    }
-
-    fn origin(text: &str) -> Origin {
-        Origin::parse(text).expect("an origin")
+        let fx = fixture(databases);
+        (fx.api, fx.databases)
     }
 
     /// The database and title of each login, in the order they are listed.

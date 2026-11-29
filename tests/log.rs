@@ -178,3 +178,64 @@ fn the_log_never_carries_what_ssh_keys_returns() {
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
     }
 }
+
+/// A fill is logged as a copy is: the fields, the entry's title and the
+/// database, and nothing else. Not the site, which the entry's URL names,
+/// nor a value, the username included, nor the code (`docs/design.md`
+/// § Secrets). `logins` is a read and is not logged.
+#[test]
+fn a_fill_is_logged_by_its_fields_title_and_database_and_nothing_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("personal.kdbx");
+    common::write_login_db(
+        &path,
+        &[common::LoginEntry {
+            title: "Bank",
+            fields: &[
+                ("URL", "https://bank.example"),
+                ("UserName", "alice-the-customer"),
+                ("Password", "Hunter2Secret"),
+                ("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"),
+            ],
+        }],
+    );
+    let daemon = InProcessDaemon::start(&format!(
+        "[[database]]\nname = \"personal\"\npath = {:?}\n",
+        path.display().to_string()
+    ));
+    daemon.unlock("personal");
+    let browser = common::start_browser(&daemon);
+
+    let mut answer = serde_json::Value::Null;
+    let log = capture_stderr(|| {
+        kpa::log::set_level(Level::Debug);
+        let listed = common::ask_line(
+            &browser.path,
+            r#"{"v":1,"op":"logins","origin":"https://bank.example"}"#,
+        );
+        let uuid = listed["logins"][0]["uuid"].clone();
+        answer = common::ask_line(
+            &browser.path,
+            &serde_json::json!({
+                "v": 1, "op": "fill", "origin": "https://bank.example", "db": "personal",
+                "uuid": uuid, "fields": ["username", "password", "totp"],
+            })
+            .to_string(),
+        );
+        kpa::log::set_level(Level::Info);
+    });
+
+    assert_eq!(answer["ok"], true, "{answer}");
+    let filled: Vec<&str> = log.lines().filter(|line| line.contains("filled")).collect();
+    assert_eq!(filled.len(), 1, "{log}");
+    assert!(
+        filled[0].ends_with(" INFO  filled username, password, totp of \"Bank\" from \"personal\""),
+        "{log}"
+    );
+    let mut secrets = vec!["bank.example", "alice-the-customer", "Hunter2Secret"];
+    let code = answer["values"]["totp"].as_str().expect("a code");
+    secrets.push(code);
+    for secret in secrets {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
