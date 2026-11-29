@@ -177,8 +177,9 @@ cargo run -- version           # the CLI's build version, and the running daemon
 ```
 
 Each client subcommand prints the daemon's raw JSON response and exits
-non-zero when `ok` is `false`. The `ssh` commands are the exception: they
-print text, and a refusal as an error on stderr. `--json`, which every
+non-zero when `ok` is `false`. `status` and the `ssh` commands are the
+exception: they print text, and a refusal as an error on stderr. `status`
+colours its lines on a terminal, unless `NO_COLOR` is set. `--json`, which every
 client command takes, before or after the subcommand, prints the raw JSON
 response line for them too; the commands without a text output yet print it either way,
 and `version` and `pick`, which have no JSON form, ignore it. The

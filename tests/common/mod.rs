@@ -140,14 +140,15 @@ pub fn config_toml(prompt_script: &str, db_path: &str) -> String {
     )
 }
 
-/// Runs `kpa --socket <socket> <args>` with the real binary and parses its
-/// printed response line. Read as plain JSON on purpose: these tests check
-/// what goes over the wire, literally, rather than what a typed client
-/// makes of it.
+/// Runs `kpa --socket <socket> --json <args>` with the real binary and
+/// parses its printed response line. Read as plain JSON on purpose: these
+/// tests check what goes over the wire, literally, rather than what a typed
+/// client makes of it.
 pub fn run_cli(socket: &Path, args: &[&str]) -> serde_json::Value {
     let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
         .arg("--socket")
         .arg(socket)
+        .arg("--json")
         .args(args)
         .output()
         .expect("failed to spawn kpa client");

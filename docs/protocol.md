@@ -259,9 +259,12 @@ keeps them out of the daemon's log.
 ## CLI output
 
 The protocol is what the CLI speaks; what it prints is a separate choice. A
-subcommand with a text output (`kpa ssh keys`, `kpa ssh pending`) renders the
-response for a person, with every string the vault or the requester supplied
-escaped (threat model T-13). `--json`, a flag every client subcommand takes,
+subcommand with a text output (`kpa status`, `kpa ssh keys`, `kpa ssh
+pending`) renders the response for a person, with every string the vault or
+the requester supplied escaped (threat model T-13). `kpa status` colours its
+lines where stdout is a terminal that can show it (not with `NO_COLOR` set,
+nor `TERM=dumb`); the colour codes are the only escape sequences it prints.
+`--json`, a flag every client subcommand takes,
 prints the daemon's response line instead, so a script keeps a stable shape
 whatever text a command grows. The subcommands without a text output yet
 print the response line with or without it. Because the protocol is plain

@@ -395,7 +395,7 @@ impl Rig {
 
     /// What `kpa ssh grants` lists: each approval in force, as JSON.
     fn grants(&self) -> Vec<serde_json::Value> {
-        let listed = self.daemon.run(&["--json", "ssh", "grants"]);
+        let listed = self.daemon.run(&["ssh", "grants"]);
         assert_eq!(listed["ok"], true, "{listed}");
         listed["grants"].as_array().expect("grants").clone()
     }

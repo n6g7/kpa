@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use crate::authn;
 use crate::frontends::control::proto::{self, ErrorCode, Op, PromptOn, Request, UnlockRequest};
-use crate::output::{print_escaped, report_error};
+use crate::output::{Paint, print_escaped, print_styled, report_error};
 use crate::socket;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -26,6 +26,7 @@ mod pick;
 pub mod ssh_grants_report;
 pub mod ssh_keys_report;
 pub mod ssh_requests_report;
+pub mod status_report;
 mod tty;
 
 pub use pick::run_pick;
@@ -73,6 +74,36 @@ pub fn run<T: DeserializeOwned>(
     format: Format,
     show: impl FnOnce(T) -> String,
 ) -> ExitCode {
+    run_printing(socket_path, op, format, show, print_escaped)
+}
+
+/// Like [`run`], for a view in colour. `show` gets the [`Paint`] to colour
+/// with, and builds the text out of it and `output::Table` alone, which
+/// escape what they are given: the text is printed as it is, since
+/// escaping it again would take the colours out.
+pub fn run_styled<T: DeserializeOwned>(
+    socket_path: &Path,
+    op: Op,
+    format: Format,
+    show: impl FnOnce(T, Paint) -> String,
+) -> ExitCode {
+    let paint = Paint::for_stdout();
+    run_printing(
+        socket_path,
+        op,
+        format,
+        |typed| show(typed, paint),
+        print_styled,
+    )
+}
+
+fn run_printing<T: DeserializeOwned>(
+    socket_path: &Path,
+    op: Op,
+    format: Format,
+    show: impl FnOnce(T) -> String,
+    print: fn(&str),
+) -> ExitCode {
     let line = match send_request(socket_path, &Request::new(op)) {
         Ok(line) => line,
         Err(err) => return report_client_error(err),
@@ -82,7 +113,7 @@ pub fn run<T: DeserializeOwned>(
     }
     match parse_response(&line) {
         Ok(typed) => {
-            print_escaped(&show(typed));
+            print(&show(typed));
             ExitCode::SUCCESS
         }
         Err(sentence) => {

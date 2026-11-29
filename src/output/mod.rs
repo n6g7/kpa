@@ -7,14 +7,23 @@
 //! Knows nothing of the protocol or of any subsystem: text in, text out.
 
 mod escape;
+mod paint;
 mod table;
 
 pub use escape::{escape_for_terminal, escape_one_line};
+pub use paint::Paint;
 pub use table::Table;
 
 /// Prints `text` to stdout with no trailing newline added, escaped.
 pub fn print_escaped(text: &str) {
     print!("{}", escape_for_terminal(text));
+}
+
+/// Prints `text` to stdout as it is, with no trailing newline added. For text
+/// built with [`Paint`] and [`Table`]: every piece of untrusted text in it is
+/// already escaped, and the only escape sequences left are the colours.
+pub fn print_styled(text: &str) {
+    print!("{text}");
 }
 
 /// Prints `error: <message>` to stderr, with the message escaped.
