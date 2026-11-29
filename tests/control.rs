@@ -682,6 +682,46 @@ fn kpa_serve_has_no_browser_socket_when_every_database_opts_out() {
     assert!(!daemon.browser_socket().exists());
 }
 
+/// Without a runtime directory, which the browser's host looks in, `kpa serve`
+/// starts without the browser socket, and says so.
+#[test]
+fn kpa_serve_without_a_runtime_dir_starts_without_the_browser_socket_and_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("sock");
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        config_toml("exit 1", &common::password_db().display().to_string()),
+    )
+    .expect("config");
+    let log = dir.path().join("log");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kpa"))
+        .arg("serve")
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--config")
+        .arg(&config_path)
+        .env_remove("XDG_RUNTIME_DIR")
+        .stderr(std::fs::File::create(&log).expect("log file"))
+        .spawn()
+        .expect("failed to spawn kpa serve");
+
+    wait_until_listening(&socket, "kpa serve did not start without a runtime dir");
+    // The socket is bound before the daemon starts logging.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let said = loop {
+        let said = std::fs::read_to_string(&log).expect("the log");
+        if said.contains("browser socket is not served") || Instant::now() > deadline {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(said.contains("browser socket is not served"), "{said}");
+}
+
 /// A browser socket that can't be bound stops `kpa serve`, as the agent's
 /// does: here another process listens on the path.
 #[test]

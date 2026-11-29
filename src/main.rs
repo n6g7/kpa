@@ -314,28 +314,25 @@ fn run_serve(
 
     // The browser socket (`docs/browser.md` § 7.3), at a path of its own that
     // the native messaging host finds without a config, bound unless every
-    // database opts out of serving logins.
-    let browser = if config.databases.iter().any(|cfg| cfg.serve_logins) {
-        let Some(runtime_dir) = paths.runtime_dir.as_deref() else {
-            report_error(
-                "XDG_RUNTIME_DIR is not set to an absolute path; a database serves logins \
-                 (serve_logins), so the browser socket needs one",
-            );
-            return ExitCode::FAILURE;
-        };
-        let path = browser::socket_path(runtime_dir);
-        match socket::bind_socket(&path) {
-            Ok(listener) => Some((path, listener)),
-            Err(err) => {
-                report_error(format_args!(
-                    "binding the browser socket {}: {err}",
-                    path.display()
-                ));
-                return ExitCode::FAILURE;
+    // database opts out of serving logins. Without a runtime directory there
+    // is nowhere for the host to look, so there is no socket (a headless
+    // setup runs that way), and the daemon says so once it logs.
+    let serves_logins = config.databases.iter().any(|cfg| cfg.serve_logins);
+    let browser = match paths.runtime_dir.as_deref() {
+        Some(runtime_dir) if serves_logins => {
+            let path = browser::socket_path(runtime_dir);
+            match socket::bind_socket(&path) {
+                Ok(listener) => Some((path, listener)),
+                Err(err) => {
+                    report_error(format_args!(
+                        "binding the browser socket {}: {err}",
+                        path.display()
+                    ));
+                    return ExitCode::FAILURE;
+                }
             }
         }
-    } else {
-        None
+        _ => None,
     };
 
     log::set_level(log_level.unwrap_or(config.log_level));
@@ -344,6 +341,11 @@ fn run_serve(
         kpa::VERSION,
         socket_path.display()
     ));
+    if serves_logins && browser.is_none() {
+        log::warn(format_args!(
+            "the browser socket is not served: XDG_RUNTIME_DIR is not set to an absolute path"
+        ));
+    }
     let agent = agent.map(|(path, listener)| {
         log::info(format_args!("ssh agent listening on {}", path.display()));
         listener
