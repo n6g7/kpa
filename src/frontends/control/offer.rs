@@ -208,7 +208,7 @@ mod tests {
         );
     }
 
-    /// A KeePass 2.x seed is a seed like `otp`: `totp` is its code, it is
+    /// A KeePass 2.x seed, in any encoding, is a seed like `otp`: `totp` is its code, it is
     /// never offered under its own key, and its settings are ordinary
     /// fields.
     #[test]
@@ -216,11 +216,16 @@ mod tests {
         with_entry(
             &[
                 ("TimeOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"),
+                ("TimeOtp-Secret-Hex", "3132"),
+                ("TimeOtp-Secret-Base64", "MTI="),
+                ("TimeOtp-Secret", "12"),
                 ("TimeOtp-Period", "60"),
             ],
             |entry| {
                 assert_eq!(names(entry), ["totp", "TimeOtp-Period"]);
-                assert_eq!(find(entry, "TimeOtp-Secret-Base32"), None);
+                for seed in fields::TIME_OTP_SEEDS {
+                    assert_eq!(find(entry, seed), None, "{seed}");
+                }
                 assert!(Copyable::Totp.value(entry).is_some());
             },
         );

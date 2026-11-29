@@ -114,7 +114,7 @@ the same way `list` does it:
   like any other, and so is whatever else the entry holds: `PASSWORD`,
   `api-key`, `custom:x`. A key is only ever what it is spelled, so no key
   can stand in for another field.
-- **`totp`, when the entry has a seed (an `otp` or a `TimeOtp-Secret-Base32`
+- **`totp`, when the entry has a seed (an `otp` or a `TimeOtp-Secret*`
   field):** the current code made from it. The name is the code's alone: a field stored under exactly
   `totp` is not offered and cannot be copied. `TOTP` and `Totp` are keys of
   their own and are offered like any other.
@@ -122,14 +122,15 @@ the same way `list` does it:
   serves; `Title` fails with `field_empty`. A field stored under `title` is a
   key of its own.
 
-**The seed fields.** The entry's `otp` field and its `TimeOtp-Secret-Base32`
-field (KeePass 2.x's built-in TOTP) hold the TOTP seed, so neither is ever
+**The seed fields.** The entry's `otp` field and its `TimeOtp-Secret`,
+`TimeOtp-Secret-Hex`, `TimeOtp-Secret-Base32` and `TimeOtp-Secret-Base64`
+fields (KeePass 2.x's built-in TOTP) hold the TOTP seed, so none is ever
 offered: `copy` serves only the code made from it, as `totp`. Each fails with
 `field_empty`, and `list` never names it. A field keyed `OTP` or
 `timeotp-secret-base32` is a different field and is offered like any other,
 and so are `TimeOtp-Length`, `TimeOtp-Period` and `TimeOtp-Algorithm`, which
-only say how the code is made. An entry with both seeds makes its code from
-`otp`.
+only say how the code is made. An entry with several seeds makes its code from
+`otp`, else from the first of base32, hex, base64 and text.
 
 ## Responses
 

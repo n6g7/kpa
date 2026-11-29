@@ -7,13 +7,15 @@
 //! process, the seed never does.
 //!
 //! Two conventions are read. The de-facto standard is an `otp` field holding
-//! an `otpauth://` URL. KeePass 2.x's built-in TOTP is a base32 seed in
-//! `TimeOtp-Secret-Base32` with the optional `TimeOtp-Length`, `-Period` and
-//! `-Algorithm` fields beside it. An entry with both uses `otp`. The other
-//! seed encodings KeePass 2.x offers (`TimeOtp-Secret` and its `-Hex` and
-//! `-Base64` forms) and the older KeeOtp and KeeTrayTOTP layouts stay
+//! an `otpauth://` URL. KeePass 2.x's built-in TOTP is a seed in
+//! `TimeOtp-Secret-Base32`, `-Hex`, `-Base64` or `TimeOtp-Secret` (the text's
+//! own bytes), with the optional `TimeOtp-Length`, `-Period` and `-Algorithm`
+//! fields beside it. An entry with several seeds uses the first of `otp` and
+//! those, in that order. The older KeeOtp and KeeTrayTOTP layouts stay
 //! ordinary fields.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use keepass::db::TOTP;
 use zeroize::Zeroizing;
 
@@ -30,28 +32,32 @@ const DEFAULT_TIME_OTP_DIGITS: u32 = 6;
 const DEFAULT_TIME_OTP_PERIOD: u64 = 30;
 
 /// Whether the entry stores a seed a code can be made from: a non-empty `otp`
-/// or `TimeOtp-Secret-Base32` field. Not whether the seed is any good;
-/// [`code`] decides that.
+/// or `TimeOtp-Secret*` field. Not whether the seed is any good; [`code`]
+/// decides that.
 pub fn has_seed(entry: &Entry<'_>) -> bool {
     seed(entry).is_some()
 }
 
 /// The entry's seed and the key it is stored under: `otp` if there is one,
-/// else `TimeOtp-Secret-Base32`.
+/// else the first of KeePass 2.x's seeds in [`fields::TIME_OTP_SEEDS`] order.
 fn seed<'e>(entry: &'e Entry<'_>) -> Option<(&'e str, Secret<'e, str>)> {
-    let mut time_otp = None;
-    for field in entry.fields() {
-        let Value::DeriveOnly(secret) = field.value else {
-            continue;
-        };
-        if field.key == fields::OTP {
-            return Some((field.key, secret));
+    let rank = |key: &str| {
+        if key == fields::OTP {
+            return Some(0);
         }
-        if field.key == fields::TIME_OTP_SECRET_BASE32 {
-            time_otp = Some((field.key, secret));
-        }
-    }
-    time_otp
+        let position = fields::TIME_OTP_SEEDS.iter().position(|seed| *seed == key);
+        position.map(|position| position + 1)
+    };
+    entry
+        .fields()
+        .filter_map(|field| {
+            let Value::DeriveOnly(secret) = field.value else {
+                return None;
+            };
+            Some((rank(field.key)?, field.key, secret))
+        })
+        .min_by_key(|(rank, ..)| *rank)
+        .map(|(_, key, secret)| (key, secret))
 }
 
 /// The code of this moment from the entry's seed. `None` for an entry
@@ -74,7 +80,7 @@ pub fn code(entry: &Entry<'_>) -> Option<Zeroizing<String>> {
     let totp: TOTP = if key == fields::OTP {
         seed.parse().ok()?
     } else {
-        time_otp_url(entry, seed)?.parse().ok()?
+        time_otp_url(entry, key, seed)?.parse().ok()?
     };
     if !(1..=MAX_PERIOD).contains(&totp.period) || !(1..=MAX_DIGITS).contains(&totp.digits) {
         return None;
@@ -84,13 +90,15 @@ pub fn code(entry: &Entry<'_>) -> Option<Zeroizing<String>> {
 
 /// The `otpauth://` URL that says what the entry's `TimeOtp-*` fields say, so
 /// that one parser reads both conventions. `None` for a value KeePass 2.x
-/// refuses: a seed that isn't base32, digits above 8 or not a number, a
-/// period that isn't a number, an algorithm it doesn't know.
+/// refuses: a seed that isn't in the encoding of its key or is empty, digits
+/// above 8 or not a number, a period that isn't a number, an algorithm it
+/// doesn't know.
 ///
 /// The seed goes last, into room reserved for it, so no half-built copy of it
-/// is left behind by a reallocation, and the copy is wiped when dropped.
-/// Whitespace in it is skipped, as seeds are often written in groups.
-fn time_otp_url(entry: &Entry<'_>, seed: &str) -> Option<Zeroizing<String>> {
+/// is left behind by a reallocation, and every copy is wiped when dropped.
+/// Whitespace in a seed that is encoded is skipped, as seeds are often written
+/// in groups.
+fn time_otp_url(entry: &Entry<'_>, key: &str, seed: &str) -> Option<Zeroizing<String>> {
     let setting = |key: &str| {
         entry
             .fields()
@@ -120,15 +128,66 @@ fn time_otp_url(entry: &Entry<'_>, seed: &str) -> Option<Zeroizing<String>> {
     let mut url = Zeroizing::new(format!(
         "otpauth://totp/x?digits={digits}&period={period}&algorithm={algorithm}&secret="
     ));
-    url.reserve(seed.len());
-    for c in seed.chars().filter(|c| !c.is_whitespace()) {
-        match c {
-            'A'..='Z' | '2'..='7' | '=' => url.push(c),
-            'a'..='z' => url.push(c.to_ascii_uppercase()),
-            _ => return None,
+    if key == fields::TIME_OTP_SECRET_BASE32 {
+        url.reserve(seed.len());
+        let mut empty = true;
+        for c in seed.chars().filter(|c| !c.is_whitespace()) {
+            empty = false;
+            match c {
+                'A'..='Z' | '2'..='7' | '=' => url.push(c),
+                'a'..='z' => url.push(c.to_ascii_uppercase()),
+                _ => return None,
+            }
         }
+        return (!empty).then_some(url);
     }
+    // The other encodings go through the bytes, which the URL carries in
+    // base32.
+    let bytes: Zeroizing<Vec<u8>> = match key {
+        fields::TIME_OTP_SECRET => Zeroizing::new(seed.as_bytes().to_vec()),
+        fields::TIME_OTP_SECRET_HEX => decode_hex(seed)?,
+        fields::TIME_OTP_SECRET_BASE64 => decode_base64(seed)?,
+        _ => return None,
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    let base32 = Zeroizing::new(base32::encode(
+        base32::Alphabet::Rfc4648 { padding: true },
+        &bytes,
+    ));
+    url.reserve(base32.len());
+    url.push_str(&base32);
     Some(url)
+}
+
+/// `seed` without its whitespace.
+fn without_whitespace(seed: &str) -> Zeroizing<String> {
+    Zeroizing::new(seed.chars().filter(|c| !c.is_whitespace()).collect())
+}
+
+/// The bytes of a hex seed: an even number of hex digits.
+fn decode_hex(seed: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let seed = without_whitespace(seed);
+    let digits = seed.as_bytes();
+    if !digits.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Zeroizing::new(Vec::with_capacity(digits.len() / 2));
+    for pair in digits.chunks(2) {
+        let high = char::from(pair[0]).to_digit(16)?;
+        let low = char::from(pair[1]).to_digit(16)?;
+        bytes.push((high << 4 | low) as u8);
+    }
+    Some(bytes)
+}
+
+/// The bytes of a standard, padded base64 seed.
+fn decode_base64(seed: &str) -> Option<Zeroizing<Vec<u8>>> {
+    BASE64
+        .decode(without_whitespace(seed).as_bytes())
+        .ok()
+        .map(Zeroizing::new)
 }
 
 #[cfg(test)]
@@ -193,7 +252,7 @@ mod tests {
             (false, None)
         );
         assert_eq!(
-            made_from(&[("TimeOtp-Secret", "JBSWY3DPEHPK3PXP")]),
+            made_from(&[("TimeOtp-Secret-Base16", "3132")]),
             (false, None)
         );
         assert_eq!(
@@ -275,6 +334,84 @@ mod tests {
         assert_eq!(code.as_str(), wanted);
     }
 
+    /// The same seed in each of KeePass 2.x's encodings makes the same code.
+    #[test]
+    fn every_time_otp_encoding_makes_the_code_of_its_bytes() {
+        // The bytes of RFC 6238's SHA-1 seed.
+        let url = "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=3600";
+        for (key, seed) in [
+            ("TimeOtp-Secret", "12345678901234567890"),
+            (
+                "TimeOtp-Secret-Hex",
+                "3132333435363738393031323334353637383930",
+            ),
+            (
+                "TimeOtp-Secret-Hex",
+                "31323334 35363738 39303132 33343536 37383930",
+            ),
+            ("TimeOtp-Secret-Base32", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            ("TimeOtp-Secret-Base64", "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="),
+            ("TimeOtp-Secret-Base64", "MTIzNDU2 Nzg5MDEy\nMzQ1Njc4OTA="),
+        ] {
+            assert!(
+                same_as_url(
+                    &[
+                        (key, seed),
+                        ("TimeOtp-Length", "8"),
+                        ("TimeOtp-Period", "3600"),
+                    ],
+                    url
+                ),
+                "{key} {seed:?}"
+            );
+        }
+    }
+
+    /// An entry with several seeds is read from `otp`, else the first of
+    /// base32, hex, base64 and text.
+    #[test]
+    fn the_first_seed_present_is_the_one_read() {
+        let key_of = |stored: &[&str]| {
+            let mut entry = TestEntry::new("site");
+            for key in stored {
+                entry = entry.field(key, "JBSWY3DPEHPK3PXP");
+            }
+            let databases = Databases::with_entries_for_test(vec![entry]);
+            let open = databases.open("personal").expect("unlocked");
+            let entry = open.entries().next().expect("the entry");
+            seed(&entry).map(|(key, _)| key.to_string())
+        };
+
+        assert_eq!(key_of(&[]), None);
+        assert_eq!(
+            key_of(&[
+                "TimeOtp-Secret",
+                "TimeOtp-Secret-Hex",
+                "TimeOtp-Secret-Base64",
+                "TimeOtp-Secret-Base32",
+            ])
+            .as_deref(),
+            Some("TimeOtp-Secret-Base32")
+        );
+        assert_eq!(
+            key_of(&[
+                "TimeOtp-Secret",
+                "TimeOtp-Secret-Base64",
+                "TimeOtp-Secret-Hex"
+            ])
+            .as_deref(),
+            Some("TimeOtp-Secret-Hex")
+        );
+        assert_eq!(
+            key_of(&["TimeOtp-Secret", "TimeOtp-Secret-Base64"]).as_deref(),
+            Some("TimeOtp-Secret-Base64")
+        );
+        assert_eq!(
+            key_of(&["TimeOtp-Secret-Base32", "otp"]).as_deref(),
+            Some("otp")
+        );
+    }
+
     /// An entry with both seeds uses `otp`, so that what other clients that
     /// read it show is what kpa copies.
     #[test]
@@ -291,7 +428,14 @@ mod tests {
     /// isn't.
     #[test]
     fn a_time_otp_seed_is_a_seed_and_its_settings_are_not() {
-        assert!(made_from(&[("TimeOtp-Secret-Base32", BASE32)]).0);
+        for key in [
+            "TimeOtp-Secret",
+            "TimeOtp-Secret-Hex",
+            "TimeOtp-Secret-Base32",
+            "TimeOtp-Secret-Base64",
+        ] {
+            assert!(made_from(&[(key, BASE32)]).0, "{key}");
+        }
         assert_eq!(
             made_from(&[("TimeOtp-Period", "60"), ("TimeOtp-Length", "8")]),
             (false, None)
@@ -319,6 +463,19 @@ mod tests {
             ("TimeOtp-Algorithm", "HMAC-SHA-1&digits=100"),
         ] {
             assert_eq!(with(setting), (true, None), "{setting:?}");
+        }
+        for (key, seed) in [
+            ("TimeOtp-Secret-Hex", "313"),
+            ("TimeOtp-Secret-Hex", "31zz"),
+            ("TimeOtp-Secret-Hex", " "),
+            ("TimeOtp-Secret-Hex", "3132&period=1"),
+            ("TimeOtp-Secret-Base64", "MTIz!"),
+            ("TimeOtp-Secret-Base64", "MTI"),
+            ("TimeOtp-Secret-Base64", " "),
+            ("TimeOtp-Secret-Base64", "MTIz&period=1"),
+            ("TimeOtp-Secret-Base32", " "),
+        ] {
+            assert_eq!(made_from(&[(key, seed)]), (true, None), "{key} {seed:?}");
         }
         for seed in [
             "not base32!",

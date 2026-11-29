@@ -32,7 +32,7 @@ pub struct Entry<'a> {
 pub struct Field<'a> {
     pub key: &'a str,
     /// Shareable, except for a one-time-password seed (the field keyed `otp`
-    /// or `TimeOtp-Secret-Base32`), which only derives.
+    /// or one of KeePass 2.x's `TimeOtp-Secret*`), which only derives.
     pub value: Value<'a, str>,
     /// Whether the user marked the field protected in their KeePass client.
     /// What that is worth is for the front end to decide.
@@ -76,7 +76,7 @@ impl<'a> Entry<'a> {
             if text.is_empty() {
                 return None;
             }
-            let value = if key == fields::OTP || key == fields::TIME_OTP_SECRET_BASE32 {
+            let value = if key == fields::OTP || fields::TIME_OTP_SEEDS.contains(&key.as_str()) {
                 Value::DeriveOnly(Secret::new(text))
             } else {
                 Value::Shareable(text)
@@ -334,7 +334,7 @@ mod tests {
         );
     }
 
-    /// The fields keyed `otp` and `TimeOtp-Secret-Base32` hold a
+    /// The fields keyed `otp` and `TimeOtp-Secret*` hold a
     /// one-time-password seed and only derive; a key that differs only in
     /// case is an ordinary field, and an empty seed is no field.
     #[test]
@@ -345,7 +345,9 @@ mod tests {
             let mut entry = root.add_entry();
             entry.set_unprotected(fields::OTP, "otpauth://totp/x?secret=ABC");
             entry.set_unprotected("OTP", "not the seed");
-            entry.set_unprotected(fields::TIME_OTP_SECRET_BASE32, "JBSWY3DPEHPK3PXP");
+            for key in fields::TIME_OTP_SEEDS {
+                entry.set_unprotected(key, "JBSWY3DPEHPK3PXP");
+            }
             entry.set_unprotected("timeotp-secret-base32", "not the seed either");
             entry.set_unprotected(fields::TIME_OTP_PERIOD, "60");
             let with_seed = entry.id().uuid();
@@ -359,7 +361,10 @@ mod tests {
             [
                 shared("OTP", "not the seed", false),
                 shared("TimeOtp-Period", "60", false),
+                ("TimeOtp-Secret".to_string(), None, false),
                 ("TimeOtp-Secret-Base32".to_string(), None, false),
+                ("TimeOtp-Secret-Base64".to_string(), None, false),
+                ("TimeOtp-Secret-Hex".to_string(), None, false),
                 ("otp".to_string(), None, false),
                 shared("timeotp-secret-base32", "not the seed either", false),
             ]

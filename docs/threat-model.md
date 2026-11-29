@@ -246,12 +246,12 @@ for a channel and G-4 for anything persistent:
      carries none of A-2, the same way a title's existence isn't A-2
      either.
   5. A TOTP seed never leaves the process: what `copy` offers for `totp` is
-     the code of the moment. "TOTP seed" means the entry's `otp` field or its
-     `TimeOtp-Secret-Base32` field (KeePass 2.x's built-in TOTP), the two
-     kpa generates codes from: `list` never names them and `copy` answers
-     `field_empty` for each. A seed stored under another name (such as
-     `TimeOtp-Secret`, `TimeOtp-Secret-Hex` or `TOTP Seed`) is an ordinary
-     custom field, which `copy` may offer. `databases` hands the seed out only as a
+     the code of the moment. "TOTP seed" means the entry's `otp` field or one
+     of its `TimeOtp-Secret`, `-Hex`, `-Base32` and `-Base64` fields (KeePass
+     2.x's built-in TOTP), the ones kpa generates codes from: `list` never
+     names them and `copy` answers `field_empty` for each. A seed stored
+     under another name (such as `TOTP Seed`) is an ordinary custom field,
+     which `copy` may offer. `databases` hands the seed out only as a
      derive-only value, and the code that makes the code from it (`otp`) is
      the only reader outside tests that the build allows (below).
   6. SSH private keys never leave the process: only signatures do, only on
@@ -269,8 +269,8 @@ for a channel and G-4 for anything persistent:
   derives. Outside tests, those allows are `otp`'s and, in `ssh`, the one on
   the helper in `ssh::keys` that every read of an attachment goes through.
   `databases` decides only what KeePass's own convention decides
-  (the fields keyed `otp` and `TimeOtp-Secret-Base32` and every attachment
-  are derive-only), and applies
+  (the fields keyed `otp` and `TimeOtp-Secret*` and every attachment are
+  derive-only), and applies
   no rule about what a front end may show.
 
   **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is
@@ -638,7 +638,7 @@ matches a name against exactly (`docs/protocol.md`), so a key crafted to
 spell `Password`, `totp` or `title` in another case or another way is a
 field of its own and cannot stand in for the real field or intercept a
 `copy` meant for it; `totp` is reserved for the code, `Title`, `otp` and
-`TimeOtp-Secret-Base32` are never offered. A
+the `TimeOtp-Secret*` seeds are never offered. A
 title that names an SSH key is escaped the same way wherever it is shown
 (an identity comment, a prompt's message and data, a listing), with tab
 and newline escaped too and a length cap of its own (T-25). An attachment
