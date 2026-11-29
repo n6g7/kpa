@@ -100,8 +100,9 @@ one clause.
   what the doc says happens instead does happen, give the clause its
   status, and move on. A gap that has closed, or a "not built yet" that
   has been built, is a model gap: the doc is out of date. The reverse is
-  a finding: a mechanism a threat's Response states and the code lacks
-  breaks the goal it serves, and is triaged at §9's level for that goal.
+  a finding: a mechanism a threat's Response states (a ceiling, a
+  deadline, a check) and the code lacks breaks the goal it serves, and is
+  triaged at §9's level for that goal.
 
 ## Phase 0: setup (orchestrator, before fanning out)
 
