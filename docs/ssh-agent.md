@@ -399,10 +399,14 @@ can produce: `ssh` then offers only that agent key.
 ### 6.5 Key types and dependencies
 
 - **Supported**: `ssh-ed25519`, `ecdsa-sha2-nistp256`,
-  `ecdsa-sha2-nistp384`, and `ssh-rsa` keys of 2048 bits or more, which
+  `ecdsa-sha2-nistp384`, and `ssh-rsa` keys of 2048 to 16384 bits, which
   sign with `rsa-sha2-256` or `rsa-sha2-512` only. A request for a SHA-1
   `ssh-rsa` signature gets `FAILURE`. RSA keys follow the same policy as
-  every other key, forwarding included.
+  every other key, forwarding included. 16384 bits is OpenSSH's own
+  largest modulus: a client rejects the whole identity list when one key
+  is larger, and a signature with a modulus of more than a megabit takes
+  seconds. A larger key is skipped like one under 2048 bits, so it is not
+  listed, cached or signed with.
 - **Not supported**: `sk-*` (FIDO) keys, certificates, DSA, and private
   keys in PEM format or protected by a passphrase (§ 6.4).
 - **Dependency**: `ssh-key` 0.7 with `ed25519`, `p256`, `p384`, and `rsa`.
