@@ -37,7 +37,7 @@
 
         # The extension's find script on the test pages, in headless Chromium
         # and Firefox: `nix build .#checks.<system>.extension-find`.
-        checks = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+        checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
         };
 
