@@ -29,6 +29,7 @@ fn config(name: &str) -> DatabaseConfig {
         path: PathBuf::new(),
         keyfile: None,
         serve_ssh_keys: false,
+        serve_logins: true,
         ssh_keys: Vec::new(),
     }
 }
@@ -526,6 +527,49 @@ fn a_written_database_is_read_by_finish_like_any_file() {
         Err(UnlockFailure::LockedMeanwhile)
     ));
     assert!(!is_unlocked(&databases, "work"));
+}
+
+/// The recycle bin and the `BrowserHideEntry` mark are read from a real file,
+/// where `keepass` hands the mark's `true` back as binary, whether the entry
+/// or a group above it carries it.
+#[test]
+fn a_written_database_tells_recycled_and_browser_hidden_entries() {
+    let databases = databases(&["work"]);
+    databases.write_for_test(
+        "work",
+        vec![
+            TestEntry::new("plain"),
+            TestEntry::new("recycled").in_recycle_bin(),
+            TestEntry::new("hidden").hidden_from_browsers(),
+            TestEntry::new("in a hidden group").in_group_hidden_from_browsers(),
+        ],
+    );
+    let password = Zeroizing::new(PASSWORD.to_string());
+    started(&databases, "work").finish(Some(&password)).unwrap();
+
+    let open = databases.open("work").ok().unwrap();
+    let mut seen: Vec<(String, bool, bool)> = open
+        .entries()
+        .map(|entry| {
+            let title = entry
+                .fields()
+                .find(|field| field.key == "Title")
+                .and_then(|field| field.value.shareable().map(str::to_string))
+                .unwrap();
+            (title, entry.in_recycle_bin(), entry.hidden_from_browsers())
+        })
+        .collect();
+    seen.sort();
+
+    assert_eq!(
+        seen,
+        [
+            ("hidden".to_string(), false, true),
+            ("in a hidden group".to_string(), false, true),
+            ("plain".to_string(), false, false),
+            ("recycled".to_string(), true, false),
+        ]
+    );
 }
 
 /// A `stat` that blocks until it is released, for the files `blocks` names,

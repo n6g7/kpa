@@ -941,6 +941,7 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
             path: "/v.kdbx".into(),
             keyfile: None,
             serve_ssh_keys: true,
+            serve_logins: true,
             ssh_keys,
         };
 

@@ -89,6 +89,11 @@ prompt_timeout = "60s"
 # names no host. This is the default:
 # known_hosts = ["~/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts"]
 
+# Every database offers its logins to the browser extension unless it sets
+# `serve_logins = false` (docs/browser.md). When every database does, kpa
+# opens no browser socket. A misspelt key in a `[[database]]` is a config
+# error naming it.
+
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
 # `list` tagging each entry with the database it came from, and `lock`
@@ -100,3 +105,4 @@ path = "tests/fixtures/fixture.kdbx"
 [[database]]
 name = "work"
 path = "tests/fixtures/fixture.kdbx"
+# serve_logins = false

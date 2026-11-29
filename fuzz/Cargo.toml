@@ -33,3 +33,10 @@ path = "fuzz_targets/agent_request.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "browser_request"
+path = "fuzz_targets/browser_request.rs"
+test = false
+doc = false
+bench = false

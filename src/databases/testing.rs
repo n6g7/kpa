@@ -18,12 +18,15 @@ use crate::config::DatabaseConfig;
 pub(crate) const PASSWORD: &str = "hunter2";
 
 /// One entry of an in-memory database.
+#[derive(Clone)]
 pub(crate) struct TestEntry {
     title: String,
     /// Key, value, and whether the user marked it protected.
     fields: Vec<(String, String, bool)>,
     attachments: Vec<(String, Vec<u8>)>,
     in_recycle_bin: bool,
+    hidden_from_browsers: bool,
+    group_hidden_from_browsers: bool,
 }
 
 impl TestEntry {
@@ -33,6 +36,8 @@ impl TestEntry {
             fields: Vec::new(),
             attachments: Vec::new(),
             in_recycle_bin: false,
+            hidden_from_browsers: false,
+            group_hidden_from_browsers: false,
         }
     }
 
@@ -58,6 +63,19 @@ impl TestEntry {
         self.in_recycle_bin = true;
         self
     }
+
+    /// The entry carries the custom data `BrowserHideEntry` = `true`.
+    pub(crate) fn hidden_from_browsers(mut self) -> TestEntry {
+        self.hidden_from_browsers = true;
+        self
+    }
+
+    /// The group the entry is in carries the custom data `BrowserHideEntry`
+    /// = `true`.
+    pub(crate) fn in_group_hidden_from_browsers(mut self) -> TestEntry {
+        self.group_hidden_from_browsers = true;
+        self
+    }
 }
 
 pub(super) fn build(entries: Vec<TestEntry>) -> keepass::Database {
@@ -73,7 +91,25 @@ pub(super) fn build(entries: Vec<TestEntry>) -> keepass::Database {
             } else {
                 root.add_group()
             };
+            if entry.group_hidden_from_browsers {
+                group.custom_data.insert(
+                    "BrowserHideEntry".to_string(),
+                    keepass::db::CustomDataItem {
+                        value: Some(keepass::db::CustomDataValue::String("true".to_string())),
+                        last_modification_time: None,
+                    },
+                );
+            }
             let mut added = group.add_entry();
+            if entry.hidden_from_browsers {
+                added.custom_data.insert(
+                    "BrowserHideEntry".to_string(),
+                    keepass::db::CustomDataItem {
+                        value: Some(keepass::db::CustomDataValue::String("true".to_string())),
+                        last_modification_time: None,
+                    },
+                );
+            }
             added.set_unprotected(fields::TITLE, entry.title);
             for (key, value, protected) in entry.fields {
                 if protected {
@@ -102,6 +138,7 @@ impl Databases {
                 path: std::path::PathBuf::new(),
                 keyfile: None,
                 serve_ssh_keys: false,
+                serve_logins: true,
                 ssh_keys: Vec::new(),
             }],
             Duration::from_secs(3600),

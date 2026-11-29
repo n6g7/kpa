@@ -4,8 +4,9 @@
 //!
 //! Threads: the main thread accepts on kpa's socket and spawns a thread per
 //! connection, capped, where a failed spawn drops that connection and nothing
-//! else; the agent socket, if a database serves SSH keys, has its own accept
-//! thread and per-connection threads; `auto_lock` has four (the logind watcher,
+//! else; the agent socket, if a database serves SSH keys, and the browser
+//! socket, if a database serves logins, each have their own accept thread
+//! and per-connection threads; `auto_lock` has four (the logind watcher,
 //! the sleep inhibitor's, the loop that reacts to events, the idle tick); the
 //! tray has its service's thread and the loop that refreshes it; each
 //! clipboard offer has a serving thread and an expiry thread. The core has
@@ -22,6 +23,7 @@ use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock::{self, Source};
+use crate::frontends::browser;
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::frontends::tray::{self, Tray};
@@ -55,6 +57,7 @@ pub struct Daemon {
     pub databases: Arc<Databases>,
     api: Arc<Api>,
     agent: Arc<Agent>,
+    browser: Arc<browser::Api>,
 }
 
 /// Builds the core with its observers registered, in this order: what holds
@@ -111,6 +114,7 @@ pub fn build(
         backends.unlock_prompt,
         &config,
     ));
+    let browser = Arc::new(browser::Api::new(Arc::clone(&databases), display.clone()));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
         ssh,
@@ -128,6 +132,7 @@ pub fn build(
         databases,
         api,
         agent,
+        browser,
     };
     (daemon, tray)
 }
@@ -142,15 +147,22 @@ impl Daemon {
     pub fn serve_agent(&self, listener: UnixListener) {
         ssh_agent::serve(Arc::clone(&self.agent), listener);
     }
+
+    /// Serves the browser socket on the calling thread, forever.
+    pub fn serve_browser(&self, listener: UnixListener) {
+        transport::serve(Arc::clone(&self.browser), listener);
+    }
 }
 
-/// Runs the daemon: the lock triggers, the tray, and the SSH agent's socket
-/// if there is one, on threads of their own, kpa's own socket on this one.
+/// Runs the daemon: the lock triggers, the tray, and the SSH agent's and the
+/// browser's sockets if there are any, on threads of their own, kpa's own
+/// socket on this one.
 pub fn serve(
     config: Config,
     paths: Paths,
     control: UnixListener,
     agent: Option<UnixListener>,
+    browser: Option<UnixListener>,
     source: Source,
 ) {
     let (writer, display) = display_session::channel();
@@ -174,6 +186,13 @@ pub fn serve(
             .name("ssh-agent".to_string())
             .spawn(move || ssh_agent::serve(agent, listener))
             .expect("spawn the ssh-agent thread");
+    }
+    if let Some(listener) = browser {
+        let browser = Arc::clone(&daemon.browser);
+        std::thread::Builder::new()
+            .name("browser".to_string())
+            .spawn(move || transport::serve(browser, listener))
+            .expect("spawn the browser thread");
     }
     daemon.serve_control(control);
 }

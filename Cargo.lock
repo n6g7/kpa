@@ -1303,6 +1303,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+ "url",
  "uuid",
  "wayland-backend",
  "wayland-client",

@@ -64,8 +64,11 @@ pub struct Config {
     pub ssh_agent: SshAgentConfig,
 }
 
-/// One `[[database]]` entry.
+/// One `[[database]]` entry. An unknown key is an error: a misspelt
+/// `serve_logins` would otherwise serve the database it was meant to keep
+/// out of the browser.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// Stable id used in requests and the tray — not derived from the
     /// filename, so renaming the file on disk doesn't break references to
@@ -83,6 +86,11 @@ pub struct DatabaseConfig {
     /// SSH agent socket (`docs/ssh-agent.md` § 6.4).
     #[serde(default)]
     pub serve_ssh_keys: bool,
+
+    /// Offer this database's logins to the browser extension
+    /// (`docs/browser.md` § 8). On unless the database opts out.
+    #[serde(default = "default_serve_logins")]
+    pub serve_logins: bool,
 
     /// Per-key overrides, matched by fingerprint against the keys this
     /// database's entries hold. A config error unless `serve_ssh_keys` is
@@ -303,6 +311,10 @@ fn default_prompt() -> Vec<String> {
         "-c".to_string(),
         "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\"".to_string(),
     ]
+}
+
+fn default_serve_logins() -> bool {
+    true
 }
 
 fn default_ssh_agent_backoff() -> Duration {
@@ -924,6 +936,28 @@ socket = "/custom/sock"
                 .socket_path(Some(Path::new("/run/user/1000"))),
             Some(PathBuf::from("/custom/sock"))
         );
+    }
+
+    #[test]
+    fn database_serve_logins_defaults_to_true_and_can_be_turned_off() {
+        let config = Config::parse(
+            "[[database]]\nname = \"personal\"\npath = \"/p.kdbx\"\n\n\
+             [[database]]\nname = \"work\"\npath = \"/w.kdbx\"\nserve_logins = false\n",
+        )
+        .expect("valid config");
+        assert!(config.databases[0].serve_logins);
+        assert!(!config.databases[1].serve_logins);
+    }
+
+    /// A misspelt `serve_logins` would otherwise serve the database it was
+    /// meant to keep out of the browser.
+    #[test]
+    fn an_unknown_key_in_a_database_is_an_error_naming_it() {
+        let err = Config::parse(
+            "[[database]]\nname = \"work\"\npath = \"/w.kdbx\"\nserve_login = false\n",
+        )
+        .expect_err("a misspelt key should fail");
+        assert!(err.to_string().contains("serve_login"), "{err}");
     }
 
     #[test]

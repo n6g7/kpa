@@ -51,7 +51,8 @@ pub fn may_prompt_on_screen(requester: &Requester, display_session: &DisplaySess
 
 /// Whether a secret may go to `requester`: it runs on the desktop, and the
 /// display session is active and not locked (`docs/headless.md` § 5), so
-/// that whoever receives it is at the desk. The gate of `copy`.
+/// that whoever receives it is at the desk. The gate of `copy`, and of the
+/// browser socket, whose every answer needs it.
 pub fn may_receive_secret(requester: &Requester, display_session: &DisplaySession) -> bool {
     matches!(
         display_session,

@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use kpa::config::Config;
 use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
+use kpa::frontends::browser;
 use kpa::frontends::control::client::{
     self, Format, ssh_grants_report, ssh_keys_report, ssh_requests_report, status_report,
 };
@@ -311,6 +312,32 @@ fn run_serve(
         None
     };
 
+    // The browser socket (`docs/browser.md` § 7.3), at a path of its own that
+    // the native messaging host finds without a config, bound unless every
+    // database opts out of serving logins.
+    let browser = if config.databases.iter().any(|cfg| cfg.serve_logins) {
+        let Some(runtime_dir) = paths.runtime_dir.as_deref() else {
+            report_error(
+                "XDG_RUNTIME_DIR is not set to an absolute path; a database serves logins \
+                 (serve_logins), so the browser socket needs one",
+            );
+            return ExitCode::FAILURE;
+        };
+        let path = browser::socket_path(runtime_dir);
+        match socket::bind_socket(&path) {
+            Ok(listener) => Some((path, listener)),
+            Err(err) => {
+                report_error(format_args!(
+                    "binding the browser socket {}: {err}",
+                    path.display()
+                ));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
     log::set_level(log_level.unwrap_or(config.log_level));
     log::info(format_args!(
         "kpa {} listening on {}",
@@ -321,7 +348,14 @@ fn run_serve(
         log::info(format_args!("ssh agent listening on {}", path.display()));
         listener
     });
-    daemon::serve(config, paths, listener, agent, Source::system());
+    let browser = browser.map(|(path, listener)| {
+        log::info(format_args!(
+            "browser socket listening on {}",
+            path.display()
+        ));
+        listener
+    });
+    daemon::serve(config, paths, listener, agent, browser, Source::system());
     ExitCode::SUCCESS
 }
 
