@@ -19,16 +19,28 @@ use crate::ssh::known_hosts::HostNames;
 /// request keeps: all come from the request.
 const MAX_PENDING_TEXT_LEN: usize = 64;
 
-/// The longest host name kept, as long as one in a prompt's message.
+/// The longest host name the log line and an approval's scope keep, as long
+/// as one in a prompt's message.
 const MAX_HOST_NAME_LEN: usize = 56;
 
 /// A host a request is bound to: its key, and the name the daemon found for
-/// it, escaped and cut, if it found one. One place works the name out, for the
-/// prompts, the log line and the approval's scope to say the same.
+/// it, if it found one. One place works the name out, for the prompts, the
+/// log line and the approval's scope to say the same. The name is raw, as
+/// `known_hosts` or a certificate spells it: each of them escapes it.
 #[derive(Debug, Clone)]
 pub(super) struct NamedHost {
     pub(super) key: KeyData,
     pub(super) name: Option<String>,
+}
+
+impl NamedHost {
+    /// The name escaped and cut for one line (`escape_one_line`), as the log
+    /// line and the approval's scope keep it.
+    pub(super) fn escaped_name(&self) -> Option<String> {
+        self.name
+            .as_deref()
+            .map(|name| escape_one_line(name, MAX_HOST_NAME_LEN))
+    }
 }
 
 /// One `SIGN_REQUEST`, as the flow and its log line see it.
@@ -79,9 +91,7 @@ impl<'a> Request<'a> {
     pub(super) fn named(mut self, names: &HostNames, now: u64) -> Request<'a> {
         let named = |host: &BoundHost| NamedHost {
             key: host.key().clone(),
-            name: names
-                .name_of(host.key(), host.certificate(), now)
-                .map(|name| escape_one_line(&name, MAX_HOST_NAME_LEN)),
+            name: names.name_of(host.key(), host.certificate(), now),
         };
         self.destination = destination_host(self.class).map(named);
         self.forwarding_chain = self
@@ -193,11 +203,11 @@ pub(super) fn sign_line(
     )
 }
 
-/// A host as a log line says it: its fingerprint, led by its name, if it
-/// has one.
+/// A host as a log line says it: its fingerprint, led by its name, escaped,
+/// if it has one.
 fn host(host: &NamedHost) -> String {
     let fingerprint = host.key.fingerprint(HashAlg::Sha256);
-    match &host.name {
+    match host.escaped_name() {
         Some(name) => format!("{name} ({fingerprint})"),
         None => fingerprint.to_string(),
     }
