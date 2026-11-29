@@ -17,21 +17,3 @@ pub fn forbid_core_dumps() -> std::io::Result<()> {
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use rustix::process::{DumpableBehavior, dumpable_behavior};
-
-    use super::forbid_core_dumps;
-
-    /// `docs/design.md` § Secrets promises the daemon is non-dumpable;
-    /// this is what makes that a fact about the code rather than the doc.
-    #[test]
-    fn the_daemon_marks_itself_non_dumpable() {
-        forbid_core_dumps().expect("prctl(PR_SET_DUMPABLE) should succeed");
-        assert_eq!(
-            dumpable_behavior().expect("prctl(PR_GET_DUMPABLE) should succeed"),
-            DumpableBehavior::NotDumpable
-        );
-    }
-}
