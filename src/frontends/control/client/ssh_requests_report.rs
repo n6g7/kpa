@@ -3,9 +3,11 @@
 //! each with the id `kpa ssh approve` takes, and the line that says one was
 //! approved.
 //!
-//! Pure: the requests and the time now in, text out. Cells go through `output::Table`, which
-//! escapes them (`docs/threat-model.md` T-13): key names come from the
-//! vault, and users and command names from the requester. The key is shown
+//! Pure: the requests and the time now in, text out. Cells go through
+//! `output::Table`, which escapes them (`docs/threat-model.md` T-13): key
+//! names come from the vault, and users and command names from the requester,
+//! and the request cell shows a user and a namespace the way the confirm
+//! prompt does (T-25). The key is shown
 //! by its name, which is its entry's title unless the config names it
 //! otherwise; the entry's title and the attachment's name would say no more
 //! about which key it is.
@@ -13,10 +15,15 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::frontends::control::proto::{WireHost, WirePending, WireScope};
-use crate::output::Table;
+use crate::output::{Table, quoted, shown_user};
 use crate::ssh::approvals::PENDING_TTL;
 use serde::Deserialize;
 use uuid::Uuid;
+
+/// The most bytes of a request's user or namespace the request cell shows,
+/// after escaping: well under the table's own cap, so the cell is never cut
+/// inside an escape.
+const MAX_TEXT_LEN: usize = 96;
 
 /// What `ssh_pending` answers: the requests, oldest first.
 #[derive(Deserialize)]
@@ -93,13 +100,18 @@ pub(super) fn session(scope: &WireScope) -> String {
         .map_or_else(|| NONE.to_string(), |session| session.to_string())
 }
 
-/// What the requester asked for, unescaped: the table does that.
+/// What the requester asked for, with the text it wrote shown the way the
+/// confirm prompt shows it (`output::shown_user`, `output::quoted`), so a user
+/// or a namespace can't read as anything else in the sentence. At most
+/// [`MAX_TEXT_LEN`] bytes of each; the table escapes the rest.
 fn what(request: &WirePending) -> String {
     let request = &request.request;
     match (request.purpose.as_str(), &request.user, &request.namespace) {
-        ("login", Some(user), _) => format!("login as {user}"),
+        ("login", Some(user), _) => format!("login as {}", shown_user(user, MAX_TEXT_LEN)),
         ("login", None, _) => "login".to_string(),
-        ("sshsig", _, Some(namespace)) => format!("sign ({namespace})"),
+        ("sshsig", _, Some(namespace)) => {
+            format!("sign (\"{}\")", quoted(namespace, MAX_TEXT_LEN))
+        }
         ("sshsig", _, None) => "sign".to_string(),
         _ => "other".to_string(),
     }
@@ -214,7 +226,7 @@ mod tests {
                 "\
 ID                                    KEY         DATABASE  REQUEST         FROM  AGE  DESTINATION                                         FORWARDING HOST                                     SESSION
 00000000-0000-0000-0000-000000000001  github      personal  login as alice  ssh   1m   {DESTINATION}  -                                                   -
-00000000-0000-0000-0000-000000000002  deploy-key  personal  sign (git)      -     4s   -                                                   {KEY}  2
+00000000-0000-0000-0000-000000000002  deploy-key  personal  sign (\"git\")    -     4s   -                                                   {KEY}  2
 
 Approve one with `kpa ssh approve <id>`. A request left alone expires after 5 minutes, and nothing is blocked meanwhile.
 "
@@ -246,6 +258,68 @@ Approve one with `kpa ssh approve <id>`. A request left alone expires after 5 mi
         );
     }
 
+    /// The REQUEST cell of a pending request whose user and namespace the
+    /// requester wrote as `user` and `namespace`.
+    fn request_cell(user: Option<&str>, namespace: Option<&str>) -> String {
+        let mut written = request();
+        written.request.purpose = if user.is_some() { "login" } else { "sshsig" }.to_string();
+        written.request.user = user.map(str::to_string);
+        written.request.namespace = namespace.map(str::to_string);
+        written.request.command = None;
+        written.scope.destination = None;
+        written.scope.key.name = "k".to_string();
+
+        let text = render(&pending(vec![written]), at_now());
+        let row = text.lines().nth(1).expect("the request's row");
+        // After the database, up to the FROM cell's `-`.
+        let (_, rest) = row.split_once("personal  ").expect("the cells");
+        rest.split_once("  -  ")
+            .expect("the FROM cell")
+            .0
+            .to_string()
+    }
+
+    /// A login's user is shown the way the confirm prompt shows it: bare if
+    /// it is plain, and otherwise with every other character escaped, so a
+    /// requester can't write a destination, a second question or a column
+    /// into the cell (audit finding F-01 of the 2026-11-28 audit).
+    #[test]
+    fn a_login_user_is_shown_as_the_prompt_shows_it() {
+        assert_eq!(request_cell(Some("alice"), None), "login as alice");
+        assert_eq!(
+            request_cell(Some("root@prod.example"), None),
+            "login as root\\u0040prod.example"
+        );
+        let hostile = request_cell(Some("root\" to log in to x@trusted.example? #"), None);
+        assert_eq!(
+            hostile,
+            "login as root\\u0022\\u0020to\\u0020log\\u0020in\\u0020to\\u0020x\\u0040trusted.example\\u003f\\u0020\\u0023"
+        );
+        let user = hostile.strip_prefix("login as ").expect("the sentence");
+        assert!(!user.contains(['"', ' ', '@', '?']), "{user}");
+    }
+
+    /// A namespace is quoted, with `"` and `\` escaped, so it can't end its
+    /// own quotation or the parenthesis around it.
+    #[test]
+    fn a_namespace_is_quoted() {
+        assert_eq!(request_cell(None, Some("git")), "sign (\"git\")");
+        assert_eq!(request_cell(None, Some("f? x")), "sign (\"f? x\")");
+        assert_eq!(
+            request_cell(None, Some("n\") \"x\\")),
+            "sign (\"n\\\") \\\"x\\\\\")"
+        );
+    }
+
+    /// A user the daemon kept all 64 bytes of is cut inside the cell, between
+    /// whole escapes, and the cell still ends with its own text.
+    #[test]
+    fn a_long_user_is_cut_between_whole_escapes() {
+        let cell = request_cell(Some(&"@".repeat(64)), None);
+
+        assert_eq!(cell, format!("login as {}", "\\u0040".repeat(16)));
+    }
+
     /// Text the requester or the vault chose can't drive the terminal or
     /// break a line: a key name, user and command made of control
     /// characters come out escaped.
@@ -258,7 +332,7 @@ Approve one with `kpa ssh approve <id>`. A request left alone expires after 5 mi
         let text = render(&pending(vec![hostile]), at_now());
 
         assert!(!text.contains(['\u{1b}', '\u{9b}', '\u{7}']), "{text:?}");
-        assert!(text.contains("evil\\u001b[2J\\u000a"), "{text}");
+        assert!(text.contains("evil\\u001b\\u005b2J\\u000a"), "{text}");
         assert_eq!(text.lines().count(), 4, "{text}");
     }
 }

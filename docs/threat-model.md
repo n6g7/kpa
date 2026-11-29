@@ -901,7 +901,9 @@ prompt's message and data, or, for a request kept pending, what
   letters, digits, `.`, `_` and `-`, and every other character of it is
   escaped, so no word break, `@` or punctuation of its own survives. So no
   piece can hide the destination or carry on the sentence (T-13). The
-  message and the data are made from the same pieces.
+  message and the data are made from the same pieces. `kpa ssh pending`
+  shows a request's user and namespace the same way, by the same two
+  functions, so a listing can't word a request as the prompt would not.
 
 In scope: a prompt or a pending request naming a destination or a
 forwarding host the connection isn't bound to; a name the files don't

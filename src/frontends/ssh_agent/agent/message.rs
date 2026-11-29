@@ -15,7 +15,7 @@ use ssh_key::HashAlg;
 
 use super::request::NamedHost;
 use crate::frontends::ssh_agent::classify::Purpose;
-use crate::output::escape_one_line;
+use crate::output::{escape_one_line, quoted, shown_user};
 use crate::prompt::{MAX_PROMPT_MESSAGE_LEN, Question};
 use crate::ssh::keys::ServedKey;
 
@@ -279,56 +279,6 @@ fn onward(further: &[HostPiece], room: usize) -> String {
 fn on(host: Option<&HostPiece>) -> String {
     host.map(|host| format!(" on {}", shown(host)))
         .unwrap_or_default()
-}
-
-/// `text` for the message between a pair of quotes, at most `max_len` bytes
-/// of it: escaped as [`escape_one_line`] does, with a `"` written as `\"` and
-/// a `\` as `\\`, so the text can't end its own quotation, nor make the
-/// closing quote look escaped, and carry on the sentence. It works from the
-/// raw text, not from what [`escape_one_line`] made of it, where a `\` of the
-/// text and the one that begins a `\uXXXX` escape can't be told apart.
-fn quoted(text: &str, max_len: usize) -> String {
-    cut(text, max_len, |c| match c {
-        '"' => "\\\"".to_string(),
-        '\\' => "\\\\".to_string(),
-        c => escape_one_line(c.encode_utf8(&mut [0; 4]), "\\u0000".len()),
-    })
-}
-
-/// A login's user for the message, at most `max_len` bytes of it, with no
-/// quotes: a character a user name is made of (an ASCII letter or digit, `.`,
-/// `_` or `-`) as it is, and every other one (a space, `@`, `?`, a quote, a
-/// `\`, a control character, any non-ASCII character) as a `\uXXXX` escape,
-/// one per UTF-16 unit. So no word break, host or punctuation of the
-/// requester's survives to carry on the sentence, and a plain user reads as
-/// it is.
-fn shown_user(text: &str, max_len: usize) -> String {
-    cut(text, max_len, |c| {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-            c.to_string()
-        } else {
-            c.encode_utf16(&mut [0; 2])
-                .iter()
-                .map(|unit| format!("\\u{unit:04x}"))
-                .collect()
-        }
-    })
-}
-
-/// What `piece` makes of each character of `text`, put together, at most
-/// `max_len` bytes of it. The cut falls between the pieces of whole
-/// characters, so it never splits an escape, and it counts what is shown, so
-/// quoting or escaping can't push the message's other pieces out.
-fn cut(text: &str, max_len: usize, piece: impl Fn(char) -> String) -> String {
-    let mut shown = String::new();
-    for c in text.chars() {
-        let piece = piece(c);
-        if shown.len() + piece.len() > max_len {
-            break;
-        }
-        shown.push_str(&piece);
-    }
-    shown
 }
 
 #[cfg(test)]
