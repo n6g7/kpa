@@ -5,7 +5,8 @@
 //! environment. One lookup stays with its own subsystem, outside this
 //! module's empty-or-relative rule: `wayland` reads `$XDG_RUNTIME_DIR` for
 //! the compositor's socket. `config` finds the config file under
-//! [`Paths::config_dir`] and expands `~/` to [`Paths::home_dir`].
+//! [`Paths::config_dir`] and expands `~/` to [`Paths::home_dir`], and
+//! `kpa browser register` reads the browsers' directories from the same two.
 //!
 //! These are the per-user base directories, not kpa's own files: each
 //! caller joins its own name under `kpa/` (the main socket in `main.rs`,

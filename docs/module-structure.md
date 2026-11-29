@@ -34,12 +34,12 @@ are the dependency graph; there is no arrow between two front ends.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the fill, the unlock; and the native messaging host's relay (`host`) | `databases`, `otp`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`) |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the fill, the unlock; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`), `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
 | `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
-| `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path), `frontends::auto_lock` (`Source`) |
+| `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `register`), `frontends::auto_lock` (`Source`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
 
 ## Between subsystems
@@ -140,6 +140,7 @@ src/
       host.rs           kpa-browser-host's relay: frames in and out, one connection each
       fill.rs           the `fill` op: the values of the fields asked for
       unlock.rs         the `unlock` op: begin, the gate, ask on screen, finish
+      register.rs       kpa browser register: the host manifests, and the browsers' directories for them
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve
       agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
                         identities, the sign flow, prompts, signing

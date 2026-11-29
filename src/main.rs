@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand};
 use kpa::config::Config;
 use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
-use kpa::frontends::browser;
+use kpa::frontends::browser::{self, register};
 use kpa::frontends::control::client::{
     self, Format, ssh_grants_report, ssh_keys_report, ssh_requests_report, status_report,
 };
@@ -22,7 +22,7 @@ use kpa::frontends::control::proto::{
 };
 use kpa::hardening;
 use kpa::log::{self, Level, Status};
-use kpa::output::report_error;
+use kpa::output::{print_escaped, report_error};
 use kpa::paths::Paths;
 use kpa::socket;
 use uuid::Uuid;
@@ -102,6 +102,20 @@ enum Command {
     },
     /// Print the version this binary was built from.
     Version,
+    /// The browser extension's side of kpa.
+    Browser {
+        #[command(subcommand)]
+        command: BrowserCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum BrowserCommand {
+    /// Write the host manifest each installed browser reads to start
+    /// `kpa-browser-host` for kpa's extension, and say which were written.
+    /// The host is the one found on PATH, by the path it is found at
+    /// (`docs/browser.md` § 9.4).
+    Register,
 }
 
 #[derive(Subcommand)]
@@ -167,6 +181,14 @@ fn dispatch(cli: Cli) -> ExitCode {
     // in exactly the case this command has to tolerate quietly).
     if let Command::Version = cli.command {
         return client::run_version(cli.socket.or_else(|| default_socket_path(&paths).ok()));
+    }
+
+    // Writes files under the user's home and needs no daemon.
+    if let Command::Browser {
+        command: BrowserCommand::Register,
+    } = cli.command
+    {
+        return run_browser_register(&paths);
     }
 
     let socket_path = match cli.socket {
@@ -236,7 +258,9 @@ fn dispatch(cli: Cli) -> ExitCode {
             if cli.json { Format::Json } else { Format::Text },
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
         ),
-        Command::Version => unreachable!("handled above, before socket_path is resolved"),
+        Command::Version | Command::Browser { .. } => {
+            unreachable!("handled above, before socket_path is resolved")
+        }
     }
 }
 
@@ -249,6 +273,50 @@ fn default_socket_path(paths: &Paths) -> Result<PathBuf, String> {
         .ok_or_else(|| {
             "XDG_RUNTIME_DIR is not set to an absolute path; pass --socket explicitly".to_string()
         })
+}
+
+/// `kpa browser register`: one line per browser that has a configuration
+/// directory, saying what was done for it.
+fn run_browser_register(paths: &Paths) -> ExitCode {
+    let Some(host) = std::env::var_os("PATH").and_then(|path| register::find_host(&path)) else {
+        report_error(register::Error::HostNotFound);
+        return ExitCode::FAILURE;
+    };
+    let registrations = match register::register(paths, &host) {
+        Ok(registrations) => registrations,
+        Err(err) => {
+            report_error(err);
+            return ExitCode::FAILURE;
+        }
+    };
+    if registrations.is_empty() {
+        println!("wrote nothing: no supported browser has a configuration directory");
+    }
+    let mut failed = false;
+    for registration in registrations {
+        let name = registration.browser.name();
+        let manifest = registration.manifest.display();
+        match registration.outcome {
+            Ok(register::Outcome::Written) => print_escaped(&format!("{name}: wrote {manifest}\n")),
+            Ok(register::Outcome::Unchanged) => {
+                print_escaped(&format!("{name}: {manifest} is already up to date\n"));
+            }
+            Ok(register::Outcome::ManagedElsewhere) => {
+                print_escaped(&format!(
+                    "{name}: {manifest} is managed elsewhere, left alone\n"
+                ));
+            }
+            Err(err) => {
+                report_error(format_args!("{name}: writing {manifest}: {err}"));
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn run_serve(
