@@ -114,18 +114,22 @@ the same way `list` does it:
   like any other, and so is whatever else the entry holds: `PASSWORD`,
   `api-key`, `custom:x`. A key is only ever what it is spelled, so no key
   can stand in for another field.
-- **`totp`, when the entry has an `otp` field:** the current code made from
-  its seed. The name is the code's alone: a field stored under exactly
+- **`totp`, when the entry has a seed (an `otp` or a `TimeOtp-Secret-Base32`
+  field):** the current code made from it. The name is the code's alone: a field stored under exactly
   `totp` is not offered and cannot be copied. `TOTP` and `Totp` are keys of
   their own and are offered like any other.
 - **Never `Title`.** The title is the entry's name, not something `copy`
   serves; `Title` fails with `field_empty`. A field stored under `title` is a
   key of its own.
 
-**The `otp` field.** The entry's `otp` field holds the TOTP seed, so it is
-never offered: `copy` serves only the code made from it, as `totp`. `otp`
-fails with `field_empty`, and `list` never names the field. A field keyed
-`OTP` is a different field and is offered like any other.
+**The seed fields.** The entry's `otp` field and its `TimeOtp-Secret-Base32`
+field (KeePass 2.x's built-in TOTP) hold the TOTP seed, so neither is ever
+offered: `copy` serves only the code made from it, as `totp`. Each fails with
+`field_empty`, and `list` never names it. A field keyed `OTP` or
+`timeotp-secret-base32` is a different field and is offered like any other,
+and so are `TimeOtp-Length`, `TimeOtp-Period` and `TimeOtp-Algorithm`, which
+only say how the code is made. An entry with both seeds makes its code from
+`otp`.
 
 ## Responses
 
@@ -203,7 +207,7 @@ derived from a database file's contents.
 | `corrupt` | the file isn't a database kpa can read: malformed, a format kpa doesn't read (only KDBX3 and KDBX4 are), a database file or keyfile that is not a regular file or is larger than kpa reads (128 MiB, a keyfile 16 MiB), or a header that asks for more key derivation than kpa runs; `detail` says which for all but the first |
 | `io` | the file couldn't be read, the prompt couldn't be shown, or the clipboard couldn't take a secret (`detail` says which) |
 | `unknown_uuid` | `copy`'s uuid names no entry |
-| `field_empty` | `copy`'s `field` is not a name the entry offers: absent, empty, `Title`, `otp`, or no such field |
+| `field_empty` | `copy`'s `field` is not a name the entry offers: absent, empty, `Title`, a seed field, or no such field |
 | `no_display` | `copy` has no clipboard to put a secret on: the requester isn't on the desktop, or the display session isn't active and unlocked ([`headless.md`](./headless.md) § 5) |
 | `not_pending` | `ssh_approve` names no pending request: it expired or a lock dropped it |
 
@@ -242,7 +246,7 @@ spelled exactly as `copy` takes them: the standard fields present and
 non-empty in the order `UserName`, `Password`, `URL`, `Notes`, then `totp`
 when the entry has a seed, then every other stored key, sorted (`keepass`'s
 own field storage is an unordered map, so the database's own field order
-isn't recoverable). It never holds `Title` or `otp`. Protectedness never
+isn't recoverable). It never holds `Title` or a seed field. Protectedness never
 hides a field's *name* here, unlike `title`, `username` and `url`: a
 protected `Password` still lists `Password`. `fields` is omitted from the
 wire when empty, like the other optional fields.

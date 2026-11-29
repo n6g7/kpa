@@ -45,9 +45,18 @@ pub use secret::{Secret, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can
-/// have, and the one-time-password seed.
+/// have, and the one-time-password seeds and settings.
 pub mod fields {
     pub use keepass::db::fields::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
+
+    /// The seed of KeePass 2.x's built-in TOTP, in base32.
+    pub const TIME_OTP_SECRET_BASE32: &str = "TimeOtp-Secret-Base32";
+    /// The number of digits of a code made from [`TIME_OTP_SECRET_BASE32`].
+    pub const TIME_OTP_LENGTH: &str = "TimeOtp-Length";
+    /// The seconds a code made from [`TIME_OTP_SECRET_BASE32`] lasts.
+    pub const TIME_OTP_PERIOD: &str = "TimeOtp-Period";
+    /// The hash of a code made from [`TIME_OTP_SECRET_BASE32`].
+    pub const TIME_OTP_ALGORITHM: &str = "TimeOtp-Algorithm";
 }
 pub use kdf::KdfCeiling;
 pub use vault::{VaultError, VaultFile};

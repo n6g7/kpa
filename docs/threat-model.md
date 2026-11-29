@@ -246,11 +246,12 @@ for a channel and G-4 for anything persistent:
      carries none of A-2, the same way a title's existence isn't A-2
      either.
   5. A TOTP seed never leaves the process: what `copy` offers for `totp` is
-     the code of the moment. "TOTP seed" means the entry's `otp` field, the
-     one kpa generates codes from: `list` never names it and `copy` answers
-     `field_empty` for `otp`. A seed stored under another name (such as
-     `TimeOtp-Secret-Base32` or `TOTP Seed`) is an ordinary custom field,
-     which `copy` may offer. `databases` hands the seed out only as a
+     the code of the moment. "TOTP seed" means the entry's `otp` field or its
+     `TimeOtp-Secret-Base32` field (KeePass 2.x's built-in TOTP), the two
+     kpa generates codes from: `list` never names them and `copy` answers
+     `field_empty` for each. A seed stored under another name (such as
+     `TimeOtp-Secret`, `TimeOtp-Secret-Hex` or `TOTP Seed`) is an ordinary
+     custom field, which `copy` may offer. `databases` hands the seed out only as a
      derive-only value, and the code that makes the code from it (`otp`) is
      the only reader outside tests that the build allows (below).
   6. SSH private keys never leave the process: only signatures do, only on
@@ -268,7 +269,8 @@ for a channel and G-4 for anything persistent:
   derives. Outside tests, those allows are `otp`'s and, in `ssh`, the one on
   the helper in `ssh::keys` that every read of an attachment goes through.
   `databases` decides only what KeePass's own convention decides
-  (the field keyed `otp` and every attachment are derive-only), and applies
+  (the fields keyed `otp` and `TimeOtp-Secret-Base32` and every attachment
+  are derive-only), and applies
   no rule about what a front end may show.
 
   **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is
@@ -635,8 +637,8 @@ fields under their exact keys, from one list that `list` prints and `copy`
 matches a name against exactly (`docs/protocol.md`), so a key crafted to
 spell `Password`, `totp` or `title` in another case or another way is a
 field of its own and cannot stand in for the real field or intercept a
-`copy` meant for it; `totp` is reserved for the code, `Title` and `otp`
-are never offered. A
+`copy` meant for it; `totp` is reserved for the code, `Title`, `otp` and
+`TimeOtp-Secret-Base32` are never offered. A
 title that names an SSH key is escaped the same way wherever it is shown
 (an identity comment, a prompt's message and data, a listing), with tab
 and newline escaped too and a length cap of its own (T-25). An attachment
@@ -645,9 +647,11 @@ parsed, by `ssh-key`, when a database that serves SSH keys unlocks and on
 `ssh_keys`; other formats, passphrase-protected keys, old versions of
 entries and the recycle bin are left alone. Per-entry agent settings a
 KeePass client stores in the vault are ignored: policy is config's
-(G-13). An entry's `otp` field is entry content too: a code is made from
+(G-13). An entry's seed is entry content too: a code is made from
 it only if its period is 1 to 86400 seconds and its number of digits 1 to
-10, and a field outside those answers as one with nothing to copy
+10 (1 to 8 for `TimeOtp-Length`, which KeePass 2.x limits to that), and a
+field outside those, or a `TimeOtp-*` setting or seed KeePass 2.x would
+refuse, answers as one with nothing to copy
 (`field_empty`), so the code library is never run on a period of 0 or on a
 digit count that overflows it. In scope:
 terminal escape or control sequences reaching the CLI's terminal output,

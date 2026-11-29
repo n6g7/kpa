@@ -39,7 +39,7 @@ Per `docs/ssh-agent.md`.
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] A desktop notification on each `copy` and SSH signature, so a read you didn't make gets noticed (`docs/threat-model.md` T-16)
 - [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
-- [ ] The legacy KeeOtp `TimeOtp-*` fields, which `keepass`'s `totp` feature doesn't parse
+- [ ] The other KeePass 2.x seed encodings, `TimeOtp-Secret`, `TimeOtp-Secret-Hex` and `TimeOtp-Secret-Base64`
 - [ ] Refactor the other existing commands to use the new output/reply system
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
