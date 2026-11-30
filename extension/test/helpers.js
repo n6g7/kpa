@@ -94,10 +94,16 @@ function fakeBackgroundChrome(tabs) {
         const what = files ? files[0] : 'function';
         chrome.injections.push({
           tabId: target.tabId,
+          ...(target.documentIds && { documentIds: plain(target.documentIds) }),
           ...(files && { files: plain(files) }),
           ...(args && { args: plain(args) }),
         });
-        return [{ frameId: 0, result: chrome.injectionResult(what, plain(args)) }];
+        return [{
+          frameId: 0,
+          result: chrome.injectionResult(what, plain(args)),
+          // The document the injection went to, when the browser names one.
+          ...(chrome.documentId && { documentId: chrome.documentId }),
+        }];
       },
     },
     tabs: {

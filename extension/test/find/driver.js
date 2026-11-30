@@ -27,8 +27,9 @@ function outlined(properties) {
   }));
 }
 
-async function inject(tabId, details) {
-  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, ...details });
+async function inject(tabId, details, documentId) {
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
+  const [injection] = await chrome.scripting.executeScript({ target, ...details });
   return injection.result;
 }
 
@@ -43,7 +44,10 @@ function preferReducedMotion() {
 
 // Injected: what happens to the page between finding the fields and filling
 // them: a field hidden or removed, or the outlines taken off.
-function happen({ hide, remove, restoreOutlines }) {
+function happen({ hide, remove, restoreOutlines, navigate }) {
+  if (navigate) {
+    location.href = navigate;
+  }
   if (hide) {
     document.getElementById(hide).style.display = 'none';
   }
@@ -68,18 +72,54 @@ async function tabShowing(url) {
   throw new Error(`no tab shows ${url}`);
 }
 
+// Waits until the tab shows a loaded page of `origin`.
+async function waitForPageAt(tabId, origin) {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => `${location.origin} ${document.readyState}`,
+      });
+      if (injection.result === `${origin} complete`) {
+        return;
+      }
+    } catch (e) {
+      // The page is between documents.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`the tab never showed ${origin}`);
+}
+
+// The other origin the test sends the tab to: the same server, as another host.
+function otherOrigin(pageUrl) {
+  const url = new URL(pageUrl);
+  url.hostname = '127.0.0.1';
+  return url.origin;
+}
+
 // What the page is filled with, as the background does with kpa's answer:
 // fill.js is injected, then called with the origin kpa matched, the page's
-// own unless the test says otherwise, and the values.
-async function fillPage(tabId, pageUrl, { values, origin, between }) {
+// own unless the test says otherwise, and the values, both into the document
+// the fields were found in. If that document is gone, the injection is
+// refused and nothing is sent to the page that replaced it.
+async function fillPage(tabId, pageUrl, documentId, { values, origin, between }) {
   if (between) {
-    await inject(tabId, { func: happen, args: [between] });
+    const navigate = between.navigate && `${otherOrigin(pageUrl)}${new URL(pageUrl).pathname}`;
+    await inject(tabId, { func: happen, args: [{ ...between, navigate }] });
+    if (navigate) {
+      await waitForPageAt(tabId, otherOrigin(pageUrl));
+    }
   }
-  await inject(tabId, { files: ['fill.js'] });
-  return inject(tabId, {
-    func: (input) => globalThis.kpaFill(input),
-    args: [{ origin: origin || new URL(pageUrl).origin, values }],
-  });
+  try {
+    await inject(tabId, { files: ['fill.js'] }, documentId);
+    return await inject(tabId, {
+      func: (input) => globalThis.kpaFill(input),
+      args: [{ origin: origin || new URL(pageUrl).origin, values }],
+    }, documentId);
+  } catch (error) {
+    return { refused: String(error) };
+  }
 }
 
 async function run() {
@@ -90,11 +130,14 @@ async function run() {
   if (params.get('reducedMotion')) {
     await inject(tabId, { func: preferReducedMotion });
   }
-  const found = await inject(tabId, { files: ['find.js'] });
+  const [{ result: found, documentId }] = await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['find.js'],
+  });
   const foundAgain = await inject(tabId, { files: ['find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });
   const fill = params.get('fill');
-  const filled = fill ? await fillPage(tabId, pageUrl, JSON.parse(fill)) : null;
+  const filled = fill ? await fillPage(tabId, pageUrl, documentId, JSON.parse(fill)) : null;
   return { found, foundAgain, fields, before, filled };
 }
 

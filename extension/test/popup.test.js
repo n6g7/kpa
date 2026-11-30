@@ -485,3 +485,14 @@ test('a pick that throws is shown, and the next one still works', async () => {
   await settle();
   assert.equal(popup.closed(), true);
 });
+
+test('a pick says which document the logins were listed for', async () => {
+  const popup = await loadPopup({
+    ask: (message) => (message.type === 'fill'
+      ? WRITTEN
+      : { ...loginsAnswer(TWO, [], pageWith('username', 'password')), documentId: 'A1B2C3' }),
+  });
+  popup.press('Enter');
+  await settle();
+  assert.equal(popup.sent.at(-1).documentId, 'A1B2C3');
+});

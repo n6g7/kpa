@@ -371,6 +371,18 @@ const pages = {
       },
     },
   },
+  // The tab moves to another origin after the fields were found: the values
+  // go to the document the fields were found in, or are refused if the browser
+  // has dropped it, and never reach the page that replaced it.
+  'fill-after-the-page-moved': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      between: { navigate: true },
+      expect: { moved: true, inputs: { user: '', pass: '' }, model: {}, typed: [] },
+    },
+  },
   'fill-same-origin-frame': {
     body: '<iframe src="/frame/login" width="400" height="200"></iframe>',
     expect: { username: 'user', password: 'pass' },

@@ -15,8 +15,10 @@ const keyList = document.getElementById('key');
 const KIND_NAMES = { username: 'username', password: 'password', totp: 'code' };
 
 let tabId;
-// The origin the logins listed are for, which a pick says it is for.
+// The origin the logins listed are for, which a pick says it is for, and the
+// document, if the browser names it, which a pick is for alone.
 let listedOrigin;
+let listedDocumentId;
 // The logins listed, each with the kinds of field a pick of it fills, and the
 // one selected.
 let rows = [];
@@ -152,6 +154,7 @@ function showError(error) {
 function showLogins(answer) {
   const page = answer.page || null;
   listedOrigin = answer.origin;
+  listedDocumentId = answer.documentId;
   rows = answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) }));
   rows.forEach((row, index) => { row.line = loginLine(row, index); });
   select(rows.find(isPickable));
@@ -218,6 +221,7 @@ async function fill(row) {
     type: 'fill',
     tabId,
     origin: listedOrigin,
+    documentId: listedDocumentId,
     db: row.login.db,
     uuid: row.login.uuid,
     fields: row.kinds,

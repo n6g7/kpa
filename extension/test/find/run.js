@@ -50,7 +50,7 @@ function testTree(shipped, scratch) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
   copyTree(shipped, tree);
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['http://localhost/*'];
+  manifest.host_permissions = ['http://localhost/*', 'http://127.0.0.1/*'];
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://localhost/*'] }];
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
   for (const file of ['driver.html', 'driver.js']) {
@@ -120,8 +120,16 @@ const TYPING = ['focus', 'input', 'change', 'blur'];
 
 // What fill.js wrote, which kinds it left alone, and what the page saw.
 async function checkFill(expect, filled, tab) {
-  assert.deepEqual(filled.written, expect.written, 'written');
-  assert.deepEqual(filled.left, expect.left, 'left alone');
+  if (expect.moved) {
+    // The browser refuses the injection, or delivers it to the old document,
+    // which it may keep for the Back button; either way the page that replaced
+    // it, which the checks below read, gets nothing.
+    assert.ok(filled.refused || filled.written, 'the fill is refused or goes to the old document');
+  } else {
+    assert.equal(filled.refused, undefined, filled.refused);
+    assert.deepEqual(filled.written, expect.written, 'written');
+    assert.deepEqual(filled.left, expect.left, 'left alone');
+  }
   const state = JSON.parse(await tab.evaluate(PAGE_STATE));
   assert.deepEqual(state.inputs, expect.inputs, 'the values the fields hold');
   if (expect.model) {
