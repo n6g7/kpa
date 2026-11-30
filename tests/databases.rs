@@ -324,7 +324,8 @@ fn a_pre_release_kdbx_file_is_refused() {
 
 /// `vault_error`, with a deadline: an unlock that blocks is a failure of the
 /// test, not a hang of the suite (the blocked thread is left behind).
-fn vault_error_at_once(
+fn vault_error_within(
+    deadline: Duration,
     path: &Path,
     password: Option<&str>,
     keyfile: Option<PathBuf>,
@@ -335,9 +336,26 @@ fn vault_error_at_once(
         let _ = sender.send(vault_error(&path, password.as_deref(), keyfile));
     });
     receiver
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the unlock should have been refused at once")
+        .recv_timeout(deadline)
+        .unwrap_or_else(|_| panic!("the unlock did not end within {deadline:?}"))
 }
+
+/// A refusal that reads nothing and opens nothing that can block: it comes
+/// at once, so a few seconds is far more than it needs, and a blocking open
+/// (a FIFO) is caught by it.
+fn vault_error_at_once(
+    path: &Path,
+    password: Option<&str>,
+    keyfile: Option<PathBuf>,
+) -> VaultError {
+    vault_error_within(Duration::from_secs(10), path, password, keyfile)
+}
+
+/// How long a read of a file of the size the ceiling allows (128 MiB) may take.
+/// It takes a few seconds in a debug build and several times that on a loaded
+/// CI runner running the suite's key derivations beside it; this is a bound
+/// on a read that never ends, not on its speed.
+const READ_TO_THE_CEILING: Duration = Duration::from_secs(120);
 
 fn fifo_at(path: &Path) {
     rustix::fs::mknodat(
@@ -412,7 +430,7 @@ fn a_database_file_over_the_ceiling_is_refused_unread() {
     );
 
     sparse_file(&path, limit);
-    match vault_error_at_once(&path, Some(common::PASSWORD), None) {
+    match vault_error_within(READ_TO_THE_CEILING, &path, Some(common::PASSWORD), None) {
         VaultError::Corrupt(_) => {}
         other => panic!("a file at the ceiling is read, got: {other}"),
     }
