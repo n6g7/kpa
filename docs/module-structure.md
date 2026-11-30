@@ -39,7 +39,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
 | `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
-| `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `register`), `frontends::auto_lock` (`Source`) |
+| `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `cli`), `frontends::auto_lock` (`Source`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
 
 ## Between subsystems
@@ -140,7 +140,8 @@ src/
       host.rs           kpa-browser-host's relay: frames in and out, one connection each
       fill.rs           the `fill` op: the values of the fields asked for
       unlock.rs         the `unlock` op: begin, the gate, ask on screen, finish
-      register.rs       kpa browser register: the host manifests, and the browsers' directories for them
+      register.rs       the host manifests, and the browsers' directories for them
+      cli.rs            kpa browser register: find the host on PATH, register, say what was done
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve
       agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
                         identities, the sign flow, prompts, signing
