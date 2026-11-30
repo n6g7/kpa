@@ -29,6 +29,7 @@ png = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["ed25519", "p256", "p384", "rsa", "alloc", "std", "serde"] }
 signature = { version = "3", default-features = false }
+url = "2"
 
 [dev-dependencies]
 # Tests write real databases (`databases::testing`); kpa itself never saves.

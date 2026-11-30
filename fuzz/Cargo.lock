@@ -1301,6 +1301,7 @@ dependencies = [
 name = "kpa"
 version = "0.3.0"
 dependencies = [
+ "base32",
  "base64 0.22.1",
  "chrono",
  "clap",
@@ -1317,6 +1318,7 @@ dependencies = [
  "ssh-key",
  "thiserror",
  "toml",
+ "url",
  "uuid",
  "wayland-client",
  "wayland-protocols",
@@ -1974,6 +1976,7 @@ dependencies = [
  "rand_core",
  "rsa",
  "sec1",
+ "serde",
  "sha2 0.11.1",
  "signature",
  "ssh-cipher",

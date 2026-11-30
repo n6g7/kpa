@@ -41,7 +41,8 @@ fn wait_until_listening(socket: &Path, timeout_message: &str) {
 struct Daemon {
     child: Child,
     socket: PathBuf,
-    _dir: tempfile::TempDir,
+    /// Holds the socket and the config, and is the daemon's runtime directory.
+    dir: tempfile::TempDir,
 }
 
 impl Daemon {
@@ -75,6 +76,9 @@ impl Daemon {
             .arg(&socket)
             .arg("--config")
             .arg(&config_path)
+            // The browser socket lives under the runtime directory: this
+            // daemon gets one of its own, never the user's.
+            .env("XDG_RUNTIME_DIR", dir.path())
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(log)
@@ -83,15 +87,16 @@ impl Daemon {
 
         wait_until_listening(&socket, "kpa serve did not create its socket in time");
 
-        Daemon {
-            child,
-            socket,
-            _dir: dir,
-        }
+        Daemon { child, socket, dir }
     }
 
     fn run(&self, args: &[&str]) -> Value {
         common::run_cli(&self.socket, args)
+    }
+
+    /// Where the browser socket is, under the daemon's runtime directory.
+    fn browser_socket(&self) -> PathBuf {
+        kpa::frontends::browser::socket_path(self.dir.path())
     }
 }
 
@@ -644,6 +649,75 @@ fn kpa_serve_has_no_ssh_agent_when_no_database_serves_keys() {
     assert!(!agent_socket.exists());
 }
 
+/// `kpa serve` binds the browser socket, in the runtime directory, and it
+/// answers: a daemon outside any display session says `no_display`.
+#[test]
+fn kpa_serve_binds_the_browser_socket() {
+    let daemon = Daemon::start(common::PASSWORD);
+
+    let socket = daemon.browser_socket();
+    wait_until_listening(
+        &socket,
+        "kpa serve did not create the browser socket in time",
+    );
+    let answer = common::ask_line(
+        &socket,
+        r#"{"v":1,"op":"logins","origin":"https://example.com"}"#,
+    );
+    assert_eq!(answer["error"], "no_display", "{answer}");
+}
+
+/// When every database sets `serve_logins = false` there is no browser
+/// socket.
+#[test]
+fn kpa_serve_has_no_browser_socket_when_every_database_opts_out() {
+    let config = format!(
+        "{}serve_logins = false\n",
+        config_toml("exit 1", &common::password_db().display().to_string())
+    );
+    let daemon = Daemon::spawn_config(&config, Stdio::null());
+
+    // The JSON socket answering means startup is over.
+    assert_eq!(daemon.run(&["status"])["ok"], true);
+    assert!(!daemon.browser_socket().exists());
+}
+
+/// A browser socket that can't be bound stops `kpa serve`, as the agent's
+/// does: here another process listens on the path.
+#[test]
+fn kpa_serve_stops_when_the_browser_socket_cannot_be_bound() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = kpa::frontends::browser::socket_path(dir.path());
+    let socket_dir = socket.parent().expect("a parent");
+    std::fs::create_dir(socket_dir).expect("socket dir");
+    std::fs::set_permissions(
+        socket_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("mode");
+    let _other = UnixListener::bind(&socket).expect("another listener");
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        config_toml("exit 1", &common::password_db().display().to_string()),
+    )
+    .expect("config");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+        .arg("serve")
+        .arg("--socket")
+        .arg(dir.path().join("sock"))
+        .arg("--config")
+        .arg(&config_path)
+        .env("XDG_RUNTIME_DIR", dir.path())
+        .output()
+        .expect("failed to run kpa serve");
+
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("browser socket"), "{stderr}");
+}
+
 /// A daemon whose idle timeout is `idle`, with the fixture unlockable.
 fn idle_daemon(idle: &str) -> InProcessDaemon {
     let config = format!(
@@ -874,11 +948,11 @@ fn status_reports_whether_a_copy_would_land() {
     assert_eq!(outside.run(&["status"])["can_copy"], false);
 }
 
-/// The daemon names its own version in its first log line, so an operator
-/// reading `journalctl` (or this test, reading piped stderr) doesn't have
-/// to separately ask it.
+/// The daemon opens its log with a block that names its own version and
+/// what it serves, so an operator reading `journalctl` (or this test, reading
+/// piped stderr) doesn't have to separately ask it.
 #[test]
-fn serve_logs_its_version_on_startup() {
+fn serve_prints_what_it_serves_on_startup() {
     use std::io::Read;
 
     let mut daemon = Daemon::spawn(&format!("printf %s '{}'", common::PASSWORD), Stdio::piped());
@@ -891,9 +965,95 @@ fn serve_logs_its_version_on_startup() {
     let mut log = String::new();
     stderr.read_to_string(&mut log).expect("read log");
 
+    let control = daemon.socket.display();
+    let browser = daemon.browser_socket();
+    for row in [
+        format!("Version: kpa {}", kpa::VERSION),
+        format!("Control socket: {control}"),
+        "SSH agent socket: off: no database sets serve_ssh_keys".to_string(),
+        format!("Browser socket: {}", browser.display()),
+        "Databases: personal".to_string(),
+        "Log level: info".to_string(),
+    ] {
+        assert!(log.contains(&row), "{row:?} is not in\n{log}");
+    }
+    // What opens the log is an ordinary `info` line, and the rows follow it.
+    let mut lines = log.lines();
     assert!(
-        log.contains(&format!("kpa {} listening on", kpa::VERSION)),
+        lines
+            .next()
+            .is_some_and(|line| line.ends_with(" INFO  kpa starting up")),
         "{log}"
+    );
+    let version = format!("Version: kpa {}", kpa::VERSION);
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.contains(" INFO  ") && line.ends_with(&version)),
+        "{log}"
+    );
+}
+
+/// A socket that isn't served says why in the same block.
+#[test]
+fn the_startup_block_says_why_a_socket_is_off() {
+    use std::io::Read;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("sock");
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "{}serve_logins = false\n",
+            config_toml("exit 1", &common::password_db().display().to_string())
+        ),
+    )
+    .expect("config");
+    let spawn = |runtime_dir: Option<&Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kpa"));
+        command
+            .arg("serve")
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--config")
+            .arg(&config_path)
+            .stderr(Stdio::piped());
+        match runtime_dir {
+            Some(dir) => command.env("XDG_RUNTIME_DIR", dir),
+            None => command.env_remove("XDG_RUNTIME_DIR"),
+        };
+        command.spawn().expect("failed to spawn kpa serve")
+    };
+    let log_of = |mut child: Child| {
+        wait_until_listening(&socket, "kpa serve did not start");
+        assert_eq!(common::run_cli(&socket, &["status"])["ok"], true);
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        let mut log = String::new();
+        stderr.read_to_string(&mut log).expect("read log");
+        let _ = std::fs::remove_file(&socket);
+        log
+    };
+
+    let opted_out = log_of(spawn(Some(dir.path())));
+    assert!(
+        opted_out.contains("Browser socket: off: every database sets serve_logins = false"),
+        "{opted_out}"
+    );
+
+    // Serving logins again, but with nowhere to put the socket.
+    std::fs::write(
+        &config_path,
+        config_toml("exit 1", &common::password_db().display().to_string()),
+    )
+    .expect("config");
+    let no_runtime_dir = log_of(spawn(None));
+    assert!(
+        no_runtime_dir
+            .contains("Browser socket: off: XDG_RUNTIME_DIR is not set to an absolute path"),
+        "{no_runtime_dir}"
     );
 }
 

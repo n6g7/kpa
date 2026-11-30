@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use kpa::config::Config;
 use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
+use kpa::frontends::browser;
 use kpa::frontends::control::client::{
     self, Format, ssh_grants_report, ssh_keys_report, ssh_requests_report, status_report,
 };
@@ -19,7 +20,7 @@ use kpa::frontends::control::proto::{
     CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
     StatusResponse,
 };
-use kpa::log::{self, Level};
+use kpa::log::{self, Level, Status};
 use kpa::output::report_error;
 use kpa::paths::Paths;
 use kpa::socket;
@@ -311,17 +312,68 @@ fn run_serve(
         None
     };
 
-    log::set_level(log_level.unwrap_or(config.log_level));
-    log::info(format_args!(
-        "kpa {} listening on {}",
-        kpa::VERSION,
-        socket_path.display()
-    ));
-    let agent = agent.map(|(path, listener)| {
-        log::info(format_args!("ssh agent listening on {}", path.display()));
-        listener
-    });
-    daemon::serve(config, paths, listener, agent, Source::system());
+    // The browser socket (`docs/browser.md` § 7.3), at a path of its own that
+    // the native messaging host finds without a config, bound unless every
+    // database opts out of serving logins. Without a runtime directory there
+    // is nowhere for the host to look, so there is no socket (a headless
+    // setup runs that way), and the intro says so.
+    let serves_logins = config.databases.iter().any(|cfg| cfg.serve_logins);
+    let browser = match paths.runtime_dir.as_deref() {
+        Some(runtime_dir) if serves_logins => {
+            let path = browser::socket_path(runtime_dir);
+            match socket::bind_socket(&path) {
+                Ok(listener) => Some((path, listener)),
+                Err(err) => {
+                    report_error(format_args!(
+                        "binding the browser socket {}: {err}",
+                        path.display()
+                    ));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
+
+    let level = log_level.unwrap_or(config.log_level);
+    log::set_level(level);
+    // Each socket's path, or why there is none: what a user wonders when one
+    // they expect isn't there.
+    let served = |path: &Path| (path.display().to_string(), Status::On);
+    let (control_row, control_status) = served(socket_path);
+    let (agent_row, agent_status) = match &agent {
+        Some((path, _)) => served(path),
+        None => (
+            "off: no database sets serve_ssh_keys".to_string(),
+            Status::Off,
+        ),
+    };
+    let (browser_row, browser_status) = match &browser {
+        Some((path, _)) => served(path),
+        None if !serves_logins => (
+            "off: every database sets serve_logins = false".to_string(),
+            Status::Off,
+        ),
+        None => (
+            "off: XDG_RUNTIME_DIR is not set to an absolute path".to_string(),
+            Status::Off,
+        ),
+    };
+    let databases: Vec<&str> = config.databases.iter().map(|db| db.name.as_str()).collect();
+    log::intro(
+        "kpa starting up",
+        &[
+            ("Version", &format!("kpa {}", kpa::VERSION), Status::Plain),
+            ("Control socket", &control_row, control_status),
+            ("SSH agent socket", &agent_row, agent_status),
+            ("Browser socket", &browser_row, browser_status),
+            ("Databases", &databases.join(", "), Status::Plain),
+            ("Log level", level.name(), Status::Plain),
+        ],
+    );
+    let agent = agent.map(|(_, listener)| listener);
+    let browser = browser.map(|(_, listener)| listener);
+    daemon::serve(config, paths, listener, agent, browser, Source::system());
     ExitCode::SUCCESS
 }
 

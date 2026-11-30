@@ -3,18 +3,28 @@
 //! database while its guard lives, so nothing is copied until a front end
 //! copies the one value it serves. KeePass's own conventions are decided
 //! here and nowhere else: which entries are current, which field is a
-//! one-time-password seed, and that an attachment is only ever used to derive
-//! something. Nothing here makes a code or applies a rule about what a front
-//! end may show.
+//! one-time-password seed, that an attachment is only ever used to derive
+//! something, which entries are in the recycle bin, and which a KeePass
+//! client keeps out of browsers. Nothing here makes a code or applies a rule
+//! about what a front end may show.
 
 use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use keepass::Database;
-use keepass::db::{AttachmentRef, EntryId, EntryRef, GroupId, GroupRef};
+use keepass::db::{
+    AttachmentRef, CustomDataItem, CustomDataValue, EntryId, EntryRef, GroupId, GroupRef,
+};
 use uuid::Uuid;
 
 use super::fields;
 use super::secret::{Secret, Value};
+
+/// The custom data key with which a KeePass client marks an entry, or a group
+/// and everything in it, as kept out of browsers.
+const BROWSER_HIDE_ENTRY: &str = "BrowserHideEntry";
 
 /// One entry of an open database.
 pub struct Entry<'a> {
@@ -69,6 +79,36 @@ impl<'a> Entry<'a> {
         &self.group.name
     }
 
+    /// Whether the entry is in the recycle bin.
+    pub fn in_recycle_bin(&self) -> bool {
+        self.in_recycle_bin
+    }
+
+    /// Whether the entry, or a group above it, carries the custom data
+    /// `BrowserHideEntry` set to `true`: a KeePass client's mark for an entry
+    /// kept out of browsers. Walks up iteratively and stops at a group it has
+    /// seen, so a malformed parent chain can't loop.
+    pub fn hidden_from_browsers(&self) -> bool {
+        if marks_browser_hidden(&self.entry.custom_data) {
+            return true;
+        }
+        let mut seen = HashSet::new();
+        let mut group = Some(self.group.id());
+        while let Some(id) = group {
+            if !seen.insert(id) {
+                break;
+            }
+            let Some(above) = self.db.group(id) else {
+                break;
+            };
+            if marks_browser_hidden(&above.custom_data) {
+                return true;
+            }
+            group = above.parent().map(|parent| parent.id());
+        }
+        false
+    }
+
     /// The entry's string fields that have a value, in no particular order.
     pub fn fields(&self) -> impl Iterator<Item = Field<'_>> {
         self.entry.fields.iter().filter_map(|(key, raw)| {
@@ -108,6 +148,23 @@ impl<'a> Entry<'a> {
             name,
             value: Value::DeriveOnly(Secret::new(attachment.data.get().as_slice())),
         })
+    }
+}
+
+/// Whether `custom_data` holds `BrowserHideEntry` set to `true`. `keepass`
+/// reads a custom-data value that decodes as base64 as binary, and `true`
+/// does, so the value counts as `true` as text, or as the bytes base64 makes
+/// of `true`.
+fn marks_browser_hidden(custom_data: &HashMap<String, CustomDataItem>) -> bool {
+    match custom_data
+        .get(BROWSER_HIDE_ENTRY)
+        .and_then(|item| item.value.as_ref())
+    {
+        Some(CustomDataValue::String(text)) => text == "true",
+        Some(CustomDataValue::Binary(bytes)) => {
+            BASE64.decode("true").is_ok_and(|decoded| *bytes == decoded)
+        }
+        None => false,
     }
 }
 

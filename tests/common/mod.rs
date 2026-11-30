@@ -99,6 +99,7 @@ pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {
             path: path.to_path_buf(),
             keyfile: None,
             serve_ssh_keys: true,
+            serve_logins: true,
             ssh_keys: Vec::new(),
         }],
         std::time::Duration::from_secs(3600),
@@ -370,6 +371,69 @@ pub fn start_ssh_agent(daemon: &InProcessDaemon) -> SshAgent {
         socket,
         _socket_dir: socket_dir,
     }
+}
+
+/// The running browser socket for a `daemon`, in its own tempdir.
+pub struct BrowserSocket {
+    pub path: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+pub fn start_browser(daemon: &InProcessDaemon) -> BrowserSocket {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("browser.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind browser socket");
+    kpa::authn::assume_cgroup(&path, &daemon.cgroup);
+    let serving = Arc::clone(&daemon.daemon);
+    std::thread::spawn(move || serving.serve_browser(listener));
+    BrowserSocket { path, _dir: dir }
+}
+
+/// One entry of a database written by [`write_login_db`].
+pub struct LoginEntry<'a> {
+    pub title: &'a str,
+    pub fields: &'a [(&'a str, &'a str)],
+}
+
+/// Writes a real database to `path` that [`PASSWORD`] opens, holding `entries`
+/// with the string fields they name. Its key derivation is one round, so
+/// unlocking it is quick.
+pub fn write_login_db(path: &Path, entries: &[LoginEntry<'_>]) {
+    let mut db = keepass::Database::new();
+    {
+        let mut root = db.root_mut();
+        for entry in entries {
+            let mut added = root.add_entry();
+            added.set_unprotected(keepass::db::fields::TITLE, entry.title);
+            for (key, value) in entry.fields {
+                added.set_unprotected(*key, *value);
+            }
+        }
+    }
+    db.config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 1 };
+    let mut file = std::fs::File::create(path).expect("create the database file");
+    db.save(
+        &mut file,
+        keepass::DatabaseKey::new().with_password(PASSWORD),
+    )
+    .expect("save the database");
+}
+
+/// Sends `line`, newline-terminated, on a new connection to `socket` and
+/// returns the answer, parsed.
+pub fn ask_line(socket: &Path, line: &str) -> serde_json::Value {
+    use std::io::{BufRead, Write};
+
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("connect");
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .expect("send");
+    let mut answer = String::new();
+    std::io::BufReader::new(stream)
+        .read_line(&mut answer)
+        .expect("read the answer");
+    serde_json::from_str(answer.trim())
+        .unwrap_or_else(|err| panic!("could not decode answer {answer:?}: {err}"))
 }
 
 /// How long a test waits on a pty for what a spawned `kpa` writes there. It

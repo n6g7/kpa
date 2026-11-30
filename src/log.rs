@@ -10,6 +10,9 @@
 //! A line to a terminal or file starts with a local-time RFC 3339 timestamp. Under journald
 //! there is none: the journal stamps its own, and a second clock here would
 //! only disagree with it.
+//!
+//! The one exception to a line per event is [`intro`], the block the daemon
+//! opens its log with: what it serves and how, laid out to be read.
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat};
 use std::fmt::{self, Write as _};
@@ -39,6 +42,16 @@ pub enum Level {
 }
 
 impl Level {
+    /// The name the config and `--log-level` give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Error => "error",
+            Level::Warn => "warn",
+            Level::Info => "info",
+            Level::Debug => "debug",
+        }
+    }
+
     /// Upper case and padded to a common width, so messages line up.
     fn label(self) -> &'static str {
         match self {
@@ -109,6 +122,88 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
+/// What a row of [`intro`] says about its value: whether something is served,
+/// shown in colour on a terminal that has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// A fact that is neither: the version, the log level.
+    Plain,
+    /// Something kpa serves.
+    On,
+    /// Something kpa does not serve; the value says why.
+    Off,
+}
+
+impl Status {
+    /// The SGR colour code of a value: green and yellow, which every terminal
+    /// theme draws to be read on its own background.
+    fn colour(self) -> Option<&'static str> {
+        match self {
+            Status::Plain => None,
+            Status::On => Some("32"),
+            Status::Off => Some("33"),
+        }
+    }
+}
+
+/// Write what a log opens with, at `info`: a line that says `heading`, then
+/// one row per fact, its label right-aligned so the values line up. Every line
+/// is an ordinary `info` one, with the prefix of any other, and all share one
+/// timestamp. On a terminal a value is coloured by its [`Status`]. Written in
+/// one piece, so nothing else lands inside it. What a row says follows the
+/// rule for every line: names and kinds, never what a database holds.
+pub fn intro(heading: &str, rows: &[(&str, &str, Status)]) {
+    if !enabled(Level::Info) {
+        return;
+    }
+    let block = format_intro(style(), Local::now().fixed_offset(), heading, rows);
+    let _ = std::io::stderr().lock().write_all(block.as_bytes());
+}
+
+/// The lines [`intro`] writes. Control characters in any piece are escaped, as
+/// in a line, so a value cannot start another line.
+fn format_intro(
+    style: Style,
+    now: DateTime<FixedOffset>,
+    heading: &str,
+    rows: &[(&str, &str, Status)],
+) -> String {
+    let width = rows
+        .iter()
+        .map(|(label, _, _)| label.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut block = format_line(Level::Info, style, now, format_args!("{heading}"));
+    for (label, value, status) in rows {
+        block.push_str(&prefix(Level::Info, style, now));
+        let pad = width - label.chars().count();
+        block.push_str(&" ".repeat(pad + 2));
+        push_escaped(&mut block, label);
+        block.push_str(": ");
+        match status.colour().filter(|_| style == Style::Colour) {
+            Some(colour) => {
+                let _ = write!(block, "\x1b[{colour}m");
+                push_escaped(&mut block, value);
+                block.push_str("\x1b[0m");
+            }
+            None => push_escaped(&mut block, value),
+        }
+        block.push('\n');
+    }
+    block
+}
+
+/// Append `text`, control characters escaped.
+fn push_escaped(into: &mut String, text: &str) {
+    for c in text.chars() {
+        if c.is_control() {
+            let _ = write!(into, "{}", c.escape_default());
+        } else {
+            into.push(c);
+        }
+    }
+}
+
 /// How lines are laid out, decided once from where stderr goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
@@ -158,8 +253,19 @@ fn format_line(
     now: DateTime<FixedOffset>,
     args: fmt::Arguments<'_>,
 ) -> String {
+    let mut line = prefix(level, style, now);
+    let mut message = String::new();
+    let _ = message.write_fmt(args);
+    push_escaped(&mut line, &message);
+    line.push('\n');
+    line
+}
+
+/// What starts every line: the timestamp and the level, or under journald the
+/// priority.
+fn prefix(level: Level, style: Style, now: DateTime<FixedOffset>) -> String {
     let stamp = now.to_rfc3339_opts(SecondsFormat::Secs, true);
-    let mut line = match style {
+    match style {
         Style::Journal => format!("<{}>", level.priority()),
         Style::Plain => format!("{} {} ", stamp, level.label()),
         Style::Colour => format!(
@@ -168,18 +274,7 @@ fn format_line(
             level.colour(),
             level.label()
         ),
-    };
-    let mut message = String::new();
-    let _ = message.write_fmt(args);
-    for c in message.chars() {
-        if c.is_control() {
-            let _ = write!(line, "{}", c.escape_default());
-        } else {
-            line.push(c);
-        }
     }
-    line.push('\n');
-    line
 }
 
 /// Whether stderr is the journal. systemd sets `JOURNAL_STREAM` to the
@@ -287,6 +382,62 @@ mod tests {
         assert_eq!(line.matches('\n').count(), 1, "{line:?}");
         assert!(line.ends_with('\n'));
         assert!(!line.contains('\x1b'));
+    }
+
+    const ROWS: [(&str, &str, Status); 3] = [
+        ("Version", "kpa 1.2.3", Status::Plain),
+        ("Control socket", "/run/example/kpa/sock", Status::On),
+        ("SSH agent", "off: no database serves SSH keys", Status::Off),
+    ];
+
+    #[test]
+    fn an_intro_is_info_lines_with_the_usual_prefix_and_the_labels_aligned_to_the_right() {
+        assert_eq!(
+            format_intro(Style::Plain, epoch(), "kpa starting up", &ROWS),
+            "1970-01-01T00:00:00Z INFO  kpa starting up\n\
+             1970-01-01T00:00:00Z INFO           Version: kpa 1.2.3\n\
+             1970-01-01T00:00:00Z INFO    Control socket: /run/example/kpa/sock\n\
+             1970-01-01T00:00:00Z INFO         SSH agent: off: no database serves SSH keys\n"
+        );
+    }
+
+    #[test]
+    fn an_intro_under_journald_is_info_lines_with_the_same_indent() {
+        assert_eq!(
+            format_intro(Style::Journal, epoch(), "kpa starting up", &ROWS),
+            "<6>kpa starting up\n\
+             <6>         Version: kpa 1.2.3\n\
+             <6>  Control socket: /run/example/kpa/sock\n\
+             <6>       SSH agent: off: no database serves SSH keys\n"
+        );
+    }
+
+    /// Only on a terminal that can show it, and only the value, by its
+    /// status: green for what is served, yellow for what is off. The prefix
+    /// is any line's, a dim timestamp and a coloured level.
+    #[test]
+    fn an_intro_on_a_terminal_colours_the_values_by_status() {
+        let block = format_intro(Style::Colour, epoch(), "kpa starting up", &ROWS);
+        let lines: Vec<&str> = block.lines().collect();
+        let prefix = "\x1b[2m1970-01-01T00:00:00Z\x1b[0m \x1b[32mINFO \x1b[0m ";
+        assert_eq!(lines[0], format!("{prefix}kpa starting up"));
+        assert_eq!(lines[1], format!("{prefix}         Version: kpa 1.2.3"));
+        assert_eq!(
+            lines[2],
+            format!("{prefix}  Control socket: \x1b[32m/run/example/kpa/sock\x1b[0m")
+        );
+        assert_eq!(
+            lines[3],
+            format!("{prefix}       SSH agent: \x1b[33moff: no database serves SSH keys\x1b[0m")
+        );
+    }
+
+    #[test]
+    fn an_intro_value_cannot_start_another_line() {
+        let rows = [("Path", "/a\n<3>b\x1b[2J", Status::On)];
+        let block = format_intro(Style::Journal, epoch(), "h", &rows);
+        assert_eq!(block.lines().count(), 2, "{block:?}");
+        assert!(!block.contains('\x1b'));
     }
 
     #[test]

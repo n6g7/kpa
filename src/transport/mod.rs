@@ -1,7 +1,7 @@
 //! A Unix socket that serves one line of JSON and gives one answer per
-//! connection, to the daemon's own user only. The control socket is served
-//! by it: a front end writes a [`Handler`], and the transport owns the
-//! connection.
+//! connection, to the daemon's own user only. The control socket and the
+//! browser socket are served by it: a front end writes a [`Handler`], and the
+//! transport owns the connection.
 //!
 //! The limits below (request size, I/O deadlines, concurrent connections)
 //! exist because one crashed daemon loses every unlocked database at once:

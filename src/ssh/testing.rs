@@ -131,6 +131,7 @@ pub(crate) fn database(name: &str, ssh_keys: Vec<SshKeyConfig>) -> DatabaseConfi
         path: format!("/{name}.kdbx").into(),
         keyfile: None,
         serve_ssh_keys: true,
+        serve_logins: true,
         ssh_keys,
     }
 }

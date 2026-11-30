@@ -33,11 +33,12 @@ are the dependency graph; there is no arrow between two front ends.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins | `databases`, `otp`, `authz`, `authn`, `display_session`, `transport` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
 | `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
-| `main` (the binary) | arguments, hardening, dispatch | `daemon`, `config`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::auto_lock` (`Source`) |
+| `main` (the binary) | arguments, hardening, dispatch | `daemon`, `config`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path), `frontends::auto_lock` (`Source`) |
 
 ## Between subsystems
 
@@ -124,6 +125,12 @@ src/
       client/           the CLI's side: mod.rs, tty.rs, status_report.rs,
                         ssh_keys_report.rs, ssh_requests_report.rs; pick/ is `kpa pick` (the
                         flow, the keys, what fzf is shown, running fzf)
+    browser/            the browser socket
+      mod.rs            Api (what the handlers share), the socket's path
+      proto.rs          requests, answers and errors; the protocol's own version
+      origin.rs         the page's origin, and an entry URL's scheme, host and port
+      matching.rs       which entries are offered for an origin, and how closely
+      logins.rs         the `logins` op: the listing and its order
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve
       agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
                         identities, the sign flow, prompts, signing
