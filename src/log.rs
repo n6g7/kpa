@@ -122,55 +122,75 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
-/// Write the block a log opens with, at `info`: a `heading`, one row per fact
-/// with its label right-aligned so the values line up, and a `closing` line
-/// that says the log follows. It has no timestamps, as it is not an event;
-/// under journald each line is `info`, and the blank lines that set the block
-/// apart on a terminal are left out. Written in one piece, so nothing else
-/// lands inside it. What a row says follows the rule for every line: names and
-/// kinds, never what a database holds.
-pub fn intro(heading: &str, rows: &[(&str, &str)], closing: &str) {
+/// What a row of [`intro`] says about its value: whether something is served,
+/// shown in colour on a terminal that has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// A fact that is neither: the version, the log level.
+    Plain,
+    /// Something kpa serves.
+    On,
+    /// Something kpa does not serve; the value says why.
+    Off,
+}
+
+impl Status {
+    /// The SGR colour code of a value: green and yellow, which every terminal
+    /// theme draws to be read on its own background.
+    fn colour(self) -> Option<&'static str> {
+        match self {
+            Status::Plain => None,
+            Status::On => Some("32"),
+            Status::Off => Some("33"),
+        }
+    }
+}
+
+/// Write the block a log opens with, at `info`: one row per fact, its label
+/// right-aligned so the values line up, and a blank line after. It has no
+/// timestamps, as it is not an event. Under journald each row is an `info`
+/// line, without the blank one. On a terminal a value is coloured by its
+/// [`Status`]; elsewhere there is no colour. Written in one piece, so nothing
+/// else lands inside it. What a row says follows the rule for every line:
+/// names and kinds, never what a database holds.
+pub fn intro(rows: &[(&str, &str, Status)]) {
     if !enabled(Level::Info) {
         return;
     }
-    let block = format_intro(style(), heading, rows, closing);
+    let block = format_intro(style(), rows);
     let _ = std::io::stderr().lock().write_all(block.as_bytes());
 }
 
 /// The block [`intro`] writes. Control characters in any piece are escaped, as
 /// in a line, so a value cannot start another line.
-fn format_intro(style: Style, heading: &str, rows: &[(&str, &str)], closing: &str) -> String {
-    let width = rows.iter().map(|(label, _)| label.chars().count()).max();
+fn format_intro(style: Style, rows: &[(&str, &str, Status)]) -> String {
+    let width = rows
+        .iter()
+        .map(|(label, _, _)| label.chars().count())
+        .max()
+        .unwrap_or(0);
     let mut block = String::new();
-    // One line of the block, `bold` for a heading on a terminal.
-    let mut line = |text: &str, bold: bool| {
-        match style {
-            Style::Journal => {
-                if text.is_empty() {
-                    return;
-                }
-                let _ = write!(block, "<{}>", Level::Info.priority());
+    for (label, value, status) in rows {
+        if style == Style::Journal {
+            let _ = write!(block, "<{}>", Level::Info.priority());
+        }
+        let pad = width - label.chars().count();
+        block.push_str(&" ".repeat(pad + 2));
+        push_escaped(&mut block, label);
+        block.push_str(": ");
+        match status.colour().filter(|_| style == Style::Colour) {
+            Some(colour) => {
+                let _ = write!(block, "\x1b[{colour}m");
+                push_escaped(&mut block, value);
+                block.push_str("\x1b[0m");
             }
-            Style::Plain | Style::Colour => {}
-        }
-        let bold = bold && style == Style::Colour;
-        if bold {
-            block.push_str("\x1b[1m");
-        }
-        push_escaped(&mut block, text);
-        if bold {
-            block.push_str("\x1b[0m");
+            None => push_escaped(&mut block, value),
         }
         block.push('\n');
-    };
-    line(&format!("==> {heading}:"), true);
-    line("", false);
-    for (label, value) in rows {
-        let pad = width.unwrap_or(0) - label.chars().count();
-        line(&format!("{}{label}: {value}", " ".repeat(pad + 2)), false);
     }
-    line("", false);
-    line(&format!("==> {closing}"), true);
+    if style != Style::Journal {
+        block.push('\n');
+    }
     block
 }
 
@@ -359,67 +379,58 @@ mod tests {
         assert!(!line.contains('\x1b'));
     }
 
-    const ROWS: [(&str, &str); 3] = [
-        ("Version", "kpa 1.2.3"),
-        ("Control socket", "/run/example/kpa/sock"),
-        ("SSH agent", "off: no database serves SSH keys"),
+    const ROWS: [(&str, &str, Status); 3] = [
+        ("Version", "kpa 1.2.3", Status::Plain),
+        ("Control socket", "/run/example/kpa/sock", Status::On),
+        ("SSH agent", "off: no database serves SSH keys", Status::Off),
     ];
 
     #[test]
     fn an_intro_aligns_the_labels_to_the_right() {
         assert_eq!(
-            format_intro(
-                Style::Plain,
-                "kpa server configuration",
-                &ROWS,
-                "kpa started!"
-            ),
-            "==> kpa server configuration:\n\
-             \n\
-             \x20        Version: kpa 1.2.3\n\
+            format_intro(Style::Plain, &ROWS),
+            "         Version: kpa 1.2.3\n\
              \x20 Control socket: /run/example/kpa/sock\n\
              \x20      SSH agent: off: no database serves SSH keys\n\
-             \n\
-             ==> kpa started!\n"
+             \n"
         );
     }
 
     #[test]
-    fn an_intro_under_journald_is_info_lines_without_the_blank_ones() {
-        let block = format_intro(
-            Style::Journal,
-            "kpa server configuration",
-            &ROWS,
-            "kpa started!",
-        );
+    fn an_intro_under_journald_is_info_lines_without_a_blank_one() {
+        let block = format_intro(Style::Journal, &ROWS);
         let lines: Vec<&str> = block.lines().collect();
-        assert_eq!(lines.len(), 5, "{block:?}");
+        assert_eq!(lines.len(), 3, "{block:?}");
         assert!(
             lines.iter().all(|line| line.starts_with("<6>")),
             "{block:?}"
         );
-        assert_eq!(lines[0], "<6>==> kpa server configuration:");
-        assert_eq!(lines[1], "<6>         Version: kpa 1.2.3");
+        assert_eq!(lines[0], "<6>         Version: kpa 1.2.3");
+        assert!(!block.contains('\x1b'));
     }
 
+    /// Only on a terminal that can show it, and only the value, by its
+    /// status: green for what is served, yellow for what is off.
     #[test]
-    fn an_intro_on_a_terminal_has_a_bold_heading_and_nothing_else_coloured() {
-        let block = format_intro(
-            Style::Colour,
-            "kpa server configuration",
-            &ROWS,
-            "kpa started!",
+    fn an_intro_on_a_terminal_colours_the_values_by_status() {
+        let block = format_intro(Style::Colour, &ROWS);
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[0], "         Version: kpa 1.2.3");
+        assert_eq!(
+            lines[1],
+            "  Control socket: \x1b[32m/run/example/kpa/sock\x1b[0m"
         );
-        assert!(block.starts_with("\x1b[1m==> kpa server configuration:\x1b[0m\n"));
-        assert!(block.ends_with("\x1b[1m==> kpa started!\x1b[0m\n"));
-        assert_eq!(block.matches('\x1b').count(), 4, "{block:?}");
+        assert_eq!(
+            lines[2],
+            "       SSH agent: \x1b[33moff: no database serves SSH keys\x1b[0m"
+        );
     }
 
     #[test]
     fn an_intro_value_cannot_start_another_line() {
-        let rows = [("Path", "/a\n<3>b\x1b[2J")];
-        let block = format_intro(Style::Journal, "h", &rows, "c");
-        assert_eq!(block.lines().count(), 3, "{block:?}");
+        let rows = [("Path", "/a\n<3>b\x1b[2J", Status::On)];
+        let block = format_intro(Style::Journal, &rows);
+        assert_eq!(block.lines().count(), 1, "{block:?}");
         assert!(!block.contains('\x1b'));
     }
 

@@ -20,7 +20,7 @@ use kpa::frontends::control::proto::{
     CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
     StatusResponse,
 };
-use kpa::log::{self, Level};
+use kpa::log::{self, Level, Status};
 use kpa::output::report_error;
 use kpa::paths::Paths;
 use kpa::socket;
@@ -339,28 +339,35 @@ fn run_serve(
     log::set_level(level);
     // Each socket's path, or why there is none: what a user wonders when one
     // they expect isn't there.
-    let agent_row = match &agent {
-        Some((path, _)) => path.display().to_string(),
-        None => "off: no database sets serve_ssh_keys".to_string(),
+    let served = |path: &Path| (path.display().to_string(), Status::On);
+    let (control_row, control_status) = served(socket_path);
+    let (agent_row, agent_status) = match &agent {
+        Some((path, _)) => served(path),
+        None => (
+            "off: no database sets serve_ssh_keys".to_string(),
+            Status::Off,
+        ),
     };
-    let browser_row = match &browser {
-        Some((path, _)) => path.display().to_string(),
-        None if !serves_logins => "off: every database sets serve_logins = false".to_string(),
-        None => "off: XDG_RUNTIME_DIR is not set to an absolute path".to_string(),
+    let (browser_row, browser_status) = match &browser {
+        Some((path, _)) => served(path),
+        None if !serves_logins => (
+            "off: every database sets serve_logins = false".to_string(),
+            Status::Off,
+        ),
+        None => (
+            "off: XDG_RUNTIME_DIR is not set to an absolute path".to_string(),
+            Status::Off,
+        ),
     };
     let databases: Vec<&str> = config.databases.iter().map(|db| db.name.as_str()).collect();
-    log::intro(
-        "kpa server configuration",
-        &[
-            ("Version", &format!("kpa {}", kpa::VERSION)),
-            ("Control socket", &socket_path.display().to_string()),
-            ("SSH agent socket", &agent_row),
-            ("Browser socket", &browser_row),
-            ("Databases", &databases.join(", ")),
-            ("Log level", level.name()),
-        ],
-        "kpa server started! Log data will stream in below:",
-    );
+    log::intro(&[
+        ("Version", &format!("kpa {}", kpa::VERSION), Status::Plain),
+        ("Control socket", &control_row, control_status),
+        ("SSH agent socket", &agent_row, agent_status),
+        ("Browser socket", &browser_row, browser_status),
+        ("Databases", &databases.join(", "), Status::Plain),
+        ("Log level", level.name(), Status::Plain),
+    ]);
     let agent = agent.map(|(_, listener)| listener);
     let browser = browser.map(|(_, listener)| listener);
     daemon::serve(config, paths, listener, agent, browser, Source::system());

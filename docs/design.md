@@ -579,4 +579,5 @@ and its host coming and going; `warn` failed or refused requests; `debug` why. U
 each line carries a `<N>` syslog priority prefix, so `journalctl -p warning`
 filters by level. At `info` and `debug`, `serve` opens its log with one block that names
 its version, each socket's path or why it is off, the configured databases and the log
-level, and has no timestamps. What a line may contain is under § Secrets.
+level, and has no timestamps; on a terminal that shows colour, a socket that is served is
+green and one that is off is yellow. What a line may contain is under § Secrets.

@@ -977,11 +977,6 @@ fn serve_prints_what_it_serves_on_startup() {
     ] {
         assert!(log.contains(&row), "{row:?} is not in\n{log}");
     }
-    assert!(log.starts_with("==> kpa server configuration:\n"), "{log}");
-    assert!(
-        log.contains("==> kpa server started! Log data will stream in below:\n"),
-        "{log}"
-    );
 }
 
 /// A socket that isn't served says why in the same block.
