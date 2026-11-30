@@ -89,6 +89,14 @@ pub enum Error {
     /// The requester isn't on the desktop, or the display session isn't
     /// active and unlocked (`docs/browser.md` § 5.5). Nothing is listed.
     NoDisplay,
+    /// The answer is over the 1 MiB a browser takes from a native messaging
+    /// host. Only the host makes this answer: it is the side that knows the
+    /// limit.
+    TooLarge,
+    /// There is no daemon to ask: the host found nothing on the browser
+    /// socket. Only the host makes this answer, so that the extension can
+    /// tell a missing daemon from a missing host.
+    DaemonUnreachable,
 }
 
 impl Error {
@@ -98,6 +106,8 @@ impl Error {
             Error::VersionMismatch { .. } => "version_mismatch",
             Error::MalformedRequest => "malformed_request",
             Error::NoDisplay => "no_display",
+            Error::TooLarge => "too_large",
+            Error::DaemonUnreachable => "daemon_unreachable",
         }
     }
 
@@ -111,6 +121,8 @@ impl Error {
             Error::NoDisplay => {
                 Some("no active, unlocked display session for the requester".to_string())
             }
+            Error::TooLarge => Some("the answer is over 1 MiB".to_string()),
+            Error::DaemonUnreachable => Some("no answer on kpa's browser socket".to_string()),
         }
     }
 }
@@ -266,7 +278,13 @@ mod tests {
             value,
             json!({"v": 1, "ok": false, "error": "malformed_request"})
         );
-        let value = serde_json::to_value(Response::Error(Error::NoDisplay)).unwrap();
-        assert_eq!(value["error"], "no_display");
+        for (error, code) in [
+            (Error::NoDisplay, "no_display"),
+            (Error::TooLarge, "too_large"),
+            (Error::DaemonUnreachable, "daemon_unreachable"),
+        ] {
+            let value = serde_json::to_value(Response::Error(error)).unwrap();
+            assert_eq!(value["error"], code);
+        }
     }
 }

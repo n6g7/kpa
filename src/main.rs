@@ -20,6 +20,7 @@ use kpa::frontends::control::proto::{
     CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
     StatusResponse,
 };
+use kpa::hardening;
 use kpa::log::{self, Level, Status};
 use kpa::output::report_error;
 use kpa::paths::Paths;
@@ -149,7 +150,7 @@ fn main() -> ExitCode {
 /// secrets and must never run dumpable, and the clients lose nothing by
 /// also refusing.
 fn dispatch(cli: Cli) -> ExitCode {
-    if let Err(err) = forbid_core_dumps() {
+    if let Err(err) = hardening::forbid_core_dumps() {
         report_error(format_args!("marking this process non-dumpable: {err}"));
         return ExitCode::FAILURE;
     }
@@ -248,20 +249,6 @@ fn default_socket_path(paths: &Paths) -> Result<PathBuf, String> {
         .ok_or_else(|| {
             "XDG_RUNTIME_DIR is not set to an absolute path; pass --socket explicitly".to_string()
         })
-}
-
-/// Mark this process non-dumpable (`PR_SET_DUMPABLE=0`), before anything
-/// secret is loaded. A crash then writes no core file readable by the
-/// user — with the decrypted vault in it — and, as a side effect, other
-/// processes running as the same user can no longer ptrace it or read its
-/// `/proc/<pid>/mem`, whatever the host's Yama setting.
-///
-/// That's kpa's claim only up to the host's `fs.suid_dumpable`: with it set
-/// to `2`, the kernel still writes a core for a non-dumpable process, just
-/// root-owned. Like the swap and ptrace notes in `docs/design.md` § Secrets, that
-/// part is a property of the machine, not of kpa.
-fn forbid_core_dumps() -> rustix::io::Result<()> {
-    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
 }
 
 fn run_serve(
@@ -380,28 +367,10 @@ fn run_serve(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
 
-    use super::{Cli, Command, dispatch, forbid_core_dumps};
-
-    /// `PR_SET_DUMPABLE` is process-wide, not per-thread, and `cargo test`
-    /// runs these in parallel in one process. The two tests below take
-    /// turns through this lock rather than racing each other's state.
-    static DUMPABLE_LOCK: Mutex<()> = Mutex::new(());
-
-    /// `docs/design.md` § Secrets promises the daemon is non-dumpable;
-    /// this is what makes that a fact about the code rather than the doc.
-    #[test]
-    fn the_daemon_marks_itself_non_dumpable() {
-        let _turn = DUMPABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        forbid_core_dumps().expect("prctl(PR_SET_DUMPABLE) should succeed");
-        assert_eq!(
-            dumpable_behavior().expect("prctl(PR_GET_DUMPABLE) should succeed"),
-            DumpableBehavior::NotDumpable
-        );
-    }
+    use super::{Cli, Command, dispatch};
 
     /// `dispatch` marks a client non-dumpable too, not just the daemon, and
     /// does it before the subcommand runs. This drives it down the `Unlock`
@@ -411,9 +380,7 @@ mod tests {
     /// if one is attached.
     #[test]
     fn the_unlock_path_marks_itself_non_dumpable_before_dispatch() {
-        let _turn = DUMPABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Known starting state, regardless of whether the other test in
-        // this process already ran.
+        // A known starting state.
         set_dumpable_behavior(DumpableBehavior::Dumpable)
             .expect("prctl(PR_SET_DUMPABLE) should succeed");
 

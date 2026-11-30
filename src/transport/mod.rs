@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use self::request::{MAX_REQUEST_LEN, RequestLine, read_request};
+pub use self::request::MAX_REQUEST_LEN;
+use self::request::{RequestLine, read_request};
 use self::response::write_response;
 use crate::authn::Requester;
 use crate::authz;
