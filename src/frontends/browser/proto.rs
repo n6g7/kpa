@@ -3,8 +3,11 @@
 //! version of this protocol alone. It is not the control socket's: it has its
 //! own version, and speaks only what the browser extension needs.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::origin::Origin;
 
@@ -18,11 +21,34 @@ pub const VERSION: u32 = 1;
 pub enum Request {
     /// The logins that match a page.
     Logins(LoginsRequest),
+    /// The values of some fields of one of them.
+    Fill(FillRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct LoginsRequest {
     pub origin: Origin,
+}
+
+/// What `fill` asks for: the entry `uuid` of database `db`, which must be
+/// offered for `origin`, and the fields of it to answer with. A request for no
+/// field is not one: an answered fill counts as activity, and one that fills
+/// nothing would keep a database unlocked for nothing.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct FillRequest {
+    pub origin: Origin,
+    pub db: String,
+    pub uuid: Uuid,
+    #[serde(deserialize_with = "at_least_one")]
+    pub fields: Vec<Field>,
+}
+
+fn at_least_one<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
+    let fields = Vec::<Field>::deserialize(deserializer)?;
+    if fields.is_empty() {
+        return Err(serde::de::Error::custom("no field asked for"));
+    }
+    Ok(fields)
 }
 
 /// The one field of a request read before the rest is matched against
@@ -49,12 +75,23 @@ pub fn decode_request(line: &str) -> Result<Request, Error> {
 
 /// What a login has that a fill could put in a form: the names of the fields
 /// of an entry that have a value, or a seed to make a code from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
     Username,
     Password,
     Totp,
+}
+
+impl Field {
+    /// The name on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Field::Username => "username",
+            Field::Password => "password",
+            Field::Totp => "totp",
+        }
+    }
 }
 
 /// One entry offered for a page. A title or username the user marked
@@ -79,7 +116,20 @@ pub struct Logins {
     pub locked: Vec<String>,
 }
 
-/// Everything a request can fail with.
+/// The answer to `fill`: the value of each field asked for, in the order the
+/// request named them, and wiped when dropped. Its `Debug` shows how many
+/// there are, never what they are.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Values(pub Vec<(Field, Zeroizing<String>)>);
+
+impl fmt::Debug for Values {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Values({} fields)", self.0.len())
+    }
+}
+
+/// Everything a request can fail with. Those that are about one database
+/// name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The request's `v` is not [`VERSION`]; the answer names both.
@@ -97,6 +147,18 @@ pub enum Error {
     /// socket. Only the host makes this answer, so that the extension can
     /// tell a missing daemon from a missing host.
     DaemonUnreachable,
+    /// The database isn't configured, or sets `serve_logins = false`.
+    UnknownDb { db: String },
+    /// The database is locked.
+    Locked { db: String },
+    /// The database's file changed since it was unlocked, so it is locked
+    /// now.
+    Stale { db: String },
+    /// The database has no such entry, or the entry isn't offered for the
+    /// origin.
+    NotFound { db: String },
+    /// A field asked for is one the entry lacks.
+    FieldEmpty { db: String },
 }
 
 impl Error {
@@ -108,6 +170,27 @@ impl Error {
             Error::NoDisplay => "no_display",
             Error::TooLarge => "too_large",
             Error::DaemonUnreachable => "daemon_unreachable",
+            Error::UnknownDb { .. } => "unknown_db",
+            Error::Locked { .. } => "locked",
+            Error::Stale { .. } => "stale",
+            Error::NotFound { .. } => "not_found",
+            Error::FieldEmpty { .. } => "field_empty",
+        }
+    }
+
+    /// The database the error is about, if it is about one.
+    fn db(&self) -> Option<&str> {
+        match self {
+            Error::UnknownDb { db }
+            | Error::Locked { db }
+            | Error::Stale { db }
+            | Error::NotFound { db }
+            | Error::FieldEmpty { db } => Some(db),
+            Error::VersionMismatch { .. }
+            | Error::MalformedRequest
+            | Error::NoDisplay
+            | Error::TooLarge
+            | Error::DaemonUnreachable => None,
         }
     }
 
@@ -117,7 +200,12 @@ impl Error {
             Error::VersionMismatch { client_v } => Some(format!(
                 "client sent v{client_v}; this daemon speaks v{VERSION}"
             )),
-            Error::MalformedRequest => None,
+            Error::Stale { .. } => Some("database changed on disk".to_string()),
+            Error::MalformedRequest
+            | Error::UnknownDb { .. }
+            | Error::Locked { .. }
+            | Error::NotFound { .. }
+            | Error::FieldEmpty { .. } => None,
             Error::NoDisplay => {
                 Some("no active, unlocked display session for the requester".to_string())
             }
@@ -131,6 +219,7 @@ impl Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response {
     Logins(Logins),
+    Fill(Values),
     Error(Error),
 }
 
@@ -146,15 +235,36 @@ impl Serialize for Response {
                 map.serialize_entry("logins", &answer.logins)?;
                 map.serialize_entry("locked", &answer.locked)?;
             }
+            Response::Fill(values) => {
+                map.serialize_entry("ok", &true)?;
+                map.serialize_entry("values", &WireValues(values))?;
+            }
             Response::Error(err) => {
                 map.serialize_entry("ok", &false)?;
                 map.serialize_entry("error", err.code())?;
+                if let Some(db) = err.db() {
+                    map.serialize_entry("db", db)?;
+                }
                 if let Some(detail) = err.detail() {
                     map.serialize_entry("detail", &detail)?;
                 }
             }
         }
         map.end()
+    }
+}
+
+/// [`Values`] as the object `fill` answers with, by field name.
+struct WireValues<'a>(&'a Values);
+
+impl Serialize for WireValues<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(
+            self.0
+                .0
+                .iter()
+                .map(|(field, value)| (field, value.as_str())),
+        )
     }
 }
 
@@ -285,6 +395,116 @@ mod tests {
         ] {
             let value = serde_json::to_value(Response::Error(error)).unwrap();
             assert_eq!(value["error"], code);
+        }
+    }
+
+    #[test]
+    fn a_fill_request_names_an_origin_an_entry_and_fields() {
+        let line = r#"{"v":1,"op":"fill","origin":"https://example.com","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","fields":["username","password","totp"]}"#;
+
+        assert_eq!(
+            decode_request(line),
+            Ok(Request::Fill(FillRequest {
+                origin: origin("https://example.com"),
+                db: "personal".to_string(),
+                uuid: Uuid::nil(),
+                fields: vec![Field::Username, Field::Password, Field::Totp],
+            }))
+        );
+    }
+
+    #[test]
+    fn a_fill_request_that_is_missing_something_or_names_another_field_is_malformed() {
+        for line in [
+            r#"{"v":1,"op":"fill","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","fields":["password"]}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000"}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"not a uuid","fields":["password"]}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["notes"]}"#,
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["Password"]}"#,
+            // Nothing asked for: not a fill, so not activity.
+            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":[]}"#,
+            r#"{"v":1,"op":"fill","origin":"ftp://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+        ] {
+            assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_fill_answers_with_the_values_by_field_name() {
+        let answer = Response::Fill(Values(vec![
+            (Field::Password, Zeroizing::new("hunter2".to_string())),
+            (Field::Totp, Zeroizing::new("123456".to_string())),
+        ]));
+
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({
+                "v": 1,
+                "ok": true,
+                "values": {"password": "hunter2", "totp": "123456"},
+            })
+        );
+    }
+
+    #[test]
+    fn values_are_never_shown_by_debug() {
+        let values = Values(vec![(
+            Field::Password,
+            Zeroizing::new("hunter2".to_string()),
+        )]);
+
+        assert!(!format!("{values:?}").contains("hunter2"));
+        assert!(!format!("{:?}", Response::Fill(values)).contains("hunter2"));
+    }
+
+    #[test]
+    fn an_error_about_a_database_names_it() {
+        for (err, code) in [
+            (
+                Error::UnknownDb {
+                    db: "work".to_string(),
+                },
+                "unknown_db",
+            ),
+            (
+                Error::Locked {
+                    db: "work".to_string(),
+                },
+                "locked",
+            ),
+            (
+                Error::Stale {
+                    db: "work".to_string(),
+                },
+                "stale",
+            ),
+            (
+                Error::NotFound {
+                    db: "work".to_string(),
+                },
+                "not_found",
+            ),
+            (
+                Error::FieldEmpty {
+                    db: "work".to_string(),
+                },
+                "field_empty",
+            ),
+        ] {
+            let value = serde_json::to_value(Response::Error(err)).unwrap();
+            assert_eq!(value["v"], 1);
+            assert_eq!(value["ok"], false);
+            assert_eq!(value["error"], code);
+            assert_eq!(value["db"], "work", "{code}");
+        }
+    }
+
+    #[test]
+    fn a_field_is_named_on_the_wire_as_it_is_by_name() {
+        for field in [Field::Username, Field::Password, Field::Totp] {
+            assert_eq!(serde_json::to_value(field).unwrap(), field.name());
         }
     }
 }

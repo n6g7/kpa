@@ -282,3 +282,261 @@ fn a_request_with_a_file_descriptor_is_malformed() {
     let answer: Value = serde_json::from_str(answer.trim()).expect("an answer");
     assert_eq!(answer["error"], "malformed_request");
 }
+
+/// The uuid `logins` lists for the entry titled `title` of `https://github.com`.
+fn uuid_of(socket: &Path, title: &str) -> Value {
+    let answer = logins(socket, "https://github.com");
+    answer["logins"]
+        .as_array()
+        .expect("logins")
+        .iter()
+        .find(|login| login["title"] == title)
+        .unwrap_or_else(|| panic!("no login titled {title:?} in {answer}"))["uuid"]
+        .clone()
+}
+
+fn fill(socket: &Path, origin: &str, db: &str, uuid: &Value, fields: &[&str]) -> Value {
+    ask_line(
+        socket,
+        &json!({
+            "v": 1, "op": "fill", "origin": origin, "db": db, "uuid": uuid, "fields": fields,
+        })
+        .to_string(),
+    )
+}
+
+#[test]
+fn a_fill_answers_with_the_fields_asked_for_and_the_current_code() {
+    let setup = setup();
+    let uuid = uuid_of(&setup.socket.path, "GitHub");
+
+    let answer = fill(
+        &setup.socket.path,
+        "https://github.com",
+        "personal",
+        &uuid,
+        &["username", "password", "totp"],
+    );
+
+    let code = answer["values"]["totp"]
+        .as_str()
+        .expect("a code")
+        .to_string();
+    assert!(
+        code.len() >= 6 && code.chars().all(|c| c.is_ascii_digit()),
+        "{answer}"
+    );
+    assert_eq!(
+        answer,
+        json!({
+            "v": 1,
+            "ok": true,
+            "values": {"username": "alice", "password": "hunter2", "totp": code},
+        })
+    );
+
+    let only_password = fill(
+        &setup.socket.path,
+        "https://login.github.com",
+        "personal",
+        &uuid,
+        &["password"],
+    );
+    assert_eq!(
+        only_password,
+        json!({"v": 1, "ok": true, "values": {"password": "hunter2"}})
+    );
+}
+
+/// The uuid of `personal`'s entry for `example.org`, which has no username.
+fn uuid_of_other(socket: &Path) -> Value {
+    let answer = logins(socket, "https://example.org");
+    answer["logins"][0]["uuid"].clone()
+}
+
+#[test]
+fn a_fill_that_cannot_be_answered_says_why() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+    let uuid = uuid_of(socket, "GitHub");
+    let other = uuid_of_other(socket);
+    let github = "https://github.com";
+
+    // The code, and the database it is about.
+    let failure = |answer: Value| {
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert!(answer.get("values").is_none(), "{answer}");
+        (
+            answer["error"].as_str().expect("a code").to_string(),
+            answer["db"].as_str().expect("a database").to_string(),
+        )
+    };
+    let says = |code: &str, db: &str| (code.to_string(), db.to_string());
+
+    // An entry that exists, for a page it doesn't belong to.
+    assert_eq!(
+        failure(fill(
+            socket,
+            "https://github.org",
+            "personal",
+            &uuid,
+            &["password"]
+        )),
+        says("not_found", "personal")
+    );
+    assert_eq!(
+        failure(fill(
+            socket,
+            "http://github.com",
+            "personal",
+            &uuid,
+            &["password"]
+        )),
+        says("not_found", "personal")
+    );
+    // A field it lacks.
+    assert_eq!(
+        failure(fill(
+            socket,
+            "https://example.org",
+            "personal",
+            &other,
+            &["password", "username"]
+        )),
+        says("field_empty", "personal")
+    );
+    // Databases that are unknown, opted out of, or locked.
+    assert_eq!(
+        failure(fill(socket, github, "nope", &uuid, &["password"])),
+        says("unknown_db", "nope")
+    );
+    assert_eq!(
+        failure(fill(socket, github, "private", &uuid, &["password"])),
+        says("unknown_db", "private")
+    );
+    assert_eq!(
+        failure(fill(socket, github, "work", &uuid, &["password"])),
+        says("locked", "work")
+    );
+    // A field that is not one a fill takes, and none at all.
+    for fields in [&["notes"][..], &[][..]] {
+        let answer = fill(socket, github, "personal", &uuid, fields);
+        assert_eq!(answer["error"], "malformed_request", "{fields:?}");
+    }
+}
+
+#[test]
+fn a_fill_of_a_database_whose_file_changed_is_stale() {
+    let setup = setup();
+    let uuid = uuid_of(&setup.socket.path, "GitHub");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&setup.personal)
+        .expect("the database file");
+    file.write_all(b"changed").expect("write");
+
+    let answer = fill(
+        &setup.socket.path,
+        "https://github.com",
+        "personal",
+        &uuid,
+        &["password"],
+    );
+
+    assert_eq!(answer["error"], "stale");
+    assert_eq!(answer["db"], "personal");
+}
+
+#[test]
+fn off_the_desktop_a_fill_is_no_display_and_says_nothing_of_the_database() {
+    let setup = setup_on_desktop(false);
+
+    let answer = fill(
+        &setup.socket.path,
+        "https://github.com",
+        "personal",
+        &json!("00000000-0000-0000-0000-000000000000"),
+        &["password"],
+    );
+
+    assert_eq!(answer["error"], "no_display");
+    assert!(answer.get("values").is_none() && answer.get("db").is_none());
+}
+
+/// The gate is read once, when the request arrives (as `copy`'s is): a
+/// request that passed it is answered whole, even if the screen locks while
+/// it waits for the database; the next request is refused.
+#[test]
+fn a_screen_that_locks_during_a_fill_refuses_the_next_one() {
+    let setup = setup();
+    let socket = setup.socket.path.clone();
+    let uuid = uuid_of(&socket, "GitHub");
+    // Holding the database up keeps the fill inside the daemon.
+    let held = setup.daemon.databases.open("personal").expect("unlocked");
+
+    let waiting = {
+        let (socket, uuid) = (socket.clone(), uuid.clone());
+        std::thread::spawn(move || {
+            fill(
+                &socket,
+                "https://github.com",
+                "personal",
+                &uuid,
+                &["password"],
+            )
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    setup.daemon.set_display(DisplaySession::Locked {
+        id: "test".to_string(),
+        active: true,
+    });
+    drop(held);
+
+    let answered = waiting.join().expect("the fill");
+    assert_eq!(answered["values"]["password"], "hunter2", "{answered}");
+    let next = fill(
+        &socket,
+        "https://github.com",
+        "personal",
+        &uuid,
+        &["password"],
+    );
+    assert_eq!(next["error"], "no_display");
+}
+
+#[test]
+fn a_fill_resets_the_idle_timer_and_logins_does_not() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+    let uuid = uuid_of(socket, "GitHub");
+    let at = kpa::clock::Moment::now() + std::time::Duration::from_secs(10);
+    let idle_left = || {
+        setup
+            .daemon
+            .databases
+            .open("personal")
+            .expect("unlocked")
+            .idle_left(at)
+    };
+    let start = idle_left();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    logins(socket, "https://github.com");
+    let after_logins = idle_left();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fill(
+        socket,
+        "https://github.com",
+        "personal",
+        &uuid,
+        &["password"],
+    );
+    let after_fill = idle_left();
+
+    assert_eq!(after_logins, start);
+    assert!(
+        after_fill > after_logins,
+        "{after_logins:?} then {after_fill:?}"
+    );
+}
