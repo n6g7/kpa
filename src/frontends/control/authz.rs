@@ -5,7 +5,7 @@
 
 use super::proto::{CopyError, UnlockError};
 use crate::authn::Requester;
-use crate::authz::{may_prompt_on_screen, on_desktop};
+use crate::authz::{may_prompt_on_screen, may_receive_secret};
 use crate::display_session::DisplaySession;
 use crate::prompt::PromptOn;
 
@@ -19,12 +19,9 @@ pub fn authorize_copy<'s>(
     requester: &Requester,
     display_session: &'s DisplaySession,
 ) -> Result<&'s DisplaySession, CopyError> {
-    match display_session {
-        DisplaySession::Unlocked { active: true, .. } if on_desktop(requester, display_session) => {
-            Ok(display_session)
-        }
-        _ => Err(CopyError::NoDisplay),
-    }
+    may_receive_secret(requester, display_session)
+        .then_some(display_session)
+        .ok_or(CopyError::NoDisplay)
 }
 
 /// Where an `unlock` asks for the password. A requester that names a place

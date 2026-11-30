@@ -3,10 +3,10 @@
 //! (`docs/headless.md` §§ 2, 3 and 5).
 //!
 //! These are the checks every front end shares (`may_connect`, `on_desktop`,
-//! `display_allows_prompt`, `may_prompt_on_screen`). Each front end builds its
-//! own policy on them: `control::authz` for kpa's own socket,
-//! `ssh_agent::authz` for the agent, and the tray (which has no requester)
-//! asks `display_allows_prompt` alone.
+//! `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret`).
+//! Each front end builds its own policy on them: `control::authz` for kpa's
+//! own socket, `ssh_agent::authz` for the agent, and the tray (which has no
+//! requester) asks `display_allows_prompt` alone.
 //!
 //! A requester holds facts read from its socket. Whether it runs on the
 //! desktop is not one of them: it depends on which session is the display
@@ -47,6 +47,16 @@ pub fn display_allows_prompt(display_session: &DisplaySession) -> bool {
 /// desktop, and the display session allows a prompt.
 pub fn may_prompt_on_screen(requester: &Requester, display_session: &DisplaySession) -> bool {
     on_desktop(requester, display_session) && display_allows_prompt(display_session)
+}
+
+/// Whether a secret may go to `requester`: it runs on the desktop, and the
+/// display session is active and not locked (`docs/headless.md` § 5), so
+/// that whoever receives it is at the desk. The gate of `copy`.
+pub fn may_receive_secret(requester: &Requester, display_session: &DisplaySession) -> bool {
+    matches!(
+        display_session,
+        DisplaySession::Unlocked { active: true, .. }
+    ) && on_desktop(requester, display_session)
 }
 
 /// Whether the requester's cgroup is the desktop of the logind session
@@ -259,6 +269,30 @@ mod tests {
         assert!(display_allows_prompt(&unlocked("3", true)));
         assert!(!display_allows_prompt(&locked("3")));
         assert!(!display_allows_prompt(&DisplaySession::None));
+    }
+
+    /// `docs/headless.md` § 5: a secret goes to a requester on the desktop,
+    /// while the display session is active and `LockedHint` is false; every
+    /// other combination gets none.
+    #[test]
+    fn only_a_desktop_requester_on_an_active_unlocked_display_session_may_receive_a_secret() {
+        let (desktop, outside) = (requester(DESKTOP), requester(CRON));
+        assert!(may_receive_secret(&desktop, &unlocked("3", true)));
+        for (requester, display_session) in [
+            (&outside, unlocked("3", true)),
+            (&desktop, locked("3")),
+            (&outside, locked("3")),
+            (&desktop, unlocked("3", false)),
+            (&outside, unlocked("3", false)),
+            (&desktop, DisplaySession::None),
+            (&outside, DisplaySession::None),
+            (&without_cgroup(), unlocked("3", true)),
+        ] {
+            assert!(
+                !may_receive_secret(requester, &display_session),
+                "{requester:?} on {display_session:?}"
+            );
+        }
     }
 
     #[test]

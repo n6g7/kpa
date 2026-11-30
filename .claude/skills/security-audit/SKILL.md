@@ -230,7 +230,7 @@ here before. They are starting points, not the limit of scope: test every
   `ss -xlp; ss -tunap | grep <pid>`, and `strace -f -e trace=network` across
   unlock/list/lock and a signature. Also look for any abstract-namespace
   (`@`) address.
-- Control protocol abuse (`src/frontends/control/serve.rs`): a line of
+- Control protocol abuse (`src/transport/`): a line of
   exactly 64 KiB and one byte over, no newline, a slow drip under the 5 s
   deadline, more than the connection cap at once (does the next client get
   refused or hang?), invalid UTF-8, deeply nested JSON, unknown `v`,

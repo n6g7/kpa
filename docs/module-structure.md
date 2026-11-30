@@ -25,13 +25,14 @@ are the dependency graph; there is no arrow between two front ends.
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the prompt queue, backends, outcomes, `PromptOn` | nothing |
 | `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted | `prompt` |
-| `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen` | `authn`, `display_session` |
+| `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn` |
+| `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler` | `authn`, `authz`, `socket` |
 | `clipboard` | the clipboard, with its Wayland backend inside | `authn`, `authz`, `display_session` |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
-| `frontends::control` | kpa's own socket: transport, handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `socket`, `config` |
+| `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
@@ -69,7 +70,7 @@ are the dependency graph; there is no arrow between two front ends.
   `frontends::control::authz::authorize_copy` do.
   When a callback can't be avoided, or a test needs a fake, the lower
   subsystem defines a trait for exactly what it needs, and the higher one
-  implements it (`databases::Observer`). Don't add a trait with one
+  implements it (`databases::Observer`, `transport::Handler`). Don't add a trait with one
   implementation and no test using a second.
 
 ## Within a subsystem
@@ -114,8 +115,7 @@ src/
     control/            kpa's own socket
       mod.rs            Api (what the handlers share) and the small handlers:
                         status, lock, list, ssh keys / pending / approve
-      serve.rs          listener, connection cap, read one request, write one response
-      deadline.rs       reads and writes that end by one deadline
+      handler.rs        the transport's Handler for Api: decode, answer, log
       unlock.rs         the unlock handler: begin, choose where to ask, ask, finish
       copy.rs           the copy handler, and CopyState (ends offers on lock)
       offer.rs          what `copy` offers of an entry, and under which names: `list` and `copy` both ask it
@@ -141,6 +141,11 @@ src/
       pending.rs        PendingRequests: what was refused
   display_session.rs    DisplaySession, DisplayWriter, DisplayHandle
   clipboard/            mod.rs (Backend, Offer), and wayland/
+  transport/            one line in, one answer out, per connection
+    mod.rs              Handler, serve: listener, connection cap, one connection
+    request.rs          reading one request line, bounded in size and time
+    response.rs         writing one response line from a zeroizing buffer
+    deadline.rs         reads and writes that end by one deadline
   authn.rs  authz.rs  prompt/  config.rs  paths.rs  socket.rs
   cancel.rs  clock.rs  log.rs  output/
 tests/                  integration tests, each named for what it drives

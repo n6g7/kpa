@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 ///   [`Locked`](DisplaySession::Locked); a locker that never reports its
 ///   unlock leaves it unlocked.
 /// - `active` says whether it is the session in front, which a VT switch
-///   moves away from. It matters to `authz::authorize_copy` alone: counting
+///   moves away from. It matters to `authz::may_receive_secret` alone: counting
 ///   an inactive session as locked would make kpa lock its databases just
 ///   for that, so `active` never touches [`is_locked`](DisplaySession::is_locked)
 ///   or `authz::may_prompt_on_screen`.
