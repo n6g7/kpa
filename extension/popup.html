@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>kpa</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; padding: 8px; min-width: 260px; max-width: 420px; font: 13px system-ui, sans-serif; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { padding: 4px 0; }
+    #status:empty { display: none; }
+    #status { padding: 4px 0; }
+    .login { display: flex; gap: 8px; }
+    .title { font-weight: bold; }
+    .db { margin-left: auto; opacity: 0.7; }
+    button { font: inherit; }
+  </style>
+</head>
+<body>
+  <p id="status"></p>
+  <ul id="logins"></ul>
+  <ul id="locked"></ul>
+  <script src="popup.js"></script>
+</body>
+</html>

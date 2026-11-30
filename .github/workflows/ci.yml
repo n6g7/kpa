@@ -66,3 +66,22 @@ jobs:
 
       - name: cargo build --release
         run: nix develop -c cargo build --release
+
+  # The browser extension is plain JavaScript with no dependencies; Node is
+  # only its test runner. Its own job, beside the Rust one, since neither
+  # needs the other.
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-gha-cache: disabled
+
+      - name: extension tests
+        run: nix develop -c node --test "extension/test/*.test.js"
+
+      # Building both trees checks that each browser's manifest merges.
+      - name: extension trees build
+        run: nix build .#extension-chromium .#extension-firefox --no-link
