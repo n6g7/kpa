@@ -23,13 +23,7 @@ impl Api {
     pub(super) fn fill(&self, request: &FillRequest) -> Result<Values, Error> {
         let name = request.db.as_str();
         let db = || name.to_string();
-        // A database that opts out is as unknown as one that isn't configured.
-        let serves = self
-            .databases
-            .configs()
-            .iter()
-            .any(|config| config.name == name && config.serve_logins);
-        if !serves {
+        if !self.serves_logins(name) {
             return Err(Error::UnknownDb { db: db() });
         }
         let mut open = self.databases.open(name).map_err(|err| match err {

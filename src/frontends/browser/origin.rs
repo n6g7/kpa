@@ -2,6 +2,7 @@
 //! host both have, and the port of the page's origin (`docs/browser.md`
 //! § 4.1, § 4.2). Pure: text in, a parsed location or a refusal out.
 
+use std::fmt;
 use std::net::IpAddr;
 
 use url::Url;
@@ -23,6 +24,10 @@ impl Scheme {
     }
 }
 
+/// The most bytes a name may have as a host (RFC 1035): a longer one is no
+/// host, and a prompt can show any host whole.
+const MAX_HOST_NAME_LEN: usize = 253;
+
 /// A host in the one form two of them are compared in: a name lowercased,
 /// in its ASCII form (an IDN host as punycode) and without a trailing dot,
 /// or an IP address.
@@ -36,13 +41,16 @@ impl Host {
     /// The host of `url`, `None` for a URL without one or with a name that
     /// can't be a host's: anything but letters, digits, `-`, `_` and `.`
     /// between non-empty labels, so a pattern such as `*.example.com` is no
-    /// host.
+    /// host, or one longer than a name may be.
     fn of(url: &Url) -> Option<Host> {
         match url.host()? {
             url::Host::Ipv4(ip) => Some(Host::Ip(IpAddr::V4(ip))),
             url::Host::Ipv6(ip) => Some(Host::Ip(IpAddr::V6(ip))),
             url::Host::Domain(name) => {
                 let name = name.strip_suffix('.').unwrap_or(name);
+                if name.len() > MAX_HOST_NAME_LEN {
+                    return None;
+                }
                 let label_ok = |label: &str| {
                     !label.is_empty()
                         && label
@@ -53,6 +61,17 @@ impl Host {
                     .all(label_ok)
                     .then(|| Host::Domain(name.to_ascii_lowercase()))
             }
+        }
+    }
+}
+
+impl fmt::Display for Host {
+    /// The host as a URL writes it: an IPv6 address in brackets.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Host::Domain(name) => f.write_str(name),
+            Host::Ip(IpAddr::V4(ip)) => write!(f, "{ip}"),
+            Host::Ip(IpAddr::V6(ip)) => write!(f, "[{ip}]"),
         }
     }
 }
@@ -73,6 +92,11 @@ pub struct Origin {
 pub struct NotAnOrigin;
 
 impl Origin {
+    /// The page's host, as a prompt names the site.
+    pub(super) fn site(&self) -> String {
+        self.host.to_string()
+    }
+
     pub fn parse(text: &str) -> Result<Origin, NotAnOrigin> {
         let url = Url::parse(text).map_err(|_| NotAnOrigin)?;
         Ok(Origin {
@@ -201,6 +225,27 @@ mod tests {
             Origin::parse("https://[::1]/").unwrap().host,
             Host::Ip("::1".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn the_site_is_the_host_as_a_url_writes_it() {
+        for (origin, site) in [
+            ("https://Example.com:8443/login", "example.com"),
+            ("http://192.168.1.1", "192.168.1.1"),
+            ("https://[::1]:8080", "[::1]"),
+        ] {
+            assert_eq!(Origin::parse(origin).unwrap().site(), site, "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_no_longer_than_a_name_may_be() {
+        let label = "a".repeat(63);
+        let longest = format!("{label}.{label}.{label}.{}", "b".repeat(61));
+        assert_eq!(longest.len(), 253);
+        assert!(Origin::parse(&format!("https://{longest}")).is_ok());
+        assert!(Origin::parse(&format!("https://{longest}b")).is_err());
+        assert!(EntryUrl::parse(&format!("{longest}b")).is_none());
     }
 
     #[test]

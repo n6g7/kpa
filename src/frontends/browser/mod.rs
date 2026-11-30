@@ -15,9 +15,12 @@ mod matching;
 mod origin;
 #[cfg(test)]
 mod testing;
+mod unlock;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use zeroize::Zeroizing;
 
 use self::proto::{Error, Request, Response, decode_request};
 use crate::authn::Requester;
@@ -25,6 +28,7 @@ use crate::authz;
 use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::prompt::Prompt;
 use crate::transport::{Handler, PassedDescriptor};
 
 /// Where the browser socket is, under the user's runtime directory. The path
@@ -37,31 +41,73 @@ pub fn socket_path(runtime_dir: &Path) -> PathBuf {
 pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
+    /// How the unlock prompt asks on screen.
+    screen_unlock: Arc<Prompt<Zeroizing<String>>>,
 }
 
 impl Api {
-    pub fn new(databases: Arc<Databases>, display: DisplayHandle) -> Api {
-        Api { databases, display }
+    pub fn new(
+        databases: Arc<Databases>,
+        display: DisplayHandle,
+        screen_unlock: Arc<Prompt<Zeroizing<String>>>,
+    ) -> Api {
+        Api {
+            databases,
+            display,
+            screen_unlock,
+        }
     }
 
     /// The response to `request` from `requester`. Only a requester on the
     /// desktop, while the display session is active and unlocked, is
     /// answered (`docs/browser.md` § 5.5): anything else is `no_display`,
-    /// before anything is listed.
+    /// before anything is listed. The gate is read when the request arrives,
+    /// as `copy`'s is; an `unlock` reads it once it has its token, which is
+    /// its own business.
     fn handle(&self, request: &Request, requester: &Requester) -> Response {
-        if !authz::may_receive_secret(requester, &self.display.get()) {
-            return Response::Error(Error::NoDisplay);
-        }
         match request {
-            Request::Logins(logins) => Response::Logins(self.logins(&logins.origin)),
-            Request::Fill(fill) => match self.fill(fill) {
+            Request::Logins(logins) => match self.gate(requester) {
+                Ok(()) => Response::Logins(self.logins(&logins.origin)),
+                Err(err) => Response::Error(err),
+            },
+            Request::Fill(fill) => match self.gate(requester).and_then(|()| self.fill(fill)) {
                 Ok(values) => Response::Fill(values),
                 Err(err) => {
-                    log::warn(format_args!("fill failed: {err:?}"));
+                    if err != Error::NoDisplay {
+                        log::warn(format_args!("fill failed: {err:?}"));
+                    }
+                    Response::Error(err)
+                }
+            },
+            Request::Unlock(unlock) => match self.unlock(unlock, requester) {
+                Ok(()) => Response::Unlocked,
+                Err(err) => {
+                    if err != Error::NoDisplay {
+                        log::warn(format_args!("unlock failed: {err:?}"));
+                    }
                     Response::Error(err)
                 }
             },
         }
+    }
+
+    /// Whether `requester` is on the desktop while the display session is
+    /// active and unlocked.
+    fn gate(&self, requester: &Requester) -> Result<(), Error> {
+        if authz::may_receive_secret(requester, &self.display.get()) {
+            Ok(())
+        } else {
+            Err(Error::NoDisplay)
+        }
+    }
+
+    /// Whether `name` is a configured database that serves logins. One that
+    /// opts out is as unknown to the extension as one that isn't configured.
+    fn serves_logins(&self, name: &str) -> bool {
+        self.databases
+            .configs()
+            .iter()
+            .any(|config| config.name == name && config.serve_logins)
     }
 }
 

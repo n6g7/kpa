@@ -21,7 +21,9 @@ struct Setup {
     daemon: InProcessDaemon,
     socket: BrowserSocket,
     personal: PathBuf,
-    _dir: tempfile::TempDir,
+    /// Where the unlock prompt's program writes what it was asked
+    /// (`message`, `data`) before it answers.
+    dir: tempfile::TempDir,
 }
 
 fn setup_on_desktop(on_desktop: bool) -> Setup {
@@ -65,8 +67,17 @@ fn setup_on_desktop(on_desktop: bool) -> Setup {
             path(name).display().to_string()
         )
     };
+    // Answers with the fixtures' password, after writing down what it was
+    // asked.
+    let prompt = format!(
+        "printf %s \"$KPA_PROMPT_MESSAGE\" > {dir}/message; \
+         printf %s \"$KPA_PROMPT_DATA\" > {dir}/data; \
+         printf %s {password}",
+        dir = dir.path().display(),
+        password = common::PASSWORD,
+    );
     let config = kpa::config::Config::parse(&format!(
-        "{}{}{}",
+        "prompt = [\"/bin/sh\", \"-c\", {prompt:?}]\n{}{}{}",
         config("personal", ""),
         config("work", ""),
         config("private", "serve_logins = false"),
@@ -80,7 +91,7 @@ fn setup_on_desktop(on_desktop: bool) -> Setup {
         daemon,
         socket,
         personal: path("personal"),
-        _dir: dir,
+        dir,
     }
 }
 
@@ -539,4 +550,94 @@ fn a_fill_resets_the_idle_timer_and_logins_does_not() {
         after_fill > after_logins,
         "{after_logins:?} then {after_fill:?}"
     );
+}
+
+fn unlock(socket: &Path, origin: &str, db: &str) -> Value {
+    ask_line(
+        socket,
+        &json!({"v": 1, "op": "unlock", "origin": origin, "db": db}).to_string(),
+    )
+}
+
+#[test]
+fn an_unlock_asks_on_screen_for_the_page_and_the_database_then_lists_its_logins() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+    assert_eq!(
+        logins(socket, "https://github.com")["locked"],
+        json!(["work"])
+    );
+
+    let answer = unlock(socket, "https://github.com/login", "work");
+
+    assert_eq!(answer, json!({"v": 1, "ok": true}));
+    let message = std::fs::read_to_string(setup.dir.path().join("message")).expect("message");
+    assert_eq!(
+        message,
+        "Unlock database work to find a login for github.com?"
+    );
+    let data = std::fs::read_to_string(setup.dir.path().join("data")).expect("data");
+    let data: Value = serde_json::from_str(&data).expect("JSON data");
+    assert_eq!(
+        data,
+        json!({"v": 1, "database": "work", "site": "github.com"})
+    );
+    let listed = logins(socket, "https://github.com");
+    assert_eq!(listed["locked"], json!([]));
+    let titles: Vec<&str> = listed["logins"]
+        .as_array()
+        .expect("logins")
+        .iter()
+        .map(|login| login["title"].as_str().expect("title"))
+        .collect();
+    assert_eq!(titles, ["GitHub", "Work GitHub"]);
+}
+
+#[test]
+fn an_unlock_that_cannot_happen_says_why() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+    let says = |answer: Value| {
+        (
+            answer["error"].as_str().expect("an error").to_string(),
+            answer["db"].as_str().map(str::to_string),
+        )
+    };
+
+    assert_eq!(
+        says(unlock(socket, "https://github.com", "nope")),
+        ("unknown_db".to_string(), Some("nope".to_string()))
+    );
+    assert_eq!(
+        says(unlock(socket, "https://github.com", "private")),
+        ("unknown_db".to_string(), Some("private".to_string()))
+    );
+    let answer = unlock(socket, "ftp://github.com", "work");
+    assert_eq!(answer["error"], "malformed_request");
+    // Nothing was asked.
+    assert!(!setup.dir.path().join("message").exists());
+}
+
+#[test]
+fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
+    let off_the_desktop = setup_on_desktop(false);
+    let answer = unlock(&off_the_desktop.socket.path, "https://github.com", "work");
+    assert_eq!(answer["error"], "no_display");
+    assert!(!off_the_desktop.dir.path().join("message").exists());
+
+    let locked = setup();
+    locked.daemon.set_display(DisplaySession::Locked {
+        id: "test".to_string(),
+        active: true,
+    });
+    let answer = unlock(&locked.socket.path, "https://github.com", "work");
+    assert_eq!(answer["error"], "no_display");
+    assert!(!locked.dir.path().join("message").exists());
+    // The refusal gave the claim back: the database can still be unlocked.
+    locked.daemon.set_display(DisplaySession::Unlocked {
+        id: "test".to_string(),
+        active: true,
+    });
+    let answer = unlock(&locked.socket.path, "https://github.com", "work");
+    assert_eq!(answer["ok"], true, "{answer}");
 }
