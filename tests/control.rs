@@ -977,6 +977,21 @@ fn serve_prints_what_it_serves_on_startup() {
     ] {
         assert!(log.contains(&row), "{row:?} is not in\n{log}");
     }
+    // What opens the log is an ordinary `info` line, and the rows follow it.
+    let mut lines = log.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.ends_with(" INFO  kpa starting up")),
+        "{log}"
+    );
+    let version = format!("Version: kpa {}", kpa::VERSION);
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.contains(" INFO  ") && line.ends_with(&version)),
+        "{log}"
+    );
 }
 
 /// A socket that isn't served says why in the same block.

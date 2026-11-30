@@ -360,14 +360,17 @@ fn run_serve(
         ),
     };
     let databases: Vec<&str> = config.databases.iter().map(|db| db.name.as_str()).collect();
-    log::intro(&[
-        ("Version", &format!("kpa {}", kpa::VERSION), Status::Plain),
-        ("Control socket", &control_row, control_status),
-        ("SSH agent socket", &agent_row, agent_status),
-        ("Browser socket", &browser_row, browser_status),
-        ("Databases", &databases.join(", "), Status::Plain),
-        ("Log level", level.name(), Status::Plain),
-    ]);
+    log::intro(
+        "kpa starting up",
+        &[
+            ("Version", &format!("kpa {}", kpa::VERSION), Status::Plain),
+            ("Control socket", &control_row, control_status),
+            ("SSH agent socket", &agent_row, agent_status),
+            ("Browser socket", &browser_row, browser_status),
+            ("Databases", &databases.join(", "), Status::Plain),
+            ("Log level", level.name(), Status::Plain),
+        ],
+    );
     let agent = agent.map(|(_, listener)| listener);
     let browser = browser.map(|(_, listener)| listener);
     daemon::serve(config, paths, listener, agent, browser, Source::system());
