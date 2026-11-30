@@ -21,11 +21,14 @@ const HOST_NAME: &str = "kpa-browser-host";
 /// The manifest's file name in a browser's directory for them.
 const MANIFEST_NAME: &str = "kpa.json";
 
-/// The id of the extension in Chromium-based browsers, which its manifest's
-/// fixed public `key` determines.
+/// The id of the extension in Chromium-based browsers, which the public `key`
+/// in `extension/manifest.chromium.json` determines: the first 16 bytes of the
+/// SHA-256 of the key's DER, in hex with the digits `0` to `f` written as the
+/// letters `a` to `p`. A unit test derives it from that manifest.
 const CHROMIUM_EXTENSION_ID: &str = "mndkcnkeggflkhkelhgfikpopiegeofc";
 
-/// The id of the extension in Firefox: the `gecko.id` of its manifest.
+/// The id of the extension in Firefox: the `gecko.id` in
+/// `extension/manifest.firefox.json`. A unit test reads it from there.
 const FIREFOX_EXTENSION_ID: &str = "{1e0c0ac0-17e8-4ed2-9c5c-f12a036f82ea}";
 
 /// A browser that can have a host manifest written for it.
@@ -224,9 +227,39 @@ fn install(path: &Path, content: &str) -> io::Result<Outcome> {
 mod tests {
     use std::os::unix::fs::symlink;
 
+    use base64::Engine;
     use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
 
     use super::*;
+
+    const CHROMIUM_MANIFEST: &str = include_str!("../../../extension/manifest.chromium.json");
+    const FIREFOX_MANIFEST: &str = include_str!("../../../extension/manifest.firefox.json");
+
+    #[test]
+    fn the_chromium_id_is_the_one_the_extensions_key_determines() {
+        let manifest: Value = serde_json::from_str(CHROMIUM_MANIFEST).unwrap();
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(manifest["key"].as_str().expect("a key"))
+            .expect("a base64 key");
+        let id: String = Sha256::digest(key)[..16]
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0xf])
+            .map(|nibble| char::from(b'a' + nibble))
+            .collect();
+
+        assert_eq!(CHROMIUM_EXTENSION_ID, id);
+    }
+
+    #[test]
+    fn the_firefox_id_is_the_one_in_the_extensions_manifest() {
+        let manifest: Value = serde_json::from_str(FIREFOX_MANIFEST).unwrap();
+
+        assert_eq!(
+            manifest["browser_specific_settings"]["gecko"]["id"],
+            FIREFOX_EXTENSION_ID
+        );
+    }
 
     #[test]
     fn a_chromium_manifest_names_the_host_and_the_origin_that_may_start_it() {

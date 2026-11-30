@@ -6,9 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use base64::Engine;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 /// A scratch home with a `PATH` directory holding `kpa-browser-host`.
 struct Setup {
@@ -155,7 +153,20 @@ fn the_manifests_name_the_host_and_the_extensions_that_may_start_it() {
 
     assert!(setup.register().status.success());
 
-    let chromium = read(&setup.manifest(".config/chromium/NativeMessagingHosts"));
+    let mut chromium = read(&setup.manifest(".config/chromium/NativeMessagingHosts"));
+    let origin = chromium["allowed_origins"][0]
+        .as_str()
+        .expect("an origin")
+        .to_string();
+    let id = origin
+        .strip_prefix("chrome-extension://")
+        .and_then(|rest| rest.strip_suffix('/'))
+        .expect("an extension origin");
+    assert!(
+        id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte)),
+        "{id}"
+    );
+    chromium["allowed_origins"] = json!([]);
     assert_eq!(
         chromium,
         json!({
@@ -163,7 +174,7 @@ fn the_manifests_name_the_host_and_the_extensions_that_may_start_it() {
             "description": "kpa",
             "type": "stdio",
             "path": host,
-            "allowed_origins": [format!("chrome-extension://{}/", chromium_id())],
+            "allowed_origins": [],
         })
     );
     let firefox = read(&setup.manifest(".mozilla/native-messaging-hosts"));
@@ -321,31 +332,14 @@ fn a_browser_whose_manifest_cannot_be_written_does_not_stop_the_others() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("firefox:"));
 }
 
-fn extension_manifest(name: &str) -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("extension")
-        .join(name);
-    serde_json::from_str(&fs::read_to_string(path).expect("the extension's manifest"))
-        .expect("JSON")
-}
-
-/// The id Chromium gives an unpacked extension whose manifest has `key`: the
-/// first 16 bytes of the SHA-256 of the DER public key, each nibble written as
-/// a letter from `a` to `p`.
-fn chromium_id() -> String {
-    let manifest = extension_manifest("manifest.chromium.json");
-    let key = base64::engine::general_purpose::STANDARD
-        .decode(manifest["key"].as_str().expect("a key"))
-        .expect("a base64 key");
-    Sha256::digest(key)[..16]
-        .iter()
-        .flat_map(|byte| [byte >> 4, byte & 0xf])
-        .map(|nibble| char::from(b'a' + nibble))
-        .collect()
-}
-
+/// The id the Firefox extension's own manifest fixes. Which id the Chromium
+/// one has is checked against its key by `register`'s unit tests.
 fn firefox_id() -> String {
-    extension_manifest("manifest.firefox.json")["browser_specific_settings"]["gecko"]["id"]
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("extension/manifest.firefox.json");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(path).expect("the extension's manifest"))
+            .expect("JSON");
+    manifest["browser_specific_settings"]["gecko"]["id"]
         .as_str()
         .expect("an id")
         .to_string()
