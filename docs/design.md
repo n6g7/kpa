@@ -577,4 +577,6 @@ default) or `debug`; `log_level` sets it and `serve --log-level` overrides it.
 `info` carries every unlock, lock, copy and signature, and the tray starting
 and its host coming and going; `warn` failed or refused requests; `debug` why. Under systemd
 each line carries a `<N>` syslog priority prefix, so `journalctl -p warning`
-filters by level. What a line may contain is under § Secrets.
+filters by level. At `info` and `debug`, `serve` opens its log with one block that names
+its version, each socket's path or why it is off, the configured databases and the log
+level, and has no timestamps. What a line may contain is under § Secrets.

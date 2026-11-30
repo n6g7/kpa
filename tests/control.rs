@@ -682,46 +682,6 @@ fn kpa_serve_has_no_browser_socket_when_every_database_opts_out() {
     assert!(!daemon.browser_socket().exists());
 }
 
-/// Without a runtime directory, which the browser's host looks in, `kpa serve`
-/// starts without the browser socket, and says so.
-#[test]
-fn kpa_serve_without_a_runtime_dir_starts_without_the_browser_socket_and_says_so() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let socket = dir.path().join("sock");
-    let config_path = dir.path().join("config.toml");
-    std::fs::write(
-        &config_path,
-        config_toml("exit 1", &common::password_db().display().to_string()),
-    )
-    .expect("config");
-    let log = dir.path().join("log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kpa"))
-        .arg("serve")
-        .arg("--socket")
-        .arg(&socket)
-        .arg("--config")
-        .arg(&config_path)
-        .env_remove("XDG_RUNTIME_DIR")
-        .stderr(std::fs::File::create(&log).expect("log file"))
-        .spawn()
-        .expect("failed to spawn kpa serve");
-
-    wait_until_listening(&socket, "kpa serve did not start without a runtime dir");
-    // The socket is bound before the daemon starts logging.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let said = loop {
-        let said = std::fs::read_to_string(&log).expect("the log");
-        if said.contains("browser socket is not served") || Instant::now() > deadline {
-            break said;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let _ = child.kill();
-    let _ = child.wait();
-
-    assert!(said.contains("browser socket is not served"), "{said}");
-}
-
 /// A browser socket that can't be bound stops `kpa serve`, as the agent's
 /// does: here another process listens on the path.
 #[test]
@@ -988,11 +948,11 @@ fn status_reports_whether_a_copy_would_land() {
     assert_eq!(outside.run(&["status"])["can_copy"], false);
 }
 
-/// The daemon names its own version in its first log line, so an operator
-/// reading `journalctl` (or this test, reading piped stderr) doesn't have
-/// to separately ask it.
+/// The daemon opens its log with a block that names its own version and
+/// what it serves, so an operator reading `journalctl` (or this test, reading
+/// piped stderr) doesn't have to separately ask it.
 #[test]
-fn serve_logs_its_version_on_startup() {
+fn serve_prints_what_it_serves_on_startup() {
     use std::io::Read;
 
     let mut daemon = Daemon::spawn(&format!("printf %s '{}'", common::PASSWORD), Stdio::piped());
@@ -1005,9 +965,85 @@ fn serve_logs_its_version_on_startup() {
     let mut log = String::new();
     stderr.read_to_string(&mut log).expect("read log");
 
+    let control = daemon.socket.display();
+    let browser = daemon.browser_socket();
+    for row in [
+        format!("Version: kpa {}", kpa::VERSION),
+        format!("Control socket: {control}"),
+        "SSH agent socket: off: no database sets serve_ssh_keys".to_string(),
+        format!("Browser socket: {}", browser.display()),
+        "Databases: personal".to_string(),
+        "Log level: info".to_string(),
+    ] {
+        assert!(log.contains(&row), "{row:?} is not in\n{log}");
+    }
+    assert!(log.starts_with("==> kpa server configuration:\n"), "{log}");
     assert!(
-        log.contains(&format!("kpa {} listening on", kpa::VERSION)),
+        log.contains("==> kpa server started! Log data will stream in below:\n"),
         "{log}"
+    );
+}
+
+/// A socket that isn't served says why in the same block.
+#[test]
+fn the_startup_block_says_why_a_socket_is_off() {
+    use std::io::Read;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("sock");
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "{}serve_logins = false\n",
+            config_toml("exit 1", &common::password_db().display().to_string())
+        ),
+    )
+    .expect("config");
+    let spawn = |runtime_dir: Option<&Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kpa"));
+        command
+            .arg("serve")
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--config")
+            .arg(&config_path)
+            .stderr(Stdio::piped());
+        match runtime_dir {
+            Some(dir) => command.env("XDG_RUNTIME_DIR", dir),
+            None => command.env_remove("XDG_RUNTIME_DIR"),
+        };
+        command.spawn().expect("failed to spawn kpa serve")
+    };
+    let log_of = |mut child: Child| {
+        wait_until_listening(&socket, "kpa serve did not start");
+        assert_eq!(common::run_cli(&socket, &["status"])["ok"], true);
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        let mut log = String::new();
+        stderr.read_to_string(&mut log).expect("read log");
+        let _ = std::fs::remove_file(&socket);
+        log
+    };
+
+    let opted_out = log_of(spawn(Some(dir.path())));
+    assert!(
+        opted_out.contains("Browser socket: off: every database sets serve_logins = false"),
+        "{opted_out}"
+    );
+
+    // Serving logins again, but with nowhere to put the socket.
+    std::fs::write(
+        &config_path,
+        config_toml("exit 1", &common::password_db().display().to_string()),
+    )
+    .expect("config");
+    let no_runtime_dir = log_of(spawn(None));
+    assert!(
+        no_runtime_dir
+            .contains("Browser socket: off: XDG_RUNTIME_DIR is not set to an absolute path"),
+        "{no_runtime_dir}"
     );
 }
 

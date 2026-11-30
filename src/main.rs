@@ -316,7 +316,7 @@ fn run_serve(
     // the native messaging host finds without a config, bound unless every
     // database opts out of serving logins. Without a runtime directory there
     // is nowhere for the host to look, so there is no socket (a headless
-    // setup runs that way), and the daemon says so once it logs.
+    // setup runs that way), and the intro says so.
     let serves_logins = config.databases.iter().any(|cfg| cfg.serve_logins);
     let browser = match paths.runtime_dir.as_deref() {
         Some(runtime_dir) if serves_logins => {
@@ -335,28 +335,34 @@ fn run_serve(
         _ => None,
     };
 
-    log::set_level(log_level.unwrap_or(config.log_level));
-    log::info(format_args!(
-        "kpa {} listening on {}",
-        kpa::VERSION,
-        socket_path.display()
-    ));
-    if serves_logins && browser.is_none() {
-        log::warn(format_args!(
-            "the browser socket is not served: XDG_RUNTIME_DIR is not set to an absolute path"
-        ));
-    }
-    let agent = agent.map(|(path, listener)| {
-        log::info(format_args!("ssh agent listening on {}", path.display()));
-        listener
-    });
-    let browser = browser.map(|(path, listener)| {
-        log::info(format_args!(
-            "browser socket listening on {}",
-            path.display()
-        ));
-        listener
-    });
+    let level = log_level.unwrap_or(config.log_level);
+    log::set_level(level);
+    // Each socket's path, or why there is none: what a user wonders when one
+    // they expect isn't there.
+    let agent_row = match &agent {
+        Some((path, _)) => path.display().to_string(),
+        None => "off: no database sets serve_ssh_keys".to_string(),
+    };
+    let browser_row = match &browser {
+        Some((path, _)) => path.display().to_string(),
+        None if !serves_logins => "off: every database sets serve_logins = false".to_string(),
+        None => "off: XDG_RUNTIME_DIR is not set to an absolute path".to_string(),
+    };
+    let databases: Vec<&str> = config.databases.iter().map(|db| db.name.as_str()).collect();
+    log::intro(
+        "kpa server configuration",
+        &[
+            ("Version", &format!("kpa {}", kpa::VERSION)),
+            ("Control socket", &socket_path.display().to_string()),
+            ("SSH agent socket", &agent_row),
+            ("Browser socket", &browser_row),
+            ("Databases", &databases.join(", ")),
+            ("Log level", level.name()),
+        ],
+        "kpa server started! Log data will stream in below:",
+    );
+    let agent = agent.map(|(_, listener)| listener);
+    let browser = browser.map(|(_, listener)| listener);
     daemon::serve(config, paths, listener, agent, browser, Source::system());
     ExitCode::SUCCESS
 }

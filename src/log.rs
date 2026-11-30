@@ -10,6 +10,9 @@
 //! A line to a terminal or file starts with a local-time RFC 3339 timestamp. Under journald
 //! there is none: the journal stamps its own, and a second clock here would
 //! only disagree with it.
+//!
+//! The one exception to a line per event is [`intro`], the block the daemon
+//! opens its log with: what it serves and how, laid out to be read.
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat};
 use std::fmt::{self, Write as _};
@@ -39,6 +42,16 @@ pub enum Level {
 }
 
 impl Level {
+    /// The name the config and `--log-level` give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Error => "error",
+            Level::Warn => "warn",
+            Level::Info => "info",
+            Level::Debug => "debug",
+        }
+    }
+
     /// Upper case and padded to a common width, so messages line up.
     fn label(self) -> &'static str {
         match self {
@@ -109,6 +122,69 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
+/// Write the block a log opens with, at `info`: a `heading`, one row per fact
+/// with its label right-aligned so the values line up, and a `closing` line
+/// that says the log follows. It has no timestamps, as it is not an event;
+/// under journald each line is `info`, and the blank lines that set the block
+/// apart on a terminal are left out. Written in one piece, so nothing else
+/// lands inside it. What a row says follows the rule for every line: names and
+/// kinds, never what a database holds.
+pub fn intro(heading: &str, rows: &[(&str, &str)], closing: &str) {
+    if !enabled(Level::Info) {
+        return;
+    }
+    let block = format_intro(style(), heading, rows, closing);
+    let _ = std::io::stderr().lock().write_all(block.as_bytes());
+}
+
+/// The block [`intro`] writes. Control characters in any piece are escaped, as
+/// in a line, so a value cannot start another line.
+fn format_intro(style: Style, heading: &str, rows: &[(&str, &str)], closing: &str) -> String {
+    let width = rows.iter().map(|(label, _)| label.chars().count()).max();
+    let mut block = String::new();
+    // One line of the block, `bold` for a heading on a terminal.
+    let mut line = |text: &str, bold: bool| {
+        match style {
+            Style::Journal => {
+                if text.is_empty() {
+                    return;
+                }
+                let _ = write!(block, "<{}>", Level::Info.priority());
+            }
+            Style::Plain | Style::Colour => {}
+        }
+        let bold = bold && style == Style::Colour;
+        if bold {
+            block.push_str("\x1b[1m");
+        }
+        push_escaped(&mut block, text);
+        if bold {
+            block.push_str("\x1b[0m");
+        }
+        block.push('\n');
+    };
+    line(&format!("==> {heading}:"), true);
+    line("", false);
+    for (label, value) in rows {
+        let pad = width.unwrap_or(0) - label.chars().count();
+        line(&format!("{}{label}: {value}", " ".repeat(pad + 2)), false);
+    }
+    line("", false);
+    line(&format!("==> {closing}"), true);
+    block
+}
+
+/// Append `text`, control characters escaped.
+fn push_escaped(into: &mut String, text: &str) {
+    for c in text.chars() {
+        if c.is_control() {
+            let _ = write!(into, "{}", c.escape_default());
+        } else {
+            into.push(c);
+        }
+    }
+}
+
 /// How lines are laid out, decided once from where stderr goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
@@ -171,13 +247,7 @@ fn format_line(
     };
     let mut message = String::new();
     let _ = message.write_fmt(args);
-    for c in message.chars() {
-        if c.is_control() {
-            let _ = write!(line, "{}", c.escape_default());
-        } else {
-            line.push(c);
-        }
-    }
+    push_escaped(&mut line, &message);
     line.push('\n');
     line
 }
@@ -287,6 +357,70 @@ mod tests {
         assert_eq!(line.matches('\n').count(), 1, "{line:?}");
         assert!(line.ends_with('\n'));
         assert!(!line.contains('\x1b'));
+    }
+
+    const ROWS: [(&str, &str); 3] = [
+        ("Version", "kpa 1.2.3"),
+        ("Control socket", "/run/example/kpa/sock"),
+        ("SSH agent", "off: no database serves SSH keys"),
+    ];
+
+    #[test]
+    fn an_intro_aligns_the_labels_to_the_right() {
+        assert_eq!(
+            format_intro(
+                Style::Plain,
+                "kpa server configuration",
+                &ROWS,
+                "kpa started!"
+            ),
+            "==> kpa server configuration:\n\
+             \n\
+             \x20        Version: kpa 1.2.3\n\
+             \x20 Control socket: /run/example/kpa/sock\n\
+             \x20      SSH agent: off: no database serves SSH keys\n\
+             \n\
+             ==> kpa started!\n"
+        );
+    }
+
+    #[test]
+    fn an_intro_under_journald_is_info_lines_without_the_blank_ones() {
+        let block = format_intro(
+            Style::Journal,
+            "kpa server configuration",
+            &ROWS,
+            "kpa started!",
+        );
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines.len(), 5, "{block:?}");
+        assert!(
+            lines.iter().all(|line| line.starts_with("<6>")),
+            "{block:?}"
+        );
+        assert_eq!(lines[0], "<6>==> kpa server configuration:");
+        assert_eq!(lines[1], "<6>         Version: kpa 1.2.3");
+    }
+
+    #[test]
+    fn an_intro_on_a_terminal_has_a_bold_heading_and_nothing_else_coloured() {
+        let block = format_intro(
+            Style::Colour,
+            "kpa server configuration",
+            &ROWS,
+            "kpa started!",
+        );
+        assert!(block.starts_with("\x1b[1m==> kpa server configuration:\x1b[0m\n"));
+        assert!(block.ends_with("\x1b[1m==> kpa started!\x1b[0m\n"));
+        assert_eq!(block.matches('\x1b').count(), 4, "{block:?}");
+    }
+
+    #[test]
+    fn an_intro_value_cannot_start_another_line() {
+        let rows = [("Path", "/a\n<3>b\x1b[2J")];
+        let block = format_intro(Style::Journal, "h", &rows, "c");
+        assert_eq!(block.lines().count(), 3, "{block:?}");
+        assert!(!block.contains('\x1b'));
     }
 
     #[test]
