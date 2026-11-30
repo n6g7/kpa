@@ -29,6 +29,7 @@
       {
         packages.default = pkgs.callPackage ./nix/package.nix {
           rev = self.dirtyShortRev or self.shortRev or null;
+          extensionChromium = extension.chromium;
         };
 
         # The browser extension, one tree per browser (nix/extension.nix).
@@ -47,6 +48,14 @@
         # Linux's build sandbox and fontconfig.
         checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
+
+          # `hm-module-browsers` evaluates the home-manager module for
+          # `services.kpa.browsers` and checks what it links, and what the
+          # package carries for it (nix/hm-module-check.nix).
+          hm-module-browsers = pkgs.callPackage ./nix/hm-module-check.nix {
+            kpa = self.packages.${system}.default;
+            homeManagerModule = self.homeManagerModules.default;
+          };
         };
 
         devShells.default = pkgs.mkShell {

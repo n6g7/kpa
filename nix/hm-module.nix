@@ -51,6 +51,17 @@ let
         fish = "\\e${letter}";
       };
 
+  # Where each Chromium-based browser keeps its configuration, under
+  # `xdg.configHome`; its host manifests go in `NativeMessagingHosts/` there.
+  # Firefox's are in `~/.mozilla/native-messaging-hosts/`.
+  chromiumBasedDirectories = {
+    chromium = "chromium";
+    google-chrome = "google-chrome";
+    brave = "BraveSoftware/Brave-Browser";
+    vivaldi = "vivaldi";
+  };
+  chromiumBasedBrowsers = builtins.filter (browser: chromiumBasedDirectories ? ${browser}) cfg.browsers;
+
   # Terminal flow control swallows these two keys before a shell reads them.
   pickKeyIsFlowControl = builtins.elem cfg.pick.keyBinding [
     "ctrl-s"
@@ -129,11 +140,45 @@ in
         and bash (fish has it off already). No other key changes it.
       '';
     };
+
+    browsers = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.enum [
+          "firefox"
+          "chromium"
+          "google-chrome"
+          "brave"
+          "vivaldi"
+        ]
+      );
+      default = [ ];
+      example = [
+        "firefox"
+        "chromium"
+      ];
+      description = ''
+        The browsers to write kpa's native messaging host manifest for, so
+        that kpa's browser extension can start `kpa-browser-host` in them.
+        None by default, so no manifest is written. Each manifest names the
+        host in `package` and the extension that may start it.
+
+        When one of the Chromium-based browsers is listed, the module also
+        keeps the unpacked Chromium extension at
+        `$XDG_DATA_HOME/kpa/browser-extension`, a path that stays the same
+        across upgrades, to load from the browser's extensions page with its
+        developer mode on. Installing the extension in a browser profile is
+        yours to do, for Firefox too.
+      '';
+    };
   };
 
   config = lib.mkMerge [
     {
       assertions = [
+        {
+          assertion = cfg.browsers != [ ] -> cfg.enable;
+          message = "services.kpa.browsers requires services.kpa.enable.";
+        }
         {
           assertion = cfg.sshAgent.enable -> cfg.enable;
           message = "services.kpa.sshAgent.enable requires services.kpa.enable.";
@@ -212,6 +257,26 @@ in
         Install = {
           WantedBy = [ "default.target" ];
         };
+      };
+    })
+
+    # `browsers`: the host manifests the package carries
+    # (`nix/package.nix`), linked where each browser reads them, and the
+    # unpacked Chromium extension at a stable path.
+    (lib.mkIf (cfg.enable && cfg.browsers != [ ]) {
+      home.file = lib.optionalAttrs (builtins.elem "firefox" cfg.browsers) {
+        ".mozilla/native-messaging-hosts/kpa.json".source = "${cfg.package}/lib/mozilla/native-messaging-hosts/kpa.json";
+      };
+
+      xdg.configFile = lib.listToAttrs (
+        map (browser: {
+          name = "${chromiumBasedDirectories.${browser}}/NativeMessagingHosts/kpa.json";
+          value.source = "${cfg.package}/etc/chromium/native-messaging-hosts/kpa.json";
+        }) chromiumBasedBrowsers
+      );
+
+      xdg.dataFile = lib.optionalAttrs (chromiumBasedBrowsers != [ ]) {
+        "kpa/browser-extension".source = "${cfg.package}/share/kpa/browser-extension";
       };
     })
 
