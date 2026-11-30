@@ -65,6 +65,7 @@ async function withDriver(browser, server, pageUrl, page, use) {
   const query = new URLSearchParams({
     url: pageUrl,
     ...(page.reducedMotion && { reducedMotion: '1' }),
+    ...(page.fill && { fill: JSON.stringify(page.fill) }),
   });
   const driver = await browser.visitExtensionPage(`${browser.extensionUrl}/driver.html?${query}`);
   try {
@@ -102,6 +103,42 @@ function check(page, output) {
   assert.deepEqual(output.foundAgain, output.found, 'a second run finds the same');
 }
 
+// The values the page's fields hold, the changes a framework's tracking saw
+// and the events each field got, as the page's own scripts see them.
+const PAGE_STATE = `JSON.stringify((() => {
+  const page = window.wrappedJSObject || window;
+  const frames = [...document.querySelectorAll('iframe')].map((frame) => frame.contentDocument);
+  const inputs = [document, ...frames].flatMap((doc) => [...doc.querySelectorAll('input')]);
+  return {
+    inputs: Object.fromEntries(inputs.map((input) => [input.id, input.value])),
+    model: page.__model,
+    log: page.__log,
+  };
+})())`;
+
+const TYPING = ['focus', 'input', 'change', 'blur'];
+
+// What fill.js wrote, which kinds it left alone, and what the page saw.
+async function checkFill(expect, filled, tab) {
+  assert.deepEqual(filled.written, expect.written, 'written');
+  assert.deepEqual(filled.left, expect.left, 'left alone');
+  const state = JSON.parse(await tab.evaluate(PAGE_STATE));
+  assert.deepEqual(state.inputs, expect.inputs, 'the values the fields hold');
+  if (expect.model) {
+    assert.deepEqual(state.model, expect.model, 'the changes a framework sees');
+    const events = (state.log || []);
+    for (const id of expect.typed) {
+      assert.deepEqual(
+        events.filter((event) => event.startsWith(`${id}:`)),
+        TYPING.map((type) => `${id}:${type}`),
+        `${id} gets the events of typing, in order`,
+      );
+    }
+    const typed = new Set(events.map((event) => event.split(':')[0]));
+    assert.deepEqual([...typed].sort(), [...expect.typed].sort(), 'only the fields filled got events');
+  }
+}
+
 // The inline style of every element of the page that has an id.
 const INLINE_STYLES = "JSON.stringify(Object.fromEntries([...document.querySelectorAll('[id]')]"
   + '.map((element) => [element.id, element.style.cssText])))';
@@ -109,12 +146,14 @@ const INLINE_STYLES = "JSON.stringify(Object.fromEntries([...document.querySelec
 // The outlines are on the page (the driver reported them); the focus goes
 // back to it, as when the popup closes; they go, and the styles are as they
 // were.
-async function checkOutlinesGo(tab, before) {
+async function checkOutlinesGo(tab, before, changedByTheTest = []) {
+  // The fields the test itself changed in the page are left out.
+  const without = (styles) => Object.fromEntries(Object.entries(styles).filter(([id]) => !changedByTheTest.includes(id)));
   await tab.focus();
   let after;
   for (let i = 0; i < 50 && !after; i++) {
     const styles = JSON.parse(await tab.evaluate(INLINE_STYLES));
-    after = isDeepStrictEqual(styles, before) ? styles : null;
+    after = isDeepStrictEqual(without(styles), without(before)) ? styles : null;
     if (!after) {
       await sleep(100);
     }
@@ -135,7 +174,11 @@ async function runBrowser(browser, server) {
     try {
       await withDriver(browser, server, pageUrl, page, async (output) => {
         check(page, output);
-        await checkOutlinesGo(tab, output.before);
+        if (page.fill) {
+          await checkFill(page.fill.expect, output.filled, tab);
+        }
+        const { hide, remove } = (page.fill && page.fill.between) || {};
+        await checkOutlinesGo(tab, output.before, [hide, remove].filter(Boolean));
       });
       console.log(`ok     ${browser.name}: ${name}`);
     } catch (error) {

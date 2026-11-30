@@ -41,6 +41,20 @@ function preferReducedMotion() {
     : matchMedia(query));
 }
 
+// Injected: what happens to the page between finding the fields and filling
+// them: a field hidden or removed, or the outlines taken off.
+function happen({ hide, remove, restoreOutlines }) {
+  if (hide) {
+    document.getElementById(hide).style.display = 'none';
+  }
+  if (remove) {
+    document.getElementById(remove).remove();
+  }
+  if (restoreOutlines) {
+    globalThis.kpaOutlines.restore();
+  }
+}
+
 // The tab showing the test page. A browser can take a moment to let the
 // extension see a tab it has just opened.
 async function tabShowing(url) {
@@ -54,9 +68,24 @@ async function tabShowing(url) {
   throw new Error(`no tab shows ${url}`);
 }
 
+// What the page is filled with, as the background does with kpa's answer:
+// fill.js is injected, then called with the origin kpa matched, the page's
+// own unless the test says otherwise, and the values.
+async function fillPage(tabId, pageUrl, { values, origin, between }) {
+  if (between) {
+    await inject(tabId, { func: happen, args: [between] });
+  }
+  await inject(tabId, { files: ['fill.js'] });
+  return inject(tabId, {
+    func: (input) => globalThis.kpaFill(input),
+    args: [{ origin: origin || new URL(pageUrl).origin, values }],
+  });
+}
+
 async function run() {
   const params = new URLSearchParams(location.search);
-  const tabId = (await tabShowing(params.get('url'))).id;
+  const pageUrl = params.get('url');
+  const tabId = (await tabShowing(pageUrl)).id;
   const before = await inject(tabId, { func: inlineStyles });
   if (params.get('reducedMotion')) {
     await inject(tabId, { func: preferReducedMotion });
@@ -64,7 +93,9 @@ async function run() {
   const found = await inject(tabId, { files: ['find.js'] });
   const foundAgain = await inject(tabId, { files: ['find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });
-  return { found, foundAgain, fields, before };
+  const fill = params.get('fill');
+  const filled = fill ? await fillPage(tabId, pageUrl, JSON.parse(fill)) : null;
+  return { found, foundAgain, fields, before, filled };
 }
 
 // The result goes to the test's server, since the browsers don't let the test

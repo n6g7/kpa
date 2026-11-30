@@ -5,7 +5,9 @@
 // field found with the colour of their outline, in the order username,
 // password, totp.
 //
-// The outlined fields stay in `globalThis.kpaOutlines`, with what each
+// The fields found stay in `globalThis.kpaFound`, with `isUsable`, the gate a
+// field has to pass again before fill.js writes to it: they outlive the
+// outlines, which are kept apart in `globalThis.kpaOutlines`, with what each
 // field's style held before, and its halo, until `restore()` puts the style
 // back and ends the halo. That happens by itself when the page's window gets
 // the focus back or the user clicks into the page, which is what closing the
@@ -386,6 +388,7 @@
 
   const plan = choosePlan(plansOfPage());
   const fields = fieldsOf(plan);
+  globalThis.kpaFound = { fields, isUsable };
   globalThis.kpaOutlines = {
     entries: fields.map(({ element, kind }) => outline(element, kind)),
     restore,
