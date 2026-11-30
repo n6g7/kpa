@@ -35,8 +35,16 @@
         packages.extension-chromium = extension.chromium;
         packages.extension-firefox = extension.firefox;
 
-        # The extension's find script on the test pages, in headless Chromium
-        # and Firefox: `nix build .#checks.<system>.extension-find`.
+        # `extension-find` runs the extension's find script on the test pages
+        # in extension/test/find (sign-up and change-password forms, search
+        # and newsletter boxes, hidden and covered fields, shadow roots,
+        # frames, ...), in headless Chromium and in Firefox, and checks it
+        # outlines the fields each page says it must, and that the outlines
+        # go again. Both browsers run inside the build sandbox; see
+        # nix/extension-find-check.nix. Run it with
+        # `nix build .#checks.x86_64-linux.extension-find -L`. It is for Linux
+        # alone: nixpkgs builds Chromium only there, and the check leans on
+        # Linux's build sandbox and fontconfig.
         checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
         };
