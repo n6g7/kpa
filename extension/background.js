@@ -2,6 +2,9 @@
 // it reads the tab's origin from the browser, asks kpa through the native
 // messaging host and relays the answer.
 //
+// A `logins` answer with a match carries `page`: what the find script found in
+// the tab's page (`{signup, fields}`), or null if it couldn't run there.
+//
 // Every answer, kpa's or ours, has kpa's shape: `{v, ok: true, ...}` or
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
 // raise are `unsupported_page` (the tab isn't an http or https page) and
@@ -82,10 +85,31 @@ async function askAboutTab(tabId, request) {
   return answer;
 }
 
+// Finds the fields a pick would fill in the tab's page and outlines them. The
+// page takes the outlines off itself. Null when the script couldn't run there.
+async function lookAtPage(tabId) {
+  try {
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['find.js'] });
+    return injection.result || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The page's fields are looked at only once kpa has a login for the site,
+// since the script touches the page.
+async function listLogins(tabId) {
+  const answer = await askAboutTab(tabId, { op: 'logins' });
+  if (!answer.ok || answer.logins.length === 0) {
+    return answer;
+  }
+  return { ...answer, page: await lookAtPage(tabId) };
+}
+
 function handle(message) {
   switch (message.type) {
     case 'logins':
-      return askAboutTab(message.tabId, { op: 'logins' });
+      return listLogins(message.tabId);
     case 'unlock':
       return askAboutTab(message.tabId, { op: 'unlock', db: message.db });
     default:

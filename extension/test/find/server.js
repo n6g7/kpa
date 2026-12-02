@@ -1,0 +1,65 @@
+// Serves the test pages. The same server answers on `localhost` and on
+// `127.0.0.1`, which are two origins to a browser: a page embeds a frame from
+// the other to be a frame of another origin.
+
+const http = require('node:http');
+const { pages, frames } = require('./pages');
+
+// Every page lays out the same in every browser: fixed-size fields and a
+// font the test environment pins.
+const layout = (body) => `<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 8px; font: 14px "DejaVu Sans", sans-serif; }
+  form { margin: 8px 0; }
+  input { display: block; width: 200px; height: 24px; margin: 4px 0; box-sizing: border-box; }
+  button { display: block; height: 24px; }
+</style>
+${body}`;
+
+// Also takes the driver page's result for a test page: `POST /result?page=`.
+function startServer() {
+  const results = new Map();
+  const waiting = new Map();
+  const server = http.createServer((request, response) => {
+    if (request.method === 'POST' && request.url.startsWith('/result?page=')) {
+      const page = decodeURIComponent(request.url.slice('/result?page='.length));
+      let body = '';
+      request.on('data', (chunk) => { body += chunk; });
+      request.on('end', () => {
+        results.set(page, JSON.parse(body));
+        (waiting.get(page) || (() => {}))();
+        response.writeHead(204).end();
+      });
+      return;
+    }
+    const [, kind, name] = /^\/(page|frame)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url) || [];
+    const body = kind === 'page' ? pages[name] && pages[name].body : frames[name];
+    if (body === undefined) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
+  });
+  // The result the driver page posted for `page`, which is then forgotten, so
+  // the same page can be run again in another browser.
+  const result = (page) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), 15000);
+    const done = () => {
+      clearTimeout(timer);
+      resolve(results.get(page));
+      results.delete(page);
+      waiting.delete(page);
+    };
+    if (results.has(page)) {
+      done();
+    } else {
+      waiting.set(page, done);
+    }
+  });
+  return new Promise((resolve) => {
+    server.listen(0, () => resolve({ server, port: server.address().port, result }));
+  });
+}
+
+module.exports = { startServer };

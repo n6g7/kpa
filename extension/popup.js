@@ -5,6 +5,10 @@
 const statusLine = document.getElementById('status');
 const loginList = document.getElementById('logins');
 const lockedList = document.getElementById('locked');
+const keyList = document.getElementById('key');
+
+// What a kind of field is called in the popup.
+const KIND_NAMES = { username: 'username', password: 'password', totp: 'code' };
 
 let tabId;
 
@@ -15,10 +19,11 @@ function element(tag, className, text) {
   return node;
 }
 
-// A match's title, username and database. A field kpa left out is absent.
-function loginLine(login) {
+// A match's title, username and database, then what a pick would fill. A
+// field kpa left out is absent. A login with nothing to fill can't be picked.
+function loginLine(login, fills) {
   const line = document.createElement('li');
-  line.className = 'login';
+  line.className = fills.length > 0 ? 'login' : 'login unpickable';
   if (login.title) {
     line.append(element('span', 'title', login.title));
   }
@@ -26,7 +31,37 @@ function loginLine(login) {
     line.append(element('span', 'username', login.username));
   }
   line.append(element('span', 'db', login.db));
+  line.append(element('span', 'fills', fills.length > 0 ? fills.join(', ') : 'nothing to fill'));
   return line;
+}
+
+// The kinds of field a pick of this login fills: those the page has a field
+// for and the login has a value for.
+function fillsOf(login, page) {
+  const found = page ? page.fields.map((field) => field.kind) : [];
+  return Object.keys(KIND_NAMES)
+    .filter((kind) => found.includes(kind) && login.has.includes(kind))
+    .map((kind) => KIND_NAMES[kind]);
+}
+
+// What each outline colour stands for.
+function keyLine(field) {
+  const line = document.createElement('li');
+  const swatch = element('span', 'swatch', '');
+  swatch.style.borderColor = field.color;
+  line.append(swatch, element('span', 'kind', KIND_NAMES[field.kind]));
+  return line;
+}
+
+// Why nothing is outlined, when that is so.
+function pageText(page) {
+  if (page === null) {
+    return "kpa couldn't read this page's fields.";
+  }
+  if (page.signup) {
+    return 'This page looks like a sign-up form: kpa fills nothing here.';
+  }
+  return 'kpa found no field it can see on this page. If the form is further down, scroll to it and open kpa again.';
 }
 
 function unlockLine(db) {
@@ -77,10 +112,12 @@ function showError(error) {
 }
 
 function showLogins(answer) {
-  loginList.replaceChildren(...answer.logins.map(loginLine));
+  const page = answer.page || null;
+  loginList.replaceChildren(...answer.logins.map((login) => loginLine(login, fillsOf(login, page))));
   lockedList.replaceChildren(...answer.locked.map(unlockLine));
+  keyList.replaceChildren(...(page ? page.fields.map(keyLine) : []));
   if (answer.logins.length > 0) {
-    statusLine.textContent = '';
+    statusLine.textContent = page && page.fields.length > 0 ? '' : pageText(page);
   } else if (answer.locked.length > 0) {
     statusLine.textContent = 'No login for this site in an unlocked database.';
   } else {
@@ -95,6 +132,7 @@ async function listLogins() {
   } else {
     loginList.replaceChildren();
     lockedList.replaceChildren();
+    keyList.replaceChildren();
     statusLine.textContent = failureText(answer);
   }
 }

@@ -6,8 +6,15 @@ function answering(answer) {
   return { ask: () => answer };
 }
 
-function loginsAnswer(logins, locked = []) {
-  return { v: 1, ok: true, logins, locked };
+const COLORS = { username: '#1a73e8', password: '#e37400', totp: '#9334e6' };
+
+// What the find script reports for a page with fields of these kinds.
+function pageWith(...kinds) {
+  return { signup: false, fields: kinds.map((kind) => ({ kind, color: COLORS[kind] })) };
+}
+
+function loginsAnswer(logins, locked = [], page = pageWith('username', 'password', 'totp')) {
+  return { v: 1, ok: true, logins, locked, page };
 }
 
 test('asks the background for the active tab\'s logins', async () => {
@@ -21,8 +28,8 @@ test('one line per match: title, username and database', async () => {
     { db: 'work', uuid: 'u2', title: 'Example SSO', username: 'bob', has: ['password'] },
   ])));
   assert.deepEqual(popup.logins(), [
-    ['Example', 'alice', 'personal'],
-    ['Example SSO', 'bob', 'work'],
+    ['Example', 'alice', 'personal', 'username, password'],
+    ['Example SSO', 'bob', 'work', 'password'],
   ]);
   assert.equal(popup.status(), '');
 });
@@ -33,7 +40,11 @@ test('a field kpa left out is absent', async () => {
     { db: 'personal', uuid: 'u2', title: 'Titled', has: ['password'] },
     { db: 'work', uuid: 'u3', has: ['totp'] },
   ])));
-  assert.deepEqual(popup.logins(), [['alice', 'personal'], ['Titled', 'personal'], ['work']]);
+  assert.deepEqual(popup.logins(), [
+    ['alice', 'personal', 'username'],
+    ['Titled', 'personal', 'password'],
+    ['work', 'code'],
+  ]);
 });
 
 test('what kpa sends is shown as text, never as markup', async () => {
@@ -43,7 +54,7 @@ test('what kpa sends is shown as text, never as markup', async () => {
     [{ db: hostile, uuid: 'u1', title: hostile, username: hostile, has: ['password'] }],
     [hostile],
   )));
-  assert.deepEqual(popup.logins(), [[hostile, hostile, hostile]]);
+  assert.deepEqual(popup.logins(), [[hostile, hostile, hostile, 'password']]);
   assert.deepEqual(popup.locked(), [`Unlock ${hostile}`]);
 });
 
@@ -137,7 +148,7 @@ test('picking Unlock asks for that database, and lists again once unlocked', asy
     { type: 'unlock', tabId: 7, db: 'work' },
     { type: 'logins', tabId: 7 },
   ]);
-  assert.deepEqual(popup.logins(), [['Example', 'bob', 'work']]);
+  assert.deepEqual(popup.logins(), [['Example', 'bob', 'work', 'password']]);
   assert.deepEqual(popup.locked(), []);
 });
 
@@ -178,3 +189,92 @@ for (const [answer, text] of unlockFailures) {
     assert.deepEqual(popup.locked(), ['Unlock work']);
   });
 }
+
+test('a colour key names each outline\'s kind', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+    [],
+    pageWith('username', 'password'),
+  )));
+  assert.deepEqual(popup.key(), [['username', COLORS.username], ['password', COLORS.password]]);
+});
+
+test('a login says which of the fields found it fills', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [
+      { db: 'personal', uuid: 'u1', title: 'Both', has: ['username', 'password'] },
+      { db: 'personal', uuid: 'u2', title: 'Seed only', has: ['totp'] },
+      { db: 'personal', uuid: 'u3', title: 'Everything', has: ['username', 'password', 'totp'] },
+    ],
+    [],
+    pageWith('password', 'totp'),
+  )));
+  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['password', 'code', 'password, code']);
+  assert.equal(popup.status(), '');
+  assert.deepEqual(popup.pickable(), [true, true, true]);
+});
+
+test('a login with nothing to fill here can\'t be picked', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [
+      { db: 'personal', uuid: 'u1', title: 'Fills', has: ['username', 'password'] },
+      { db: 'personal', uuid: 'u2', title: 'Seed only', has: ['totp'] },
+    ],
+    [],
+    pageWith('username'),
+  )));
+  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['username', 'nothing to fill']);
+  assert.deepEqual(popup.pickable(), [true, false]);
+});
+
+test('a sign-up page: nothing outlined, and the popup says so', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['username', 'password'] }],
+    [],
+    { signup: true, fields: [] },
+  )));
+  assert.match(popup.status(), /looks like a sign-up form: kpa fills nothing here/);
+  assert.deepEqual(popup.key(), []);
+  assert.deepEqual(popup.pickable(), [false]);
+});
+
+test('a page with no field it can see says so, and to scroll', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+    [],
+    { signup: false, fields: [] },
+  )));
+  assert.match(popup.status(), /^kpa found no field it can see on this page\. .*scroll to it/);
+  assert.deepEqual(popup.pickable(), [false]);
+});
+
+test('a page the script couldn\'t read says so, and its logins can\'t be picked', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+    [],
+    null,
+  )));
+  assert.equal(popup.status(), "kpa couldn't read this page's fields.");
+  assert.deepEqual(popup.key(), []);
+  assert.deepEqual(popup.pickable(), [false]);
+});
+
+test('the colour key is cleared when the answer is an error', async () => {
+  let failing = false;
+  const popup = await loadPopup({
+    ask: (message) => {
+      if (message.type === 'unlock') {
+        failing = true;
+        return { v: 1, ok: true };
+      }
+      return failing ? { v: 1, ok: false, error: 'no_display' } : loginsAnswer(
+        [{ db: 'work', uuid: 'u1', title: 'Example', has: ['password'] }],
+        ['work'],
+      );
+    },
+  });
+  assert.equal(popup.key().length, 3);
+  popup.unlockButton(0).click();
+  await settle();
+  assert.deepEqual(popup.key(), []);
+});

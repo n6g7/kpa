@@ -74,6 +74,10 @@ function fakeBackgroundChrome(tabs) {
   const chrome = {
     ports: [],
     messageListeners: [],
+    injections: [],
+    // What injecting a file into a tab gives back, from the file's name; throwing
+    // makes the injection fail.
+    injectionResult: () => null,
     runtime: {
       lastError: undefined,
       getURL: (file) => `chrome-extension://abcdefgh/${file}`,
@@ -82,6 +86,12 @@ function fakeBackgroundChrome(tabs) {
         const port = new FakePort(chrome, name);
         chrome.ports.push(port);
         return port;
+      },
+    },
+    scripting: {
+      executeScript: async ({ target, files }) => {
+        chrome.injections.push({ tabId: target.tabId, files: plain(files) });
+        return [{ frameId: 0, result: chrome.injectionResult(files[0]) }];
       },
     },
     tabs: {
@@ -127,6 +137,7 @@ class FakeElement {
     this.children = [];
     this.ownText = '';
     this.listeners = {};
+    this.style = {};
   }
 
   get textContent() {
@@ -165,6 +176,7 @@ function fakeDocument() {
     status: new FakeElement('p'),
     logins: new FakeElement('ul'),
     locked: new FakeElement('ul'),
+    key: new FakeElement('ul'),
   };
   return {
     elements,
@@ -189,9 +201,13 @@ async function loadPopup({ tabId = 7, ask }) {
   };
   run('popup.js', { chrome, document });
   await settle();
-  const { status, logins, locked } = document.elements;
+  const { status, logins, locked, key } = document.elements;
   return {
     sent,
+    // Each colour key line as its kind's name and its colour.
+    key: () => key.children.map((line) => [line.children[1].textContent, line.children[0].style.borderColor]),
+    // Whether each login line can be picked.
+    pickable: () => logins.children.map((line) => !line.className.split(' ').includes('unpickable')),
     status: () => status.textContent,
     // Each line as its parts' texts.
     logins: () => logins.children.map((line) => line.children.map((part) => part.textContent)),
