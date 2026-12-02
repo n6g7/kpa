@@ -30,12 +30,25 @@ function required(name) {
   return process.env[name];
 }
 
+// Copies the files under `from` into `to` as new, writable files: the shipped
+// tree is read-only.
+function copyTree(from, to) {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(target);
+      copyTree(source, target);
+    } else {
+      fs.writeFileSync(target, fs.readFileSync(source));
+    }
+  }
+}
+
 // The shipped tree with the test's additions, in a directory of its own.
 function testTree(shipped, scratch) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
-  for (const file of fs.readdirSync(shipped)) {
-    fs.writeFileSync(path.join(tree, file), fs.readFileSync(path.join(shipped, file)));
-  }
+  copyTree(shipped, tree);
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
   manifest.host_permissions = ['http://localhost/*'];
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://localhost/*'] }];

@@ -43,6 +43,7 @@ Per `docs/ssh-agent.md`.
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
+- [ ] A live count badge on the extension's button: how many logins kpa has for the current page, as drawn in `assets/icon/README.md`. It needs the `tabs` permission and a request to kpa on each page load
 
 ## Done
 

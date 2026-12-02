@@ -3,9 +3,19 @@
   "name": "kpa",
   "description": "Fills logins from kpa, a read-only KeePass agent.",
   "permissions": ["activeTab", "nativeMessaging", "scripting"],
+  "icons": {
+    "16": "icons/kpa-16.png",
+    "32": "icons/kpa-32.png",
+    "48": "icons/kpa-48.png",
+    "128": "icons/kpa-128.png"
+  },
   "action": {
     "default_title": "kpa",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/kpa-16.png",
+      "32": "icons/kpa-32.png"
+    }
   },
   "commands": {
     "_execute_action": {

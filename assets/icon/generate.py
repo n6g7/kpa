@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Draws kpa's icon in every variant and size, and renders the PNGs the tray
+and the browser extension ship.
+
+    nix develop -c python3 assets/icon/generate.py [ROOT]
+
+writes every file it makes into the repository, or under ROOT at the same
+paths. `checks.x86_64-linux.icons` in flake.nix runs it into a scratch ROOT
+and fails if anything differs from the committed files. README.md beside
+this script describes the design; the numbers are here.
+"""
+
+import math
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+# The chevrons' colours in each state: their left half, then their right
+# half a step darker, which gives the body its depth.
+BODY = {
+    "locked": ("#2F6FDE", "#2861C8"),
+    "unlocked": ("#22A05A", "#1C8C4E"),
+    "error": ("#D93B3B", "#C23232"),
+}
+SHACKLE = "#B6BDC5"
+BADGE = "#D6336C"
+BADGE_TEXT = "#FFFFFF"
+# The monochrome set is one colour and transparency, for a menu bar that
+# colours its icons itself.
+MONO = "#000000"
+
+STATES = ("locked", "unlocked", "error")
+
+
+@dataclass(frozen=True)
+class Grid:
+    """Where each part of the icon sits in a square `size` pixels wide."""
+
+    size: int
+    # The body: three V-shaped strokes with round caps and joins, each `pitch`
+    # below the one above. `cap` is how far each end's centre sits from the
+    # middle, `drop` how far the point sits below the ends, and `top` the y of
+    # the top chevron's ends.
+    cap: float
+    drop: float
+    stroke: float
+    pitch: float
+    top: float
+    # The shackle: an arch of `radius` (to the middle of its stroke) and
+    # `width`. Its top is at `shackle_top` when unlocked and `lift` lower when
+    # locked, so the body stays put. The free leg of the unlocked shackle
+    # stops at least `gap` above the body.
+    radius: float
+    width: float
+    shackle_top: float
+    lift: float
+    gap: float
+    # The badge: a disc of `badge_radius` centred `badge_centre` from the top
+    # and from the left, with the body cut away `ring` around it.
+    badge_radius: float
+    badge_centre: float
+    ring: float
+
+
+# The master, for 48 px and up. Its arms slope at 20 degrees.
+MASTER = Grid(
+    size=256, cap=76, drop=76 * math.tan(math.radians(20)), stroke=28, pitch=40, top=132,
+    radius=46, width=24, shackle_top=10, lift=24, gap=18,
+    badge_radius=52, badge_centre=204, ring=9,
+)
+
+# Each small size has a grid of its own, with the caps, the points, the legs
+# and the split between the halves on whole pixels, so the chevrons and the
+# gaps between them stay sharp instead of blurring together. A `drop` of whole
+# pixels gives arms a little steeper than the master's.
+SMALL = {
+    16: Grid(
+        size=16, cap=5, drop=2, stroke=2, pitch=3, top=6,
+        radius=3, width=2, shackle_top=0, lift=1, gap=1,
+        badge_radius=3.5, badge_centre=12.5, ring=1,
+    ),
+    22: Grid(
+        size=22, cap=7, drop=3, stroke=2, pitch=3, top=11,
+        radius=4, width=2, shackle_top=0, lift=2, gap=2,
+        badge_radius=4.5, badge_centre=17.5, ring=1,
+    ),
+    32: Grid(
+        size=32, cap=9.5, drop=3, stroke=3, pitch=5, top=16.5,
+        radius=5.5, width=3, shackle_top=0, lift=3, gap=3,
+        badge_radius=7, badge_centre=25, ring=1,
+    ),
+    44: Grid(
+        size=44, cap=13, drop=5, stroke=4, pitch=6, top=24,
+        radius=8, width=4, shackle_top=1, lift=4, gap=4,
+        badge_radius=9, badge_centre=35, ring=2,
+    ),
+}
+
+# Below this size the badge is a plain dot: a digit can't be read in it.
+DIGITS_FROM = 32
+
+# The badge's characters, drawn with a round-capped stroke of `GLYPH_STROKE`
+# along these centrelines, in a box 5 wide and 9 tall.
+GLYPHS = {
+    "1": "M0.9 1.8 L3 0 V9",
+    "2": "M0.3 2.3 A2.2 2.2 0 0 1 4.7 2.3 C4.7 4.6 1.4 6 0.2 9 H4.8",
+    "3": "M0.5 0 H4.5 L2.1 3.5 A2.75 2.75 0 1 1 0.2 8.1",
+    "4": "M3.6 9 V0 L0 6.2 H5",
+    "5": "M4.5 0 H0.9 L0.5 4 C1.1 3.6 1.8 3.4 2.5 3.4 A2.8 2.8 0 1 1 0.2 8.2",
+    "6": "M4.2 0.2 C1.9 0.6 0.2 2.8 0.2 6.6 A2.3 2.3 0 1 0 4.8 6.6 A2.3 2.3 0 1 0 0.2 6.6",
+    "7": "M0.2 0 H4.8 L1.7 9",
+    "8": "M2.5 4.1 A2 2 0 1 1 2.5 0.1 A2 2 0 1 1 2.5 4.1 A2.35 2.35 0 1 1 2.5 8.8 A2.35 2.35 0 1 1 2.5 4.1",
+    "9": "M0.8 8.8 C3.1 8.4 4.8 6.2 4.8 2.4 A2.3 2.3 0 1 0 0.2 2.4 A2.3 2.3 0 1 0 4.8 2.4",
+    "+": "M2.5 2.2 V6.8 M0.2 4.5 H4.8",
+    "!": "M2.5 0 V5.6 M2.5 8.8 V8.81",
+}
+GLYPH_STROKE = 1.8
+GLYPH_ADVANCE = 6
+
+
+def num(v):
+    """A coordinate, without trailing zeros."""
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def label(count):
+    """What a badge for `count` logins says: 1 to 9, then 9+."""
+    return str(count) if count <= 9 else "9+"
+
+
+def text(g, chars, colour):
+    """`chars` in the badge's disc, centred, as round-capped strokes."""
+    scale = g.badge_radius * (0.105 if len(chars) == 1 else 0.084)
+    width = GLYPH_ADVANCE * (len(chars) - 1) + 5
+    x = g.badge_centre - width * scale / 2
+    y = g.badge_centre - 4.5 * scale
+    paths = "".join(
+        f'<path d="{GLYPHS[c]}" transform="translate({num(GLYPH_ADVANCE * i)} 0)"/>' for i, c in enumerate(chars)
+    )
+    return (
+        f'<g transform="translate({num(x)} {num(y)}) scale({num(scale)})" fill="none" stroke="{colour}" '
+        f'stroke-width="{GLYPH_STROKE}" stroke-linecap="round" stroke-linejoin="round">{paths}</g>'
+    )
+
+
+def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
+    """One variant on grid `g`, as the (defs, shapes) of an SVG document.
+
+    `count` adds the badge for that many logins; a monochrome error has a
+    badge with a cut-out "!", as it has no red to tell it from locked. `ids`
+    prefixes every id, for documents that hold more than one variant.
+    """
+    centre = g.size / 2
+    slope = g.drop / g.cap
+    # How much taller than `stroke` an arm is, measured straight down.
+    upright = math.hypot(g.cap, g.drop) / g.cap
+    defs, shapes = [], []
+
+    # The shackle, behind the body, its legs ending inside the top chevron.
+    # Unlocked, it rises by `lift` and its right leg comes out of the body.
+    unlocked = state == "unlocked"
+    arch = g.shackle_top + g.width / 2 + g.radius + (0 if unlocked else g.lift)
+    left, right = centre - g.radius, centre + g.radius
+    sunk = g.top + (g.cap - g.radius) * slope
+    if unlocked:
+        outer = g.radius + g.width / 2
+        body_below = g.top + (g.cap - outer) * slope - g.stroke / 2 * upright
+        free = max(arch, math.floor(body_below - g.gap))
+        end = f" V{num(free)}" if free > arch else ""
+    else:
+        end = f" V{num(sunk)}"
+    shackle = ink if mono else SHACKLE
+    shapes.append(
+        f'<path d="M{num(left)} {num(sunk)} V{num(arch)} A{num(g.radius)} {num(g.radius)} 0 0 1 '
+        f'{num(right)} {num(arch)}{end}" fill="none" stroke="{shackle}" stroke-width="{num(g.width)}"/>'
+    )
+
+    # The body, its right half drawn again a step darker.
+    chevrons = " ".join(
+        f"M{num(centre - g.cap)} {num(y)} L{num(centre)} {num(y + g.drop)} L{num(centre + g.cap)} {num(y)}"
+        for y in (g.top + i * g.pitch for i in range(3))
+    )
+    lit, shaded = (ink, ink) if mono else BODY[state]
+    style = f'fill="none" stroke-width="{num(g.stroke)}" stroke-linecap="round" stroke-linejoin="round"'
+    shapes.append(f'<path d="{chevrons}" stroke="{lit}" {style}/>')
+    if shaded != lit:
+        defs.append(
+            f'<clipPath id="{ids}right"><rect x="{num(centre)}" width="{num(g.size - centre)}" '
+            f'height="{g.size}"/></clipPath>'
+        )
+        shapes.append(f'<path d="{chevrons}" stroke="{shaded}" {style} clip-path="url(#{ids}right)"/>')
+
+    # The badge, with the body cut away around it.
+    if mono and state == "error":
+        chars, disc, glyph = "!", ink, None
+    elif count is not None:
+        chars = label(count) if g.size >= DIGITS_FROM else None
+        disc, glyph = (ink, None) if mono else (BADGE, BADGE_TEXT)
+    else:
+        return defs, shapes
+    c, r = num(g.badge_centre), g.badge_radius
+    defs.append(
+        f'<mask id="{ids}ring"><rect width="{g.size}" height="{g.size}" fill="#fff"/>'
+        f'<circle cx="{c}" cy="{c}" r="{num(r + g.ring)}" fill="#000"/></mask>'
+    )
+    shapes = [f'<g mask="url(#{ids}ring)">', *shapes, "</g>"]
+    if chars and glyph is None:
+        # One colour: the characters are cut out of the disc.
+        defs.append(
+            f'<mask id="{ids}chars"><rect width="{g.size}" height="{g.size}" fill="#fff"/>'
+            f'{text(g, chars, "#000")}</mask>'
+        )
+        shapes.append(f'<circle cx="{c}" cy="{c}" r="{num(r)}" fill="{disc}" mask="url(#{ids}chars)"/>')
+    else:
+        shapes.append(f'<circle cx="{c}" cy="{c}" r="{num(r)}" fill="{disc}"/>')
+        if chars:
+            shapes.append(text(g, chars, glyph))
+    return defs, shapes
+
+
+def document(g, defs, shapes):
+    head = f'<svg xmlns="http://www.w3.org/2000/svg" width="{g.size}" height="{g.size}" viewBox="0 0 {g.size} {g.size}">'
+    body = ([f"<defs>{''.join(defs)}</defs>"] if defs else []) + shapes
+    return "\n".join([head, *body, "</svg>", ""])
+
+
+def overview():
+    """Every variant on one sheet, on a dark and a light panel: the master at
+    half its size, each small size at twice its own."""
+    rows = [
+        ("Locked", "locked", False, None),
+        ("Unlocked", "unlocked", False, None),
+        ("Error", "error", False, None),
+        ("3 logins", "unlocked", False, 3),
+        ("10 or more", "unlocked", False, 10),
+        ("Mono locked", "locked", True, None),
+        ("Mono unlocked", "unlocked", True, None),
+        ("Mono error", "error", True, None),
+    ]
+    grids = [MASTER, SMALL[44], SMALL[32], SMALL[22], SMALL[16]]
+    shown = [128, 88, 64, 44, 32]
+    panels = [("#2B2F36", "#E6E8EB", "#FFFFFF"), ("#F4F5F7", "#30343B", MONO)]
+    pad, label_w, row_h = 16, 140, 128 + 2 * 16
+    panel_w = sum(shown) + pad * (len(shown) + 1)
+    width = label_w + len(panels) * panel_w + pad
+    height = 40 + len(rows) * row_h
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
+        f'font-family="sans-serif" font-size="14">',
+        f'<rect width="{width}" height="{height}" fill="#FFFFFF"/>',
+    ]
+    for p, (bg, fg, _) in enumerate(panels):
+        px = label_w + p * panel_w
+        out.append(f'<rect x="{px}" width="{panel_w}" height="{height}" fill="{bg}"/>')
+        x = px + pad
+        for g, s in zip(grids, shown):
+            out.append(f'<text x="{x + s / 2:g}" y="26" text-anchor="middle" fill="{fg}">{g.size} px</text>')
+            x += s + pad
+    for r, (name, state, mono, count) in enumerate(rows):
+        y = 40 + r * row_h
+        out.append(f'<text x="{pad}" y="{y + row_h / 2 + 5:g}" fill="#30343B">{name}</text>')
+        for p, (_, _, ink) in enumerate(panels):
+            x = label_w + p * panel_w + pad
+            for i, (g, s) in enumerate(zip(grids, shown)):
+                defs, shapes = draw(g, state, mono, count, ink, ids=f"r{r}p{p}g{i}")
+                top = y + (row_h - s) / 2
+                out.append(
+                    f'<svg x="{x}" y="{top:g}" width="{s}" height="{s}" viewBox="0 0 {g.size} {g.size}">'
+                    f"<defs>{''.join(defs)}</defs>{''.join(shapes)}</svg>"
+                )
+                x += s + pad
+    out += ["</svg>", ""]
+    return "\n".join(out)
+
+
+def main():
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+    icon = root / "assets" / "icon"
+
+    def write(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def render(svg, png, size):
+        png.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["resvg", "--width", str(size), "--height", str(size), svg, png], check=True)
+
+    for kind, mono in (("colour", False), ("mono", True)):
+        for state in STATES:
+            write(icon / kind / f"{state}.svg", document(MASTER, *draw(MASTER, state, mono)))
+            for size, g in SMALL.items():
+                write(icon / kind / f"{state}-{size}.svg", document(g, *draw(g, state, mono)))
+    write(icon / "overview.svg", overview())
+
+    # The tray: one PNG per state at each size it offers its host.
+    for state in STATES:
+        for size in (22, 32, 44):
+            render(icon / "colour" / f"{state}-{size}.svg", root / "assets" / "tray" / f"{state}-{size}.png", size)
+            render(icon / "mono" / f"{state}-{size}.svg", icon / "mono" / f"{state}-{size}.png", size)
+
+    # The extension: the locked icon, its toolbar sizes from their own grids.
+    for size in (16, 32):
+        render(icon / "colour" / f"locked-{size}.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
+    for size in (48, 128):
+        render(icon / "colour" / "locked.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
+
+
+if __name__ == "__main__":
+    main()

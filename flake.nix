@@ -46,17 +46,27 @@
         # `nix build .#checks.x86_64-linux.extension-find -L`. It is for Linux
         # alone: nixpkgs builds Chromium only there, and the check leans on
         # Linux's build sandbox and fontconfig.
-        checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
+        #
+        # `icons` draws the icon again with assets/icon/generate.py and
+        # checks the committed SVGs and PNGs match (nix/icons-check.nix). It
+        # is for x86_64-linux alone, where CI runs and the committed PNGs
+        # are rendered: antialiasing can round differently on another CPU
+        # architecture.
+        checks =
+          pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
 
-          # `hm-module-browsers` evaluates the home-manager module for
-          # `services.kpa.browsers` and checks what it links, and what the
-          # package carries for it (nix/hm-module-check.nix).
-          hm-module-browsers = pkgs.callPackage ./nix/hm-module-check.nix {
-            kpa = self.packages.${system}.default;
-            homeManagerModule = self.homeManagerModules.default;
+            # `hm-module-browsers` evaluates the home-manager module for
+            # `services.kpa.browsers` and checks what it links, and what the
+            # package carries for it (nix/hm-module-check.nix).
+            hm-module-browsers = pkgs.callPackage ./nix/hm-module-check.nix {
+              kpa = self.packages.${system}.default;
+              homeManagerModule = self.homeManagerModules.default;
+            };
+          }
+          // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+            icons = pkgs.callPackage ./nix/icons-check.nix { };
           };
-        };
 
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
@@ -89,9 +99,10 @@
             # org.kde.StatusNotifierWatcher on the session bus works; this
             # is just a small, scriptable one to run for that.
             waybar
-            # Rasterizes assets/tray/*.svg to the PNGs src/frontends/tray.rs embeds —
-            # see assets/tray/render.sh. Not a Rust dependency, and not
-            # needed for a normal build: the PNGs it produces are committed.
+            # Renders the icon's SVGs to the PNGs the tray embeds and the
+            # extension ships — see assets/icon/generate.py, which runs on
+            # the python3 above. Not a Rust dependency, and not needed for a
+            # normal build: the PNGs it produces are committed.
             resvg
             # extension/'s tests: `node --test "extension/test/*.test.js"`. The extension itself
             # has no dependencies; Node is only its test runner.

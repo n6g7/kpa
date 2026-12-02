@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/colour/locked.svg" width="128" alt="kpa's icon: a padlock whose body is three blue chevrons"></p>
+
 # kpa
 
 > This is untested, incomplete software. I can't guarantee that this won't leak
