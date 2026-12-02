@@ -48,15 +48,13 @@ jobs:
       - name: cargo fmt --check
         run: nix develop -c cargo fmt -- --check
 
-      # assets/tray/*.png are committed (src/frontends/tray.rs embeds them), but
-      # generated from assets/tray/*.svg by assets/tray/render.sh. Re-run
-      # it and fail if that changes anything, so a stale PNG (edited by
-      # hand, or left behind after an SVG edit) doesn't ship unnoticed.
-      # resvg's version is pinned by flake.lock, so this is deterministic.
-      - name: assets/tray PNGs match their SVGs
-        run: |
-          nix develop -c bash assets/tray/render.sh
-          git diff --exit-code assets/tray
+      # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
+      # extension ships them), but drawn by assets/icon/generate.py. The
+      # check draws them again and fails if anything differs, so a stale
+      # file doesn't ship unnoticed. resvg's version is pinned by
+      # flake.lock, so this is deterministic.
+      - name: icon files match their generator
+        run: nix build .#checks.x86_64-linux.icons -L --no-link
 
       - name: cargo clippy
         run: nix develop -c cargo clippy --all-targets -- -D warnings

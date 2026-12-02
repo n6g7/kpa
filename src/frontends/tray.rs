@@ -19,8 +19,8 @@
 //! tells the observer.
 //!
 //! `icon_name` stays empty everywhere (item, tooltip, menu items);
-//! [`fallback_icon`] decodes PNGs rasterized ahead of time from
-//! `assets/tray/*.svg` by `assets/tray/render.sh`. `MENU_ON_ACTIVATE`
+//! [`fallback_icon`] decodes the PNGs in `assets/tray/`, drawn ahead of time
+//! by `assets/icon/generate.py`. `MENU_ON_ACTIVATE`
 //! stays unset — the host shows the menu on its own terms — and
 //! [`item_status`] never returns `Passive`, which real hosts hide or dim.
 
@@ -364,7 +364,7 @@ fn tool_tip(databases: &[Snapshot], last_error: Option<&(String, &'static str)>)
 }
 
 /// Which embedded padlock PNG [`fallback_icon`] decodes, named after the
-/// `assets/tray/<name>.svg` it comes from.
+/// `assets/tray/<name>-<size>.png` files.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LockShape {
     Locked,
@@ -382,7 +382,7 @@ fn lock_shape(databases: &[Snapshot], has_error: bool) -> LockShape {
     }
 }
 
-/// Embedded PNGs per state, smallest size first — see `assets/tray/render.sh`.
+/// Embedded PNGs per state, smallest size first — see `assets/icon/generate.py`.
 const LOCKED_PNGS: [&[u8]; 3] = [
     include_bytes!("../../assets/tray/locked-22.png"),
     include_bytes!("../../assets/tray/locked-32.png"),
@@ -400,7 +400,7 @@ const ERROR_PNGS: [&[u8]; 3] = [
 ];
 
 /// Decodes one embedded PNG into the ARGB32 `ksni::Icon` StatusNotifierItem
-/// wants (alpha first, network byte order). Always RGBA8 — `render.sh`'s
+/// wants (alpha first, network byte order). Always RGBA8 — `generate.py`'s
 /// own output — so a decode or color-type failure means a stale `.png`.
 fn decode_icon(png: &[u8]) -> ksni::Icon {
     let mut reader = png::Decoder::new(png)
@@ -413,7 +413,7 @@ fn decode_icon(png: &[u8]) -> ksni::Icon {
     assert_eq!(
         info.color_type,
         png::ColorType::Rgba,
-        "assets/tray/render.sh always produces RGBA8 PNGs"
+        "assets/icon/generate.py always produces RGBA8 PNGs"
     );
     let mut data = Vec::with_capacity(buf.len());
     let (pixels, _) = buf[..info.buffer_size()].as_chunks::<4>();

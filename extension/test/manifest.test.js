@@ -19,6 +19,19 @@ test('the shared manifest asks for no more than the popup uses', () => {
   assert.equal(shared.commands._execute_action.suggested_key.default, 'Alt+Shift+K');
 });
 
+test('every icon the manifest names is a PNG of its size', () => {
+  const shared = manifest('manifest.json');
+  for (const icons of [shared.icons, shared.action.default_icon]) {
+    for (const [size, file] of Object.entries(icons)) {
+      const png = fs.readFileSync(path.join(__dirname, '..', file));
+      assert.equal(png.toString('latin1', 1, 4), 'PNG', file);
+      // IHDR's width and height, right after the signature and the chunk's header.
+      assert.equal(png.readUInt32BE(16), Number(size), file);
+      assert.equal(png.readUInt32BE(20), Number(size), file);
+    }
+  }
+});
+
 test('the version comes from packaging', () => {
   for (const name of ['manifest.json', 'manifest.chromium.json', 'manifest.firefox.json']) {
     assert.equal(manifest(name).version, undefined, name);
