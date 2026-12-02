@@ -56,6 +56,17 @@
           pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             extension-find = pkgs.callPackage ./nix/extension-find-check.nix { inherit extension; };
 
+            # `browser-e2e` fills test pages in headless Chromium and Firefox
+            # through a real `kpa serve` and the native messaging host, in a
+            # NixOS VM (nix/browser-e2e-check.nix, extension/test/e2e/). Run it
+            # with `nix build .#checks.x86_64-linux.browser-e2e -L`; it needs
+            # `kvm` among the build machine's system features to run at a usable
+            # speed, and boots in software without it.
+            browser-e2e = pkgs.callPackage ./nix/browser-e2e-check.nix {
+              kpa = self.packages.${system}.default;
+              inherit extension;
+            };
+
             # `hm-module-browsers` evaluates the home-manager module for
             # `services.kpa.browsers` and checks what it links, and what the
             # package carries for it (nix/hm-module-check.nix).

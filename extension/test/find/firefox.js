@@ -23,7 +23,7 @@ function freePort() {
 // `[0, id, name, params]` and its answer as `[1, id, error, result]`.
 async function connectMarionette(port) {
   let socket;
-  for (let i = 0; i < 300 && !socket; i++) {
+  for (let i = 0; i < 1200 && !socket; i++) {
     socket = await new Promise((resolve) => {
       const candidate = net.connect(port, '127.0.0.1');
       candidate.once('connect', () => resolve(candidate));
@@ -64,7 +64,7 @@ async function connectMarionette(port) {
       const id = nextId++;
       const body = JSON.stringify([0, id, name, params]);
       const answer = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`${name} got no answer`)), 30000);
+        const timer = setTimeout(() => reject(new Error(`${name} got no answer`)), 120000);
         pending.set(id, (message) => {
           clearTimeout(timer);
           resolve(message);
