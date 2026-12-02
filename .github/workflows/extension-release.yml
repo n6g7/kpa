@@ -1,0 +1,131 @@
+name: extension-release
+
+# The browser extension's packages for a release (docs/browser.md § 9.2): the
+# Chromium tree as a zip, and the Firefox package as an .xpi that Mozilla has
+# signed through addons.mozilla.org's unlisted channel, which signs without
+# listing or review. Both go on the GitHub release.
+#
+# The extension's version is kpa's, read from Cargo.toml by nix/extension.nix,
+# so release-please's bump of Cargo.toml is the only bump a release needs.
+# A release's workflow run is started by release-please's own release, which
+# its personal access token lets trigger workflows (see release-please.yml).
+#
+# Run by hand ("Run workflow"), it builds and checks both packages and
+# uploads nothing, signs nothing and publishes nothing.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# The job asks for what it needs.
+permissions: {}
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    permissions:
+      # Attaching the packages to the release.
+      contents: write
+    defaults:
+      run:
+        # Every script runs in the dev shell that has web-ext, zip and jq.
+        shell: nix develop .#release -c bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-gha-cache: disabled
+
+      - name: Build the extension's trees
+        # Each tree is copied out of the store: the tools below take plain
+        # directories.
+        run: |
+          for browser in chromium firefox; do
+            nix build ".#extension-$browser" -o "dist/built-$browser"
+            cp -rL --no-preserve=mode "dist/built-$browser" "dist/tree-$browser"
+          done
+
+      # The release is for the version in Cargo.toml: a tag whose commit
+      # wasn't bumped would ship packages named for another release.
+      - name: The trees carry the release's version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(jq -r .version dist/tree-chromium/manifest.json)
+          firefox=$(jq -r .version dist/tree-firefox/manifest.json)
+          if [ "$version" != "$firefox" ]; then
+            echo "::error::the trees' versions differ: $version and $firefox"
+            exit 1
+          fi
+          if [ "$EVENT" = release ] && [ "v$version" != "$TAG" ]; then
+            echo "::error::the release is $TAG but the extension is version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Pack the Chromium zip and the Firefox package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip_path=$PWD/dist/kpa-extension-chromium-$VERSION.zip
+          (cd dist/tree-chromium && zip -X -r "$zip_path" .)
+          web-ext lint --source-dir dist/tree-firefox
+          web-ext build --source-dir dist/tree-firefox --artifacts-dir dist/unsigned
+
+      # Mozilla signs the package its tool uploads, and creates the unlisted
+      # add-on for the manifest's id the first time. Without the repository's
+      # AMO secrets (a fork, or before they are added) the signing is
+      # skipped and the rest goes on. The secrets reach this step's tool
+      # alone, in its environment.
+      - name: Sign the Firefox package
+        if: github.event_name == 'release'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "::notice::AMO_JWT_ISSUER or AMO_JWT_SECRET is not set: the Firefox package is not signed, and only the Chromium zip is attached"
+            exit 0
+          fi
+          web-ext sign --channel=unlisted --source-dir dist/tree-firefox --artifacts-dir dist/signed
+          signed=$(ls dist/signed/*.xpi)
+          mv "$signed" "dist/kpa-extension-firefox-$VERSION.xpi"
+
+      # Each package is a zip whose manifest has the right version, and the
+      # Firefox one the id the host manifest allows.
+      - name: Check the packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          firefox=dist/unsigned/kpa-$VERSION.zip
+          if [ -e "dist/kpa-extension-firefox-$VERSION.xpi" ]; then
+            firefox=dist/kpa-extension-firefox-$VERSION.xpi
+          fi
+          id=$(jq -r .browser_specific_settings.gecko.id extension/manifest.firefox.json)
+          unzip -p "dist/kpa-extension-chromium-$VERSION.zip" manifest.json \
+            | jq -e --arg v "$VERSION" '.version == $v and (.key | length > 0)' > /dev/null
+          unzip -p "$firefox" manifest.json \
+            | jq -e --arg v "$VERSION" --arg id "$id" '.version == $v and .browser_specific_settings.gecko.id == $id' > /dev/null
+          echo "Chromium: dist/kpa-extension-chromium-$VERSION.zip"
+          unzip -l "dist/kpa-extension-chromium-$VERSION.zip"
+          echo "Firefox: $firefox"
+          unzip -l "$firefox"
+
+      - name: Attach the packages to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          files=("dist/kpa-extension-chromium-$VERSION.zip")
+          if [ -e "dist/kpa-extension-firefox-$VERSION.xpi" ]; then
+            files+=("dist/kpa-extension-firefox-$VERSION.xpi")
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber

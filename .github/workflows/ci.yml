@@ -86,16 +86,8 @@ jobs:
       - name: extension trees build
         run: nix build .#extension-chromium .#extension-firefox --no-link
 
-  # The extension's find script on the test pages, in headless Chromium and
-  # Firefox, inside the build sandbox. Its own job: the browsers are a big
-  # download and nothing else here waits on them.
-  extension-find:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@v23
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
-        with:
-          use-gha-cache: disabled
+      # The find script on the test pages, in headless Chromium and Firefox
+      # inside the build sandbox (see nix/extension-find-check.nix). The
+      # browsers are a big download, so this is the slow step.
       - name: find script on the test pages
         run: nix build .#checks.x86_64-linux.extension-find -L --no-link
