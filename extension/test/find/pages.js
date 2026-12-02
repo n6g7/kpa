@@ -24,6 +24,11 @@ const shadowLogin = (mode) => `<div id="host"></div><script>
 const pages = {
   // The login form: a username and a password.
   'login': { body: form('', LOGIN), expect: { username: 'user', password: 'pass' } },
+  'login-with-less-motion': {
+    body: form('', LOGIN),
+    reducedMotion: true,
+    expect: { username: 'user', password: 'pass' },
+  },
   'login-without-a-form': { body: `<div>${LOGIN}</div>`, expect: { username: 'user', password: 'pass' } },
   'login-marked': {
     body: form('', `${text('nick')}${text('mail', 'autocomplete="email"')}${text('acct', 'autocomplete="username"')}${password('pass', 'autocomplete="current-password"')}`),

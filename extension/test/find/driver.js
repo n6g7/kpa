@@ -21,12 +21,24 @@ function outlined(properties) {
     id: element.id,
     priorities: properties.map((property) => element.style.getPropertyPriority(property)),
     offset: element.style.getPropertyValue('outline-offset'),
+    // The halo: whether the field shows a shadow, and whether it turns on.
+    shadow: element.ownerDocument.defaultView.getComputedStyle(element).boxShadow !== 'none',
+    turns: element.getAnimations().some((animation) => animation.effect.getTiming().iterations === Infinity),
   }));
 }
 
 async function inject(tabId, details) {
   const [injection] = await chrome.scripting.executeScript({ target: { tabId }, ...details });
   return injection.result;
+}
+
+// Injected: makes the extension's world report that the user asked for less
+// motion, as the browser would if they had.
+function preferReducedMotion() {
+  const matchMedia = window.matchMedia.bind(window);
+  window.matchMedia = (query) => (query.includes('prefers-reduced-motion')
+    ? { matches: true, media: query }
+    : matchMedia(query));
 }
 
 // The tab showing the test page. A browser can take a moment to let the
@@ -43,8 +55,12 @@ async function tabShowing(url) {
 }
 
 async function run() {
-  const tabId = (await tabShowing(new URLSearchParams(location.search).get('url'))).id;
+  const params = new URLSearchParams(location.search);
+  const tabId = (await tabShowing(params.get('url'))).id;
   const before = await inject(tabId, { func: inlineStyles });
+  if (params.get('reducedMotion')) {
+    await inject(tabId, { func: preferReducedMotion });
+  }
   const found = await inject(tabId, { files: ['find.js'] });
   const foundAgain = await inject(tabId, { files: ['find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });

@@ -48,10 +48,12 @@ function testTree(shipped, scratch) {
 
 // What the driver page reports once the script has run, with the driver's tab
 // still open over the test page, as the popup is.
-async function withDriver(browser, server, pageUrl, use) {
-  const driver = await browser.visitExtensionPage(
-    `${browser.extensionUrl}/driver.html?url=${encodeURIComponent(pageUrl)}`,
-  );
+async function withDriver(browser, server, pageUrl, page, use) {
+  const query = new URLSearchParams({
+    url: pageUrl,
+    ...(page.reducedMotion && { reducedMotion: '1' }),
+  });
+  const driver = await browser.visitExtensionPage(`${browser.extensionUrl}/driver.html?${query}`);
   try {
     return await use(await server.result(pageUrl));
   } finally {
@@ -76,10 +78,13 @@ function check(page, output) {
   assert.deepEqual(output.found.fields.map((field) => field.kind), kinds, 'the kinds reported');
   assert.ok(output.found.fields.every((field) => /^#[0-9a-f]{6}$/.test(field.color)), 'colours');
 
-  // The outlines are set `!important`, drawn inside the border.
+  // The outlines are set `!important`, drawn inside the border, with a halo
+  // that turns unless the user asked for less motion.
   for (const field of output.fields) {
     assert.deepEqual(field.priorities, Array(4).fill('important'), `${field.id} priorities`);
     assert.equal(field.offset, '-2px', `${field.id} offset`);
+    assert.equal(field.shadow, true, `${field.id} has a halo`);
+    assert.equal(field.turns, !page.reducedMotion, `${field.id} turns unless motion is reduced`);
   }
   assert.deepEqual(output.foundAgain, output.found, 'a second run finds the same');
 }
@@ -102,6 +107,11 @@ async function checkOutlinesGo(tab, before) {
     }
   }
   assert.ok(after, 'the page\'s own styles are put back when it gets the focus back');
+  assert.equal(
+    await tab.evaluate('document.getAnimations().length'),
+    0,
+    'the halo ends when the page gets the focus back',
+  );
 }
 
 async function runBrowser(browser, server) {
@@ -110,7 +120,7 @@ async function runBrowser(browser, server) {
     const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
     const tab = await browser.visit(pageUrl);
     try {
-      await withDriver(browser, server, pageUrl, async (output) => {
+      await withDriver(browser, server, pageUrl, page, async (output) => {
         check(page, output);
         await checkOutlinesGo(tab, output.before);
       });
