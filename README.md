@@ -71,6 +71,25 @@ your half-typed line comes back at the next prompt. For `ctrl-s` and
 `ctrl-q` it also turns off the terminal's flow control, which would
 otherwise swallow the key.
 
+For the browser extension, `services.kpa.browsers` lists the browsers to
+write kpa's native messaging host manifest for (`"firefox"`, `"chromium"`,
+`"google-chrome"`, `"brave"` and `"vivaldi"`; none by default, so nothing is
+written):
+
+```nix
+services.kpa.browsers = [ "firefox" "chromium" ];
+```
+
+When a Chromium-based browser is listed, the module also keeps the unpacked
+extension at `~/.local/share/kpa/browser-extension` (under `$XDG_DATA_HOME`),
+a path that stays the same across upgrades, to load from the browser's
+extensions page with its developer mode on. Installing the extension in a
+browser profile is a step of your own. The package also carries the manifests,
+at `etc/chromium/native-messaging-hosts/` and
+`lib/mozilla/native-messaging-hosts/`, where the browser packages that take a
+list of native messaging hosts look for them. Without home-manager,
+`kpa browser register` writes the manifests for the browsers it finds.
+
 ## Build & test
 
 A Nix flake provides the whole toolchain (`cargo`, `rustc`, `clippy`,
