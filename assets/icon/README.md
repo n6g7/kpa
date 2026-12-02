@@ -45,9 +45,9 @@ The background is transparent.
   for that rise.
 - **Badge.** A disc in the bottom-right corner, with the body cut away in a
   ring around it. It holds the count, 1 to 9, then "9+", in white
-  characters drawn as round-capped strokes, so they need no font. Below 32 px
-  a digit can't be read, so the badge is a plain dot there. There is no badge
-  at 0.
+  characters drawn as round-capped strokes, so they need no font; the plus
+  is smaller than a digit. Below 32 px a digit can't be read, so the badge is
+  a smaller, plain dot there. There is no badge at 0.
 - **Monochrome.** One colour, no shading. Without red, the error variant
   carries a badge with a "!" cut out of it.
 

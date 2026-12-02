@@ -57,10 +57,14 @@ class Grid:
     lift: float
     gap: float
     # The badge: a disc of `badge_radius` centred `badge_centre` from the top
-    # and from the left, with the body cut away `ring` around it.
+    # and from the left, with the body cut away `ring` around it. Below
+    # `DIGITS_FROM`, a badge with no characters is a smaller dot of
+    # `dot_radius` centred `dot_centre`.
     badge_radius: float
     badge_centre: float
     ring: float
+    dot_radius: float | None = None
+    dot_centre: float | None = None
 
 
 # The master, for 48 px and up. Its arms slope at 20 degrees.
@@ -78,21 +82,21 @@ SMALL = {
     16: Grid(
         size=16, cap=5, drop=2, stroke=2, pitch=3, top=6,
         radius=3, width=2, shackle_top=0, lift=1, gap=1,
-        badge_radius=3.5, badge_centre=12.5, ring=1,
+        badge_radius=3.5, badge_centre=12.5, ring=1, dot_radius=2.5, dot_centre=13.5,
     ),
     22: Grid(
         size=22, cap=7, drop=3, stroke=2, pitch=3, top=11,
-        radius=4, width=2, shackle_top=0, lift=2, gap=2,
-        badge_radius=4.5, badge_centre=17.5, ring=1,
+        radius=4, width=2, shackle_top=2, lift=2, gap=2,
+        badge_radius=4.5, badge_centre=17.5, ring=1, dot_radius=3.5, dot_centre=18.5,
     ),
     32: Grid(
-        size=32, cap=9.5, drop=3, stroke=3, pitch=5, top=16.5,
+        size=32, cap=9, drop=3, stroke=4, pitch=6, top=14,
         radius=5.5, width=3, shackle_top=0, lift=3, gap=3,
         badge_radius=7, badge_centre=25, ring=1,
     ),
     44: Grid(
-        size=44, cap=13, drop=5, stroke=4, pitch=6, top=24,
-        radius=8, width=4, shackle_top=1, lift=4, gap=4,
+        size=44, cap=12.5, drop=5, stroke=5, pitch=7, top=21.5,
+        radius=8, width=4, shackle_top=2, lift=4, gap=4,
         badge_radius=9, badge_centre=35, ring=2,
     ),
 }
@@ -101,22 +105,24 @@ SMALL = {
 DIGITS_FROM = 32
 
 # The badge's characters, drawn with a round-capped stroke of `GLYPH_STROKE`
-# along these centrelines, in a box 5 wide and 9 tall.
+# along these centrelines, in a box 9 tall and as wide as the number after
+# each. The plus is smaller than a digit, so "9+" reads as a 9 first.
 GLYPHS = {
-    "1": "M0.9 1.8 L3 0 V9",
-    "2": "M0.3 2.3 A2.2 2.2 0 0 1 4.7 2.3 C4.7 4.6 1.4 6 0.2 9 H4.8",
-    "3": "M0.5 0 H4.5 L2.1 3.5 A2.75 2.75 0 1 1 0.2 8.1",
-    "4": "M3.6 9 V0 L0 6.2 H5",
-    "5": "M4.5 0 H0.9 L0.5 4 C1.1 3.6 1.8 3.4 2.5 3.4 A2.8 2.8 0 1 1 0.2 8.2",
-    "6": "M4.2 0.2 C1.9 0.6 0.2 2.8 0.2 6.6 A2.3 2.3 0 1 0 4.8 6.6 A2.3 2.3 0 1 0 0.2 6.6",
-    "7": "M0.2 0 H4.8 L1.7 9",
-    "8": "M2.5 4.1 A2 2 0 1 1 2.5 0.1 A2 2 0 1 1 2.5 4.1 A2.35 2.35 0 1 1 2.5 8.8 A2.35 2.35 0 1 1 2.5 4.1",
-    "9": "M0.8 8.8 C3.1 8.4 4.8 6.2 4.8 2.4 A2.3 2.3 0 1 0 0.2 2.4 A2.3 2.3 0 1 0 4.8 2.4",
-    "+": "M2.5 2.2 V6.8 M0.2 4.5 H4.8",
-    "!": "M2.5 0 V5.6 M2.5 8.8 V8.81",
+    "1": ("M0.9 1.8 L3 0 V9", 5),
+    "2": ("M0.3 2.3 A2.2 2.2 0 0 1 4.7 2.3 C4.7 4.6 1.4 6 0.2 9 H4.8", 5),
+    "3": ("M0.5 0 H4.5 L2.1 3.5 A2.75 2.75 0 1 1 0.2 8.1", 5),
+    "4": ("M3.6 9 V0 L0 6.2 H5", 5),
+    "5": ("M4.5 0 H0.9 L0.5 4 C1.1 3.6 1.8 3.4 2.5 3.4 A2.8 2.8 0 1 1 0.2 8.2", 5),
+    "6": ("M4.2 0.2 C1.9 0.6 0.2 2.8 0.2 6.6 A2.3 2.3 0 1 0 4.8 6.6 A2.3 2.3 0 1 0 0.2 6.6", 5),
+    "7": ("M0.2 0 H4.8 L1.7 9", 5),
+    "8": ("M2.5 4.1 A2 2 0 1 1 2.5 0.1 A2 2 0 1 1 2.5 4.1 A2.35 2.35 0 1 1 2.5 8.8 A2.35 2.35 0 1 1 2.5 4.1", 5),
+    "9": ("M0.8 8.8 C3.1 8.4 4.8 6.2 4.8 2.4 A2.3 2.3 0 1 0 0.2 2.4 A2.3 2.3 0 1 0 4.8 2.4", 5),
+    "+": ("M1.6 2.9 V6.1 M0 4.5 H3.2", 3.2),
+    "!": ("M2.5 0 V5.6 M2.5 8.8 V8.81", 5),
 }
 GLYPH_STROKE = 1.8
-GLYPH_ADVANCE = 6
+# The space between two characters' strokes.
+GLYPH_GAP = 0.9
 
 
 def num(v):
@@ -131,16 +137,19 @@ def label(count):
 
 def text(g, chars, colour):
     """`chars` in the badge's disc, centred, as round-capped strokes."""
-    scale = g.badge_radius * (0.105 if len(chars) == 1 else 0.084)
-    width = GLYPH_ADVANCE * (len(chars) - 1) + 5
+    scale = g.badge_radius * (0.105 if len(chars) == 1 else 0.09)
+    step = GLYPH_STROKE + GLYPH_GAP
+    width = sum(GLYPHS[c][1] for c in chars) + step * (len(chars) - 1)
     x = g.badge_centre - width * scale / 2
     y = g.badge_centre - 4.5 * scale
-    paths = "".join(
-        f'<path d="{GLYPHS[c]}" transform="translate({num(GLYPH_ADVANCE * i)} 0)"/>' for i, c in enumerate(chars)
-    )
+    paths, offset = [], 0
+    for c in chars:
+        d, w = GLYPHS[c]
+        paths.append(f'<path d="{d}" transform="translate({num(offset)} 0)"/>')
+        offset += w + step
     return (
         f'<g transform="translate({num(x)} {num(y)}) scale({num(scale)})" fill="none" stroke="{colour}" '
-        f'stroke-width="{GLYPH_STROKE}" stroke-linecap="round" stroke-linejoin="round">{paths}</g>'
+        f'stroke-width="{GLYPH_STROKE}" stroke-linecap="round" stroke-linejoin="round">{"".join(paths)}</g>'
     )
 
 
@@ -199,7 +208,8 @@ def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
         disc, glyph = (ink, None) if mono else (BADGE, BADGE_TEXT)
     else:
         return defs, shapes
-    c, r = num(g.badge_centre), g.badge_radius
+    c, r = (g.badge_centre, g.badge_radius) if chars else (g.dot_centre, g.dot_radius)
+    c = num(c)
     defs.append(
         f'<mask id="{ids}ring"><rect width="{g.size}" height="{g.size}" fill="#fff"/>'
         f'<circle cx="{c}" cy="{c}" r="{num(r + g.ring)}" fill="#000"/></mask>'
