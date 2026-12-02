@@ -2,11 +2,11 @@
 //! [`Paths::from_env`] reads them from the environment once, at startup,
 //! and the code that needs one is handed the `Paths` it resolved; a test
 //! builds its own `Paths` rather than depending on this process's
-//! environment. Two lookups stay with their own subsystems, outside this
-//! module's empty-or-relative rule: `config` reads `$XDG_CONFIG_HOME` and
-//! `$HOME` itself, for the config file's path and for `~/` expansion in
-//! the config, and `wayland` reads `$XDG_RUNTIME_DIR` for the
-//! compositor's socket.
+//! environment. One lookup stays with its own subsystem, outside this
+//! module's empty-or-relative rule: `wayland` reads `$XDG_RUNTIME_DIR` for
+//! the compositor's socket. `config` finds the config file under
+//! [`Paths::config_dir`] and expands `~/` to [`Paths::home_dir`], and
+//! `kpa browser register` reads the browsers' directories from the same two.
 //!
 //! These are the per-user base directories, not kpa's own files: each
 //! caller joins its own name under `kpa/` (the main socket in `main.rs`,
@@ -29,6 +29,11 @@ pub struct Paths {
     /// The per-user cache directory: `$XDG_CACHE_HOME`, or `$HOME/.cache`
     /// if that's unset.
     pub cache_dir: Option<PathBuf>,
+    /// The user's home directory: `$HOME`.
+    pub home_dir: Option<PathBuf>,
+    /// The per-user configuration directory, where browsers keep theirs:
+    /// `$XDG_CONFIG_HOME`, or `$HOME/.config` if that's unset.
+    pub config_dir: Option<PathBuf>,
 }
 
 impl Paths {
@@ -46,6 +51,9 @@ impl Paths {
             runtime_dir: dir("XDG_RUNTIME_DIR"),
             cache_dir: dir("XDG_CACHE_HOME")
                 .or_else(|| home.as_ref().map(|home| home.join(".cache"))),
+            config_dir: dir("XDG_CONFIG_HOME")
+                .or_else(|| home.as_ref().map(|home| home.join(".config"))),
+            home_dir: home,
         }
     }
 }
@@ -77,16 +85,20 @@ mod tests {
         let paths = paths(&[
             ("XDG_RUNTIME_DIR", "/run/user/1000"),
             ("XDG_CACHE_HOME", "/var/cache/me"),
+            ("XDG_CONFIG_HOME", "/etc/me"),
             ("HOME", "/home/me"),
         ]);
         assert_eq!(paths.runtime_dir, Some(PathBuf::from("/run/user/1000")));
         assert_eq!(paths.cache_dir, Some(PathBuf::from("/var/cache/me")));
+        assert_eq!(paths.config_dir, Some(PathBuf::from("/etc/me")));
+        assert_eq!(paths.home_dir, Some(PathBuf::from("/home/me")));
     }
 
     #[test]
-    fn the_cache_dir_falls_back_to_home() {
+    fn the_cache_and_config_dirs_fall_back_to_home() {
         let paths = paths(&[("HOME", "/home/me")]);
         assert_eq!(paths.cache_dir, Some(PathBuf::from("/home/me/.cache")));
+        assert_eq!(paths.config_dir, Some(PathBuf::from("/home/me/.config")));
         assert_eq!(paths.runtime_dir, None);
     }
 

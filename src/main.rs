@@ -102,6 +102,20 @@ enum Command {
     },
     /// Print the version this binary was built from.
     Version,
+    /// The browser extension's side of kpa.
+    Browser {
+        #[command(subcommand)]
+        command: BrowserCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum BrowserCommand {
+    /// Write the host manifest each installed browser reads to start
+    /// `kpa-browser-host` for kpa's extension, and say which were written.
+    /// The host is the one found on PATH, by the path it is found at
+    /// (`docs/browser.md` § 9.4).
+    Register,
 }
 
 #[derive(Subcommand)]
@@ -167,6 +181,14 @@ fn dispatch(cli: Cli) -> ExitCode {
     // in exactly the case this command has to tolerate quietly).
     if let Command::Version = cli.command {
         return client::run_version(cli.socket.or_else(|| default_socket_path(&paths).ok()));
+    }
+
+    // Writes files under the user's home and needs no daemon.
+    if let Command::Browser {
+        command: BrowserCommand::Register,
+    } = cli.command
+    {
+        return browser::cli::run_register(&paths);
     }
 
     let socket_path = match cli.socket {
@@ -236,7 +258,9 @@ fn dispatch(cli: Cli) -> ExitCode {
             if cli.json { Format::Json } else { Format::Text },
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
         ),
-        Command::Version => unreachable!("handled above, before socket_path is resolved"),
+        Command::Version | Command::Browser { .. } => {
+            unreachable!("handled above, before socket_path is resolved")
+        }
     }
 }
 
@@ -259,7 +283,7 @@ fn run_serve(
 ) -> ExitCode {
     // `dispatch` already marked this process non-dumpable, before it ever
     // reached this subcommand.
-    let config = match Config::load(config_path.as_deref()) {
+    let config = match Config::load(config_path.as_deref(), &paths) {
         Ok(config) => config,
         Err(err) => {
             report_error(err);

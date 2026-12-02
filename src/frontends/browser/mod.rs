@@ -4,8 +4,11 @@
 //! extension needs, with a protocol version of its own ([`proto`]).
 //!
 //! What matches a page is [`matching`]'s decision, over the page's
-//! [`origin`]; [`Api`] answers each request against the databases.
+//! [`origin`]; [`Api`] answers each request against the databases. The
+//! native messaging host's relay is [`host`], and `kpa browser register`
+//! ([`cli`]) writes the host's manifests ([`register`]).
 
+pub mod cli;
 pub mod host;
 pub mod proto;
 
@@ -13,6 +16,7 @@ mod fill;
 mod logins;
 mod matching;
 mod origin;
+mod register;
 #[cfg(test)]
 mod testing;
 mod unlock;
