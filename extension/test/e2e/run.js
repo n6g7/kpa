@@ -314,7 +314,7 @@ const scenarios = {
       assert.deepEqual(before.locked, ['work']);
 
       const unlocked = await ask(browser, server, pageUrl, { type: 'unlock', db: 'work' });
-      assert.deepEqual(unlocked, { v: 1, ok: true });
+      assert.deepEqual(unlocked, { v: 2, ok: true });
       const asked = lastAsked();
       assert.equal(asked.message, 'Unlock database work to find a login for work.localhost?');
       assert.deepEqual(asked.data, { v: 1, database: 'work', site: 'work.localhost' });

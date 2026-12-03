@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const { POPUP_SENDER, loadBackground, settle } = require('./helpers');
 
 const LOGINS_ANSWER = {
-  v: 1,
+  v: 2,
   ok: true,
   logins: [{ db: 'personal', uuid: 'u1', title: 'Example', username: 'alice', has: ['username', 'password'] }],
   locked: ['work'],
@@ -24,7 +24,7 @@ test('logins: one request on the host `kpa`, for the tab\'s origin', async () =>
 
   assert.equal(background.chrome.ports.length, 1);
   assert.equal(port.name, 'kpa');
-  assert.deepEqual(port.posted, [{ v: 1, origin: 'https://example.com', op: 'logins' }]);
+  assert.deepEqual(port.posted, [{ v: 2, origin: 'https://example.com', op: 'logins' }]);
   assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: null });
 });
 
@@ -47,10 +47,10 @@ test('unlock: the database and the tab\'s origin', async () => {
   const { port, reply } = await exchange(
     background,
     { type: 'unlock', tabId: 3, db: 'work' },
-    { v: 1, ok: true },
+    { v: 2, ok: true },
   );
-  assert.deepEqual(port.posted, [{ v: 1, origin: 'https://login.example.com', op: 'unlock', db: 'work' }]);
-  assert.deepEqual(reply, { v: 1, ok: true });
+  assert.deepEqual(port.posted, [{ v: 2, origin: 'https://login.example.com', op: 'unlock', db: 'work' }]);
+  assert.deepEqual(reply, { v: 2, ok: true });
 });
 
 test('the origin is as the browser holds it: scheme, host, port', async () => {
@@ -83,7 +83,7 @@ test('the origin comes from the browser, not from the message', async () => {
     { type: 'logins', tabId: 3, origin: 'https://evil.example', v: 9, op: 'fill' },
     LOGINS_ANSWER,
   );
-  assert.deepEqual(port.posted, [{ v: 1, origin: 'https://example.com', op: 'logins' }]);
+  assert.deepEqual(port.posted, [{ v: 2, origin: 'https://example.com', op: 'logins' }]);
 });
 
 test('a page that isn\'t http or https is answered without asking kpa', async () => {
@@ -96,7 +96,7 @@ test('a page that isn\'t http or https is answered without asking kpa', async ()
   });
   for (const tabId of [1, 2, 3, 4, 5, 6]) {
     const reply = await background.send({ type: 'logins', tabId });
-    assert.deepEqual(reply, { v: 1, ok: false, error: 'unsupported_page' }, `tab ${tabId}`);
+    assert.deepEqual(reply, { v: 2, ok: false, error: 'unsupported_page' }, `tab ${tabId}`);
   }
   assert.equal(background.chrome.ports.length, 0);
 });
@@ -104,7 +104,7 @@ test('a page that isn\'t http or https is answered without asking kpa', async ()
 test('a message of a type it doesn\'t know is refused', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
   const reply = await background.send({ type: 'fill', tabId: 3 });
-  assert.deepEqual(reply, { v: 1, ok: false, error: 'malformed_request' });
+  assert.deepEqual(reply, { v: 2, ok: false, error: 'malformed_request' });
   assert.equal(background.chrome.ports.length, 0);
 });
 
@@ -139,15 +139,15 @@ test('the find script runs only after kpa has answered with a match', async () =
 test('nothing is injected when kpa has no login, or an error', async () => {
   const background = loadBackgroundWithFind({ 3: 'https://example.com/', 4: 'chrome://settings/' });
   const answers = [
-    { v: 1, ok: true, logins: [], locked: ['work'] },
-    { v: 1, ok: false, error: 'no_display' },
-    { v: 1, ok: false, error: 'daemon_unreachable' },
+    { v: 2, ok: true, logins: [], locked: ['work'] },
+    { v: 2, ok: false, error: 'no_display' },
+    { v: 2, ok: false, error: 'daemon_unreachable' },
   ];
   for (const answer of answers) {
     await exchange(background, { type: 'logins', tabId: 3 }, answer);
   }
   await background.send({ type: 'logins', tabId: 4 });
-  await exchange(background, { type: 'unlock', tabId: 3, db: 'work' }, { v: 1, ok: true });
+  await exchange(background, { type: 'unlock', tabId: 3, db: 'work' }, { v: 2, ok: true });
   assert.deepEqual(background.chrome.injections, []);
 });
 
@@ -188,7 +188,7 @@ test('another page of the extension is refused: only the popup asks', async () =
 
 test('kpa not running: the host\'s own answer comes through', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
-  const unreachable = { v: 1, ok: false, error: 'daemon_unreachable' };
+  const unreachable = { v: 2, ok: false, error: 'daemon_unreachable' };
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, unreachable);
   assert.deepEqual(reply, unreachable);
 });
@@ -199,7 +199,7 @@ test('a host that isn\'t installed: the browser\'s error, in Chromium', async ()
   await settle();
   background.chrome.ports[0].exitReportedInLastError('Specified native messaging host not found.');
   assert.deepEqual(await answered, {
-    v: 1,
+    v: 2,
     ok: false,
     error: 'host_unavailable',
     detail: 'Specified native messaging host not found.',
@@ -212,7 +212,7 @@ test('a host that isn\'t installed: the browser\'s error, in Firefox', async () 
   await settle();
   background.chrome.ports[0].exitReportedInPortError('No such native application kpa');
   assert.deepEqual(await answered, {
-    v: 1,
+    v: 2,
     ok: false,
     error: 'host_unavailable',
     detail: 'No such native application kpa',
@@ -227,7 +227,7 @@ test('the two kinds of unreachable stay apart', async () => {
   const noDaemon = await exchange(
     background,
     { type: 'logins', tabId: 3 },
-    { v: 1, ok: false, error: 'daemon_unreachable' },
+    { v: 2, ok: false, error: 'daemon_unreachable' },
   );
   assert.equal((await missingHost).error, 'host_unavailable');
   assert.equal(noDaemon.reply.error, 'daemon_unreachable');
@@ -248,9 +248,9 @@ test('kpa on a newer protocol: its version, and the extension\'s', async () => {
   const { reply } = await exchange(
     background,
     { type: 'logins', tabId: 3 },
-    { v: 2, ok: false, error: 'version_mismatch' },
+    { v: 3, ok: false, error: 'version_mismatch' },
   );
-  assert.deepEqual(reply, { v: 2, ok: false, error: 'version_mismatch', extension_v: 1 });
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'version_mismatch', extension_v: 2 });
 });
 
 test('kpa on an older protocol: its version, and the extension\'s', async () => {
@@ -260,7 +260,7 @@ test('kpa on an older protocol: its version, and the extension\'s', async () => 
     { type: 'unlock', tabId: 3, db: 'work' },
     { v: 0, ok: false, error: 'version_mismatch' },
   );
-  assert.deepEqual(reply, { v: 0, ok: false, error: 'version_mismatch', extension_v: 1 });
+  assert.deepEqual(reply, { v: 0, ok: false, error: 'version_mismatch', extension_v: 2 });
 });
 
 test('an unlock outlives the popup', async () => {
@@ -279,7 +279,7 @@ test('an unlock outlives the popup', async () => {
 
   // kpa answers once the prompt is answered. The popup's channel is long
   // closed, and the background ends the connection all the same.
-  port.answer({ v: 1, ok: true });
+  port.answer({ v: 2, ok: true });
   await settle();
   assert.equal(port.disconnected, true);
   assert.equal(replies.length, 1);
@@ -289,7 +289,7 @@ test('an unlock outlives the popup', async () => {
 // A pick of a login, for the fill tests.
 const PICK = { type: 'fill', tabId: 3, origin: 'https://example.com', db: 'personal', uuid: 'u1', fields: ['username', 'password'] };
 const SECRET = 'correct horse battery';
-const FILL_ANSWER = { v: 1, ok: true, values: { username: 'alice', password: SECRET } };
+const FILL_ANSWER = { v: 2, ok: true, values: { username: 'alice', password: SECRET } };
 const WRITTEN = { written: ['username', 'password'], left: [] };
 
 // A background whose tab shows the page at `origin` when asked, and where
@@ -310,7 +310,7 @@ test('a pick asks kpa for the fields, then writes the values into the page', asy
   const background = loadBackgroundForFill({ 3: 'https://example.com/login' });
   const { port, reply } = await exchange(background, PICK, FILL_ANSWER);
   assert.deepEqual(port.posted, [{
-    v: 1,
+    v: 2,
     origin: 'https://example.com',
     op: 'fill',
     db: 'personal',
@@ -322,7 +322,7 @@ test('a pick asks kpa for the fields, then writes the values into the page', asy
     { tabId: 3, files: ['fill.js'] },
     { tabId: 3, args: [{ origin: 'https://example.com', values: FILL_ANSWER.values }] },
   ]);
-  assert.deepEqual(reply, { v: 1, ok: true, ...WRITTEN });
+  assert.deepEqual(reply, { v: 2, ok: true, ...WRITTEN });
 });
 
 test('the values go to the page and no further', async () => {
@@ -335,13 +335,13 @@ test('what was left alone comes back with the reason', async () => {
   const left = { written: ['username'], left: [{ kind: 'password', reason: 'too_short' }] };
   const background = loadBackgroundForFill({ 3: 'https://example.com/' }, left);
   const { reply } = await exchange(background, PICK, FILL_ANSWER);
-  assert.deepEqual(reply, { v: 1, ok: true, ...left });
+  assert.deepEqual(reply, { v: 2, ok: true, ...left });
 });
 
 test('the origin is read again: a page that moved on is not filled', async () => {
   const background = loadBackgroundForFill({ 3: 'https://other.example/' });
   const reply = await background.send(PICK);
-  assert.deepEqual(reply, { v: 1, ok: false, error: 'origin_changed' });
+  assert.deepEqual(reply, { v: 2, ok: false, error: 'origin_changed' });
   assert.equal(background.chrome.ports.length, 0);
   assert.deepEqual(background.chrome.injections, []);
 });
@@ -357,7 +357,7 @@ test('the origin sent is the browser\'s, not the popup\'s', async () => {
 test('an error from kpa is passed on and nothing is written', async () => {
   for (const error of ['not_found', 'field_empty', 'stale', 'locked', 'no_display']) {
     const background = loadBackgroundForFill({ 3: 'https://example.com/' });
-    const { reply } = await exchange(background, PICK, { v: 1, ok: false, error });
+    const { reply } = await exchange(background, PICK, { v: 2, ok: false, error });
     assert.equal(reply.error, error);
     assert.deepEqual(background.chrome.injections, []);
   }
@@ -365,8 +365,8 @@ test('an error from kpa is passed on and nothing is written', async () => {
 
 test('a version mismatch on a pick says which side is behind', async () => {
   const background = loadBackgroundForFill({ 3: 'https://example.com/' });
-  const { reply } = await exchange(background, PICK, { v: 2, ok: false, error: 'version_mismatch' });
-  assert.deepEqual(reply, { v: 2, ok: false, error: 'version_mismatch', extension_v: 1 });
+  const { reply } = await exchange(background, PICK, { v: 3, ok: false, error: 'version_mismatch' });
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'version_mismatch', extension_v: 2 });
 });
 
 test('a pick for no field, or one kpa doesn\'t fill, is refused before kpa is asked', async () => {
@@ -388,7 +388,7 @@ test('a page the script can\'t write into is an error, not a silent success', as
     return checked(what, args);
   };
   const { reply } = await exchange(background, PICK, FILL_ANSWER);
-  assert.deepEqual(reply, { v: 1, ok: false, error: 'fill_failed', detail: 'Cannot access contents of the page.' });
+  assert.deepEqual(reply, { v: 2, ok: false, error: 'fill_failed', detail: 'Cannot access contents of the page.' });
 });
 
 test('a pick on a page that isn\'t http or https goes nowhere', async () => {
@@ -416,7 +416,7 @@ test('a fill goes to the document the logins were listed for, and nowhere else',
     { tabId: 3, documentIds: [DOCUMENT], files: ['fill.js'] },
     { tabId: 3, documentIds: [DOCUMENT], args: [{ origin: 'https://example.com', values: FILL_ANSWER.values }] },
   ]);
-  assert.deepEqual(reply, { v: 1, ok: true, ...WRITTEN });
+  assert.deepEqual(reply, { v: 2, ok: true, ...WRITTEN });
 });
 
 test('a document that is gone when the values arrive gets none, and the popup lists again', async () => {
@@ -430,7 +430,7 @@ test('a document that is gone when the values arrive gets none, and the popup li
   await settle();
   tabs.get = async (id) => ({ id, url: 'https://other.example/' });
   background.chrome.ports[0].answer(FILL_ANSWER);
-  assert.deepEqual(await answered, { v: 1, ok: false, error: 'origin_changed' });
+  assert.deepEqual(await answered, { v: 2, ok: false, error: 'origin_changed' });
   assert.equal(background.chrome.injections.some((injection) => injection.args), false);
 });
 
@@ -457,6 +457,6 @@ test('without document ids the page\'s origin is checked before the values are s
   const background = loadBackgroundForFill({ 3: 'https://example.com/' });
   background.chrome.pageOrigin = 'https://other.example';
   const { reply } = await exchange(background, PICK, FILL_ANSWER);
-  assert.deepEqual(reply, { v: 1, ok: false, error: 'origin_changed' });
+  assert.deepEqual(reply, { v: 2, ok: false, error: 'origin_changed' });
   assert.equal(background.chrome.injections.some((injection) => injection.args || injection.files), false);
 });

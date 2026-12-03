@@ -54,7 +54,7 @@ impl Api {
 
 /// What entries are ordered by: the title as the popup shows it, without
 /// regard to case, and an entry with no title shown first.
-fn sort_key(title: Option<&str>) -> String {
+pub(super) fn sort_key(title: Option<&str>) -> String {
     title.unwrap_or_default().to_lowercase()
 }
 

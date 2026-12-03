@@ -208,7 +208,7 @@ mod tests {
 
     fn error_code(body: &[u8]) -> String {
         let value: Value = serde_json::from_slice(body).expect("JSON");
-        assert_eq!(value["v"], 1);
+        assert_eq!(value["v"], 2);
         assert_eq!(value["ok"], false);
         value["error"].as_str().expect("an error code").to_string()
     }
@@ -272,16 +272,16 @@ mod tests {
     fn a_frame_goes_as_one_line_and_the_answer_comes_back_as_one_frame() {
         let daemon = Daemon::bind();
         let served = daemon.answering(vec![
-            br#"{"v":1,"ok":true,"logins":[],"locked":[]}"#.to_vec(),
+            br#"{"v":2,"ok":true,"logins":[],"locked":[]}"#.to_vec(),
         ]);
-        let request = br#"{"v":1,"op":"logins","origin":"https://example.com"}"#;
+        let request = br#"{"v":2,"op":"logins","origin":"https://example.com"}"#;
 
         let answers = relayed(frame(request), Some(&daemon.path));
 
         assert_eq!(served.join().unwrap(), vec![request.to_vec()]);
         assert_eq!(
             answers,
-            vec![br#"{"v":1,"ok":true,"logins":[],"locked":[]}"#.to_vec()]
+            vec![br#"{"v":2,"ok":true,"logins":[],"locked":[]}"#.to_vec()]
         );
     }
 
@@ -450,7 +450,7 @@ mod tests {
         let answers = relayed(frame(b"{}"), None);
 
         let value: Value = serde_json::from_slice(&answers[0]).unwrap();
-        assert_eq!(value["v"], 1);
+        assert_eq!(value["v"], 2);
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"], "daemon_unreachable");
         assert_eq!(value.as_object().unwrap().len(), 4);

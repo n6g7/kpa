@@ -1,9 +1,10 @@
 //! The `fill` op: the values of the fields asked for, of one entry that is
-//! offered for the page (`docs/browser.md` § 5.4 step 1, § 5.7, § 7.4).
+//! offered for the page, or that a search found (`docs/browser.md` § 5.4
+//! step 1, § 5.7, § 7.4).
 
 use zeroize::Zeroizing;
 
-use super::matching::offered;
+use super::matching::{fillable, offered};
 use super::proto::{Error, Field, FillRequest, Values};
 use super::{Api, unprotected};
 use crate::databases::{Entry, OpenError, fields};
@@ -13,7 +14,11 @@ use crate::otp;
 impl Api {
     /// The values of `request.fields` of the entry, if it is still offered for
     /// the origin: the request names the origin the browser reports, and the
-    /// entry is checked against it again, as `logins` checks it.
+    /// entry is checked against it again, as `logins` checks it. An entry the
+    /// request says a search found is filled whatever its URLs say; that is
+    /// all it skips, and the entry must still be one that may be filled at all
+    /// (not in the recycle bin, not kept out of browsers, with something to
+    /// fill).
     ///
     /// Only what the request names leaves: never the notes, another field, an
     /// attachment or the seed. A field the entry lacks fails the whole fill
@@ -36,15 +41,18 @@ impl Api {
             let entry = open
                 .entry(request.uuid)
                 .ok_or_else(|| Error::NotFound { db: db() })?;
-            let offered =
-                offered(&entry, &request.origin).ok_or_else(|| Error::NotFound { db: db() })?;
+            let has = if request.from_search {
+                fillable(&entry)
+            } else {
+                offered(&entry, &request.origin).map(|offered| offered.has)
+            }
+            .ok_or_else(|| Error::NotFound { db: db() })?;
             let mut values: Vec<(Field, Zeroizing<String>)> = Vec::new();
             for &field in &request.fields {
                 if values.iter().any(|(asked, _)| *asked == field) {
                     continue;
                 }
-                let value = offered
-                    .has
+                let value = has
                     .contains(&field)
                     .then(|| value(&entry, field))
                     .flatten()
@@ -60,8 +68,13 @@ impl Api {
         open.touch();
         let asked: Vec<&str> = values.iter().map(|(field, _)| field.name()).collect();
         log::info(format_args!(
-            "filled {} of {title:?} from {name:?}",
-            asked.join(", ")
+            "filled {} of {title:?} from {name:?}{}",
+            asked.join(", "),
+            if request.from_search {
+                ", found by search"
+            } else {
+                ""
+            }
         ));
         Ok(Values(values))
     }
@@ -116,6 +129,7 @@ mod tests {
             db: db.to_string(),
             uuid,
             fields: fields.to_vec(),
+            from_search: false,
         }
     }
 
@@ -143,6 +157,164 @@ mod tests {
 
     fn in_db(db: &str) -> Error {
         Error::FieldEmpty { db: db.to_string() }
+    }
+
+    /// A fill of what a search found, for the page `origin_text`.
+    fn searched_fill(
+        fx: &Fixture,
+        db: &str,
+        uuid: Uuid,
+        origin_text: &str,
+        fields: &[Field],
+    ) -> Result<Values, Error> {
+        fx.api.fill(&FillRequest {
+            from_search: true,
+            ..request(db, uuid, origin_text, fields)
+        })
+    }
+
+    /// A searched fill skips the URL rule and nothing else: the entry is
+    /// filled for a page its URLs don't lead to.
+    #[test]
+    fn an_entry_a_search_found_is_filled_whatever_its_urls_say() {
+        let (fx, uuids) = with_entries(vec![
+            site("elsewhere", "example.org"),
+            TestEntry::new("no url")
+                .field("UserName", "bob")
+                .field("Password", "pw"),
+            site("https only", "https://example.com"),
+        ]);
+        let not_found = Err(Error::NotFound {
+            db: "personal".to_string(),
+        });
+
+        // The listing's rule still refuses what it always refused.
+        assert_eq!(fill_one(&fx, uuids[0], &[Field::Password]), not_found);
+        assert_eq!(fill_one(&fx, uuids[1], &[Field::Password]), not_found);
+        // A search's pick doesn't: another site's entry, one with no URL, and
+        // an `https` entry for an `http` page.
+        let elsewhere = searched_fill(
+            &fx,
+            "personal",
+            uuids[0],
+            "https://example.com",
+            &[Field::Password],
+        );
+        assert_eq!(texts(&elsewhere.unwrap()), [(Field::Password, "hunter2")]);
+        let bare = searched_fill(
+            &fx,
+            "personal",
+            uuids[1],
+            "https://example.com",
+            &[Field::Username, Field::Password],
+        );
+        assert_eq!(
+            texts(&bare.unwrap()),
+            [(Field::Username, "bob"), (Field::Password, "pw")]
+        );
+        let downgraded = searched_fill(
+            &fx,
+            "personal",
+            uuids[2],
+            "http://example.com",
+            &[Field::Password],
+        );
+        assert!(downgraded.is_ok());
+    }
+
+    /// Everything else that keeps an entry from being filled holds for a
+    /// searched fill too.
+    #[test]
+    fn a_searched_fill_is_refused_where_a_fill_of_a_listed_login_is() {
+        let (fx, uuids) = with_entries(vec![
+            site("recycled", "example.com").in_recycle_bin(),
+            site("hidden", "example.com").hidden_from_browsers(),
+            site("in a hidden group", "example.com").in_group_hidden_from_browsers(),
+            TestEntry::new("nothing to fill").field("URL", "example.com"),
+            TestEntry::new("no username")
+                .field("URL", "example.com")
+                .field("Password", "x"),
+        ]);
+        let not_found = || {
+            Err(Error::NotFound {
+                db: "personal".to_string(),
+            })
+        };
+
+        for uuid in &uuids[..4] {
+            let refused = searched_fill(
+                &fx,
+                "personal",
+                *uuid,
+                "https://example.com",
+                &[Field::Password],
+            );
+            assert_eq!(refused, not_found());
+        }
+        assert_eq!(
+            searched_fill(
+                &fx,
+                "personal",
+                Uuid::new_v4(),
+                "https://example.com",
+                &[Field::Password]
+            ),
+            not_found()
+        );
+        // A field the entry lacks is still `field_empty`.
+        assert_eq!(
+            searched_fill(
+                &fx,
+                "personal",
+                uuids[4],
+                "https://elsewhere.test",
+                &[Field::Password, Field::Username]
+            ),
+            Err(in_db("personal"))
+        );
+    }
+
+    #[test]
+    fn a_searched_fill_of_a_database_that_opts_out_or_is_locked_is_refused() {
+        let fx = fixture(&[("personal", true), ("private", false), ("locked", true)]);
+        fx.databases
+            .install_for_test("private", vec![site("site", "example.com")]);
+        let uuid = fx
+            .databases
+            .open("private")
+            .ok()
+            .unwrap()
+            .entries()
+            .next()
+            .unwrap()
+            .uuid();
+
+        for (name, expected) in [
+            (
+                "private",
+                Error::UnknownDb {
+                    db: "private".to_string(),
+                },
+            ),
+            (
+                "locked",
+                Error::Locked {
+                    db: "locked".to_string(),
+                },
+            ),
+            (
+                "nope",
+                Error::UnknownDb {
+                    db: "nope".to_string(),
+                },
+            ),
+        ] {
+            assert_eq!(
+                searched_fill(&fx, name, uuid, "https://example.com", &[Field::Password]),
+                Err(expected),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -102,7 +102,7 @@ fn setup() -> Setup {
 fn logins(socket: &Path, origin: &str) -> Value {
     ask_line(
         socket,
-        &json!({"v": 1, "op": "logins", "origin": origin}).to_string(),
+        &json!({"v": 2, "op": "logins", "origin": origin}).to_string(),
     )
 }
 
@@ -117,7 +117,7 @@ fn logins_lists_the_matches_of_unlocked_databases_and_the_locked_ones() {
     assert_eq!(
         answer,
         json!({
-            "v": 1,
+            "v": 2,
             "ok": true,
             "logins": [{
                 "db": "personal",
@@ -139,7 +139,7 @@ fn logins_for_a_site_with_no_login_lists_only_the_locked_databases() {
 
     assert_eq!(
         answer,
-        json!({"v": 1, "ok": true, "logins": [], "locked": ["work"]})
+        json!({"v": 2, "ok": true, "logins": [], "locked": ["work"]})
     );
 }
 
@@ -174,7 +174,7 @@ fn a_database_whose_file_changed_is_listed_under_locked() {
 
     assert_eq!(
         answer,
-        json!({"v": 1, "ok": true, "logins": [], "locked": ["personal", "work"]})
+        json!({"v": 2, "ok": true, "logins": [], "locked": ["personal", "work"]})
     );
 }
 
@@ -184,7 +184,7 @@ fn off_the_desktop_the_answer_is_no_display_and_nothing_is_listed() {
 
     let answer = logins(&setup.socket.path, "https://github.com");
 
-    assert_eq!(answer["v"], 1);
+    assert_eq!(answer["v"], 2);
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["error"], "no_display");
     assert!(answer.get("logins").is_none() && answer.get("locked").is_none());
@@ -225,10 +225,10 @@ fn another_version_is_answered_with_the_one_kpa_speaks() {
 
     let answer = ask_line(
         &setup.socket.path,
-        r#"{"v":2,"op":"logins","origin":"https://github.com"}"#,
+        r#"{"v":1,"op":"logins","origin":"https://github.com"}"#,
     );
 
-    assert_eq!(answer["v"], 1);
+    assert_eq!(answer["v"], 2);
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["error"], "version_mismatch");
 }
@@ -245,14 +245,14 @@ fn an_origin_that_is_not_http_or_https_is_malformed() {
     ] {
         let answer = logins(&setup.socket.path, origin);
         assert_eq!(answer["error"], "malformed_request", "{origin:?}: {answer}");
-        assert_eq!(answer["v"], 1);
+        assert_eq!(answer["v"], 2);
     }
 }
 
 #[test]
 fn a_request_that_is_not_one_is_malformed() {
     let setup = setup();
-    for line in ["", "not json", "[]", r#"{"v":1}"#, r#"{"v":1,"op":"nope"}"#] {
+    for line in ["", "not json", "[]", r#"{"v":2}"#, r#"{"v":2,"op":"nope"}"#] {
         let answer = ask_line(&setup.socket.path, line);
         assert_eq!(answer["error"], "malformed_request", "{line:?}: {answer}");
     }
@@ -279,7 +279,7 @@ fn a_request_with_a_file_descriptor_is_malformed() {
     let setup = setup();
     let (spare, _other) = UnixStream::pair().expect("a descriptor to send");
     let stream = UnixStream::connect(&setup.socket.path).expect("connect");
-    let request = json!({"v": 1, "op": "logins", "origin": "https://github.com"}).to_string();
+    let request = json!({"v": 2, "op": "logins", "origin": "https://github.com"}).to_string();
 
     kpa::socket::send_with_fd(
         &stream,
@@ -310,7 +310,7 @@ fn fill(socket: &Path, origin: &str, db: &str, uuid: &Value, fields: &[&str]) ->
     ask_line(
         socket,
         &json!({
-            "v": 1, "op": "fill", "origin": origin, "db": db, "uuid": uuid, "fields": fields,
+            "v": 2, "op": "fill", "origin": origin, "db": db, "uuid": uuid, "fields": fields,
         })
         .to_string(),
     )
@@ -340,7 +340,7 @@ fn a_fill_answers_with_the_fields_asked_for_and_the_current_code() {
     assert_eq!(
         answer,
         json!({
-            "v": 1,
+            "v": 2,
             "ok": true,
             "values": {"username": "alice", "password": "hunter2", "totp": code},
         })
@@ -355,7 +355,7 @@ fn a_fill_answers_with_the_fields_asked_for_and_the_current_code() {
     );
     assert_eq!(
         only_password,
-        json!({"v": 1, "ok": true, "values": {"password": "hunter2"}})
+        json!({"v": 2, "ok": true, "values": {"password": "hunter2"}})
     );
 }
 
@@ -555,7 +555,7 @@ fn a_fill_resets_the_idle_timer_and_logins_does_not() {
 fn unlock(socket: &Path, origin: &str, db: &str) -> Value {
     ask_line(
         socket,
-        &json!({"v": 1, "op": "unlock", "origin": origin, "db": db}).to_string(),
+        &json!({"v": 2, "op": "unlock", "origin": origin, "db": db}).to_string(),
     )
 }
 
@@ -570,7 +570,7 @@ fn an_unlock_asks_on_screen_for_the_page_and_the_database_then_lists_its_logins(
 
     let answer = unlock(socket, "https://github.com/login", "work");
 
-    assert_eq!(answer, json!({"v": 1, "ok": true}));
+    assert_eq!(answer, json!({"v": 2, "ok": true}));
     let message = std::fs::read_to_string(setup.dir.path().join("message")).expect("message");
     assert_eq!(
         message,
@@ -640,4 +640,137 @@ fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
     });
     let answer = unlock(&locked.socket.path, "https://github.com", "work");
     assert_eq!(answer["ok"], true, "{answer}");
+}
+
+fn search(socket: &Path, origin: &str, query: &str) -> Value {
+    ask_line(
+        socket,
+        &json!({"v": 2, "op": "search", "origin": origin, "query": query}).to_string(),
+    )
+}
+
+#[test]
+fn a_search_finds_logins_of_the_unlocked_databases_that_serve_logins() {
+    let setup = setup();
+
+    let answer = search(&setup.socket.path, "https://github.com", "github");
+
+    let uuid = answer["results"][0]["uuid"].clone();
+    assert!(uuid.is_string(), "{answer}");
+    // `work` is locked and `private` opts out: neither is searched, and
+    // neither is listed.
+    assert_eq!(
+        answer,
+        json!({
+            "v": 2,
+            "ok": true,
+            "results": [{
+                "db": "personal",
+                "uuid": uuid,
+                "title": "GitHub",
+                "username": "alice",
+                "has": ["username", "password", "totp"],
+                "host": "github.com",
+                "matches_origin": true,
+            }],
+        })
+    );
+}
+
+#[test]
+fn a_search_says_which_results_are_not_for_the_page_and_a_blank_query_finds_nothing() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+
+    let answer = search(socket, "https://github.com", "ELSEWHERE");
+
+    assert_eq!(answer["results"][0]["title"], "Elsewhere");
+    assert_eq!(answer["results"][0]["host"], "example.org");
+    assert_eq!(answer["results"][0]["matches_origin"], false);
+    for query in ["", "   "] {
+        let blank = search(socket, "https://github.com", query);
+        assert_eq!(
+            blank,
+            json!({"v": 2, "ok": true, "results": []}),
+            "{query:?}"
+        );
+    }
+    // Nothing is a result because of what its owner marked protected or
+    // because it is in a database that opts out.
+    assert_eq!(
+        search(socket, "https://github.com", "private")["results"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_search_that_is_not_one_is_malformed_and_one_off_the_desktop_is_no_display() {
+    let setup = setup();
+    let origin = "https://github.com";
+    let too_long = "a".repeat(257);
+
+    for query in [json!(too_long), json!(7), json!(null)] {
+        let answer = ask_line(
+            &setup.socket.path,
+            &json!({"v": 2, "op": "search", "origin": origin, "query": query}).to_string(),
+        );
+        assert_eq!(answer["error"], "malformed_request", "{answer}");
+    }
+
+    let off = setup_on_desktop(false);
+    let answer = search(&off.socket.path, origin, "github");
+    assert_eq!(answer["error"], "no_display");
+    assert!(answer.get("results").is_none(), "{answer}");
+}
+
+/// What a search found is filled although its URL isn't the page's, and only
+/// when the request says a search found it.
+#[test]
+fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
+    let setup = setup();
+    let socket = &setup.socket.path;
+    let answer = search(socket, "https://github.com", "elsewhere");
+    let uuid = answer["results"][0]["uuid"].clone();
+    let fill_with = |extra: Value| {
+        let mut request = json!({
+            "v": 2, "op": "fill", "origin": "https://github.com", "db": "personal",
+            "uuid": uuid, "fields": ["password"],
+        });
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        ask_line(socket, &request.to_string())
+    };
+
+    assert_eq!(fill_with(json!({}))["error"], "not_found");
+    assert_eq!(
+        fill_with(json!({"from_search": false}))["error"],
+        "not_found"
+    );
+    assert_eq!(
+        fill_with(json!({"from_search": true})),
+        json!({"v": 2, "ok": true, "values": {"password": "x"}})
+    );
+    // A database that opts out, an unknown one and a locked one stay refused.
+    for (db, error) in [
+        ("private", "unknown_db"),
+        ("nope", "unknown_db"),
+        ("work", "locked"),
+    ] {
+        let refused = fill_with(json!({"from_search": true, "db": db}));
+        assert_eq!(refused["error"], error, "{db}");
+    }
+    // The gate still stands.
+    let off = setup_on_desktop(false);
+    let refused = ask_line(
+        &off.socket.path,
+        &json!({
+            "v": 2, "op": "fill", "origin": "https://github.com", "db": "personal",
+            "uuid": uuid, "fields": ["password"], "from_search": true,
+        })
+        .to_string(),
+    );
+    assert_eq!(refused["error"], "no_display");
+    assert!(refused.get("values").is_none(), "{refused}");
 }

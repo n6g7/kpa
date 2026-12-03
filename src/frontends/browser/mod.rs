@@ -17,6 +17,7 @@ mod logins;
 mod matching;
 mod origin;
 mod register;
+mod search;
 #[cfg(test)]
 mod testing;
 mod unlock;
@@ -72,6 +73,10 @@ impl Api {
         match request {
             Request::Logins(logins) => match self.gate(requester) {
                 Ok(()) => Response::Logins(self.logins(&logins.origin)),
+                Err(err) => Response::Error(err),
+            },
+            Request::Search(search) => match self.gate(requester) {
+                Ok(()) => Response::Search(self.search(search)),
                 Err(err) => Response::Error(err),
             },
             Request::Fill(fill) => match self.gate(requester).and_then(|()| self.fill(fill)) {
@@ -164,7 +169,7 @@ impl Handler for Api {
 mod tests {
     use uuid::Uuid;
 
-    use super::proto::{Field, FillRequest, LoginsRequest};
+    use super::proto::{Field, FillRequest, LoginsRequest, SearchRequest};
     use super::testing::{SESSION, fixture, origin, requester_in, site};
     use super::*;
     use crate::display_session::DisplaySession;
@@ -175,12 +180,20 @@ mod tests {
         })
     }
 
+    fn search() -> Request {
+        Request::Search(SearchRequest {
+            origin: origin("https://example.com"),
+            query: "site".to_string(),
+        })
+    }
+
     fn fill(uuid: Uuid) -> Request {
         Request::Fill(FillRequest {
             origin: origin("https://example.com"),
             db: "personal".to_string(),
             uuid,
             fields: vec![Field::Password],
+            from_search: false,
         })
     }
 
@@ -208,7 +221,7 @@ mod tests {
     fn only_a_desktop_requester_on_an_active_unlocked_display_session_is_answered() {
         let (fx, uuid) = unlocked();
         let (desktop, outside) = (requester_in(true), requester_in(false));
-        for request in [logins(), fill(uuid)] {
+        for request in [logins(), search(), fill(uuid)] {
             assert!(
                 !matches!(
                     fx.api.handle(&request, &desktop),
@@ -278,7 +291,7 @@ mod tests {
                 connection: &connection,
             })
         };
-        let line = br#"{"v":1,"op":"logins","origin":"https://example.com"}"#;
+        let line = br#"{"v":2,"op":"logins","origin":"https://example.com"}"#;
 
         let with = fx.api.answer(line, &requester_in(true), descriptor());
         let without = fx.api.answer(line, &requester_in(true), None);
