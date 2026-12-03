@@ -70,14 +70,25 @@ fn best_match(entry: &Entry<'_>, page: &Origin) -> Option<(Closeness, Host)> {
 }
 
 /// The text of the fields of the entry that hold a URL: `URL` and every
-/// `KP2A_URL*`, protected ones too if `protected`.
+/// `KP2A_URL*`, protected ones too if `protected`. `URL` comes first and the
+/// others by key, since an entry's fields come in no order of their own and
+/// which URL is first decides which host a search shows.
 fn url_texts(entry: &Entry<'_>, protected: bool) -> Vec<String> {
-    entry
+    let mut urls: Vec<(bool, String, String)> = entry
         .fields()
         .filter(|field| protected || !field.protected)
         .filter(|field| field.key == fields::URL || field.key.starts_with(EXTRA_URL_PREFIX))
-        .filter_map(|field| field.value.shareable().map(str::to_owned))
-        .collect()
+        .filter_map(|field| {
+            let text = field.value.shareable()?;
+            Some((
+                field.key != fields::URL,
+                field.key.to_string(),
+                text.to_owned(),
+            ))
+        })
+        .collect();
+    urls.sort();
+    urls.into_iter().map(|(_, _, text)| text).collect()
 }
 
 fn urls(entry: &Entry<'_>, protected: bool) -> impl Iterator<Item = EntryUrl> {
@@ -659,6 +670,35 @@ mod search_tests {
         // A protected URL that matches the page still says that it does.
         let hit = finds(protected, "shop", "https://hidden.example.com").expect("found");
         assert_eq!(hit.closeness, Some(Closeness(0)));
+    }
+
+    /// An entry's fields have no order of their own, so the host shown is
+    /// decided by the keys: `URL` first, then the extra URLs by key.
+    #[test]
+    fn the_host_shown_does_not_depend_on_the_order_the_fields_come_in() {
+        let entry = TestEntry::new("Shop")
+            .field("Password", "x")
+            .field("KP2A_URL_2", "https://two.example.com")
+            .field("KP2A_URL_10", "https://ten.example.com")
+            .field("KP2A_URL", "https://zero.example.com")
+            .field("KP2A_URL_1", "https://one.example.com");
+        let shown = |entry: TestEntry| {
+            finds(entry, "shop", "https://elsewhere.test")
+                .and_then(|hit| hit.host)
+                .map(|host| host.to_string())
+        };
+
+        // Many times: a map's order differs from one entry to the next.
+        for _ in 0..50 {
+            assert_eq!(shown(entry.clone()), Some("zero.example.com".to_string()));
+        }
+        let with_url = entry.field("URL", "https://primary.example.com");
+        for _ in 0..50 {
+            assert_eq!(
+                shown(with_url.clone()),
+                Some("primary.example.com".to_string())
+            );
+        }
     }
 
     #[test]
