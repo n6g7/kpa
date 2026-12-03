@@ -89,3 +89,26 @@ jobs:
       # browsers are a big download, so this is the slow step.
       - name: find script on the test pages
         run: nix build .#checks.x86_64-linux.extension-find -L --no-link
+
+  # Autofill end to end: a NixOS VM with a real `kpa serve`, the native
+  # messaging host and the extension in headless Chromium and Firefox. Its own
+  # job, since it wants KVM, which the runner has but a user of it has no
+  # access to until a rule says so. The rule comes before Nix is installed, so
+  # that the daemon sees `/dev/kvm` and lists `kvm` among the machine's system
+  # features.
+  browser-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: let the build use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-gha-cache: disabled
+      - name: autofill in both browsers
+        run: nix build .#checks.x86_64-linux.browser-e2e -L --no-link

@@ -1,0 +1,409 @@
+// The end-to-end test of browser autofill, run in a machine with a real
+// `kpa serve`, the native messaging host and the host manifests the package
+// carries, in headless Chromium and Firefox. nix/browser-e2e-check.nix sets the
+// machine up and says what stands in for what.
+//
+// The environment:
+//   KPA_TEST_CHROMIUM, KPA_TEST_FIREFOX: the browsers' executables;
+//   KPA_TREE_CHROMIUM, KPA_TREE_FIREFOX: each browser's extension tree, as it
+//     ships;
+//   KPA_BIN: the `kpa` client, to list the databases' entries and lock one
+//     again;
+//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked.
+//
+// What a tab's page shows comes from the test's own server; what the popup
+// would send comes from the driver page of the test tree (driver.js); and
+// the answers are those of the shipped background, which asks kpa through the
+// native messaging host.
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { startChromium } = require('../find/chromium');
+const { startFirefox } = require('../find/firefox');
+const { startServer } = require('./server');
+const { currentCodes } = require('./totp');
+
+// The seed of the entry `Shop`, and its digits, in the test's databases
+// (nix/browser-e2e/databases.py).
+const SEED = 'JBSWY3DPEHPK3PXP';
+const DIGITS = 6;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function required(name) {
+  if (!process.env[name]) {
+    throw new Error(`${name} is not set`);
+  }
+  return process.env[name];
+}
+
+// The files under `dir`, by path from it, in order.
+function listFiles(dir, prefix = '') {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (
+    entry.isDirectory()
+      ? listFiles(path.join(dir, entry.name), `${prefix}${entry.name}/`)
+      : [`${prefix}${entry.name}`]
+  )).sort();
+}
+
+// What the extension ships: its scripts, popup, manifest and icons.
+const SHIPPED_FILES = [
+  'background.js',
+  'fill.js',
+  'find.js',
+  'icons/kpa-128.png',
+  'icons/kpa-16.png',
+  'icons/kpa-32.png',
+  'icons/kpa-48.png',
+  'manifest.json',
+  'popup.html',
+  'popup.js',
+];
+
+// What the test adds to a shipped tree stays out of it: no host permission,
+// no page of the extension that a web page may open, no script that isn't
+// the extension's own.
+function assertShipped(tree) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.host_permissions, undefined, `${tree} asks for host permissions`);
+  assert.equal(manifest.optional_host_permissions, undefined, `${tree} asks for optional host permissions`);
+  assert.equal(manifest.web_accessible_resources, undefined, `${tree} has web-accessible resources`);
+  assert.equal(manifest.externally_connectable, undefined, `${tree} is externally connectable`);
+  assert.deepEqual(listFiles(tree), SHIPPED_FILES, `${tree} carries something that isn't the extension's`);
+}
+
+// The shipped tree with the test's additions, in a directory of its own: a
+// host permission for the test hosts, which stands in for the toolbar click
+// that grants a tab's access, the hook that answers the driver page, and the
+// driver page, which is web-accessible for the browser that can only reach it
+// from a web page.
+function testTree(shipped, scratch, browser) {
+  assertShipped(shipped);
+  const tree = fs.mkdtempSync(path.join(scratch, `tree-${browser}-`));
+  // Copied file by file: the store's files are read-only, the copies are not.
+  for (const file of listFiles(shipped)) {
+    fs.mkdirSync(path.dirname(path.join(tree, file)), { recursive: true });
+    fs.writeFileSync(path.join(tree, file), fs.readFileSync(path.join(shipped, file)));
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
+  manifest.host_permissions = ['http://*.localhost/*'];
+  manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://*.localhost/*'] }];
+  manifest.background = browser === 'chromium'
+    ? { service_worker: 'test-background.js' }
+    : { scripts: ['background.js', 'hook.js'] };
+  fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
+  const added = ['hook.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
+  for (const file of added) {
+    fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
+  }
+  return tree;
+}
+
+const kpa = (...args) => execFileSync(required('KPA_BIN'), args, { encoding: 'utf8' });
+
+// The uuid of the entry titled `title`, as kpa lists it.
+function uuidOf(title) {
+  const { entries } = JSON.parse(kpa('--json', 'list'));
+  const entry = entries.find((each) => each.title === title);
+  assert.ok(entry, `kpa lists no entry titled ${title}`);
+  return entry.uuid;
+}
+
+// What the prompt's program was last asked: the question, and its data.
+function lastAsked() {
+  const lines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n');
+  const asked = required('KPA_E2E_ASKED');
+  return { message: lines(asked).at(-1), data: JSON.parse(lines(`${asked}.data`).at(-1)) };
+}
+
+let messages = 0;
+
+// What the background answers to `message`, which the popup would have sent
+// about the tab showing `pageUrl`: the driver page, opened in a tab of its
+// own, sends it and the test's server takes the answer.
+async function ask(browser, server, pageUrl, message) {
+  const id = String(++messages);
+  const query = new URLSearchParams({ url: pageUrl, id, msg: JSON.stringify(message) });
+  const driver = await browser.visitExtensionPage(`${browser.extensionUrl}/driver.html?${query}`);
+  try {
+    return await server.result(id);
+  } finally {
+    await driver.close();
+  }
+}
+
+// The values the page's fields hold, by id, those of frames of the page's own
+// origin included.
+const INPUTS = `JSON.stringify((() => {
+  const frames = [...document.querySelectorAll('iframe')].flatMap((frame) => {
+    try { return [frame.contentDocument]; } catch (e) { return []; }
+  }).filter(Boolean);
+  return Object.fromEntries([document, ...frames].flatMap((doc) => [...doc.querySelectorAll('input')])
+    .map((input) => [input.id, input.value]));
+})())`;
+
+const inputsOf = async (tab) => JSON.parse(await tab.evaluate(INPUTS));
+
+// The logins kpa lists for the tab's page, which must be a success.
+async function listed(browser, server, url) {
+  const answer = await ask(browser, server, url, { type: 'logins' });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(answer.origin, new URL(url).origin, 'the origin listed is the tab\'s');
+  return answer;
+}
+
+// A pick of `login`, of the kinds the page lists as fillable.
+function pick(browser, server, url, answer, login, fields) {
+  return ask(browser, server, url, {
+    type: 'fill',
+    origin: answer.origin,
+    documentId: answer.documentId,
+    db: login.db,
+    uuid: login.uuid,
+    fields,
+  });
+}
+
+const kindsOf = (answer) => answer.page.fields.map((field) => field.kind);
+const titles = (answer) => answer.logins.map((login) => login.title);
+
+// Each scenario is a page of the test and what must happen on it. `url`
+// gives a page's URL on a host; `tab(name)` opens it.
+const scenarios = {
+  // The login form: a username and a password.
+  async 'a login form'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'login'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(titles(answer), ['Shop']);
+      assert.deepEqual(answer.logins[0].has, ['username', 'password', 'totp']);
+      assert.equal(answer.logins[0].username, 'alice');
+      assert.deepEqual(answer.locked, ['work']);
+      assert.deepEqual(kindsOf(answer), ['username', 'password']);
+
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username', 'password']);
+      assert.deepEqual([filled.ok, filled.written, filled.left], [true, ['username', 'password'], []]);
+      assert.deepEqual(await inputsOf(tab), { user: 'alice', pass: 'hunter2' });
+    });
+  },
+
+  // A username page, then a password page: one pick on each.
+  async 'a username page, then a password page'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'username-step'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(kindsOf(answer), ['username']);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['username']]);
+      assert.deepEqual(await inputsOf(tab), { mail: 'alice' });
+    });
+    await withTab(url('shop', 'password-step'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(kindsOf(answer), ['password']);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['password']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['password']]);
+      assert.deepEqual(await inputsOf(tab), { pass: 'hunter2' });
+    });
+  },
+
+  // A code page with one field.
+  async 'a code page with one field'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'code'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(kindsOf(answer), ['totp']);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['totp']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['totp']]);
+      const { code } = await inputsOf(tab);
+      assert.ok(currentCodes(SEED, DIGITS).includes(code), `${code} is not the code of the seed`);
+    });
+  },
+
+  // A code page with a row of fields, one digit each.
+  async 'a code page with a row of digit fields'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'code-row'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(kindsOf(answer), ['totp']);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['totp']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['totp']]);
+      const inputs = await inputsOf(tab);
+      const code = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) => inputs[id]).join('');
+      assert.ok(currentCodes(SEED, DIGITS).includes(code), `${code} is not the code of the seed`);
+    });
+  },
+
+  // A login form in a frame of the page's own origin.
+  async 'a frame of the same origin'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'same-origin-frame'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(kindsOf(answer), ['username', 'password']);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username', 'password']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['username', 'password']]);
+      assert.deepEqual(await inputsOf(tab), { user: 'alice', pass: 'hunter2' });
+    });
+  },
+
+  // The page's own form is filled, and the form of a frame of another origin
+  // is never reached: it hears of no event on its fields.
+  async 'a frame of another origin'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'other-origin-frame'), async (tab, pageUrl) => {
+      server.events.length = 0;
+      const answer = await listed(browser, server, pageUrl);
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username', 'password']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['username', 'password']]);
+      assert.deepEqual(await inputsOf(tab), { user: 'alice', pass: 'hunter2' });
+      await sleep(1000);
+      assert.deepEqual(server.events, [], 'the frame of another origin heard of the fill');
+    });
+  },
+
+  // docs/browser.md § 4.3: an `http` page takes only `http` URLs, so a login
+  // saved for an `https` site is not offered, and a fill for it is refused.
+  async 'an http page for an https entry'({ browser, server, url, withTab }) {
+    await withTab(url('secure', 'login'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      assert.deepEqual(answer.logins, []);
+      assert.deepEqual(answer.locked, ['work']);
+      assert.equal(answer.page, undefined, 'the page is not looked at');
+
+      for (const title of ['Secure', 'Shop']) {
+        const refused = await ask(browser, server, pageUrl, {
+          type: 'fill',
+          origin: answer.origin,
+          documentId: answer.documentId,
+          db: 'personal',
+          uuid: uuidOf(title),
+          fields: ['password'],
+        });
+        assert.deepEqual([refused.ok, refused.error, refused.db], [false, 'not_found', 'personal'], title);
+      }
+      assert.deepEqual(await inputsOf(tab), { user: '', pass: '' });
+    });
+  },
+
+  // A fill goes to the document the logins were listed for and no other:
+  // where the browser names documents, one the page was reloaded into is
+  // refused. Where it doesn't, the origin check stands in, which a reload
+  // of the same page doesn't trip, and the test says so.
+  async 'a fill after the page was reloaded'({ browser, server, url, withTab, note }) {
+    await withTab(url('shop', 'login'), async (tab, pageUrl) => {
+      const answer = await listed(browser, server, pageUrl);
+      await tab.evaluate('void location.reload()');
+      await sleep(500);
+      for (let i = 0; i < 100 && (await tab.evaluate("document.readyState === 'complete'")) !== true; i++) {
+        await sleep(100);
+      }
+      const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username', 'password']);
+      if (answer.documentId === undefined) {
+        note('names no document: the fill was pinned by the origin check alone');
+        return;
+      }
+      note('names documents: the fill was pinned to the listed document');
+      assert.equal(filled.ok, false, JSON.stringify(filled));
+      assert.equal(filled.error, 'fill_failed');
+      assert.deepEqual(await inputsOf(tab), { user: '', pass: '' }, 'the reloaded page got values');
+    });
+  },
+
+  // A locked database is unlocked from the popup, on screen: the prompt says
+  // which database and which site, and the page's logins are listed after.
+  async 'a locked database unlocked from the popup'({ browser, server, url, withTab }) {
+    await withTab(url('work', 'login'), async (tab, pageUrl) => {
+      const before = await listed(browser, server, pageUrl);
+      assert.deepEqual(before.logins, []);
+      assert.deepEqual(before.locked, ['work']);
+
+      const unlocked = await ask(browser, server, pageUrl, { type: 'unlock', db: 'work' });
+      assert.deepEqual(unlocked, { v: 1, ok: true });
+      const asked = lastAsked();
+      assert.equal(asked.message, 'Unlock database work to find a login for work.localhost?');
+      assert.deepEqual(asked.data, { v: 1, database: 'work', site: 'work.localhost' });
+
+      const after = await listed(browser, server, pageUrl);
+      assert.deepEqual(titles(after), ['Work shop']);
+      assert.deepEqual(after.locked, []);
+      const filled = await pick(browser, server, pageUrl, after, after.logins[0], ['username', 'password']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['username', 'password']]);
+      assert.deepEqual(await inputsOf(tab), { user: 'carol', pass: 'pw-work' });
+    });
+    // Back as it was, for the next browser.
+    kpa('lock', 'work');
+  },
+};
+
+async function runBrowser(browser, server, hosts) {
+  const failures = [];
+  const url = (host, page) => `http://${hosts[host]}:${server.port}/page/${page}.html`;
+  const withTab = async (pageUrl, use) => {
+    const tab = await browser.visit(pageUrl);
+    try {
+      return await use(tab, pageUrl);
+    } finally {
+      await tab.close();
+    }
+  };
+  for (const [name, scenario] of Object.entries(scenarios)) {
+    const notes = [];
+    try {
+      await scenario({ browser, server, url, withTab, note: (text) => notes.push(text) });
+      console.log(`ok     ${browser.name}: ${name}${notes.length ? ` (${notes.join('; ')})` : ''}`);
+    } catch (error) {
+      failures.push(`${browser.name}: ${name}: ${error.message}`);
+      console.log(`FAILED ${browser.name}: ${name}: ${error.message}`);
+      // The next scenario starts from a locked `work`, as it expects.
+      try { kpa('lock', 'work'); } catch (ignored) { /* already locked */ }
+    }
+  }
+  return failures;
+}
+
+async function main() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-e2e-'));
+  const server = await startServer();
+  const hosts = { shop: 'shop.localhost', secure: 'secure.localhost', work: 'work.localhost' };
+  const pageBase = `http://${hosts.shop}:${server.port}`;
+  const starts = [
+    ['chromium', () => startChromium({
+      binary: required('KPA_TEST_CHROMIUM'),
+      tree: testTree(required('KPA_TREE_CHROMIUM'), scratch, 'chromium'),
+      profile: path.join(scratch, 'chromium-profile'),
+    })],
+    ['firefox', () => startFirefox({
+      binary: required('KPA_TEST_FIREFOX'),
+      tree: testTree(required('KPA_TREE_FIREFOX'), scratch, 'firefox'),
+      profile: path.join(scratch, 'firefox-profile'),
+      pageBase,
+    })],
+  ];
+
+  const failures = [];
+  for (const [name, start] of starts) {
+    const began = Date.now();
+    let browser;
+    try {
+      browser = await start();
+      browser.pageBase = pageBase;
+      failures.push(...await runBrowser(browser, server, hosts));
+    } catch (error) {
+      failures.push(`${name}: ${error.message}`);
+      console.log(`FAILED ${name}: ${error.message}`);
+    } finally {
+      if (browser) {
+        await browser.stop();
+      }
+    }
+    console.log(`${name}: ${Math.round((Date.now() - began) / 1000)}s`);
+  }
+  server.server.close();
+  fs.rmSync(scratch, { recursive: true, force: true });
+  if (failures.length > 0) {
+    console.log(`\n${failures.length} failed:\n${failures.join('\n')}`);
+    process.exit(1);
+  }
+  console.log(`\nall ${Object.keys(scenarios).length} scenarios pass in both browsers`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

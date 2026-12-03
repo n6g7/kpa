@@ -32,7 +32,7 @@ async function connect(url) {
   return {
     send: (method, params = {}) => new Promise((resolve, reject) => {
       const id = nextId++;
-      const timer = setTimeout(() => reject(new Error(`${method} got no answer`)), 20000);
+      const timer = setTimeout(() => reject(new Error(`${method} got no answer`)), 60000);
       pending.set(id, (message) => {
         clearTimeout(timer);
         resolve(message);
@@ -45,7 +45,7 @@ async function connect(url) {
 
 async function waitForPort(profile, process) {
   const file = path.join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 1200; i++) {
     if (process.exitCode !== null) {
       throw new Error(`chromium exited with ${process.exitCode}`);
     }
