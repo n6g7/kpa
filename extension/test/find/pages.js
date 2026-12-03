@@ -21,6 +21,37 @@ const shadowLogin = (mode) => `<div id="host"></div><script>
   root.innerHTML = '<form><input type="text" id="user" name="user"><input type="password" id="pass"></form>';
 </script>`;
 
+// Makes the page's fields track their values the way a framework does: each
+// field's `value` setter is overridden on the field itself, and a change is
+// taken from an `input` event only if the field's value differs from the one
+// last set through the setter. A value set from the page's own script is
+// remembered by the setter and so isn't seen as a change; only a write below
+// the override, as the extension makes, is. `__model` holds the changes seen
+// and `__log` the events each field got.
+const TRACK = `<script>
+  window.__model = {};
+  window.__log = [];
+  const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  for (const input of document.querySelectorAll('input')) {
+    let last = '';
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get() { return native.get.call(this); },
+      set(value) { last = String(value); native.set.call(this, value); },
+    });
+    input.addEventListener('input', () => {
+      const value = native.get.call(input);
+      if (value !== last) {
+        last = value;
+        window.__model[input.id] = value;
+      }
+    });
+    for (const type of ['focus', 'input', 'change', 'blur']) {
+      input.addEventListener(type, () => window.__log.push(input.id + ':' + type));
+    }
+  }
+</script>`;
+
 const pages = {
   // The login form: a username and a password.
   'login': { body: form('', LOGIN), expect: { username: 'user', password: 'pass' } },
@@ -208,6 +239,157 @@ const pages = {
   'inline-styles': {
     body: form('', `${text('user', 'style="outline:1px dotted red !important;color:blue"')}${password('pass', 'style="outline-offset:3px"')}`),
     expect: { username: 'user', password: 'pass' },
+  },
+
+  // Fills: `fill` is what the page is filled with once the fields are found.
+  // `values` is what kpa answered, `origin` the origin kpa matched (the page's
+  // own by default), `between` what happens to the page after the fields are
+  // found and before the fill. `expect` is the kinds written, the kinds left
+  // alone with the reason, the value each field holds, the changes a
+  // framework would have seen, and the fields that got the events of typing.
+  'fill-login': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      expect: {
+        written: ['username', 'password'],
+        left: [],
+        inputs: { user: 'alice', pass: 'hunter2' },
+        model: { user: 'alice', pass: 'hunter2' },
+        typed: ['user', 'pass'],
+      },
+    },
+  },
+  'fill-code-field': {
+    body: `${form('', text('code', 'autocomplete="one-time-code"'))}${TRACK}`,
+    expect: { totp: ['code'] },
+    fill: {
+      values: { totp: '123456' },
+      expect: { written: ['totp'], left: [], inputs: { code: '123456' }, model: { code: '123456' }, typed: ['code'] },
+    },
+  },
+  'fill-code-row': {
+    body: `${form('', ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) => text(id, 'maxlength="1" style="width:24px"')).join(''))}${TRACK}`,
+    expect: { totp: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] },
+    fill: {
+      values: { totp: '123456' },
+      expect: {
+        written: ['totp'],
+        left: [],
+        inputs: { c1: '1', c2: '2', c3: '3', c4: '4', c5: '5', c6: '6' },
+        model: { c1: '1', c2: '2', c3: '3', c4: '4', c5: '5', c6: '6' },
+        typed: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'],
+      },
+    },
+  },
+  'fill-code-row-of-another-length': {
+    body: `${form('', ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) => text(id, 'maxlength="1" style="width:24px"')).join(''))}${TRACK}`,
+    expect: { totp: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] },
+    fill: {
+      values: { totp: '12345678' },
+      expect: {
+        written: [],
+        left: [{ kind: 'totp', reason: 'code_length' }],
+        inputs: { c1: '', c2: '', c3: '', c4: '', c5: '', c6: '' },
+        model: {},
+        typed: [],
+      },
+    },
+  },
+  'fill-short-maxlength': {
+    body: `${form('', `${text('user', 'name="user"')}${password('pass', 'maxlength="4"')}`)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      expect: {
+        written: ['username'],
+        left: [{ kind: 'password', reason: 'too_short' }],
+        inputs: { user: 'alice', pass: '' },
+        model: { user: 'alice' },
+        typed: ['user'],
+      },
+    },
+  },
+  'fill-field-hidden-after-it-was-found': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      between: { hide: 'pass' },
+      expect: {
+        written: ['username'],
+        left: [{ kind: 'password', reason: 'gone' }],
+        inputs: { user: 'alice', pass: '' },
+        model: { user: 'alice' },
+        typed: ['user'],
+      },
+    },
+  },
+  'fill-field-removed-after-it-was-found': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      between: { remove: 'pass' },
+      expect: {
+        written: ['username'],
+        left: [{ kind: 'password', reason: 'gone' }],
+        inputs: { user: 'alice' },
+        model: { user: 'alice' },
+        typed: ['user'],
+      },
+    },
+  },
+  'fill-after-the-outlines-went': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      between: { restoreOutlines: true },
+      expect: {
+        written: ['username', 'password'],
+        left: [],
+        inputs: { user: 'alice', pass: 'hunter2' },
+        model: { user: 'alice', pass: 'hunter2' },
+        typed: ['user', 'pass'],
+      },
+    },
+  },
+  'fill-for-another-origin': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      origin: 'https://other.example',
+      expect: {
+        written: [],
+        left: [{ kind: 'username', reason: 'gone' }, { kind: 'password', reason: 'gone' }],
+        inputs: { user: '', pass: '' },
+        model: {},
+        typed: [],
+      },
+    },
+  },
+  // The tab moves to another origin after the fields were found: the values
+  // go to the document the fields were found in, or are refused if the browser
+  // has dropped it, and never reach the page that replaced it.
+  'fill-after-the-page-moved': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      between: { navigate: true },
+      expect: { moved: true, inputs: { user: '', pass: '' }, model: {}, typed: [] },
+    },
+  },
+  'fill-same-origin-frame': {
+    body: '<iframe src="/frame/login" width="400" height="200"></iframe>',
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      values: { username: 'alice', password: 'hunter2' },
+      expect: { written: ['username', 'password'], left: [], inputs: { user: 'alice', pass: 'hunter2' } },
+    },
   },
 };
 

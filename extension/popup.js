@@ -1,6 +1,10 @@
-// The popup: what kpa has for the tab's page, and an Unlock line for each
-// locked database. Everything kpa or the browser says goes into the page as
-// text, never as markup.
+// The popup: what kpa has for the tab's page, an Unlock line for each locked
+// database, and the pick of a login, which fills the page. Everything kpa or
+// the browser says goes into the page as text, never as markup.
+//
+// The popup takes the keyboard: the first login a pick can fill is selected,
+// Enter picks the selected one, the arrow keys move the selection and 1 to 9
+// pick the login of that number.
 
 const statusLine = document.getElementById('status');
 const loginList = document.getElementById('logins');
@@ -11,6 +15,16 @@ const keyList = document.getElementById('key');
 const KIND_NAMES = { username: 'username', password: 'password', totp: 'code' };
 
 let tabId;
+// The origin the logins listed are for, which a pick says it is for, and the
+// document, if the browser names it, which a pick is for alone.
+let listedOrigin;
+let listedDocumentId;
+// The logins listed, each with the kinds of field a pick of it fills, and the
+// one selected.
+let rows = [];
+let selected;
+// Whether a pick is waiting for its answer.
+let picking = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -19,11 +33,28 @@ function element(tag, className, text) {
   return node;
 }
 
-// A match's title, username and database, then what a pick would fill. A
-// field kpa left out is absent. A login with nothing to fill can't be picked.
-function loginLine(login, fills) {
+const isPickable = (row) => row.kinds.length > 0;
+
+function lineClass(row) {
+  return ['login', isPickable(row) ? '' : 'unpickable', row === selected ? 'selected' : '']
+    .filter(Boolean)
+    .join(' ');
+}
+
+function select(row) {
+  selected = row;
+  rows.forEach((each) => { each.line.className = lineClass(each); });
+}
+
+// A match's number, title, username and database, then what a pick would
+// fill. A field kpa left out is absent. A login with nothing to fill can't be
+// picked.
+function loginLine(row, index) {
+  const { login } = row;
   const line = document.createElement('li');
-  line.className = fills.length > 0 ? 'login' : 'login unpickable';
+  line.className = lineClass(row);
+  line.addEventListener('click', () => pick(row));
+  line.append(element('span', 'number', index < 9 ? String(index + 1) : ''));
   if (login.title) {
     line.append(element('span', 'title', login.title));
   }
@@ -31,7 +62,8 @@ function loginLine(login, fills) {
     line.append(element('span', 'username', login.username));
   }
   line.append(element('span', 'db', login.db));
-  line.append(element('span', 'fills', fills.length > 0 ? fills.join(', ') : 'nothing to fill'));
+  const names = row.kinds.map((kind) => KIND_NAMES[kind]);
+  line.append(element('span', 'fills', isPickable(row) ? names.join(', ') : 'nothing to fill'));
   return line;
 }
 
@@ -39,9 +71,7 @@ function loginLine(login, fills) {
 // for and the login has a value for.
 function fillsOf(login, page) {
   const found = page ? page.fields.map((field) => field.kind) : [];
-  return Object.keys(KIND_NAMES)
-    .filter((kind) => found.includes(kind) && login.has.includes(kind))
-    .map((kind) => KIND_NAMES[kind]);
+  return Object.keys(KIND_NAMES).filter((kind) => found.includes(kind) && login.has.includes(kind));
 }
 
 // What each outline colour stands for.
@@ -102,6 +132,16 @@ function failureText(answer, db) {
       return `${db} did not open with what was entered.`;
     case 'unlock_failed':
       return `${db} could not be unlocked` + (answer.detail ? `: ${answer.detail}` : '.');
+    case 'not_found':
+      return 'kpa no longer offers that login for this page.';
+    case 'field_empty':
+      return 'That login has no value for a field this page asks for.';
+    case 'locked':
+      return 'That database is locked: unlock it to go on.';
+    case 'stale':
+      return 'That database changed on disk and is locked: unlock it to go on.';
+    case 'fill_failed':
+      return "kpa couldn't write into this page." + (answer.detail ? ` (${answer.detail})` : '');
     default:
       return `kpa answered ${answer.error}` + (answer.detail ? `: ${answer.detail}` : '.');
   }
@@ -113,7 +153,12 @@ function showError(error) {
 
 function showLogins(answer) {
   const page = answer.page || null;
-  loginList.replaceChildren(...answer.logins.map((login) => loginLine(login, fillsOf(login, page))));
+  listedOrigin = answer.origin;
+  listedDocumentId = answer.documentId;
+  rows = answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) }));
+  rows.forEach((row, index) => { row.line = loginLine(row, index); });
+  select(rows.find(isPickable));
+  loginList.replaceChildren(...rows.map((row) => row.line));
   lockedList.replaceChildren(...answer.locked.map(unlockLine));
   keyList.replaceChildren(...(page ? page.fields.map(keyLine) : []));
   if (answer.logins.length > 0) {
@@ -130,6 +175,8 @@ async function listLogins() {
   if (answer.ok) {
     showLogins(answer);
   } else {
+    rows = [];
+    selected = undefined;
     loginList.replaceChildren();
     lockedList.replaceChildren();
     keyList.replaceChildren();
@@ -149,6 +196,87 @@ async function unlock(db) {
     statusLine.textContent = failureText(answer, db);
   }
 }
+
+// What a fill left alone, and why.
+const LEFT_REASONS = {
+  gone: 'no longer in the page',
+  too_short: 'too short for the value',
+  code_length: 'no field for each digit',
+};
+
+function leftText(left) {
+  const fields = left.map(({ kind, reason }) => `${KIND_NAMES[kind]} field (${LEFT_REASONS[reason]})`);
+  return `Not filled: ${fields.join('; ')}.`;
+}
+
+// Answers that mean the list is out of date: it is listed again, and the
+// reason shown under it.
+const OUT_OF_DATE = ['not_found', 'locked', 'stale'];
+
+// A pick: kpa is asked for the kinds the page has fields for, and the values
+// go into the page. The popup closes once every value is written; otherwise
+// it stays to say what was left alone.
+async function fill(row) {
+  const answer = await chrome.runtime.sendMessage({
+    type: 'fill',
+    tabId,
+    origin: listedOrigin,
+    documentId: listedDocumentId,
+    db: row.login.db,
+    uuid: row.login.uuid,
+    fields: row.kinds,
+  });
+  if (answer.ok && answer.left.length === 0) {
+    window.close();
+  } else if (answer.ok) {
+    statusLine.textContent = leftText(answer.left);
+  } else if (answer.error === 'origin_changed') {
+    await listLogins();
+  } else if (OUT_OF_DATE.includes(answer.error)) {
+    await listLogins();
+    statusLine.textContent = failureText(answer);
+  } else {
+    statusLine.textContent = failureText(answer);
+  }
+}
+
+async function pick(row) {
+  if (picking || !isPickable(row)) {
+    return;
+  }
+  picking = true;
+  try {
+    await fill(row);
+  } catch (error) {
+    showError(error);
+  } finally {
+    picking = false;
+  }
+}
+
+// Moves the selection to the next login a pick can fill, in a direction.
+function moveSelection(step) {
+  const pickable = rows.filter(isPickable);
+  const next = pickable[pickable.indexOf(selected) + step];
+  if (next) {
+    select(next);
+  }
+}
+
+document.addEventListener('keydown', (event) => {
+  // A button has its own use of Enter.
+  if (event.target && event.target.tagName === 'BUTTON') {
+    return;
+  }
+  if (event.key === 'Enter' && selected) {
+    pick(selected);
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveSelection(event.key === 'ArrowDown' ? 1 : -1);
+  } else if (/^[1-9]$/.test(event.key) && rows[Number(event.key) - 1]) {
+    pick(rows[Number(event.key) - 1]);
+  }
+});
 
 async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

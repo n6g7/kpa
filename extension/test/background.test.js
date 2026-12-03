@@ -25,7 +25,7 @@ test('logins: one request on the host `kpa`, for the tab\'s origin', async () =>
   assert.equal(background.chrome.ports.length, 1);
   assert.equal(port.name, 'kpa');
   assert.deepEqual(port.posted, [{ v: 1, origin: 'https://example.com', op: 'logins' }]);
-  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: null });
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: null });
 });
 
 test('the connection closes once the host has answered', async () => {
@@ -123,7 +123,7 @@ test('a match: the find script runs in the tab, and the popup gets what it found
   const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
   assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
-  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: FOUND });
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: FOUND });
 });
 
 test('the find script runs only after kpa has answered with a match', async () => {
@@ -157,7 +157,7 @@ test('a page the script can\'t run in leaves the logins, with no page', async ()
     throw new Error('Cannot access contents of the page.');
   };
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
-  assert.deepEqual(reply, { ...LOGINS_ANSWER, page: null });
+  assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: null });
 });
 
 test('a script in a web page is refused: its message has a tab', async () => {
@@ -284,4 +284,179 @@ test('an unlock outlives the popup', async () => {
   assert.equal(port.disconnected, true);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].ok, true);
+});
+
+// A pick of a login, for the fill tests.
+const PICK = { type: 'fill', tabId: 3, origin: 'https://example.com', db: 'personal', uuid: 'u1', fields: ['username', 'password'] };
+const SECRET = 'correct horse battery';
+const FILL_ANSWER = { v: 1, ok: true, values: { username: 'alice', password: SECRET } };
+const WRITTEN = { written: ['username', 'password'], left: [] };
+
+// A background whose tab shows the page at `origin` when asked, and where
+// writing into the page gives `written`.
+function loadBackgroundForFill(tabs, written = WRITTEN) {
+  const background = loadBackground(tabs);
+  background.chrome.pageOrigin = 'https://example.com';
+  background.chrome.injectionResult = (what, args) => {
+    if (what !== 'function') {
+      return undefined;
+    }
+    return args ? written : background.chrome.pageOrigin;
+  };
+  return background;
+}
+
+test('a pick asks kpa for the fields, then writes the values into the page', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/login' });
+  const { port, reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.deepEqual(port.posted, [{
+    v: 1,
+    origin: 'https://example.com',
+    op: 'fill',
+    db: 'personal',
+    uuid: 'u1',
+    fields: ['username', 'password'],
+  }]);
+  assert.deepEqual(background.chrome.injections, [
+    { tabId: 3 },
+    { tabId: 3, files: ['fill.js'] },
+    { tabId: 3, args: [{ origin: 'https://example.com', values: FILL_ANSWER.values }] },
+  ]);
+  assert.deepEqual(reply, { v: 1, ok: true, ...WRITTEN });
+});
+
+test('the values go to the page and no further', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.equal(JSON.stringify(reply).includes(SECRET), false);
+});
+
+test('what was left alone comes back with the reason', async () => {
+  const left = { written: ['username'], left: [{ kind: 'password', reason: 'too_short' }] };
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' }, left);
+  const { reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 1, ok: true, ...left });
+});
+
+test('the origin is read again: a page that moved on is not filled', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://other.example/' });
+  const reply = await background.send(PICK);
+  assert.deepEqual(reply, { v: 1, ok: false, error: 'origin_changed' });
+  assert.equal(background.chrome.ports.length, 0);
+  assert.deepEqual(background.chrome.injections, []);
+});
+
+test('the origin sent is the browser\'s, not the popup\'s', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { port } = await exchange(background, { ...PICK, origin: 'https://example.com' }, FILL_ANSWER);
+  assert.equal(port.posted[0].origin, 'https://example.com');
+  const moved = loadBackgroundForFill({ 3: 'https://evil.example/' });
+  assert.equal((await moved.send({ ...PICK, origin: 'https://example.com' })).error, 'origin_changed');
+});
+
+test('an error from kpa is passed on and nothing is written', async () => {
+  for (const error of ['not_found', 'field_empty', 'stale', 'locked', 'no_display']) {
+    const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+    const { reply } = await exchange(background, PICK, { v: 1, ok: false, error });
+    assert.equal(reply.error, error);
+    assert.deepEqual(background.chrome.injections, []);
+  }
+});
+
+test('a version mismatch on a pick says which side is behind', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { reply } = await exchange(background, PICK, { v: 2, ok: false, error: 'version_mismatch' });
+  assert.deepEqual(reply, { v: 2, ok: false, error: 'version_mismatch', extension_v: 1 });
+});
+
+test('a pick for no field, or one kpa doesn\'t fill, is refused before kpa is asked', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  for (const fields of [[], undefined, ['notes'], ['password', 'Password'], 'password']) {
+    const reply = await background.send({ ...PICK, fields });
+    assert.equal(reply.error, 'malformed_request', JSON.stringify(fields));
+  }
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('a page the script can\'t write into is an error, not a silent success', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const checked = background.chrome.injectionResult;
+  background.chrome.injectionResult = (what, args) => {
+    if (args) {
+      throw new Error('Cannot access contents of the page.');
+    }
+    return checked(what, args);
+  };
+  const { reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 1, ok: false, error: 'fill_failed', detail: 'Cannot access contents of the page.' });
+});
+
+test('a pick on a page that isn\'t http or https goes nowhere', async () => {
+  const background = loadBackgroundForFill({ 3: 'chrome://settings/' });
+  const reply = await background.send(PICK);
+  assert.equal(reply.error, 'unsupported_page');
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+// A browser that names documents: the listing says which one the logins are
+// for, and a fill goes to that one alone.
+const DOCUMENT = 'A1B2C3';
+
+test('the listing says which document its logins are for', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
+  const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.equal(reply.documentId, DOCUMENT);
+});
+
+test('a fill goes to the document the logins were listed for, and nowhere else', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(background.chrome.injections, [
+    { tabId: 3, documentIds: [DOCUMENT], files: ['fill.js'] },
+    { tabId: 3, documentIds: [DOCUMENT], args: [{ origin: 'https://example.com', values: FILL_ANSWER.values }] },
+  ]);
+  assert.deepEqual(reply, { v: 1, ok: true, ...WRITTEN });
+});
+
+test('a document that is gone when the values arrive gets none, and the popup lists again', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const tabs = background.chrome.tabs;
+  background.chrome.injectionResult = () => {
+    throw new Error(`Invalid document id ${DOCUMENT}`);
+  };
+  // The tab has moved to another origin by the time the injection fails.
+  const answered = background.send({ ...PICK, documentId: DOCUMENT });
+  await settle();
+  tabs.get = async (id) => ({ id, url: 'https://other.example/' });
+  background.chrome.ports[0].answer(FILL_ANSWER);
+  assert.deepEqual(await answered, { v: 1, ok: false, error: 'origin_changed' });
+  assert.equal(background.chrome.injections.some((injection) => injection.args), false);
+});
+
+test('a document that is gone, with the origin the same, is a failed fill', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.injectionResult = () => {
+    throw new Error(`Invalid document id ${DOCUMENT}`);
+  };
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.equal(reply.error, 'fill_failed');
+  assert.match(reply.detail, /Invalid document id/);
+});
+
+test('a document id that isn\'t text is refused before kpa is asked', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  for (const documentId of [7, null, {}, ['a']]) {
+    const reply = await background.send({ ...PICK, documentId });
+    assert.equal(reply.error, 'malformed_request', JSON.stringify(documentId));
+  }
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('without document ids the page\'s origin is checked before the values are sent', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.pageOrigin = 'https://other.example';
+  const { reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 1, ok: false, error: 'origin_changed' });
+  assert.equal(background.chrome.injections.some((injection) => injection.args || injection.files), false);
 });

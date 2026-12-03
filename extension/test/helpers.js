@@ -75,8 +75,9 @@ function fakeBackgroundChrome(tabs) {
     ports: [],
     messageListeners: [],
     injections: [],
-    // What injecting a file into a tab gives back, from the file's name; throwing
-    // makes the injection fail.
+    // What injecting a file (by its name) or a function into a tab gives back,
+    // from what is injected and the arguments; throwing makes the injection
+    // fail.
     injectionResult: () => null,
     runtime: {
       lastError: undefined,
@@ -89,9 +90,20 @@ function fakeBackgroundChrome(tabs) {
       },
     },
     scripting: {
-      executeScript: async ({ target, files }) => {
-        chrome.injections.push({ tabId: target.tabId, files: plain(files) });
-        return [{ frameId: 0, result: chrome.injectionResult(files[0]) }];
+      executeScript: async ({ target, files, func, args }) => {
+        const what = files ? files[0] : 'function';
+        chrome.injections.push({
+          tabId: target.tabId,
+          ...(target.documentIds && { documentIds: plain(target.documentIds) }),
+          ...(files && { files: plain(files) }),
+          ...(args && { args: plain(args) }),
+        });
+        return [{
+          frameId: 0,
+          result: chrome.injectionResult(what, plain(args)),
+          // The document the injection went to, when the browser names one.
+          ...(chrome.documentId && { documentId: chrome.documentId }),
+        }];
       },
     },
     tabs: {
@@ -140,6 +152,10 @@ class FakeElement {
     this.style = {};
   }
 
+  get tagName() {
+    return this.tag.toUpperCase();
+  }
+
   get textContent() {
     return this.ownText + this.children.map((child) => child.textContent).join('');
   }
@@ -172,6 +188,7 @@ class FakeElement {
 }
 
 function fakeDocument() {
+  const listeners = {};
   const elements = {
     status: new FakeElement('p'),
     logins: new FakeElement('ul'),
@@ -182,6 +199,14 @@ function fakeDocument() {
     elements,
     getElementById: (id) => elements[id],
     createElement: (tag) => new FakeElement(tag),
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    // A key pressed with `target` focused; whether the browser's own action
+    // for it was prevented.
+    press: (key, target = new FakeElement('body')) => {
+      let prevented = false;
+      listeners.keydown({ key, target, preventDefault: () => { prevented = true; } });
+      return { prevented };
+    },
   };
 }
 
@@ -190,6 +215,7 @@ function fakeDocument() {
 async function loadPopup({ tabId = 7, ask }) {
   const document = fakeDocument();
   const sent = [];
+  let closed = false;
   const chrome = {
     tabs: { query: async () => [{ id: tabId }] },
     runtime: {
@@ -199,7 +225,7 @@ async function loadPopup({ tabId = 7, ask }) {
       },
     },
   };
-  run('popup.js', { chrome, document });
+  run('popup.js', { chrome, document, window: { close: () => { closed = true; } } });
   await settle();
   const { status, logins, locked, key } = document.elements;
   return {
@@ -209,8 +235,14 @@ async function loadPopup({ tabId = 7, ask }) {
     // Whether each login line can be picked.
     pickable: () => logins.children.map((line) => !line.className.split(' ').includes('unpickable')),
     status: () => status.textContent,
-    // Each line as its parts' texts.
-    logins: () => logins.children.map((line) => line.children.map((part) => part.textContent)),
+    press: (key, target) => document.press(key, target),
+    closed: () => closed,
+    // Each login line's number, and its other parts' texts.
+    numbers: () => logins.children.map((line) => line.children[0].textContent),
+    logins: () => logins.children.map((line) => line.children.slice(1).map((part) => part.textContent)),
+    // Which logins are selected, and the line to click.
+    selected: () => logins.children.map((line) => line.className.split(' ').includes('selected')),
+    line: (index) => logins.children[index],
     locked: () => locked.children.map((line) => line.textContent),
     unlockButton: (index) => locked.children[index].children[0],
   };
