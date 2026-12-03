@@ -49,10 +49,9 @@ URL matches the page.
   provider. Their own password managers keep their own stores, and the
   routes below the browser (an emulated security key, `credentialsd`) carry
   passkeys, never passwords.
-- **Logins first.** Passkeys come through the same extension in 0.6.0, so
-  its design gives them what they rely on (`docs/passkeys.md` § 6.1): a
-  way to kpa that a prompt can wait on, the page's origin from the
-  browser, and a menu under a field that the page can't read.
+- **Logins first.** Passkeys come through the same extension in 0.6.0, for
+  a user who turns them on: they need a script in every page, which logins
+  don't (`docs/passkeys.md` § 3).
 - **Scope:** `docs/design.md` § Scope lists a browser backend under *Is
   not*. This milestone's design changes that.
 - **Its design settles:** how a page matches entries, what a fill asks of
@@ -67,14 +66,17 @@ URL matches the page.
 
 kpa signs in to websites with the passkeys stored in its databases, through
 the browser extension of 0.5.0. Its page script takes a page's passkey
-requests, hands kpa those it has a passkey for, and leaves every other one
-to the browser. Design: `docs/passkeys.md`, in review on
+requests, hands kpa those it has a passkey for over the browser socket,
+and leaves every other one to the browser. Design: `docs/passkeys.md`, in review on
 [#45](https://github.com/n6g7/kpa/pull/45).
 
 - Sign-in only, following the SSH agent's rules: a database opts in, every
   use is approved on screen, a locked database is unlocked on demand.
-- A site's passkeys appear in the extension's menu under its username
-  field, beside its logins.
+- Off until the user turns passkeys on in the extension's popup, which
+  then asks the browser for access to every site. Filling logins needs
+  none.
+- A page that waits for a passkey to be picked gets one from the popup,
+  where the site's passkeys are listed above its logins.
 - Hardware keys, phones and the browser's own passkeys keep working
   through the browser's own dialog.
 - Nothing from the system: no device, group or kernel module.

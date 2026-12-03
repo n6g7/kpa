@@ -19,18 +19,19 @@ Per `docs/ssh-agent.md`.
 
 ### 0.5.0: Login autofill in browsers
 
-- [ ] Design: the browser extension and its native messaging host, with what passkeys rely on (`docs/passkeys.md` § 6.1)
+- [ ] Design: the browser extension and its native messaging host
 
 ### 0.6.0: Passkey sign-in on Linux
 
 - [ ] Design: passkeys through the browser extension, per `docs/passkeys.md` (in review)
 - [ ] Find passkeys: discovery, `serve_passkeys`, `kpa passkeys`, and the private key out of `copy` and `list`
-- [ ] Sign-in from an unlocked database: the page script, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+- [ ] Sign-in from an unlocked database: `passkey_sign_in` on the browser socket, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+- [ ] The extension: `Turn on passkeys` and the optional site access, the page script and its relay, the background taking a relay's passkey requests
 - [ ] Unlock on demand, with the cache of hashes
 - [ ] `confirm` per site: `"once"` and `"never"`
-- [ ] Autofill: a site's passkeys in the extension's menu
-- [ ] Fuzz targets for the passkey requests and for passkey entries, and passkey sign-ins in a NixOS VM test through a browser with the extension
-- [ ] The other docs: `design.md`, `module-structure.md`, `config.example.toml`, the README, and the extension's own
+- [ ] Autofill: `passkey_accounts`, and a pending request's passkeys in the popup above the logins
+- [ ] Fuzz targets for the passkey requests and for passkey entries, and passkey sign-ins in the browser end-to-end test
+- [ ] The other docs: `design.md`, `browser.md` (permissions, the background, claims), `module-structure.md`, `config.example.toml`, the README
 - [ ] Threat model: cover the passkey requests, the origin check and the cache of hashes (`docs/passkeys.md` § 10)
 
 ### 0.7.0: macOS
