@@ -149,7 +149,24 @@ class FakeElement {
     this.children = [];
     this.ownText = '';
     this.listeners = {};
-    this.style = {};
+    this.attributes = {};
+    this.dataset = {};
+    this.title = '';
+    // `style.setProperty` stores into the style under the property's name.
+    this.style = { setProperty: (name, value) => { this.style[name] = value; } };
+  }
+
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+
+  hasClass(name) {
+    return this.className.split(' ').includes(name);
+  }
+
+  // The child with this class.
+  child(name) {
+    return this.children.find((node) => node.hasClass(name));
   }
 
   get tagName() {
@@ -194,6 +211,7 @@ function fakeDocument() {
     logins: new FakeElement('ul'),
     locked: new FakeElement('ul'),
     key: new FakeElement('ul'),
+    origin: new FakeElement('span'),
   };
   return {
     elements,
@@ -227,24 +245,43 @@ async function loadPopup({ tabId = 7, ask }) {
   };
   run('popup.js', { chrome, document, window: { close: () => { closed = true; } } });
   await settle();
-  const { status, logins, locked, key } = document.elements;
+  const { status, logins, locked, key, origin } = document.elements;
+  const lines = () => [...logins.children, ...locked.children];
+  const fillsOf = (line) => line.child('fills');
   return {
     sent,
-    // Each colour key line as its kind's name and its colour.
-    key: () => key.children.map((line) => [line.children[1].textContent, line.children[0].style.borderColor]),
-    // Whether each login line can be picked.
-    pickable: () => logins.children.map((line) => !line.className.split(' ').includes('unpickable')),
-    status: () => status.textContent,
-    press: (key, target) => document.press(key, target),
+    press: (keyName) => document.press(keyName),
     closed: () => closed,
-    // Each login line's number, and its other parts' texts.
-    numbers: () => logins.children.map((line) => line.children[0].textContent),
-    logins: () => logins.children.map((line) => line.children.slice(1).map((part) => part.textContent)),
-    // Which logins are selected, and the line to click.
-    selected: () => logins.children.map((line) => line.className.split(' ').includes('selected')),
-    line: (index) => logins.children[index],
-    locked: () => locked.children.map((line) => line.textContent),
-    unlockButton: (index) => locked.children[index].children[0],
+    status: () => status.textContent,
+    // The tone the status line has, which a style tells apart.
+    statusTone: () => status.className,
+    // The page's host, and whether it is marked as plain http.
+    origin: () => origin.textContent,
+    originScheme: () => origin.dataset.scheme,
+    // Each colour key line as its kind's name and its colour.
+    key: () => key.children.map((line) => [line.children[1].textContent, line.style['--c']]),
+    // Every line, logins then Unlock lines, by its number.
+    numbers: () => lines().map((line) => line.child('number').textContent),
+    // Each login line's title, username and database, as many as it has, and
+    // what its pick fills in words.
+    logins: () => logins.children.map((line) => [
+      ...line.child('who').children.map((part) => part.textContent),
+      ...(line.child('db') ? [line.child('db').textContent] : []),
+      fillsOf(line).title,
+    ]),
+    // A login line's squares, as the colour each is filled with or null if it
+    // is empty, in their slots.
+    squares: (index) => fillsOf(logins.children[index]).children
+      .map((square) => (square.hasClass('filled') ? square.style['--c'] : null)),
+    // What a login line's squares say to a screen reader.
+    squareName: (index) => fillsOf(logins.children[index]).attributes['aria-label'],
+    // The Unlock lines' texts.
+    locked: () => locked.children.map((line) => line.child('label').textContent),
+    // Whether each line, logins then Unlock lines, is selected, can be picked,
+    // and the line itself to click.
+    selected: () => lines().map((line) => line.hasClass('selected')),
+    pickable: () => lines().map((line) => !line.hasClass('unpickable')),
+    line: (index) => lines()[index],
   };
 }
 
