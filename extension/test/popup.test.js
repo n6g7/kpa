@@ -22,14 +22,14 @@ test('asks the background for the active tab\'s logins', async () => {
   assert.deepEqual(popup.sent, [{ type: 'logins', tabId: 12 }]);
 });
 
-test('one line per match: title, username and database', async () => {
+test('one line per match: title, username, database and what a pick fills', async () => {
   const popup = await loadPopup(answering(loginsAnswer([
     { db: 'personal', uuid: 'u1', title: 'Example', username: 'alice', has: ['username', 'password'] },
     { db: 'work', uuid: 'u2', title: 'Example SSO', username: 'bob', has: ['password'] },
   ])));
   assert.deepEqual(popup.logins(), [
-    ['Example', 'alice', 'personal', 'username, password'],
-    ['Example SSO', 'bob', 'work', 'password'],
+    ['Example', 'alice', 'personal', 'fills username, password'],
+    ['Example SSO', 'bob', 'work', 'fills password'],
   ]);
   assert.equal(popup.status(), '');
 });
@@ -41,9 +41,9 @@ test('a field kpa left out is absent', async () => {
     { db: 'work', uuid: 'u3', has: ['totp'] },
   ])));
   assert.deepEqual(popup.logins(), [
-    ['alice', 'personal', 'username'],
-    ['Titled', 'personal', 'password'],
-    ['work', 'code'],
+    ['alice', 'personal', 'fills username'],
+    ['Titled', 'personal', 'fills password'],
+    ['work', 'fills code'],
   ]);
 });
 
@@ -52,10 +52,10 @@ test('what kpa sends is shown as text, never as markup', async () => {
   // The fake DOM throws on any use of innerHTML, so this would fail there.
   const popup = await loadPopup(answering(loginsAnswer(
     [{ db: hostile, uuid: 'u1', title: hostile, username: hostile, has: ['password'] }],
-    [hostile],
+    [`${hostile}2`],
   )));
-  assert.deepEqual(popup.logins(), [[hostile, hostile, hostile, 'password']]);
-  assert.deepEqual(popup.locked(), [`Unlock ${hostile}`]);
+  assert.deepEqual(popup.logins(), [[hostile, hostile, hostile, 'fills password']]);
+  assert.deepEqual(popup.locked(), [`Unlock ${hostile}2`]);
 });
 
 test('an Unlock line per locked database, under the matches', async () => {
@@ -66,6 +66,7 @@ test('an Unlock line per locked database, under the matches', async () => {
   assert.equal(popup.logins().length, 1);
   assert.deepEqual(popup.locked(), ['Unlock work', 'Unlock archive']);
   assert.equal(popup.status(), '');
+  assert.deepEqual(popup.numbers(), ['1', '2', '3']);
 });
 
 test('no login for the site', async () => {
@@ -141,14 +142,14 @@ test('picking Unlock asks for that database, and lists again once unlocked', asy
         : loginsAnswer([], ['work']);
     },
   });
-  popup.unlockButton(0).click();
+  popup.line(0).click();
   await settle();
   assert.deepEqual(popup.sent, [
     { type: 'logins', tabId: 7 },
     { type: 'unlock', tabId: 7, db: 'work' },
     { type: 'logins', tabId: 7 },
   ]);
-  assert.deepEqual(popup.logins(), [['Example', 'bob', 'work', 'password']]);
+  assert.deepEqual(popup.logins(), [['Example', 'bob', 'fills password']]);
   assert.deepEqual(popup.locked(), []);
 });
 
@@ -156,9 +157,10 @@ test('while kpa asks for the password, the popup says so', async () => {
   const popup = await loadPopup({
     ask: (message) => (message.type === 'unlock' ? new Promise(() => {}) : loginsAnswer([], ['work'])),
   });
-  popup.unlockButton(0).click();
+  popup.line(0).click();
   await settle();
   assert.equal(popup.status(), 'Waiting for the unlock prompt for work.');
+  assert.equal(popup.statusTone(), 'busy');
 });
 
 const unlockFailures = [
@@ -179,7 +181,7 @@ for (const [answer, text] of unlockFailures) {
     const popup = await loadPopup({
       ask: (message) => (message.type === 'unlock' ? answer : loginsAnswer([], ['work'])),
     });
-    popup.unlockButton(0).click();
+    popup.line(0).click();
     await settle();
     if (typeof text === 'string') {
       assert.equal(popup.status(), text);
@@ -209,7 +211,10 @@ test('a login says which of the fields found it fills', async () => {
     [],
     pageWith('password', 'totp'),
   )));
-  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['password', 'code', 'password, code']);
+  assert.deepEqual(
+    popup.logins().map((line) => line.at(-1)),
+    ['fills password', 'fills code', 'fills password, code'],
+  );
   assert.equal(popup.status(), '');
   assert.deepEqual(popup.pickable(), [true, true, true]);
 });
@@ -223,7 +228,7 @@ test('a login with nothing to fill here can\'t be picked', async () => {
     [],
     pageWith('username'),
   )));
-  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['username', 'nothing to fill']);
+  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['fills username', 'fills nothing here']);
   assert.deepEqual(popup.pickable(), [true, false]);
 });
 
@@ -274,7 +279,7 @@ test('the colour key is cleared when the answer is an error', async () => {
     },
   });
   assert.equal(popup.key().length, 3);
-  popup.unlockButton(0).click();
+  popup.line(1).click();
   await settle();
   assert.deepEqual(popup.key(), []);
 });
@@ -366,13 +371,6 @@ test('a click picks a login', async () => {
   popup.line(1).click();
   await settle();
   assert.equal(popup.sent.at(-1).uuid, 'u2');
-});
-
-test('Enter on an Unlock button is the button\'s, not a pick', async () => {
-  const popup = await loadPopup({ ask: () => loginsAnswer(TWO, ['archive'], pageWith('username', 'password')) });
-  popup.press('Enter', popup.unlockButton(0));
-  await settle();
-  assert.deepEqual(popup.sent.map((message) => message.type), ['logins']);
 });
 
 test('a second pick while one waits for its answer is ignored', async () => {
@@ -495,4 +493,205 @@ test('a pick says which document the logins were listed for', async () => {
   popup.press('Enter');
   await settle();
   assert.equal(popup.sent.at(-1).documentId, 'A1B2C3');
+});
+
+// The look: what a line shows, and when.
+
+test('a login\'s fields are three squares in fixed slots, filled in the colours of the outlines', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [
+      { db: 'personal', uuid: 'u1', title: 'All', has: ['username', 'password', 'totp'] },
+      { db: 'personal', uuid: 'u2', title: 'Password', has: ['password'] },
+      { db: 'personal', uuid: 'u3', title: 'Code and user', has: ['username', 'totp'] },
+    ],
+    [],
+    pageWith('username', 'password', 'totp'),
+  )));
+  const { username, password, totp } = COLORS;
+  assert.deepEqual(popup.squares(0), [username, password, totp]);
+  assert.deepEqual(popup.squares(1), [null, password, null]);
+  assert.deepEqual(popup.squares(2), [username, null, totp]);
+});
+
+test('a square is filled only for a kind the page has a field for and the login has', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'All', has: ['username', 'password', 'totp'] }],
+    [],
+    pageWith('password'),
+  )));
+  assert.deepEqual(popup.squares(0), [null, COLORS.password, null]);
+});
+
+test('the squares are named in words, for a title and for a screen reader', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [
+      { db: 'personal', uuid: 'u1', title: 'Both', has: ['username', 'password'] },
+      { db: 'personal', uuid: 'u2', title: 'Seed only', has: ['totp'] },
+    ],
+    [],
+    pageWith('username', 'password'),
+  )));
+  assert.equal(popup.squareName(0), 'fills username, password');
+  assert.equal(popup.squareName(1), 'fills nothing here');
+  assert.deepEqual(popup.logins().map((line) => line.at(-1)), ['fills username, password', 'fills nothing here']);
+  assert.deepEqual(popup.squares(1), [null, null, null]);
+});
+
+test('a database\'s name is shown when the lines come from more than one', async () => {
+  const popup = await loadPopup(answering(loginsAnswer([
+    { db: 'personal', uuid: 'u1', title: 'One', has: ['password'] },
+    { db: 'work', uuid: 'u2', title: 'Two', has: ['password'] },
+  ])));
+  assert.deepEqual(popup.logins().map((line) => line.at(-2)), ['personal', 'work']);
+});
+
+test('a database\'s name is left out when every login is from the same one', async () => {
+  const popup = await loadPopup(answering(loginsAnswer([
+    { db: 'personal', uuid: 'u1', title: 'One', username: 'alice', has: ['password'] },
+    { db: 'personal', uuid: 'u2', title: 'Two', has: ['password'] },
+  ])));
+  assert.deepEqual(popup.logins(), [['One', 'alice', 'fills password'], ['Two', 'fills password']]);
+});
+
+test('a locked database counts: logins from one database beside an Unlock line of another show theirs', async () => {
+  const popup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'One', has: ['password'] }],
+    ['archive'],
+  )));
+  assert.deepEqual(popup.logins(), [['One', 'personal', 'fills password']]);
+});
+
+test('the page\'s host is shown, and plain http is marked', async () => {
+  const secure = await loadPopup(answering(loginsAnswer([])));
+  assert.equal(secure.origin(), 'example.com');
+  assert.equal(secure.originScheme(), 'https');
+  const plain = await loadPopup(answering({ ...loginsAnswer([]), origin: 'http://router.lan:8080' }));
+  assert.equal(plain.origin(), 'router.lan:8080');
+  assert.equal(plain.originScheme(), 'http');
+});
+
+test('no host is shown when kpa can\'t answer', async () => {
+  const popup = await loadPopup(answering({ v: 1, ok: false, error: 'no_display' }));
+  assert.equal(popup.origin(), '');
+});
+
+test('the status line has a tone: info, warn, error or busy', async () => {
+  const none = await loadPopup(answering(loginsAnswer([])));
+  assert.equal(none.statusTone(), 'info');
+  const signup = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+    [],
+    { signup: true, fields: [] },
+  )));
+  assert.equal(signup.statusTone(), 'warn');
+  const nofields = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+    [],
+    { signup: false, fields: [] },
+  )));
+  assert.equal(nofields.statusTone(), 'info');
+  const failed = await loadPopup(answering({ v: 1, ok: false, error: 'no_display' }));
+  assert.equal(failed.statusTone(), 'error');
+  const clear = await loadPopup(answering(loginsAnswer(
+    [{ db: 'personal', uuid: 'u1', title: 'Example', has: ['password'] }],
+  )));
+  assert.equal(clear.statusTone(), '');
+});
+
+// The Unlock lines: numbered on from the logins, and reached by the keys.
+
+const ONE = { db: 'personal', uuid: 'u1', title: 'One', username: 'alice', has: ['username', 'password'] };
+
+// A popup listing `logins` and `locked` databases, whose unlocks and fills are
+// answered by `answer`.
+function unlockingPopup(logins, locked, answer = () => ({ v: 1, ok: true })) {
+  return loadPopup({
+    ask: (message) => (message.type === 'logins'
+      ? loginsAnswer(logins, locked, pageWith('username', 'password'))
+      : answer(message)),
+  });
+}
+
+test('the Unlock lines are numbered on from the logins', async () => {
+  const popup = await unlockingPopup([ONE, { ...ONE, uuid: 'u2', title: 'Two' }], ['work', 'archive']);
+  assert.deepEqual(popup.numbers(), ['1', '2', '3', '4']);
+  assert.deepEqual(popup.locked(), ['Unlock work', 'Unlock archive']);
+});
+
+test('only nine lines have a number', async () => {
+  const many = Array.from({ length: 10 }, (_, i) => ({ ...ONE, uuid: `u${i}`, title: `Login ${i}` }));
+  const popup = await unlockingPopup(many, ['work']);
+  assert.deepEqual(popup.numbers(), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '']);
+});
+
+test('the number of an Unlock line picks it: kpa is asked to unlock that database', async () => {
+  const popup = await unlockingPopup([ONE], ['work', 'archive']);
+  popup.press('3');
+  await settle();
+  assert.deepEqual(popup.sent.slice(1), [{ type: 'unlock', tabId: 7, db: 'archive' }, { type: 'logins', tabId: 7 }]);
+});
+
+test('the arrow keys go from the last login to the Unlock lines and back', async () => {
+  const popup = await unlockingPopup([ONE], ['work', 'archive']);
+  assert.deepEqual(popup.selected(), [true, false, false]);
+  popup.press('ArrowDown');
+  assert.deepEqual(popup.selected(), [false, true, false]);
+  popup.press('ArrowDown');
+  assert.deepEqual(popup.selected(), [false, false, true]);
+  popup.press('ArrowDown');
+  assert.deepEqual(popup.selected(), [false, false, true], 'stops at the last');
+  popup.press('ArrowUp');
+  popup.press('ArrowUp');
+  assert.deepEqual(popup.selected(), [true, false, false]);
+});
+
+test('Enter on a selected Unlock line unlocks its database', async () => {
+  const popup = await unlockingPopup([ONE], ['work']);
+  popup.press('ArrowDown');
+  popup.press('Enter');
+  await settle();
+  assert.deepEqual(popup.sent.slice(1), [{ type: 'unlock', tabId: 7, db: 'work' }, { type: 'logins', tabId: 7 }]);
+});
+
+test('with no login a pick can fill, the first Unlock line is selected', async () => {
+  const popup = await unlockingPopup([], ['work', 'archive']);
+  assert.deepEqual(popup.selected(), [true, false]);
+  popup.press('Enter');
+  await settle();
+  assert.deepEqual(popup.sent[1], { type: 'unlock', tabId: 7, db: 'work' });
+});
+
+test('a login that can\'t be filled is skipped by the arrows, an Unlock line is not', async () => {
+  const seedOnly = { db: 'personal', uuid: 'u0', title: 'Seed only', has: ['totp'] };
+  const popup = await unlockingPopup([seedOnly], ['work']);
+  assert.deepEqual(popup.selected(), [false, true]);
+  assert.deepEqual(popup.pickable(), [false, true]);
+});
+
+test('a second unlock while one waits for its prompt is ignored', async () => {
+  const popup = await unlockingPopup([], ['work', 'archive'], () => new Promise(() => {}));
+  popup.press('Enter');
+  popup.press('2');
+  popup.line(1).click();
+  await settle();
+  assert.equal(popup.sent.filter((message) => message.type === 'unlock').length, 1);
+});
+
+test('a click on an Unlock line unlocks its database', async () => {
+  const popup = await unlockingPopup([ONE], ['work']);
+  popup.line(1).click();
+  await settle();
+  assert.deepEqual(popup.sent[1], { type: 'unlock', tabId: 7, db: 'work' });
+});
+
+test('Esc closes the popup', async () => {
+  const popup = await unlockingPopup([ONE], ['work']);
+  popup.press('Escape');
+  assert.equal(popup.closed(), true);
+});
+
+test('Esc closes the popup with nothing listed, too', async () => {
+  const popup = await loadPopup(answering({ v: 1, ok: false, error: 'no_display' }));
+  popup.press('Escape');
+  assert.equal(popup.closed(), true);
 });

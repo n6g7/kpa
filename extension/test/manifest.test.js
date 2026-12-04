@@ -16,7 +16,7 @@ test('the shared manifest asks for no more than the popup uses', () => {
   assert.equal(shared.optional_permissions, undefined);
   assert.equal(shared.content_scripts, undefined);
   assert.equal(shared.action.default_popup, 'popup.html');
-  assert.equal(shared.commands._execute_action.suggested_key.default, 'Alt+Shift+K');
+  assert.equal(shared.commands._execute_action.suggested_key.default, 'Alt+K');
 });
 
 test('every icon the manifest names is a PNG of its size', () => {
