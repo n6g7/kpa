@@ -156,11 +156,11 @@ test('after a revocation a refresh never reaches kpa', async () => {
   assert.deepEqual(requests, []);
 });
 
-test('the count is the badge, in a neutral colour, from one request for the tab\'s origin', async () => {
+test('the count is the badge, in the password orange with dark text, from one request for the tab\'s origin', async () => {
   const background = watching();
   const requests = await refreshAnswered(background, answerWith('Shop', 'Shop (old)'));
   assert.deepEqual(requests, [[{ v: 2, origin: 'https://shop.example', op: 'logins' }]]);
-  assert.deepEqual(background.chrome.badges[3], { text: '2', color: '#667085', textColor: '#ffffff' });
+  assert.deepEqual(background.chrome.badges[3], { text: '2', color: '#e37400', textColor: '#1b1b1f' });
   assert.equal(background.chrome.ports[0].name, 'kpa');
   assert.equal(background.chrome.ports[0].disconnected, true);
 });
@@ -169,6 +169,30 @@ test('the content script is asked in its top frame', async () => {
   const background = watching();
   await refreshAnswered(background, answerWith('Shop'));
   assert.deepEqual(background.chrome.toTabs[0], [3, { type: 'has-login-form' }, { frameId: 0 }]);
+});
+
+// The WCAG contrast ratio of two `#rrggbb` colours.
+function contrast(a, b) {
+  const luminance = (hex) => {
+    const [r, g, b2] = [1, 3, 5].map((at) => {
+      const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
+  };
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+test('the badge is the orange of a password field\'s outline in the page, and its text reads on it', async () => {
+  const find = fs.readFileSync(path.join(__dirname, '..', 'find.js'), 'utf8');
+  const [, outline] = /const COLORS = \{[^}]*password: '(#[0-9a-f]{6})'/.exec(find);
+  const background = watching();
+  await refreshAnswered(background, answerWith('Shop'));
+  const { color, textColor } = background.chrome.badges[3];
+  assert.equal(color, outline);
+  assert.ok(contrast(color, textColor) >= 4.5, `${textColor} on ${color} is ${contrast(color, textColor).toFixed(1)}:1`);
+  assert.ok(contrast(color, '#ffffff') < 4.5, 'white would do, and the test is out of date');
 });
 
 test('a count over 99 shows as 99+', async () => {
