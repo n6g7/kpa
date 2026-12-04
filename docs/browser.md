@@ -1270,9 +1270,10 @@ everything it can do to the fields the extension reads and fills.
   inside the uid.
 - **The origin is the browser's word**, passed on by the extension
   (ASM-9). The popup shows the logins kpa matched for it.
-- **The extension is trusted inside the browser** (ASM-9, NG-5). It sees
-  the logins it lists and the values it fills. A compromised extension
-  gets those for the tabs it is opened on.
+- **The extension is trusted inside the browser** (ASM-9). It sees the
+  logins it lists and the values it fills. A compromised extension gets
+  what the browser socket serves (§ 7.3): through `search` and `fill`, the
+  logins of the unlocked databases that serve them.
 - **What the page does with a filled value** (NG-5). A page on a host an
   entry covers gets that entry's values when the user picks it there:
   through a flaw in the site, or content of someone else's on a subdomain

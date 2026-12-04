@@ -151,7 +151,8 @@ kpa (see §9).
   `0700`, and on a non-persistent filesystem.
 - **ASM-3** — The config file, the prompt programs it names (`prompt`, or
   the built-in default, and `ssh_agent.confirm_prompt`), the `fzf` that
-  `kpa pick` runs, every `$PATH` directory searched to find them, the paths
+  `kpa pick` runs, the `kpa-browser-host` a host manifest names, every
+  `$PATH` directory searched to find them, the paths
   the config points to, the `known_hosts` files it lists (by default the
   user's and the system's), kpa's cache directory and the native messaging
   host manifests under the user's home are chosen by the user and writable
@@ -214,9 +215,10 @@ kpa (see §9).
   own that they can't see into or call; it starts `kpa-browser-host` only
   for the extension the host manifest names, and runs only extensions the
   user installed; and it tells the extension the tab's real URL. kpa trusts
-  it as it trusts the compositor (ASM-4): a compromised browser or
-  extension gets the logins it lists and the values it fills, for the tabs
-  the user opens it on (NG-5).
+  it as it trusts the compositor (ASM-4). A compromised browser is code
+  running as the user (NG-1, T-18). A compromised extension gets what the
+  browser socket serves (G-16.1): through `search` and `fill`, the logins
+  of the unlocked databases that serve them.
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
@@ -237,7 +239,7 @@ for a channel and G-4 for anything persistent:
 | Asset | May reach |
 | --- | --- |
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
-| A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7) |
+| A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3) |
 | A-2 TOTP seeds, attachments, SSH private keys, old versions of entries | Nothing outside the process |
 | A-3 | The answers to `list`, `ssh_keys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them; the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a copied or filled entry's title, in the log |
 | A-6 | Signatures on the agent socket, under G-13 and G-14 |
@@ -314,7 +316,9 @@ for a channel and G-4 for anything persistent:
      search also answers the host of one of an entry's URLs, the one that
      matches the page or else the first that isn't protected, and at most
      20 results for a typed query. No other
-     response on any socket carries a secret.
+     response on any socket carries a secret. A `fill`'s answer reaches the
+     extension through the host, which writes it to its stdout, the pipe
+     the browser reads, and nowhere else.
 
   What makes clauses 5 and 6 a rule of the build and not of review: a
   derive-only value is a `Secret`, which is not a reference to its contents
@@ -342,7 +346,8 @@ for a channel and G-4 for anything persistent:
   `list` that returns such a field violates G-3 and T-4 as written.
 - **G-4 No secret persisted.** kpa itself — the daemon, every CLI process
   and the browser host — never writes A-1 or A-2 to disk or to its own
-  stdout/stderr, and prevents its own core dumps.
+  stdout/stderr, and prevents its own core dumps. The host's stdout is the
+  one exception: a `fill`'s answer crosses it to the browser (G-3.7).
   1. A-3 reaches stdout only as the answer the CLI was asked for: a
      listing, or the line `kpa pick` prints of the entry it copied from. The
      operation log names the operation, the database and how it ended. Of a
@@ -583,7 +588,9 @@ the user's own `ssh` client, and G-14 confines it (T-20). The servers that
 (T-21). A web page doesn't reach kpa: the extension asks for the tab's
 origin as the browser reports it, through native messaging, which the
 browser starts and the host relays to a Unix socket, not through a port on
-`localhost` (T-26). Any other network-reachable surface is a vulnerability.
+`localhost` (T-26). That is the extension's one connection: it fetches
+nothing, and loads nothing from outside its own package. Any other
+network-reachable surface is a vulnerability.
 
 **T-3 · kpa modifies the vault** (T) — any · TB-1, TB-2, TB-8, TB-9 · A-4 → G-1  
 Response: the control protocol and the browser protocol have no write op; the agent answers every
@@ -858,10 +865,10 @@ unlock) and activate tray menu items — lock, quit, or raise an unlock
 prompt (only while a display session exists and isn't known to be locked,
 G-12). It reads no entry content.
 
-**T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-8 · A-2, A-6 → —  
-Unaddressed: a `copy`, or a signature that an earlier approval covers,
-produces no user-visible notification, so an unexpected one goes
-unnoticed. The operation log records both after the fact, and
+**T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-6 → —  
+Unaddressed: a `copy`, a `fill`, or a signature that an earlier approval
+covers, produces no user-visible notification, so an unexpected one goes
+unnoticed. The operation log records each after the fact, and
 `kpa ssh grants` says how often each approval was used and when last:
 trails, not notifications. Not a goal; read notifications are in
 `TODO.md`. Findings here are hardening.
@@ -1229,9 +1236,11 @@ scope, or at most hardening.
   signature, what a page does with a value filled into it (its scripts read
   every field they are given, and a host an entry's URL covers gets that
   entry's values when the user picks it there, through a flaw in the site or
-  content of someone else's on a subdomain), and what the browser and the
-  extension do with what they are given (the values pass through the
-  extension's JavaScript, which can't zeroize them).
+  content of someone else's on a subdomain), and what the browser keeps of
+  what passes through it: the values cross the extension's JavaScript,
+  which can't zeroize them, and once a value is in a field the browser may
+  offer to save it or keep it in its form history. What the extension
+  itself does with a value is kpa's (G-16).
 - **NG-6 Offline attacks on the `.kdbx`.** KDF strength, password quality,
   and the format's cryptography are the KeePass ecosystem's concern; kpa
   reads files with whatever parameters the user's client wrote, and cannot
@@ -1268,22 +1277,25 @@ Classify each finding into exactly one bucket, citing IDs:
 
 Severity follows the asset and the actor's reach, not CVSS:
 
-- **Critical** — A-1/A-2 to ACT-1/ACT-2; a signature for ACT-1 or ACT-2;
-  any write to the vault (G-1); code execution from a crafted file or from
-  agent traffic (G-9, G-11).
+- **Critical** — A-1/A-2 to ACT-1/ACT-2, or A-2 to a page the user made no
+  pick on (ACT-13); a signature for ACT-1 or ACT-2; any write to the vault
+  (G-1); code execution from a crafted file or from agent traffic (G-9,
+  G-11).
 - **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a login
   filled into a page its entry doesn't name other than by the user's pick
   from a search, or a value written where the user wasn't shown it (G-16); a lock that
   doesn't happen or doesn't hold (G-5), a signature from a locked database
   included; a signature without the approval its key's policy asks for
   (G-13, G-14); memory corruption from file or socket input.
-- **Medium** — A-3 across the uid boundary or to disk; kpa-owned secret
-  copies surviving lock (G-6); stale or tampered data served (G-8, G-9);
+- **Medium** — A-3 across the uid boundary, to a page (ACT-13) or to disk;
+  kpa-owned secret copies surviving lock (G-6);
+  stale or tampered data served (G-8, G-9);
   entry content breaking out of its field (G-10), a prompt that misstates
   what is being approved included; clipboard missing its tag (G-7).
 - **Low** — crash, hang, or resource exhaustion from file or socket input;
   a prompt raised where G-12 forbids one; anything reachable only by ACT-6
-  that can neither read data nor sign.
+  that can neither read data nor sign; anything a page (ACT-13) can do to
+  the extension that gets it neither data nor a fill (G-16.2, G-16.3).
 
 How likely the conditions are does not move the level: a finding that
 needs rare ones says so and keeps its severity.
