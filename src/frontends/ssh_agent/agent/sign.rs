@@ -351,8 +351,8 @@ mod tests {
     use crate::databases::testing::PASSWORD;
     use crate::display_session::DisplaySession;
     use crate::frontends::ssh_agent::testing::{
-        Fixture, IDLE, Options, SESSION, certified_bind, login_data, outside, outside_running,
-        requester, signed_bind,
+        Fixture, IDLE, Options, SESSION, certified_bind, hostbound_login_data, login_data, outside,
+        outside_running, requester, signed_bind,
     };
     use crate::frontends::ssh_agent::wire::SignFlags;
     use crate::prompt::{ConfirmAnswer, PromptOutcome, Step};
@@ -1242,8 +1242,9 @@ mod tests {
         }
     }
 
-    /// `key`'s login on a connection whose last binding is `session`, as
-    /// requested by `requester`.
+    /// `key`'s hostbound login on a connection whose last binding is
+    /// `session`, naming the connection's destination, as requested by
+    /// `requester`.
     fn forwarded_login(
         fx: &Fixture,
         key: &PrivateKey,
@@ -1251,8 +1252,15 @@ mod tests {
         session: &[u8],
         requester: &Requester,
     ) -> AgentResponse {
+        let dest = match class {
+            ConnectionClass::Forwarded {
+                dest: Some(dest), ..
+            } => dest.key().clone(),
+            // No destination to name: any host key does.
+            _ => test_key(99).public_key().key_data().clone(),
+        };
         let sign = SignRequest {
-            data: login_data(key, session, "git"),
+            data: hostbound_login_data(key, session, "git", &dest),
             ..request_with(key, 0)
         };
         fx.agent.sign(class, &sign, Some(session), requester)
