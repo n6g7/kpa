@@ -264,17 +264,19 @@ Opening the popup sends kpa a `logins` request for the tab's origin
 The popup follows the browser's colour scheme, has square corners, and is
 plain HTML, CSS and JavaScript, with nothing fetched.
 
-The popup takes the keyboard. Lines are numbered in the order listed, the
-logins and then the Unlock lines, the first nine only. The first login a
-pick can fill (§ 5.3), the one picked on the previous page first and marked
-`last pick` when there is one (§ 5.4), is selected, marked by a bar and a
-tint, so the shortcut and then Enter fill it; with no such login, the first Unlock line
-is selected, so Enter unlocks it. The arrow keys move the selection among
-the lines a pick or an unlock can use, 1 to 9 pick the line of that number,
-a click picks a line, and Esc closes the popup (or clears the search
-field, below). A login a pick can't fill is listed as having nothing to
-fill, and neither a click nor its number picks it. A second unlock while
-one waits for its prompt is ignored.
+The popup takes the keyboard, and the focus is in the list or in the
+search field. It starts in the list. Lines are numbered in the order
+listed, the logins and then the Unlock lines, the first nine only. In the
+list, the first login a pick can fill (§ 5.3), the one picked on the
+previous page first and marked `last pick` when there is one (§ 5.4), is
+selected, marked by a bar and a tint, so the shortcut and then Enter fill
+it; with no such login, the first Unlock line is selected, so Enter
+unlocks it. The arrow keys move the selection among the lines a pick or an
+unlock can use, 1 to 9 pick the line of that number, Enter picks the
+selected line, a click picks a line, and Esc closes the popup. `/`, or the
+up arrow on the first line, goes to the search field. A login a pick can't
+fill is listed as having nothing to fill, and neither a click nor its
+number picks it. A second unlock while one waits for its prompt is ignored.
 
 **Search.** The search field is under the header, and absent when kpa
 can't answer the listing (no daemon, no host, another version, no
@@ -296,13 +298,25 @@ the first 20 and to type more to narrow them. When there are results and
 the page has nothing the popup can fill, the status line says that instead
 (§ 5.3).
 
-In the field, the arrow keys and Enter move through the results and pick
-one, and the digits are text; outside it, the digits pick the line of that
-number. Esc in the field clears it and goes back to the logins, and outside
-it closes the popup. A pick of a result fills like any other, with no
-prompt, and tells kpa the entry comes from a search (`from_search`, § 5.5).
-If the page moves on, or the result has gone (`not_found`, `locked` or
-`stale`), the popup searches again.
+In the field the keys are the text's, so the digits are text, except
+these. Enter picks the selected result. The down arrow, Tab (without Shift)
+and Esc leave the field for the list, with the query and its results as
+they were; the field doesn't move the selection itself, so the down arrow
+only leaves it. Firefox closes a popup on Esc before the page sees the key,
+so there Esc from the field closes the popup.
+
+The focus is marked. With it in the field, the field has an accent ring
+and the list's selected row is lightly marked; with it in the list, the
+field is dimmed and the selected row has the full bar and tint. The
+footer's hints follow the focus: in the list `↑↓ select`, `Enter 1–9 pick`,
+`/ search` and `Esc close`, and in the field `↓ Tab results`, `Enter fill`
+and `Esc list`, which reads `close` in Firefox, told by whether
+`runtime.getBrowserInfo` exists.
+
+A pick of a result fills like any other, with no prompt, and tells kpa the
+entry comes from a search (`from_search`, § 5.5). If the page moves on, or
+the result has gone (`not_found`, `locked` or `stale`), the popup searches
+again.
 
 ### 5.2 Finding the fields
 
@@ -1178,7 +1192,8 @@ installed. kpa doesn't support them.
 | Picking a login on a page asking for a code | The current TOTP code is filled |
 | Pressing `/` and typing | The search field takes the text; the results, from every unlocked database, take the place of the page's logins, with a count, and the Unlock lines go. A result that isn't for this page shows its host in the warning colour behind a ⚠, or `no URL` |
 | Picking a search result for another site, or with no URL | The page's fields are filled as for any login, with no prompt |
-| Pressing Esc | In the search field, it clears the field and brings the page's logins back; elsewhere, the popup closes |
+| Pressing Esc in the list | The popup closes |
+| Pressing the down arrow, Tab or Esc in the search field | The focus goes back to the list, with the query and its results as they were; in Firefox, Esc closes the popup |
 | Picking `Unlock work`, by click, Enter or its number | The popup waits; kpa asks `Unlock database work to find a login for example.com?`; once it is answered, the popup, if it is still open, lists the database's logins, and opening it again does |
 | A pick of a login whose database has locked or changed on disk since the list | The popup lists again and says the database is locked |
 | A site with no login in kpa | The popup says so |
