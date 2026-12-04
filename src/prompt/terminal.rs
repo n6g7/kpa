@@ -8,14 +8,15 @@
 //! when the terminal hangs up, and the terminal's modes are put back on every
 //! one of those paths.
 
+use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, poll};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use rustix::io::Errno;
 use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
@@ -116,27 +117,69 @@ impl Backend<Zeroizing<String>> for SecretTerminal {
 }
 
 /// A terminal with its echo off, and reads and writes that never block, for
-/// as long as this lives. Dropping it puts back what the terminal had, on
-/// every way out of a prompt.
+/// as long as this lives. Dropping it puts back what the terminal had once no
+/// other prompt is on the terminal, on every way out of a prompt.
 ///
 /// Non-blocking so that a terminal the requester has stopped (`^S`) or never
 /// reads from can't hold a write forever, and with it the unlock that is
 /// waiting on this prompt.
+///
+/// The modes belong to the terminal, not to the prompt. Two prompts can be on
+/// one terminal at once (two unlocks passed the same one), and the second
+/// would save "echo off" as what to put back: the first to end would turn
+/// echo on under the other's password, and the last to end would leave it
+/// off. So the first prompt on a terminal saves its modes in [`ACTIVE`] and
+/// the last one puts them back.
 struct TerminalMode<'a> {
     tty: BorrowedFd<'a>,
+    key: TerminalId,
+}
+
+/// Which terminal: the device a descriptor refers to, however many times it
+/// was opened or duplicated.
+type TerminalId = (u64, u64);
+
+/// What the first prompt on a terminal found, and how many prompts are on it.
+struct Saved {
+    prompts: usize,
     modes: Termios,
     flags: OFlags,
 }
 
+/// The terminals with a prompt on them.
+static ACTIVE: Mutex<BTreeMap<TerminalId, Saved>> = Mutex::new(BTreeMap::new());
+
+fn active() -> MutexGuard<'static, BTreeMap<TerminalId, Saved>> {
+    // The map is consistent between statements, so a panic while it was held
+    // leaves it usable.
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl<'a> TerminalMode<'a> {
     fn set(tty: BorrowedFd<'a>) -> io::Result<TerminalMode<'a>> {
-        let modes = tcgetattr(tty)?;
+        let stat = fstat(tty)?;
+        let key = (stat.st_dev, stat.st_rdev);
         let flags = fcntl_getfl(tty)?;
-        let mut quiet = modes.clone();
-        quiet.local_modes.remove(LocalModes::ECHO);
-        tcsetattr(tty, OptionalActions::Now, &quiet)?;
+        {
+            let mut active = active();
+            match active.get_mut(&key) {
+                Some(saved) => saved.prompts += 1,
+                None => {
+                    let modes = tcgetattr(tty)?;
+                    let mut quiet = modes.clone();
+                    quiet.local_modes.remove(LocalModes::ECHO);
+                    tcsetattr(tty, OptionalActions::Now, &quiet)?;
+                    let saved = Saved {
+                        prompts: 1,
+                        modes,
+                        flags,
+                    };
+                    active.insert(key, saved);
+                }
+            }
+        }
         // From here the guard puts the modes back, including when this fails.
-        let mode = TerminalMode { tty, modes, flags };
+        let mode = TerminalMode { tty, key };
         fcntl_setfl(tty, flags | OFlags::NONBLOCK)?;
         Ok(mode)
     }
@@ -144,8 +187,18 @@ impl<'a> TerminalMode<'a> {
 
 impl Drop for TerminalMode<'_> {
     fn drop(&mut self) {
-        let _ = fcntl_setfl(self.tty, self.flags);
-        let _ = tcsetattr(self.tty, OptionalActions::Now, &self.modes);
+        let mut active = active();
+        let Some(saved) = active.get_mut(&self.key) else {
+            return;
+        };
+        saved.prompts -= 1;
+        if saved.prompts > 0 {
+            return;
+        }
+        if let Some(saved) = active.remove(&self.key) {
+            let _ = fcntl_setfl(self.tty, saved.flags);
+            let _ = tcsetattr(self.tty, OptionalActions::Now, &saved.modes);
+        }
     }
 }
 
@@ -352,6 +405,53 @@ mod tests {
 
         assert_eq!(answer(outcome), "hunter2");
         assert!(echoing(&master), "echo is back");
+    }
+
+    /// Two prompts on one terminal: the first to end leaves echo off for the
+    /// one still waiting, and echo comes back when the last ends.
+    #[test]
+    fn echo_stays_off_until_the_last_prompt_on_a_terminal_ends() {
+        let (mut master, slave) = pty();
+        let (first_client, first_connection) = UnixStream::pair().expect("connection");
+        let (_second_client, second_connection) = UnixStream::pair().expect("connection");
+        let first = SecretTerminal::new(
+            Terminal::new(slave.try_clone().expect("dup"), &first_connection).expect("a terminal"),
+        );
+        let second =
+            SecretTerminal::new(Terminal::new(slave, &second_connection).expect("a terminal"));
+        let source = CancelSource::new();
+        let token = source.token();
+        assert!(echoing(&master));
+
+        std::thread::scope(|scope| {
+            let asking_first = scope.spawn(|| first.show(&question("First"), None, &token));
+            read_until(&mut master, "First: ");
+            let asking_second = scope.spawn(|| second.show(&question("Second"), None, &token));
+            read_until(&mut master, "Second: ");
+            assert!(!echoing(&master), "echo is off while both prompts are up");
+
+            // The first requester leaves.
+            first_client.shutdown(Shutdown::Write).expect("shutdown");
+            let outcome = asking_first.join().expect("prompt thread");
+            assert!(
+                matches!(outcome, Ok(PromptOutcome::Cancelled)),
+                "{outcome:?}"
+            );
+            assert!(
+                !echoing(&master),
+                "echo stays off while the second prompt waits"
+            );
+            // The line the first prompt left open.
+            read_until(&mut master, "\r\n");
+
+            type_line(&mut master, "hunter2\n");
+            let outcome = asking_second.join().expect("prompt thread");
+            assert_eq!(answer(outcome), "hunter2");
+            let screen = read_until(&mut master, "\r\n");
+            assert!(!screen.contains("hunter2"), "{screen:?}");
+        });
+
+        assert!(echoing(&master), "echo is back once both have ended");
     }
 
     #[test]
