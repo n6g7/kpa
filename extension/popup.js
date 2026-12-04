@@ -3,16 +3,32 @@
 // database. Everything kpa or the browser says goes into the page as text,
 // never as markup.
 //
-// The popup takes the keyboard: the first line a pick can act on is selected,
-// Enter picks the selected one, the arrow keys move the selection, 1 to 9
-// pick the line of that number (the Unlock lines are numbered on from the
-// logins) and Esc closes the popup.
+// The popup takes the keyboard, and the focus is in the list or in the search
+// field. In the list the first line a pick can act on is selected, Enter picks
+// the selected one, the arrow keys move the selection, 1 to 9 pick the line of
+// that number (the Unlock lines are numbered on from the logins), `/` or the
+// up arrow on the first line goes to the search field, where what is typed is
+// looked for in every entry, and Esc closes the popup. In the field the keys
+// are the text's, Enter picks the selected result, and the down arrow, Tab or
+// Esc (not in Firefox, where Esc closes the popup) goes back to the list, with
+// the query and its results as they were.
 
 const statusLine = document.getElementById('status');
 const loginList = document.getElementById('logins');
 const lockedList = document.getElementById('locked');
 const keyList = document.getElementById('key');
 const originLine = document.getElementById('origin');
+const searchBar = document.getElementById('searchbar');
+const searchBox = document.getElementById('search');
+
+// Firefox closes its popup on Esc before the page sees the key, so there Esc
+// from the search field can't go back to the list: it closes the popup, as it
+// does anywhere, and the hint says so. Only Firefox has `getBrowserInfo`.
+document.getElementById('escfield').textContent =
+  typeof chrome.runtime.getBrowserInfo === 'function' ? 'close' : 'list';
+
+// A search is answered with at most this many entries.
+const SEARCH_LIMIT = 20;
 
 // What a kind of field is called in the popup.
 const KIND_NAMES = { username: 'username', password: 'password', totp: 'code' };
@@ -25,13 +41,21 @@ let tabId;
 // document, if the browser names it, which a pick is for alone.
 let listedOrigin;
 let listedDocumentId;
+// What the page's logins were listed with, to come back to when a search is
+// cleared, and what the find script saw in the page: undefined while it hasn't
+// run, null if it couldn't.
+let listedAnswer;
+let listedPage;
 // The lines listed, logins first and then Unlock lines: a login with the kinds
 // of field a pick of it fills, or the database an Unlock line unlocks. One of
-// them is selected.
+// them is selected. While a search is shown they are its results.
 let rows = [];
 let selected;
 // Whether a pick is waiting for its answer.
 let picking = false;
+// Which search was asked last, so that an answer to an earlier one, which can
+// come later, is dropped.
+let searchSerial = 0;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -79,9 +103,25 @@ function fillSquares(row) {
   return fills;
 }
 
-// A match on one row: its number, title and username, its database (when the
-// lines come from more than one), and what a pick would fill. A field kpa left
-// out is absent. A login with nothing to fill can't be picked.
+// Where a search result belongs: its host, or that it has no URL. A result that
+// isn't for this page has a ⚠ before it, and says so in words for a title and
+// a screen reader.
+function resultUrl(login) {
+  const host = login.host || 'no URL';
+  if (login.matches_origin) {
+    return element('span', 'url', host);
+  }
+  // The variation selector asks for the plain sign, not an emoji.
+  const url = element('span', 'url other', `⚠︎ ${host}`);
+  url.title = 'not this site';
+  url.setAttribute('aria-label', `not this site: ${host}`);
+  return url;
+}
+
+// A match on one row: its number, title and username, for a search result
+// where it belongs, its database (when the lines come from more than one), and
+// what a pick would fill. A field kpa left out is absent. A login with nothing
+// to fill can't be picked.
 function loginLine(row, index, showDb) {
   const { login } = row;
   const line = document.createElement('li');
@@ -94,6 +134,9 @@ function loginLine(row, index, showDb) {
   }
   if (login.username) {
     who.append(element('span', 'username', login.username));
+  }
+  if (row.fromSearch) {
+    who.append(resultUrl(login));
   }
   line.append(who);
   if (showDb) {
@@ -203,9 +246,12 @@ function showOrigin(origin) {
 
 function showLogins(answer) {
   const page = answer.page || null;
+  listedAnswer = answer;
+  listedPage = answer.page;
   listedOrigin = answer.origin;
   listedDocumentId = answer.documentId;
   kindColors = Object.fromEntries((page ? page.fields : []).map((field) => [field.kind, field.color]));
+  searchBar.hidden = false;
   showOrigin(answer.origin);
   rows = [
     ...answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) })),
@@ -240,12 +286,89 @@ async function listLogins() {
   } else {
     rows = [];
     selected = undefined;
+    listedAnswer = undefined;
     loginList.replaceChildren();
     lockedList.replaceChildren();
     keyList.replaceChildren();
     showOrigin(undefined);
+    // kpa can't answer a search either.
+    searchBar.hidden = true;
     setStatus(failureText(answer), 'error');
   }
+}
+
+// What a search shows in the place of the logins: its results, as many as kpa
+// answered with, and under the header how many. If the page has nothing the
+// popup can fill, that comes first.
+function showResults(query, answer) {
+  if (answer.page !== undefined) {
+    // The page was looked at for this search: kpa had no login for it before.
+    listedPage = answer.page;
+    listedDocumentId = answer.documentId;
+    kindColors = Object.fromEntries(
+      (answer.page ? answer.page.fields : []).map((field) => [field.kind, field.color]),
+    );
+    keyList.replaceChildren(...(answer.page ? answer.page.fields.map(keyLine) : []));
+  }
+  const page = listedPage || null;
+  rows = answer.results.map((login) => ({ login, kinds: fillsOf(login, page), fromSearch: true }));
+  const databases = new Set(answer.results.map((login) => login.db));
+  rows.forEach((row, index) => { row.line = loginLine(row, index, databases.size > 1); });
+  select(rows.find(isPickable));
+  loginList.replaceChildren(...rows.map((row) => row.line));
+  lockedList.replaceChildren();
+  if (rows.length === 0) {
+    setStatus(`No entry matches “${query}”.`);
+  } else if (!page || page.fields.length === 0) {
+    setStatus(pageText(page), page === null || page.signup ? 'warn' : 'info');
+  } else if (rows.length >= SEARCH_LIMIT) {
+    setStatus(`The first ${SEARCH_LIMIT} entries matching “${query}”: type more to narrow them.`);
+  } else {
+    setStatus(`${rows.length} ${rows.length === 1 ? 'entry matches' : 'entries match'} “${query}”.`);
+  }
+}
+
+// Looks for what is typed in the search field in every entry; an empty field
+// goes back to the page's logins. The page is looked at with the first search
+// that finds something, if the logins listing hadn't.
+async function search() {
+  const query = searchBox.value.trim();
+  searchSerial += 1;
+  if (query === '') {
+    // What a search saw of the page is kept for the next one.
+    const seen = listedPage;
+    const seenIn = listedDocumentId;
+    showLogins(listedAnswer);
+    listedPage = seen;
+    listedDocumentId = seenIn;
+    return;
+  }
+  const serial = searchSerial;
+  const answer = await chrome.runtime.sendMessage({
+    type: 'search',
+    tabId,
+    query,
+    lookAtPage: listedPage === undefined,
+  });
+  if (serial !== searchSerial) {
+    return;
+  }
+  if (answer.ok) {
+    showResults(query, answer);
+  } else {
+    setStatus(failureText(answer), 'error');
+  }
+}
+
+// The popup's lines again, as they were asked for: the search's results, or
+// the page's logins.
+function refresh() {
+  if (searchBox.value.trim() === '') {
+    return listLogins();
+  }
+  // The page may have changed, and with it what its fields are.
+  listedPage = undefined;
+  return search();
 }
 
 // The unlock's answer comes after kpa's prompt is answered, and the popup may
@@ -289,15 +412,17 @@ async function fill(row) {
     db: row.login.db,
     uuid: row.login.uuid,
     fields: row.kinds,
+    // A result of a search needn't be for the page's URL.
+    ...(row.fromSearch && { fromSearch: true }),
   });
   if (answer.ok && answer.left.length === 0) {
     window.close();
   } else if (answer.ok) {
     setStatus(leftText(answer.left), 'warn');
   } else if (answer.error === 'origin_changed') {
-    await listLogins();
+    await refresh();
   } else if (OUT_OF_DATE.includes(answer.error)) {
-    await listLogins();
+    await refresh();
     setStatus(failureText(answer), 'error');
   } else {
     setStatus(failureText(answer), 'error');
@@ -329,18 +454,52 @@ function moveSelection(step) {
   }
 }
 
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    window.close();
+// The keys of the search field: the text's, except those that pick the
+// selected result or leave the field for the list. The query and its results
+// stay. A key that leaves is kept from the browser, which would close the
+// popup on Esc, and from the page's own focus order.
+function onFieldKey(event) {
+  if (event.key === 'Escape' || event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey)) {
+    event.preventDefault();
+    event.stopPropagation();
+    searchBox.blur();
   } else if (event.key === 'Enter' && selected) {
     pick(selected);
+  }
+}
+
+// The keys of the list: the up arrow on its first line goes to the search field
+// above it.
+function onListKey(event) {
+  const pickable = rows.filter(isPickable);
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    window.close();
+  } else if (event.key === '/' && !searchBar.hidden) {
+    event.preventDefault();
+    searchBox.focus();
+  } else if (event.key === 'Enter' && selected) {
+    pick(selected);
+  } else if (event.key === 'ArrowUp' && !searchBar.hidden && selected === pickable[0]) {
+    event.preventDefault();
+    searchBox.focus();
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     moveSelection(event.key === 'ArrowDown' ? 1 : -1);
   } else if (/^[1-9]$/.test(event.key) && rows[Number(event.key) - 1]) {
     pick(rows[Number(event.key) - 1]);
   }
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.target === searchBox) {
+    onFieldKey(event);
+  } else {
+    onListKey(event);
+  }
 });
+
+searchBox.addEventListener('input', () => search().catch(showError));
 
 async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

@@ -9,12 +9,12 @@
        outlines in the page. */
     :root {
       color-scheme: light dark;
-      --bg: #ffffff; --fg: #1b1b1f; --dim: #6a6a74; --line: #d6d6dc; --tint: #eef3fd;
+      --bg: #ffffff; --fg: #1b1b1f; --dim: #6a6a74; --line: #d6d6dc; --tint: #eef3fd; --tint-soft: #f7f9fe;
       --accent: #1f5fd6; --warn: #8a5a00; --warn-bg: #fff6df; --err: #b3261e; --err-bg: #fdeceb;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #17171b; --fg: #ececf1; --dim: #9a9aa6; --line: #34343c; --tint: #1f2638;
+        --bg: #17171b; --fg: #ececf1; --dim: #9a9aa6; --line: #34343c; --tint: #1f2638; --tint-soft: #1a1e2b;
         --accent: #7aa7ff; --warn: #f0c060; --warn-bg: #2b2412; --err: #ff8c84; --err-bg: #34191a;
       }
     }
@@ -28,6 +28,19 @@
     #head .name { font-size: 12px; font-weight: 600; }
     #origin { margin-left: auto; font: 12px ui-monospace, monospace; color: var(--dim); }
     #origin[data-scheme="http"]::before { content: "http "; color: var(--err); }
+
+    #searchbar { display: flex; align-items: center; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
+    /* The field has two looks: inactive while the list has the focus, and, with
+       the focus, ringed in the accent colour, while the list's selected line
+       is only lightly marked. */
+    #searchbar:focus-within { background: var(--bg); border-left-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+    #search { all: unset; box-sizing: border-box; flex: 1; padding: 8px 10px 8px 7px; color: var(--dim); }
+    #search:focus { color: var(--fg); }
+    body:has(#search:focus) .line.selected { background: var(--tint-soft); border-left-color: var(--line); }
+    #search::placeholder { color: var(--dim); }
+    #search::-webkit-search-cancel-button { display: none; }
+    #searchbar kbd { margin-right: 10px; }
+    #searchbar:focus-within kbd { display: none; }
 
     #status { margin: 0; padding: 8px 10px; border-left: 3px solid var(--dim); border-bottom: 1px solid var(--line); }
     #status:empty { display: none; }
@@ -50,25 +63,35 @@
     .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
     .title { font-weight: 600; }
     .username { color: var(--dim); }
+    .url { font: 11px ui-monospace, monospace; color: var(--dim); }
+    .url.other { color: var(--warn); }
     .db { font-size: 11px; color: var(--dim); border: 1px solid var(--line); padding: 0 5px; }
     .fills { display: flex; gap: 3px; padding-top: 3px; }
     .sq { width: 9px; height: 9px; border: 1px solid var(--dim); opacity: 0.55; }
     .sq.filled { background: var(--c); border-color: var(--c); opacity: 1; }
 
+    .in-field { display: none; }
+    body:has(#search:focus) .in-field { display: block; }
+    body:has(#search:focus) .in-list { display: none; }
     #hints { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7px 10px; font-size: 11px; color: var(--dim); }
     kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; padding: 0 5px; min-width: 18px; text-align: center; color: var(--dim); background: var(--bg); }
   </style>
 </head>
 <body>
   <header id="head"><img src="icons/kpa-48.png" alt=""><span class="name">kpa</span><span id="origin"></span></header>
+  <div id="searchbar"><input id="search" type="search" maxlength="64" placeholder="Search every entry" aria-label="Search every entry" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
   <p id="status"></p>
   <ul id="key"></ul>
   <ul id="logins"></ul>
   <ul id="locked"></ul>
   <footer id="hints">
-    <span><kbd>↑</kbd><kbd>↓</kbd> select</span>
-    <span><kbd>Enter</kbd> <kbd>1</kbd>–<kbd>9</kbd> pick</span>
-    <span><kbd>Esc</kbd> close</span>
+    <span class="in-list"><kbd>↑</kbd><kbd>↓</kbd> select</span>
+    <span class="in-list"><kbd>Enter</kbd> <kbd>1</kbd>–<kbd>9</kbd> pick</span>
+    <span class="in-list"><kbd>/</kbd> search</span>
+    <span class="in-list"><kbd>Esc</kbd> close</span>
+    <span class="in-field"><kbd>↓</kbd> <kbd>Tab</kbd> results</span>
+    <span class="in-field"><kbd>Enter</kbd> fill</span>
+    <span class="in-field"><kbd>Esc</kbd> <span id="escfield">list</span></span>
   </footer>
   <script src="popup.js"></script>
 </body>

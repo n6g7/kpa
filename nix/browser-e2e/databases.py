@@ -22,6 +22,8 @@ shop = personal.add_entry(personal.root_group, "Shop", "alice", "hunter2", url="
 shop.otp = OTP
 # Saved for the site's `https` pages: an `http` page of it gets no login.
 personal.add_entry(personal.root_group, "Secure", "bob", "pw-secure", url="https://secure.localhost")
+# No URL at all: no page's logins list it, and only a search finds it.
+personal.add_entry(personal.root_group, "Bare account", "dana", "pw-bare")
 
 work = create_database(f"{directory}/work.kdbx", password=password)
 work.add_entry(work.root_group, "Work shop", "carol", "pw-work", url="http://work.localhost")
