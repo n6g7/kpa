@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
+description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
 ---
 
 # Security audit
@@ -36,23 +36,40 @@ one clause.
   (`git archive HEAD | tar -x -C <scratch>/audit/tree`).
 - **Never touch the user's real setup.** Always pass `--socket` and
   `--config` pointing into the scratchpad, and set `ssh_agent.socket` in
-  that config. Never connect to the default sockets, read the default
-  config, or open a real vault. More of the user's setup is within a
-  daemon's reach than its sockets:
+  that config. The browser socket's path is not a setting: `kpa serve`
+  binds it under `$XDG_RUNTIME_DIR` whatever `--socket` says, so start
+  every daemon with `XDG_RUNTIME_DIR` set to `<run>`, the short private
+  directory phase 0 makes (a socket's path holds 107 bytes, and a
+  scratchpad path can be longer: every socket, of daemons, hosts and
+  clients alike, lives under `<run>`). Its `copy`
+  then finds no compositor but one that listens in that directory. Never
+  connect to the default sockets, read the default config, or open a real
+  vault. More of the user's setup is within a daemon's reach than its
+  sockets:
   - A spawned `kpa serve` writes its key cache under `$XDG_CACHE_HOME`, and
     reads the `known_hosts` files `ssh_agent.known_hosts` lists, by default
     the user's and the system's: start it with `XDG_CACHE_HOME` set into
     the scratchpad, and list files of your own in that setting.
-  - It also talks to the real logind and session bus: it shows a tray icon
-    and holds a sleep inhibitor while something is unlocked. Where the
-    test isn't about `kpa serve` itself, build the daemon in-process
-    instead, as `tests/common/mod.rs` does: the harness hands it its file
-    locations, the display session and each requester's cgroup, and a
-    private bus if it wants lock triggers. `Backends::real` still reads
-    the session bus and `WAYLAND_DISPLAY` from the environment: start such
-    a harness under `env -i` with only what it needs, or hand
-    `daemon::build` a `Backends` whose clipboard and prompts are yours.
-    kpa's own test doubles are `cfg(test)`, out of a harness crate's reach.
+  - It also talks to the real logind, on the system bus, and to the
+    session bus: it shows a tray icon and holds a sleep inhibitor while
+    something is unlocked. A spawned `kpa serve` connects to both: start
+    two private `dbus-daemon`s and pass both `DBUS_SESSION_BUS_ADDRESS` and
+    `DBUS_SYSTEM_BUS_ADDRESS`, under `env -i` with only what it needs.
+    Where the test isn't about `kpa serve` itself, build the daemon
+    in-process instead, as `tests/common/mod.rs` does: the harness hands it
+    its file locations, the display session and each requester's cgroup,
+    and a private bus if it wants lock triggers. `Backends::real` still
+    reads the session bus and `WAYLAND_DISPLAY` from the environment: start
+    such a harness under `env -i` with only what it needs. A `Backends` of
+    your own can't be built outside the crate (`CancelToken` and `prompt`
+    are private), and kpa's own test doubles are `cfg(test)`, out of a
+    harness crate's reach. The rig that works is `Backends::real` with
+    `prompt` and `ssh_agent.confirm_prompt` set to `sh -c` scripts, a
+    private session bus with a mock `org.freedesktop.systemd1` whose
+    `Environment` names a compositor, and a mock data-control compositor in
+    `<run>`. `tests/common/mod.rs` isn't a library: name the calls a harness
+    copies from it (`Backends::real`, `authn::assume_cgroup`, the
+    sleep-hold observer, `serve_control`).
     `busctl --user` and `systemctl --user` reach the real session bus too:
     give `busctl` the `--address` of a bus you started.
   - `ssh` reads the user's own config, which can send it to their real
@@ -60,6 +77,13 @@ one clause.
     config of your own and a `UserKnownHostsFile` in the scratchpad, and
     log in only to an `sshd` you started on localhost.
     `tests/ssh_forwarding.rs` does all of that for forwarded use.
+    `ssh-add -h` reads `known_hosts` from the passwd home, not `$HOME`: run
+    it in a mount namespace with a home of yours bind-mounted over.
+  - The unit's sandbox can only be tested under the real user service
+    manager. A transient `systemd-run --user --collect` unit running your
+    own `kpa serve` is allowed for that (private buses, scratch paths,
+    scripts on stdin since `PrivateTmp=` hides the temp directory), and
+    nothing else on the service manager is.
   - The live clipboard tests take the user's real clipboard: run them only
     if the user agreed to it, in their own words to the orchestrator.
     Permission another agent passes on doesn't count. A `wl-copy` a test
@@ -71,17 +95,35 @@ one clause.
     by you, on a terminal of your own (a pty), against an in-process
     daemon with a clipboard of your own. Where the test isn't about the
     real `fzf`, put a script of yours first on `PATH`.
+  - `kpa-browser-host` takes no setting either: it connects under
+    `$XDG_RUNTIME_DIR`, so with the real one it asks the user's own
+    daemon, and a `fill` through it answers a secret of a real vault.
+    Start it with the scratch `XDG_RUNTIME_DIR`, as `tests/browser_host.rs`
+    does. `kpa browser register` writes into the browsers' directories
+    under `$HOME` and `$XDG_CONFIG_HOME`: run it under `env -i` with both
+    set into the scratchpad, as `tests/browser_register.rs` does. Never
+    start the user's own browser or open one of its profiles: a browser
+    runs only on a profile you made in the scratchpad, or inside the
+    flake's checks.
 - **Leave no processes behind.** Start every daemon under `timeout`, and
   record its own PID under your work directory, not that of the `timeout`,
   `strace` or shell around it. Kill everything you started, by PID,
   including anything inside user namespaces you created, before you
-  reply: private buses, `sshd`s, agents and mock compositors as well as
-  daemons. A run that skipped this left about 170 daemons running. Before
+  reply: private buses, `sshd`s, agents, mock compositors, browsers and the
+  hosts they start as well as daemons. A run that skipped this left about
+  170 daemons running. Before
   finishing, the orchestrator sweeps for processes whose command line
   names the scratch path, and checks `pgrep -a kpa` against the list it
   took in phase 0: the user's own `kpa serve` may be running, and is never
   to be stopped, signalled or connected to. A `pgrep -f` or `pkill -f`
-  pattern also matches the shell that runs it, so leave your own PID out.
+  pattern also matches the shell that runs it: never `pkill -f`, and leave
+  your own PID out of a `pgrep -f`. Keep processes that must outlive a
+  round (fuzzers) in a PID list of their own, so a cleanup loop doesn't
+  take them.
+- **Processes start in the user's cgroup.** Every process you start sits in
+  the user's service-manager cgroup, so it is "on the desktop" whenever a
+  display session exists. "Outside the desktop" is reachable only
+  in-process (`authn::assume_cgroup`) or with no display session.
 - **Write the report as if it will be shared.** Reports are git-ignored
   (`docs/audits/`) while their findings are open, but they get passed to
   other agents and people. Mask absolute paths outside the repo (write
@@ -110,9 +152,13 @@ one clause.
    `git hash-object docs/threat-model.md | cut -c1-12`. The second is the
    threat model's content hash, which works even when the file is
    uncommitted. Both go in the report.
-   If `git status --porcelain` shows changes to `src/`, `Cargo.*` or
-   `docs/threat-model.md`, the audit covers the working tree, not the
+   If `git status --porcelain` shows changes to `src/`, `extension/`,
+   `Cargo.*` or `docs/threat-model.md`, the audit covers the working tree,
+   not the
    commit; say so in the report.
+   To audit a release whose docs PR hasn't merged, audit a local merge of
+   `main` and that PR's head (they should touch disjoint files), record
+   both commits, and put the checkout back afterwards.
    Record `pgrep -a kpa` too: whatever it lists before the audit starts is
    the user's, and stays as it is.
    Ask the user now for anything the audit needs from them, the live
@@ -127,6 +173,10 @@ one clause.
    `commit: <sha>` and `threat_model: <hash>`. Audits are long enough to
    hit usage limits, so resuming is the normal case, not an edge case.
 3. Create `<scratch>/audit/`. Inside it:
+   - `<run>`: a short private directory (mode 0700, under the system temp
+     directory rather than `<scratch>`, so a socket's path stays under 107
+     bytes) for every socket and for `XDG_RUNTIME_DIR`. Pass its path to
+     every workstream.
    - `target/`: the shared `CARGO_TARGET_DIR`. Cargo serializes concurrent
      builds on its lock, so sharing is safe and saves recompiling `keepass`
      and the KDFs once per workstream.
@@ -138,6 +188,9 @@ one clause.
      `Cargo.lock` into every crate built for the audit before its first
      build, and compare `cargo tree -i keepass` with the repo's: a fresh
      resolve picks newer versions than the ones kpa ships.
+     `cargo build --locked` fails in a new crate with a copied lock (its
+     own package is missing): build without `--locked`, and diff the other
+     lock entries against the repo's.
      `tests/common/mod.rs` has the in-process daemon to copy from:
      `daemon::build` with its own `Paths`, a `DisplayWriter` to set the
      display session, `authn::assume_cgroup` to place requesters on or
@@ -146,22 +199,32 @@ one clause.
      the dev shell, which has the tools it needs. It builds a vault per
      concern, among them one with hostile entry text, one with custom
      fields and TOTP, and one with SSH keys. None has a protected custom
-     field, an entry history, an attachment that isn't a key, twin entries
-     or an oversized title. If you need a crafted vault the script can't
-     make, generate it from a *separate* crate with `keepass`'s
-     `save_kdbx4` feature on. Turning that feature on in the harness would
-     unify it into the audited `kpa` build and change the thing under
-     test.
+     field, an entry history, a `ProtectInMemory`-only value, an attachment
+     that isn't a key, twin entries, an oversized title or a vault whose XML
+     fails to parse with embedded text, and none has what the browser
+     socket reads beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
+     `BrowserHideEntry` mark, a login in the recycle bin. If you need a
+     crafted vault the script can't make, generate it from a *separate*
+     crate with `keepass`'s `save_kdbx4` feature on, as `write_login_db`
+     in `tests/common/mod.rs` writes the tests' logins. Turning that
+     feature on in the harness would unify it into the audited `kpa` build
+     and change the thing under test. The script's `pykeepass` writes each
+     new `<String>` after `<Binary>` and `<AutoType>`, which `keepass`
+     rejects: add custom strings before attachments and move `<AutoType>`
+     last.
 4. Build once to warm the target dir:
    `CARGO_TARGET_DIR=<scratch>/audit/target cargo build --release`
    (prefix `nix develop -c` outside the dev shell).
+   Install `cargo audit` into `<scratch>` too, and run it offline against a
+   fresh clone of the advisory database, for the repo's lockfile and
+   `fuzz/`'s. Hand W6 the result.
 5. Re-read §6 and §7 of the threat model. Assign every `G-` and `T-` to a
    workstream using the table below. Anything the table doesn't list goes
    to W6. Don't drop it.
 
 ## Phase 1: fan out
 
-Launch all seven workstreams **in one message**, as parallel
+Launch all eight workstreams **in one message**, as parallel
 `general-purpose` subagents. Give each this prompt, filled in:
 
 > You are workstream W<n> (<name>) of a security audit of the kpa repo at
@@ -169,8 +232,9 @@ Launch all seven workstreams **in one message**, as parallel
 > `.claude/skills/security-audit/SKILL.md`: its Rules, the "Finding record"
 > section, and your workstream's section. Your scope: <IDs>. The shared
 > setup is ready: `CARGO_TARGET_DIR=<scratch>/audit/target`, harness crate
-> at `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`.
-> Work under `<scratch>/audit/w<n>/`. Write your findings, as finding
+> at `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`,
+> and the short runtime directory for every socket and `XDG_RUNTIME_DIR`
+> at `<run>`. Work under `<scratch>/audit/w<n>/`. Write your findings, as finding
 > records numbered `W<n>-01`, `W<n>-02`, …, to `<scratch>/audit/w<n>.md`.
 > Follow them with a "Goal status" section, one line per goal clause in
 > your scope (`G-n.m: holds | broken | partial | not implemented |
@@ -183,20 +247,27 @@ Launch all seven workstreams **in one message**, as parallel
 
 | WS | Name | Goals | Threats | Boundaries |
 | -- | ---- | ----- | ------- | ---------- |
-| W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8 |
+| W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8, TB-9 |
 | W2 | Secret flow and persistence | G-3, G-4, G-6 | T-4, T-5, T-9, T-22, T-24 | TB-5, TB-7 |
 | W3 | File input and vault integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
 | W4 | Lock lifecycle and prompt routing | G-5, G-12 | T-8, T-10, T-19 | TB-6 |
 | W5 | Clipboard and entry content | G-7, G-10 | T-6, T-7, T-13 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-16, T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
+| W8 | Browser surface | G-16, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
 
-Both sockets are W1's as transports: who may connect, and what malformed
-traffic does. What the agent signs, for whom and after which prompt, is
-W7's. What reaches a child's command line, its environment or a file is
-W2's, for `kpa pick` as for the prompts. How text looks once it is shown
-is W5's, in `kpa pick`'s list and in a prompt's message, for vault text
-and request text alike.
+All three sockets are W1's as transports: who may connect, and what
+malformed traffic does. What the agent signs, for whom and after which
+prompt, is W7's. What the browser socket matches, answers and unlocks, the
+host's relay, `kpa browser register` and the extension are W8's, and so is
+what another workstream's goal says of them: the clauses in W8's row, and
+the browser's part of G-1, G-4.1, G-5.2, G-10 and G-11 (the manifests, a
+fill's log line, what counts as activity, the popup's and the unlock
+prompt's text, the host's frames). The other workstreams hand those off.
+What reaches a child's command line, its environment or a file is W2's,
+for `kpa pick` as for the prompts. How text looks once it is shown is
+W5's, in `kpa pick`'s list and in a prompt's message, for vault text and
+request text alike.
 
 A subagent's reply may never reach you. A workstream is done when its
 `w<n>.md` has its "Checked, clean" section, and a verifier when its
@@ -211,27 +282,33 @@ here before. They are starting points, not the limit of scope: test every
 
 ### W1: Sockets and uid isolation
 
-- Both sockets are bound by `bind_socket` in `src/socket.rs`. The control
+- Every socket is bound by `bind_socket` in `src/socket.rs`. The control
   socket's default path is resolved in `src/main.rs`, the agent's in
-  `config::SshAgentConfig::socket_path`. Test each with
-  `$XDG_RUNTIME_DIR` unset, empty, relative, pointing at a world-writable
-  dir, and at a dir owned by another uid you can simulate
+  `config::SshAgentConfig::socket_path`, the browser's by
+  `frontends::browser::socket_path`, fixed under `$XDG_RUNTIME_DIR`. Test
+  each with `$XDG_RUNTIME_DIR` unset, empty, relative, pointing at a
+  world-writable dir, and at a dir owned by another uid you can simulate
   (`unshare --user --map-users=auto` gives a kernel uid the daemon's peer
-  check sees as another user's). Test a
+  check sees as another user's). For another kernel uid, run
+  `unshare --user --map-users=auto --map-groups=auto --map-user=0
+  --map-group=0 --mount`, bind-mount a scratch directory to make it
+  reachable, then `setpriv --reuid=1 --regid=1 --clear-groups` (needs
+  subuid ranges). Test a
   pre-existing path that is a symlink, a regular file, a live socket, or a
   dead one. Test the parent directory's mode and creation, and a
   user-supplied `--socket` and `ssh_agent.socket`.
 - The bind-then-chmod window: check the umask around `bind`, and whether
-  either socket is ever briefly connectable with wider permissions
+  any socket is ever briefly connectable with wider permissions
   (`strace -f -e trace=bind,chmod,fchmod,umask`).
-- Peer checks: the daemon's on both sockets (`src/authn.rs`,
-  `authz::may_connect`), and the CLI's on whoever answers at its path.
+- Peer checks: the daemon's on every socket (`src/authn.rs`,
+  `authz::may_connect`), and the CLI's and the browser host's on whoever
+  answers at the path they connect to.
 - Network surface: run the daemon on a fixture, then
   `ss -xlp; ss -tunap | grep <pid>`, and `strace -f -e trace=network` across
   unlock/list/lock and a signature. Also look for any abstract-namespace
   (`@`) address.
-- Control protocol abuse (`src/transport/`): a line of
-  exactly 64 KiB and one byte over, no newline, a slow drip under the 5 s
+- Control and browser protocol abuse (`src/transport/` serves both): a line
+  of exactly 64 KiB and one byte over, no newline, a slow drip under the 5 s
   deadline, more than the connection cap at once (does the next client get
   refused or hang?), invalid UTF-8, deeply nested JSON, unknown `v`,
   duplicate keys, and a client that never reads its response. A request
@@ -252,10 +329,11 @@ here before. They are starting points, not the limit of scope: test every
   approvals, forwarding sessions. Time a signature on a bound connection
   against a large `known_hosts`, which is read for each, and check that
   the read holds up neither other clients nor a lock. Run the fuzz
-  targets in `fuzz/` for a bounded time (`nix develop .#fuzz`).
+  targets in `fuzz/` for a bounded time (`nix develop .#fuzz`), all but
+  `browser_host_frames`, which is W8's.
 - T-15 is split: what a process holding only the agent socket gets is
   W7's, and what the tray shows a session-bus peer is W4's. Here, check
-  that nothing else reaches either socket.
+  that nothing else reaches any socket.
 
 ### W2: Secret flow and persistence
 
@@ -288,7 +366,12 @@ the head of §6.
    produces false "cleared" results. A scan alone can't say whose copy
    it found: a `#[global_allocator]` that zeroes each new block and
    searches each freed one for the needle, with a mode that records
-   without allocating, says which code freed it. Classify each surviving
+   without allocating, says which code freed it. A scan after the lock is
+   unreliable (glibc reuses and trims freed blocks): the scan at free
+   time, with allocation and free stacks, is authoritative. A freeing
+   frame doesn't say who made a copy, so record the allocation stack too.
+   Validate the detector against the documented old-versions exception
+   before trusting a clean result. Classify each surviving
    copy as kpa-owned (G-6, in scope, however the bytes got into the
    block) or inside `keepass` or `ssh-key` (NG-4, hardening at most).
    Bytes left on a thread's stack are NG-4's.
@@ -306,9 +389,11 @@ the head of §6.
    (`grep Dumpable`-equivalent: call `prctl(PR_GET_DUMPABLE)` from the
    harness, or check that `/proc/<pid>` files become root-owned). Don't
    crash a process to see whether it dumps core: the host may keep the
-   core. Check that nothing writes secrets to a file. The one file kpa
-   creates besides its sockets is the key cache: read what an unlock
-   wrote there, and its mode.
+   core. kpa is non-dumpable, so `strace` on it prints pointers, not paths,
+   and `/proc/<pid>/fd` is unreadable: trace it under `unshare -Ur`, or
+   trace the in-process harness. Check that nothing writes secrets to a
+   file. The one file kpa creates besides its sockets is the key cache:
+   read what an unlock wrote there, and its mode.
 6. **What the prompt children get** (T-24). Look at the environment, fds
    and argv of the unlock prompt and of the confirm prompt. The message is
    in `KPA_PROMPT_MESSAGE`, the data behind it in `KPA_PROMPT_DATA`, and
@@ -468,8 +553,10 @@ conflicting triage.
   `config.example.toml`, `nix/hm-module.nix` and source comments for
   `never|always|cannot|guaranteed|zeroiz|only|no code path`. Go through
   the docs' matches one by one, and sample the source comments', which
-  run to hundreds. Test the assertions no goal covers, and the ones that
-  span several goals. When code and doc disagree, decide which one is
+  run to hundreds. The grep finds fewer mismatches than two other passes:
+  run every command and snippet in the README and `docs/`, and diff each
+  config key a doc names against `src/config.rs`. Test the assertions no
+  goal covers, and the ones that span several goals. When code and doc disagree, decide which one is
   wrong and say so. An accurate doc is a valid fix.
 - **Built or not.** The docs say at the spot what isn't built yet. Check
   that each such mark is still true, and that nothing else is described
@@ -478,19 +565,24 @@ conflicting triage.
   conflicting or duplicate entries.
 - **Dependency posture.** List `unsafe` in the full dependency tree's
   crates that touch untrusted bytes or secrets. Check zeroization coverage
-  in `keepass` and `ssh-key`. If `cargo audit` is available offline, run
-  it. Pinned versions that are out of upstream support, or not yet in it,
-  are a finding (see ASM-5).
+  in `keepass` and `ssh-key`. Use the `cargo audit` result phase 0
+  produced. Pinned versions that are out of upstream support, or not yet in
+  it, are a finding (see ASM-5): take the support status from the
+  crates.io sparse index and the crate's `SECURITY.md`.
 - **The unit's sandbox** (`nix/hm-module.nix`). No goal rests on it (§5),
   so a weakness there is hardening. Check each directive against what the
-  daemon and its prompt children do.
+  daemon and its prompt children do. Running the unit takes the real user
+  service manager, within the one allowance in the Rules.
 - **Model gaps.** Do one STRIDE pass per trust boundary looking for threats
   that §7 lacks, and for any entry that is wrong, too broad, or rated at
   the wrong severity. Each becomes a *Model gap* finding with the exact
   proposed text for `docs/threat-model.md`.
 - **T-16, T-18.** Record T-16's current state; findings there are
   hardening. T-18 is an accepted risk with an in-scope list: test each
-  item on it, the daemon's memory read by the same uid among them.
+  item on it, the daemon's memory read by the same uid among them. A
+  ptrace check needs the tracer to be the daemon's ancestor, with a
+  control child attached too: otherwise `ptrace_scope` alone explains the
+  `EPERM`.
 
 ### W7: SSH agent policy
 
@@ -509,6 +601,8 @@ through a private `sshd`. A scripted confirm prompt that records
 something else or nothing gives every outcome on demand. When a result
 through the real `ssh` surprises you, reproduce it with raw frames against
 the same agent before you record it: a stale `sshd` gives false leads.
+Where a verifier compares with OpenSSH's own agent and no source is
+offline, `strings` on `ssh-agent` plus a run of the real agent will do.
 
 - **G-13.** A database that doesn't opt in, and a `serve = false` key:
   neither listed nor signed with. A locked database: listed from the key
@@ -558,6 +652,142 @@ the same agent before you record it: a stale `sshd` gives false leads.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
 
+### W8: Browser surface
+
+What the browser socket answers and for whom, the host's relay, matching,
+and what the extension does in a page (`docs/browser.md` describes them).
+The socket as a transport is W1's and the `.kdbx` behind it W3's. The
+rest of what the browser front end, the host and the extension do is
+tested here, the log lines and the prompt included.
+
+The Rules say what a host, `kpa browser register` and a browser must never
+touch. The flake's checks run the browsers headless in a sandbox or a VM
+(`extension-find`, `browser-e2e`, `hm-module-browsers`), and
+`extension/test/find/` and `extension/test/e2e/` hold the drivers that
+start each browser with a profile of its own, to copy from. They load a
+tree changed for the test, with the optional hosts granted and a driver
+page that a web page can reach: check what a page can see of the extension
+on the trees as they ship
+(`nix build --no-link --print-out-paths .#extension-chromium .#extension-firefox`).
+Where no browser can run, what the extension does in a page is reasoned:
+say so.
+
+Drive the socket the way `tests/browser.rs` does, in-process, with raw
+request lines, and the host the way `tests/browser_host.rs` does, with
+frames on its stdin and a runtime directory of its own.
+
+- **G-3.7, `fill`.** Ask for each field alone and together; `fields` empty,
+  duplicated, with an unknown name, and with `Notes`, `otp`, a seed field's
+  name or an attachment's; an entry that lacks a field asked for. Only the
+  fields asked for may come back, and a failed fill answers none of them.
+  The entry for another uuid, another database, another origin, the
+  recycle bin, a group or entry marked `BrowserHideEntry` (as text and as
+  the bytes a base64 reader makes of it), a database with
+  `serve_logins = false`, and a locked or changed one: each is refused with
+  the code `docs/browser.md` § 7.4 names, and none says more than that.
+  `logins` against the same vaults: nothing protected in a title or
+  username, `has` only for what exists.
+- **`search` and `from_search`** (G-3.7, T-27). A query of no word, of
+  256 bytes and of one over; a query that finds an entry only by what is
+  protected; the cap of 20 and the order it keeps; a locked, a changed and
+  an opted-out database; the `host` of a protected URL that matches the
+  page and of one that doesn't. A fill marked `from_search` may skip the
+  URL rule and nothing else: try it with the recycle bin, the hide mark on
+  an entry and on a group, nothing to fill, an unknown uuid, an opted-out
+  and a locked database, an empty `fields`, and a field the entry lacks.
+- **The gate, G-12.6 and G-5.** Each requester and display-session
+  combination (`authn::assume_cgroup`, a `DisplayWriter`) for `logins`,
+  `fill` and `unlock`: `no_display` before anything is listed, and
+  unknown, opted-out and in-progress databases answered before the gate for
+  `unlock` alone. A screen that locks between an unlock's token and its
+  gate, a lock while its prompt is up, a prompt nobody answers. Count the
+  prompts. Read the message and the data with hostile hosts: IPv6 in
+  brackets, a name at 253 bytes and one over, punycode, control and bidi
+  characters in anything a request carries. Idle timer: a `fill` resets
+  it, a `logins` and a `search` don't.
+- **Matching** (T-27, G-16.4). Build entries with the URL in `URL` and in
+  `KP2A_URL*` fields, protected ones included, and drive § 4.3's table and
+  everything off it: look-alike hosts (`notexample.com`,
+  `example.com.evil.test`, `evilexample.com`), a parent and a child
+  domain, a trailing dot, upper case, IDN, IP addresses against names, an
+  `http` page against an `https` entry and the reverse, ports (named, the
+  scheme's default, another), a value with no scheme, `ssh://` and
+  `androidapp://`, patterns with `*`, a value that isn't a URL, userinfo
+  and paths in an origin, and a public suffix as an entry's URL. The order
+  of the listing must not depend on a protected title. Then check `fill`
+  re-checks, with the same function, for an entry that stopped matching
+  between `logins` and `fill`.
+- **The log** (G-4.1). Run every op at `debug`, failures included: a
+  fill's line names fields, title (the uuid for a protected one) and
+  database, never the site, a value or a code.
+- **The host** (T-28, G-11). `src/bin/kpa-browser-host.rs` and
+  `frontends/browser/host.rs`: frames at the cap and one byte over, of
+  length 0, and of a length of 4 GiB with the stream cut short; frames cut
+  at each byte; stdin closed mid-frame; no socket; a daemon that closes
+  without answering or never answers; an answer of exactly 1 MiB and one
+  byte over. It must ignore its arguments, write an answer to its stdout
+  and nowhere else (G-3.7), and keep no copy of one in any buffer: scan
+  its heap as W2's heap-residue scan does. Run the `browser_host_frames`
+  fuzz target for a bounded time (`browser_request` is W1's).
+- **`kpa browser register`** (G-1, T-3). Against scratch `HOME` and
+  `XDG_CONFIG_HOME`, including empty and relative ones: only the browsers
+  that have a configuration directory get a manifest, in their own
+  directory and nowhere else; a manifest that is a link, a directory, a
+  link at the temporary name, a read-only directory; a relative `PATH`
+  entry; a host that is a link. The manifest allows exactly one extension,
+  and the ids are the extension manifests' (`nix/package.nix` derives the
+  same two).
+- **The extension** (G-16, T-26, T-28). Read `extension/manifest*.json`,
+  what `nix/extension.nix` packs and what
+  `.github/workflows/extension-release.yml` ships: the permissions are
+  `activeTab`, `nativeMessaging`, `scripting` and `storage`, with no host
+  permission granted, optional host permissions that are exactly
+  `http://*/*` and `https://*/*`, no declared content script,
+  web-accessible resource or `externally_connectable`, a settings page, and
+  nothing else in the tree. Messages to `background.js` from a page of a
+  web site, another extension, a tab and the extension's own other pages:
+  only the popup may ask. What each `executeScript` injects and where:
+  `documentIds` on both injections of a fill, and the origin check where
+  the browser names no document. Run `fill.js` against hostile pages with
+  the real browsers in a throwaway profile or the flake checks: a field
+  that moves, hides or is replaced after it was found, a `maxlength`
+  changed, a frame that navigates to another origin between the listing
+  and the fill, a page that redefines `Event`, `FocusEvent`, `Node` and a
+  field's `value` setter in its own world, fields in closed shadow roots,
+  a form that submits itself on `change`, and a page that listens for every
+  event to read the values. Nothing of the extension may be visible to a
+  page before the popup is opened, and no value may reach a document of
+  another origin than the listing's.
+- **The badge** (G-16.2, T-26, T-28). With the optional hosts granted (the
+  flake checks' test tree grants them; a throwaway profile can too), the
+  content script `watch.js` runs in every page: it must change nothing in
+  the page (record the page's own DOM mutations and events) and send the
+  background only `refresh-badge`. The background must ignore that message
+  from a sub-frame, another extension, a page of the extension and a tab
+  that doesn't show an `http` or `https` page, and while the permissions
+  aren't held, and must ask kpa only when the page has a login form, about
+  the origin the browser reports. A page that adds and removes a login form
+  must not make it ask more than about twice a second, and must never
+  see the count. Revoking the permissions must unregister the script, stop
+  the copies in open pages and clear every badge.
+- **The popup's text** (G-10, T-13). Titles, usernames, a search result's
+  `host`, a database's name and an error's `detail` that hold markup: each
+  is shown as text, in the list, in the status line and in a `title` or
+  accessible name.
+- **What the extension keeps and sends** (G-4.6, T-2). After each kind of
+  pick, read every storage area the browser gives an extension: the
+  session's holds a database's name, a uuid and a time, for five minutes
+  at most, and the others nothing. No part of the extension asks anything
+  of the network or loads anything from outside its package: read its
+  scripts, pages and styles for it, and record a run's traffic (Chromium's
+  `--log-net-log`).
+- **The release's packages.** No goal covers how the extension is built
+  and signed: these are `docs/browser.md` § 9.2's claims, so a finding here
+  is hardening or a model gap. The workflow's permissions and where its
+  secrets go, that each package carries only the tree's files, under the
+  manifest the tree gives it (G-16.2 rests on that), and that the version
+  checks fail closed.
+
 ## Phase 2: verify
 
 First merge duplicates across workstreams (phase 3's rule) so that each
@@ -582,7 +812,8 @@ fresh `general-purpose` subagent, all in one message:
 > claim in the record that is wrong, and the correct text) and
 > `## Reproduction` (the commands and trimmed output, at most 40 lines),
 > and `## Skill notes` (where the skill or the model left you guessing).
-> Reply with the four header lines only.
+> Usage can run out mid-task: write the verdict file as soon as you have a
+> verdict, and refine it after. Reply with the four header lines only.
 
 Apply the verdicts: drop refuted findings to Appendix B with the reason,
 fold corrections into the record, and take the verifier's bucket and
