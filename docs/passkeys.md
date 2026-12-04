@@ -56,6 +56,9 @@ timeouts and the screen-lock rules are [`headless.md`](./headless.md) § 6.
 - **kpa checks the origin.** The extension takes the page's origin from the
   browser, never from the page. kpa checks the site's id against it and
   writes the client data it signs (§ 6.4).
+- **`kpa passkeys` lists them**: each passkey kpa finds, by site, account
+  and database, the entries it skips and why, and the databases still
+  locked (§ 7).
 - **Private keys never leave kpa.** Only signatures do. `copy` refuses the
   attribute that holds one and `list` doesn't name it.
 - **ES256, EdDSA and RS256**, through the RustCrypto crates the SSH agent
@@ -69,6 +72,9 @@ timeouts and the screen-lock rules are [`headless.md`](./headless.md) § 6.
   typed first, as the only factor or as a second one.
 - Passkey autofill: a page that waits for a passkey to be picked, from the
   popup.
+
+And in a terminal, with or without a browser: which passkeys the databases
+hold, and which of them kpa can serve (`kpa passkeys`, § 7).
 
 **Not served**
 
@@ -648,14 +654,42 @@ path = "~/vaults/work.kdbx"
 # No `serve_passkeys`: this database's passkeys are never served.
 ```
 
-**`kpa passkeys`** prints each passkey found in the unlocked databases (the
-site, the account name and the database; `--full` adds the algorithm, the
-entry's title and the `confirm` in force), the entries it skipped and why,
-and the databases it could not scan because they are locked. `--database
-<name>` limits it to one. It reads databases that have not opted in too,
-which shows what opting in would serve. It sends one request, `passkeys`,
-which reads like `ssh_keys`: it counts as activity for each database it
-reads, and it never returns a credential id, a user handle or a key.
+**`kpa passkeys`** lists the passkeys kpa finds, and signs nothing:
+
+```
+$ kpa passkeys
+SITE             ACCOUNT    DATABASE
+github.com       alice      personal
+github.com       alice-ci   personal
+git.example.org  alice      personal
+gitlab.com       a.martin   work
+
+Skipped:
+  personal  Old forum  an algorithm kpa doesn't sign with
+
+Not served, without serve_passkeys: work
+Locked: archive, 3 passkeys at its last unlock
+```
+
+- **One line per passkey** of the unlocked databases: the site, the account
+  name (§ 4.1) and the database, in config order, then entry order.
+  `--full` adds the entry's title, the algorithm and the `confirm` in
+  force.
+- **Skipped entries**, each with its database, title and reason (§ 4.1).
+- **Databases that haven't opted in** are read too, their passkeys listed
+  like the others and the databases named, which shows what opting in
+  would serve.
+- **Locked databases** are named, with the number of passkeys their cache
+  of hashes holds (§ 4.3): all kpa knows of a database until it unlocks.
+- **Options**: `--database <name>` keeps to one database. `--toml` prints
+  instead a `[[database.passkey]]` block per site, grouped under its
+  database, with the `confirm` in force, to paste into the config and
+  edit. `--json` prints the daemon's answer.
+
+It sends one request, `passkeys`, which reads like `ssh_keys`: it counts
+as activity for each database it reads, it returns titles to the caller and
+keeps them out of the log, and it never returns a credential id, a user
+handle or a key.
 
 ## 8. Setting up
 
