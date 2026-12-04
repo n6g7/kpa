@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
+description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
 ---
 
 # Security audit
@@ -161,7 +161,7 @@ one clause.
 
 ## Phase 1: fan out
 
-Launch all seven workstreams **in one message**, as parallel
+Launch all eight workstreams **in one message**, as parallel
 `general-purpose` subagents. Give each this prompt, filled in:
 
 > You are workstream W<n> (<name>) of a security audit of the kpa repo at
@@ -183,20 +183,23 @@ Launch all seven workstreams **in one message**, as parallel
 
 | WS | Name | Goals | Threats | Boundaries |
 | -- | ---- | ----- | ------- | ---------- |
-| W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8 |
+| W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8, TB-9 |
 | W2 | Secret flow and persistence | G-3, G-4, G-6 | T-4, T-5, T-9, T-22, T-24 | TB-5, TB-7 |
 | W3 | File input and vault integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
 | W4 | Lock lifecycle and prompt routing | G-5, G-12 | T-8, T-10, T-19 | TB-6 |
 | W5 | Clipboard and entry content | G-7, G-10 | T-6, T-7, T-13 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-16, T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
+| W8 | Browser surface | G-16, G-3.7, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
 
-Both sockets are W1's as transports: who may connect, and what malformed
-traffic does. What the agent signs, for whom and after which prompt, is
-W7's. What reaches a child's command line, its environment or a file is
-W2's, for `kpa pick` as for the prompts. How text looks once it is shown
-is W5's, in `kpa pick`'s list and in a prompt's message, for vault text
-and request text alike.
+All three sockets are W1's as transports: who may connect, and what
+malformed traffic does. What the agent signs, for whom and after which
+prompt, is W7's. What the browser socket matches, answers and unlocks, the
+host's relay and the extension are W8's: G-3.7 is W8's clause of W2's goal,
+and G-12.6 W8's clause of W4's. What reaches a child's command line, its
+environment or a file is W2's, for `kpa pick` as for the prompts. How text
+looks once it is shown is W5's, in `kpa pick`'s list and in a prompt's
+message, for vault text and request text alike.
 
 A subagent's reply may never reach you. A workstream is done when its
 `w<n>.md` has its "Checked, clean" section, and a verifier when its
@@ -211,27 +214,29 @@ here before. They are starting points, not the limit of scope: test every
 
 ### W1: Sockets and uid isolation
 
-- Both sockets are bound by `bind_socket` in `src/socket.rs`. The control
+- Every socket is bound by `bind_socket` in `src/socket.rs`. The control
   socket's default path is resolved in `src/main.rs`, the agent's in
-  `config::SshAgentConfig::socket_path`. Test each with
-  `$XDG_RUNTIME_DIR` unset, empty, relative, pointing at a world-writable
-  dir, and at a dir owned by another uid you can simulate
+  `config::SshAgentConfig::socket_path`, the browser's by
+  `frontends::browser::socket_path`, fixed under `$XDG_RUNTIME_DIR`. Test
+  each with `$XDG_RUNTIME_DIR` unset, empty, relative, pointing at a
+  world-writable dir, and at a dir owned by another uid you can simulate
   (`unshare --user --map-users=auto` gives a kernel uid the daemon's peer
   check sees as another user's). Test a
   pre-existing path that is a symlink, a regular file, a live socket, or a
   dead one. Test the parent directory's mode and creation, and a
   user-supplied `--socket` and `ssh_agent.socket`.
 - The bind-then-chmod window: check the umask around `bind`, and whether
-  either socket is ever briefly connectable with wider permissions
+  any socket is ever briefly connectable with wider permissions
   (`strace -f -e trace=bind,chmod,fchmod,umask`).
-- Peer checks: the daemon's on both sockets (`src/authn.rs`,
-  `authz::may_connect`), and the CLI's on whoever answers at its path.
+- Peer checks: the daemon's on every socket (`src/authn.rs`,
+  `authz::may_connect`), and the CLI's and the browser host's on whoever
+  answers at the path they connect to.
 - Network surface: run the daemon on a fixture, then
   `ss -xlp; ss -tunap | grep <pid>`, and `strace -f -e trace=network` across
   unlock/list/lock and a signature. Also look for any abstract-namespace
   (`@`) address.
-- Control protocol abuse (`src/transport/`): a line of
-  exactly 64 KiB and one byte over, no newline, a slow drip under the 5 s
+- Control and browser protocol abuse (`src/transport/` serves both): a line
+  of exactly 64 KiB and one byte over, no newline, a slow drip under the 5 s
   deadline, more than the connection cap at once (does the next client get
   refused or hang?), invalid UTF-8, deeply nested JSON, unknown `v`,
   duplicate keys, and a client that never reads its response. A request
@@ -255,7 +260,7 @@ here before. They are starting points, not the limit of scope: test every
   targets in `fuzz/` for a bounded time (`nix develop .#fuzz`).
 - T-15 is split: what a process holding only the agent socket gets is
   W7's, and what the tray shows a session-bus peer is W4's. Here, check
-  that nothing else reaches either socket.
+  that nothing else reaches any socket.
 
 ### W2: Secret flow and persistence
 
@@ -557,6 +562,122 @@ the same agent before you record it: a stale `sshd` gives false leads.
   the message has room for.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
+
+### W8: Browser surface
+
+What the browser socket answers and for whom, the host's relay, matching,
+and what the extension does in a page (`docs/browser.md` describes them).
+The socket as a transport is W1's, the log is W2's, a prompt's text and
+timeout are W4's and W5's, and the `.kdbx` behind it is W3's.
+
+Do not start the user's own browser or touch its profile, `~/.mozilla` or
+`~/.config/<browser>`, and never run `kpa browser register` against the
+user's real `HOME` and `XDG_CONFIG_HOME`: give it scratch ones. The flake's
+checks run the browsers headless in a sandbox or a VM (`extension-find`,
+`browser-e2e`, `hm-module-browsers`), and `extension/test/find/` and
+`extension/test/e2e/` hold the drivers that start each browser with a
+profile of its own, to copy from.
+
+Drive the socket the way `tests/browser.rs` does, in-process, with raw
+request lines, and the host the way `tests/browser_host.rs` does, with
+frames on its stdin.
+
+- **G-3.7, `fill`.** Ask for each field alone and together; `fields` empty,
+  duplicated, with an unknown name, and with `Notes`, `otp`, a seed field's
+  name or an attachment's; an entry that lacks a field asked for. Only the
+  fields asked for may come back, and a failed fill answers none of them.
+  The entry for another uuid, another database, another origin, the
+  recycle bin, a group or entry marked `BrowserHideEntry` (as text and as
+  the bytes a base64 reader makes of it), a database with
+  `serve_logins = false`, and a locked or changed one: each is refused with
+  the code `docs/browser.md` § 7.4 names, and none says more than that.
+  `logins` against the same vaults: nothing protected in a title or
+  username, `has` only for what exists.
+- **`search` and `from_search`** (G-3.7, T-27). A query of no word, of
+  256 bytes and of one over; a query that finds an entry only by what is
+  protected; the cap of 20 and the order it keeps; a locked, a changed and
+  an opted-out database; the `host` of a protected URL that matches the
+  page and of one that doesn't. A fill marked `from_search` may skip the
+  URL rule and nothing else: try it with the recycle bin, the hide mark on
+  an entry and on a group, nothing to fill, an unknown uuid, an opted-out
+  and a locked database, an empty `fields`, and a field the entry lacks.
+- **The gate, G-12.6 and G-5.** Each requester and display-session
+  combination (`authn::assume_cgroup`, a `DisplayWriter`) for `logins`,
+  `fill` and `unlock`: `no_display` before anything is listed, and
+  unknown, opted-out and in-progress databases answered before the gate for
+  `unlock` alone. A screen that locks between an unlock's token and its
+  gate, a lock while its prompt is up, a prompt nobody answers. Count the
+  prompts. Read the message and the data with hostile hosts: IPv6 in
+  brackets, a name at 253 bytes and one over, punycode, control and bidi
+  characters in anything a request carries. Idle timer: a `fill` resets
+  it, a `logins` doesn't.
+- **Matching** (T-27, G-16.4). Build entries with the URL in `URL` and in
+  `KP2A_URL*` fields, protected ones included, and drive § 4.3's table and
+  everything off it: look-alike hosts (`notexample.com`,
+  `example.com.evil.test`, `evilexample.com`), a parent and a child
+  domain, a trailing dot, upper case, IDN, IP addresses against names, an
+  `http` page against an `https` entry and the reverse, ports (named, the
+  scheme's default, another), a value with no scheme, `ssh://` and
+  `androidapp://`, patterns with `*`, a value that isn't a URL, userinfo
+  and paths in an origin, and a public suffix as an entry's URL. The order
+  of the listing must not depend on a protected title. Then check `fill`
+  re-checks, with the same function, for an entry that stopped matching
+  between `logins` and `fill`.
+- **The log** (G-4.1). Run every op at `debug`, failures included: a
+  fill's line names fields, title (the uuid for a protected one) and
+  database, never the site, a value or a code.
+- **The host** (T-28, G-11). `src/bin/kpa-browser-host.rs` and
+  `frontends/browser/host.rs`: frames at the cap and one byte over, of
+  length 0, and of a length of 4 GiB with the stream cut short; frames cut
+  at each byte; stdin closed mid-frame; no socket; a daemon that closes
+  without answering or never answers; an answer of exactly 1 MiB and one
+  byte over. It must ignore its arguments, and no buffer may keep a copy of
+  an answer: scan its heap as W2's heap-residue scan does. Run the
+  `browser_request` and `browser_host_frames` fuzz targets for a bounded
+  time.
+- **`kpa browser register`** (G-1, T-3). Against scratch `HOME` and
+  `XDG_CONFIG_HOME`, including empty and relative ones: only the browsers
+  that have a configuration directory get a manifest, in their own
+  directory and nowhere else; a manifest that is a link, a directory, a
+  link at the temporary name, a read-only directory; a relative `PATH`
+  entry; a host that is a link. The manifest allows exactly one extension,
+  and the ids are the extension manifests' (`nix/package.nix` derives the
+  same two).
+- **The extension** (G-16, T-26, T-28). Read `extension/manifest*.json`,
+  what `nix/extension.nix` packs and what
+  `.github/workflows/extension-release.yml` ships: the permissions are
+  `activeTab`, `nativeMessaging` and `scripting`, with no host permission
+  granted, optional host permissions that are exactly `http://*/*` and
+  `https://*/*`, no declared content script, web-accessible resource or
+  `externally_connectable`, a settings page, and nothing else in the tree. Messages to `background.js` from a page of a
+  web site, another extension, a tab and the extension's own other pages:
+  only the popup may ask. What each `executeScript` injects and where:
+  `documentIds` on both injections of a fill, and the origin check where
+  the browser names no document. Run `fill.js` against hostile pages with
+  the real browsers in a throwaway profile or the flake checks: a field
+  that moves, hides or is replaced after it was found, a `maxlength`
+  changed, a frame that navigates to another origin between the listing
+  and the fill, a page that redefines `Event`, `FocusEvent`, `Node` and a
+  field's `value` setter in its own world, fields in closed shadow roots,
+  a form that submits itself on `change`, and a page that listens for every
+  event to read the values. Nothing of the extension may be visible to a
+  page before the popup is opened, and no value may reach a document of
+  another origin than the listing's.
+- **The badge** (G-16.2, T-26, T-28). With the optional hosts granted (the
+  flake checks' test tree grants them; a throwaway profile can too), the
+  content script `watch.js` runs in every page: it must change nothing in
+  the page (record the page's own DOM mutations and events) and send the
+  background only `refresh-badge`. The background must ignore that message
+  from a sub-frame, another extension, a page of the extension and a tab
+  that doesn't show an `http` or `https` page, and while the permissions
+  aren't held, and must ask kpa only when the page has a login form, about
+  the origin the browser reports. A page that adds and removes a login form
+  must not make it ask more than about twice a second, and must never
+  see the count. Revoking the permissions must unregister the script, stop
+  the copies in open pages and clear every badge.
+- **The release's packages** (G-16.2). The workflow's permissions and
+  where its secrets go, that each package carries only the tree's files,
+  and that the version checks fail closed.
 
 ## Phase 2: verify
 
