@@ -2,8 +2,9 @@
 
 A small, read-only KeePass agent: holds one or more `.kdbx` files unlocked
 in memory, and serves lookups and secret-copy to a launcher and a CLI over a
-Unix socket, SSH signatures to `ssh` and `git` over an agent socket, and its
-lock state to a tray icon.
+Unix socket, SSH signatures to `ssh` and `git` over an agent socket, logins to
+a browser extension over a socket of its own, and its lock state to a tray
+icon.
 
 This doc says how kpa is put together and why; the detail of each piece is in
 the doc or the module that owns it:
@@ -14,6 +15,7 @@ the doc or the module that owns it:
 | [`module-structure.md`](./module-structure.md) | the subsystems, who uses whom, the file layout, how tests are built |
 | [`headless.md`](./headless.md) | where a request is asked and where a copy lands, for a requester outside the desktop |
 | [`ssh-agent.md`](./ssh-agent.md) | the SSH agent: policy, approvals, the sign flow |
+| [`browser.md`](./browser.md) | the browser extension, its native messaging host and the browser socket: matching, filling, installing |
 | [`threat-model.md`](./threat-model.md) | what kpa claims to protect, against whom |
 | [`portability.md`](./portability.md) | the OS seams, and the rules for keeping them replaceable |
 | [`config.example.toml`](../config.example.toml) | every config key |
@@ -21,7 +23,9 @@ the doc or the module that owns it:
 ## Scope
 
 **Is:** a read-only index and secret-copier for `.kdbx` files, an SSH agent
-that signs with the keys stored in them, and a tray icon showing lock state.
+that signs with the keys stored in them, a source of logins for a browser
+extension that fills them into a page's login form
+([`browser.md`](./browser.md)), and a tray icon showing lock state.
 It reads KDBX3 and KDBX4 files and no other format. `keepass` also parses
 KeePass 1.x (KDB), but that format's header, with the counts of groups and
 entries that decide how much of the file is read, is covered by no hash or
@@ -30,19 +34,22 @@ entries missing; kpa refuses it (`unlock` answers `corrupt`, with a `detail`
 that says the format is not read) before the key is used.
 
 **Is not:** a vault editor, a Secret Service provider (an unlocked Secret
-Service collection takes new items from any app, ungated), a browser backend,
-or a replacement for a full-featured KeePass client, which already covers browser
-autofill and its own tray. kpa adds free-text search over all entries, a CLI
-that reuses an already-unlocked session, and an SSH agent that serves the keys
-straight from the daemon instead of pushing them into a separate agent.
+Service collection takes new items from any app, ungated), or a replacement for
+a full-featured KeePass client, which also saves new logins from the browser
+and keeps its own tray. kpa adds free-text search over all entries, a CLI
+that reuses an already-unlocked session, an SSH agent that serves the keys
+straight from the daemon instead of pushing them into a separate agent, and a
+browser extension that fills a login from the toolbar and never saves one.
 
 **Read-only is the defining property.** It is what makes this design safe to
 run alongside any KeePass client that already has write access to the same
 files. The guarantee is structural: the
 protocol's op enum (`Op`, in `src/frontends/control/proto/request.rs`) has no
-write variants, the agent's wire layer answers every message that adds,
-removes, locks or unlocks keys with a failure, and `keepass` is built without
-its `save_kdbx4` feature, so no code path can modify a database.
+write variants, the browser socket's request enum (`Request`, in
+`src/frontends/browser/proto.rs`) has none either, the agent's wire layer
+answers every message that adds, removes, locks or unlocks keys with a failure,
+and `keepass` is built without its `save_kdbx4` feature, so no code path can
+modify a database.
 
 ## Settled decisions
 
@@ -51,7 +58,7 @@ its `save_kdbx4` feature, so no code path can modify a database.
 | 1   | **Rust** | `keepass` (the crate) covers KDBX3/4 + Argon2 + keyfile; `zeroize`; single binary. |
 | 2   | **JSON over a Unix socket**, serde | Fewest moving parts; hand-debuggable with `socat`; self-describing. Protobuf was considered and is defensible, but costs `protoc`, a second type system, and ~150 LoC of conversion boilerplate for no benefit at this scale. |
 | 3   | **Single binary, two roles** — `kpa serve` + client subcommands | No client/daemon version skew within a release; one build artifact. |
-| 4   | **No `get` — `copy` only** | The daemon owns the clipboard, so the secret never enters the client's address space. `get` would print secrets to stdout, into shell history and scrollback. |
+| 4   | **No `get`: `copy` to the clipboard, and `fill` to the browser extension** | The daemon owns the clipboard, so the secret never enters the CLI's address space. `get` would print secrets to stdout, into shell history and scrollback. The browser socket's `fill` is the one other answer that carries a secret: only the fields a pick asks for, of an entry that matches the page's origin or that the user found by a search, which the extension writes straight into the page's fields. A clipboard offer would reach every program that reads the clipboard and could be pasted anywhere ([`browser.md`](./browser.md) § 5.4). |
 | 5   | **Keys: master password + keyfile only** | Challenge-response isn't supported. |
 | 6   | **TOTP via `keepass`'s `totp` feature, read-only** | `copy` generates the current code from the `otp` field, or from one of KeePass 2.x's `TimeOtp-Secret*` fields and its `TimeOtp-Length`, `-Period` and `-Algorithm` settings, at copy time; the seed never leaves the process. HOTP is permanently out — counters need writes. |
 | 7   | **Idle timeout 30 min per database**, config-overridable | logind's `Lock` signal already covers screen-lock; this only catches walking away without locking. |
@@ -78,11 +85,13 @@ home-manager module offers an optional shell key binding for it, off by default.
 graph TD
     cli["kpa CLI, launchers"] -->|"kpa socket"| control
     client["ssh, git"] -->|"agent socket"| ssh_agent
+    ext["browser extension,<br/>native messaging host"] -->|"browser socket"| browser
     bus["tray host"] <-->|"D-Bus"| tray
     logind["logind"] -->|"events"| auto_lock
     subgraph frontends
         control
         ssh_agent
+        browser
         tray
         auto_lock
     end
@@ -285,6 +294,12 @@ asked). They are different protocols with different refusals.
   locked database lists from the public-key cache. Its unlock on demand is its
   own four steps with its own refusals. The sign flow, turns, backoff and hints
   are [`ssh-agent.md`](./ssh-agent.md)'s.
+- **`browser`** is the browser socket: what the browser extension's native
+  messaging host relays. It lists the logins that match a page's origin, searches them by
+  what the user types, answers a `fill` with only the fields it names, and unlocks a database from the
+  extension's popup. A protocol of its own, with a version of its own, and its own
+  matching rule and gate: [`browser.md`](./browser.md). It and `control` share
+  `transport`, the one-request socket, and `authz`'s gate for a secret.
 - **`tray`** is a StatusNotifierItem over D-Bus (`ksni`): icon, tooltip and a
   per-database Lock / Unlock menu. No tray host, or one that disappears and
   returns, is a normal state. It has no requester, so its one gate is
@@ -320,7 +335,8 @@ A `list` or `ssh keys` for every database reads each one under its own guard of
 the core, one after another, so a lock can land between two of them.
 
 Requests, responses, errors, the names `copy` takes and version skew are in
-[`protocol.md`](./protocol.md).
+[`protocol.md`](./protocol.md). The browser socket speaks `logins`, `search`, `fill`
+and `unlock` with a protocol version of its own ([`browser.md`](./browser.md) § 7.4).
 
 ## Files and freshness
 
@@ -478,8 +494,9 @@ key material to disk, and `fs.suid_dumpable`, are properties of the machine, not
 of kpa.
 
 **What a log line may contain.** The operation, the database name, the error
-kind, and for a copy the field name and the entry's title (so the log says which
-secret left). For a signature: the key's fingerprint and the `name` its
+kind, and for a copy or a fill the field names and the entry's title (so the log
+says which secret left; never the site a fill was for, whose host is in the
+entry's URL). For a signature: the key's fingerprint and the `name` its
 `[[database.ssh_key]]` override gives it, never the entry's title; its purpose,
 connection class, destination and, on a forwarded connection, forwarding host
 (each by fingerprint, led by the name the daemon's `known_hosts` gives it, if it
@@ -487,9 +504,9 @@ gives one); and the outcome. Never passwords,
 protected fields (a protected title is replaced by the entry's uuid), usernames,
 URLs or any other vault content, at any level: a log outlives the unlocked
 session and ends up somewhere far less guarded than the socket (threat model
-TB-7). Reads (`status`, `list`, the agent's `REQUEST_IDENTITIES`) are not
-logged, and control characters are escaped, so a crafted name can't forge a
-second line.
+TB-7). Reads (`status`, `list`, the browser socket's `logins`, the agent's
+`REQUEST_IDENTITIES`) are not logged, and control characters are escaped, so a
+crafted name can't forge a second line.
 Every line goes through `log::log`, the one function to audit.
 
 **Non-goals:** kpa does not defend against an attacker who already has code
@@ -499,9 +516,11 @@ in shell scrollback — and that is the whole claim.
 
 ## Configuration and logging
 
-`$XDG_CONFIG_HOME/kpa/config.toml`. Every setting is a plain TOML value, so the
-file can be generated rather than hand-edited; [`config.example.toml`](../config.example.toml)
-documents every key.
+`$XDG_CONFIG_HOME/kpa/config.toml`, or `$HOME/.config/kpa/config.toml` where
+that is unset. An empty or relative `$XDG_CONFIG_HOME` or `$HOME` counts as
+unset. Every setting is a plain TOML value, so the file can be generated rather
+than hand-edited; [`config.example.toml`](../config.example.toml) documents every
+key.
 
 ```toml
 idle_timeout = "30m"
@@ -526,9 +545,9 @@ or `keyfile` expands to `$HOME`; `~user/` is refused, and other relative paths
 resolve against the daemon's working directory.
 
 **What a prompt program is given.** Every prompt kpa runs as a program (`prompt`,
-for `kpa unlock`, the tray and an unlock the SSH agent raises, and
-`ssh_agent.confirm_prompt`) runs with two environment variables, and never with
-anything in its argv:
+for `kpa unlock`, the tray, an unlock the SSH agent raises and one the browser
+extension's popup raises, and `ssh_agent.confirm_prompt`) runs with two
+environment variables, and never with anything in its argv:
 
 - `KPA_PROMPT_MESSAGE`: the question as one line of text.
 - `KPA_PROMPT_DATA`: the pieces the message is made of, as one line of JSON, for
@@ -543,6 +562,7 @@ prompts are about, each absent when it doesn't apply:
 | --- | --- |
 | `v` | Always `1`. A change a consumer can't ignore bumps it; a new member doesn't. |
 | `database` | The database the prompt is about. |
+| `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. |
 | `key` | The key a signature asks to use: `name`, `fingerprint` and `type` (its algorithm, `ssh-ed25519` for one). |
 | `purpose` | What the key is for: `"login"`, `"sshsig"` or `"other"`. |
 | `user` | The remote user of a login. |
