@@ -203,21 +203,23 @@ fn a_fill_is_logged_by_its_fields_title_and_database_and_nothing_else() {
         "[[database]]\nname = \"personal\"\npath = {:?}\n",
         path.display().to_string()
     ));
-    daemon.unlock("personal");
     let browser = common::start_browser(&daemon);
 
     let mut answer = serde_json::Value::Null;
+    // The unlock is under the capture too: its line is logged when it
+    // happens, and another test's capture must not take it.
     let log = capture_stderr(|| {
+        daemon.unlock("personal");
         kpa::log::set_level(Level::Debug);
         let listed = common::ask_line(
             &browser.path,
-            r#"{"v":1,"op":"logins","origin":"https://bank.example"}"#,
+            r#"{"v":2,"op":"logins","origin":"https://bank.example"}"#,
         );
         let uuid = listed["logins"][0]["uuid"].clone();
         answer = common::ask_line(
             &browser.path,
             &serde_json::json!({
-                "v": 1, "op": "fill", "origin": "https://bank.example", "db": "personal",
+                "v": 2, "op": "fill", "origin": "https://bank.example", "db": "personal",
                 "uuid": uuid, "fields": ["username", "password", "totp"],
             })
             .to_string(),
@@ -236,6 +238,70 @@ fn a_fill_is_logged_by_its_fields_title_and_database_and_nothing_else() {
     let code = answer["values"]["totp"].as_str().expect("a code");
     secrets.push(code);
     for secret in secrets {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
+/// A fill of what a search found says so in the log, and is otherwise logged
+/// as any fill is: still not the site, a value or the code, and a search
+/// itself, a read, isn't logged.
+#[test]
+fn a_searched_fill_is_logged_as_one_and_still_without_the_site() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("personal.kdbx");
+    common::write_login_db(
+        &path,
+        &[common::LoginEntry {
+            title: "Bank",
+            fields: &[
+                ("URL", "https://bank.example"),
+                ("UserName", "alice-the-customer"),
+                ("Password", "Hunter2Secret"),
+            ],
+        }],
+    );
+    let daemon = InProcessDaemon::start(&format!(
+        "[[database]]\nname = \"personal\"\npath = {:?}\n",
+        path.display().to_string()
+    ));
+    let browser = common::start_browser(&daemon);
+
+    let mut answer = serde_json::Value::Null;
+    // The unlock is under the capture too: its line is logged when it
+    // happens, and another test's capture must not take it.
+    let log = capture_stderr(|| {
+        daemon.unlock("personal");
+        kpa::log::set_level(Level::Debug);
+        let found = common::ask_line(
+            &browser.path,
+            r#"{"v":2,"op":"search","origin":"https://elsewhere.example","query":"bank"}"#,
+        );
+        let uuid = found["results"][0]["uuid"].clone();
+        answer = common::ask_line(
+            &browser.path,
+            &serde_json::json!({
+                "v": 2, "op": "fill", "origin": "https://elsewhere.example", "db": "personal",
+                "uuid": uuid, "fields": ["password"], "from_search": true,
+            })
+            .to_string(),
+        );
+        kpa::log::set_level(Level::Info);
+    });
+
+    assert_eq!(answer["ok"], true, "{answer}");
+    let filled: Vec<&str> = log.lines().filter(|line| line.contains("filled")).collect();
+    assert_eq!(filled.len(), 1, "{log}");
+    assert!(
+        filled[0]
+            .ends_with(" INFO  filled password of \"Bank\" from \"personal\", found by search"),
+        "{log}"
+    );
+    for secret in [
+        "bank.example",
+        "elsewhere.example",
+        "alice-the-customer",
+        "Hunter2Secret",
+    ] {
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
     }
 }

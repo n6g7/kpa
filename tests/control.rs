@@ -662,7 +662,7 @@ fn kpa_serve_binds_the_browser_socket() {
     );
     let answer = common::ask_line(
         &socket,
-        r#"{"v":1,"op":"logins","origin":"https://example.com"}"#,
+        r#"{"v":2,"op":"logins","origin":"https://example.com"}"#,
     );
     assert_eq!(answer["error"], "no_display", "{answer}");
 }

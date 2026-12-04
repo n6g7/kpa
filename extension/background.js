@@ -19,7 +19,7 @@
 // `version_mismatch` with the extension's own version added as `extension_v`.
 
 // The version of kpa's browser protocol this extension speaks.
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 
 // The name of the native messaging host, `name` in its manifest.
 const HOST_NAME = 'kpa';

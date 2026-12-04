@@ -13,7 +13,7 @@ use super::origin::Origin;
 
 /// The version of the browser protocol this build speaks. Every answer
 /// carries it, whatever version the request claimed.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// One request, by its `op`.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -21,6 +21,8 @@ pub const VERSION: u32 = 1;
 pub enum Request {
     /// The logins that match a page.
     Logins(LoginsRequest),
+    /// The logins whose title, username or URL a typed query matches.
+    Search(SearchRequest),
     /// The values of some fields of one of them.
     Fill(FillRequest),
     /// Unlocks a database, asking on screen, to find a login for a page.
@@ -40,10 +42,35 @@ pub struct LoginsRequest {
     pub origin: Origin,
 }
 
+/// The longest query accepted, in bytes: what is typed in a search box is
+/// short, and a longer one is no query.
+const MAX_QUERY_LEN: usize = 256;
+
+/// What `search` asks for: the entries a typed `query` finds, with whether
+/// each matches the page at `origin`.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct SearchRequest {
+    pub origin: Origin,
+    #[serde(deserialize_with = "bounded_query")]
+    pub query: String,
+}
+
+fn bounded_query<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let query = String::deserialize(deserializer)?;
+    if query.len() > MAX_QUERY_LEN {
+        return Err(serde::de::Error::custom("the query is too long"));
+    }
+    Ok(query)
+}
+
 /// What `fill` asks for: the entry `uuid` of database `db`, which must be
 /// offered for `origin`, and the fields of it to answer with. A request for no
 /// field is not one: an answered fill counts as activity, and one that fills
 /// nothing would keep a database unlocked for nothing.
+///
+/// `from_search` says the entry was found by a `search`, and not listed for the
+/// page: it is then filled although its URLs don't match `origin`. Whatever
+/// else keeps an entry from being offered still does.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct FillRequest {
     pub origin: Origin,
@@ -51,6 +78,8 @@ pub struct FillRequest {
     pub uuid: Uuid,
     #[serde(deserialize_with = "at_least_one")]
     pub fields: Vec<Field>,
+    #[serde(default)]
+    pub from_search: bool,
 }
 
 fn at_least_one<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
@@ -115,6 +144,24 @@ pub struct Login {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     pub has: Vec<Field>,
+}
+
+/// One entry a search found: what a login says, and what shows it for the
+/// page. `host` is the host of the entry's URL, in its ASCII form, left out
+/// for an entry with no URL to show; `matches_origin` says whether one of its
+/// URLs matches the page under the rule `logins` offers entries by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub db: String,
+    pub uuid: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub has: Vec<Field>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub matches_origin: bool,
 }
 
 /// The answer to `logins`.
@@ -253,6 +300,8 @@ impl Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response {
     Logins(Logins),
+    /// What a search found, the best first.
+    Search(Vec<Found>),
     Fill(Values),
     /// The database is unlocked.
     Unlocked,
@@ -270,6 +319,10 @@ impl Serialize for Response {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("logins", &answer.logins)?;
                 map.serialize_entry("locked", &answer.locked)?;
+            }
+            Response::Search(found) => {
+                map.serialize_entry("ok", &true)?;
+                map.serialize_entry("results", found)?;
             }
             Response::Unlocked => map.serialize_entry("ok", &true)?,
             Response::Fill(values) => {
@@ -317,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_logins_request_names_an_origin() {
-        let request = decode_request(r#"{"v":1,"op":"logins","origin":"https://example.com"}"#);
+        let request = decode_request(r#"{"v":2,"op":"logins","origin":"https://example.com"}"#);
         assert_eq!(
             request,
             Ok(Request::Logins(LoginsRequest {
@@ -329,7 +382,7 @@ mod tests {
     #[test]
     fn a_request_of_another_version_is_told_so_whatever_else_is_in_it() {
         for line in [
-            r#"{"v":2,"op":"logins","origin":"https://example.com"}"#,
+            r#"{"v":1,"op":"logins","origin":"https://example.com"}"#,
             r#"{"v":3,"op":"something_new"}"#,
             r#"{"v":0}"#,
             r#"{"v":18446744073709551615,"op":["a"]}"#,
@@ -354,13 +407,13 @@ mod tests {
             "{}",
             r#"{"v":"1","op":"logins","origin":"https://example.com"}"#,
             r#"{"v":-1,"op":"logins"}"#,
-            r#"{"v":1}"#,
-            r#"{"v":1,"op":"fill"}"#,
-            r#"{"v":1,"op":"logins"}"#,
-            r#"{"v":1,"op":"logins","origin":7}"#,
-            r#"{"v":1,"op":"logins","origin":"file:///etc/passwd"}"#,
-            r#"{"v":1,"op":"logins","origin":"example.com"}"#,
-            r#"{"v":1,"op":"logins","origin":""}"#,
+            r#"{"v":2}"#,
+            r#"{"v":2,"op":"fill"}"#,
+            r#"{"v":2,"op":"logins"}"#,
+            r#"{"v":2,"op":"logins","origin":7}"#,
+            r#"{"v":2,"op":"logins","origin":"file:///etc/passwd"}"#,
+            r#"{"v":2,"op":"logins","origin":"example.com"}"#,
+            r#"{"v":2,"op":"logins","origin":""}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -391,7 +444,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({
-                "v": 1,
+                "v": 2,
                 "ok": true,
                 "logins": [
                     {
@@ -410,20 +463,20 @@ mod tests {
 
     #[test]
     fn an_error_names_its_code_and_the_version_kpa_speaks() {
-        let mismatch = Response::Error(Error::VersionMismatch { client_v: 2 });
+        let mismatch = Response::Error(Error::VersionMismatch { client_v: 1 });
         assert_eq!(
             serde_json::to_value(&mismatch).unwrap(),
             json!({
-                "v": 1,
+                "v": 2,
                 "ok": false,
                 "error": "version_mismatch",
-                "detail": "client sent v2; this daemon speaks v1",
+                "detail": "client sent v1; this daemon speaks v2",
             })
         );
         let value = serde_json::to_value(Response::Error(Error::MalformedRequest)).unwrap();
         assert_eq!(
             value,
-            json!({"v": 1, "ok": false, "error": "malformed_request"})
+            json!({"v": 2, "ok": false, "error": "malformed_request"})
         );
         for (error, code) in [
             (Error::NoDisplay, "no_display"),
@@ -437,7 +490,7 @@ mod tests {
 
     #[test]
     fn a_fill_request_names_an_origin_an_entry_and_fields() {
-        let line = r#"{"v":1,"op":"fill","origin":"https://example.com","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","fields":["username","password","totp"]}"#;
+        let line = r#"{"v":2,"op":"fill","origin":"https://example.com","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","fields":["username","password","totp"]}"#;
 
         assert_eq!(
             decode_request(line),
@@ -446,6 +499,7 @@ mod tests {
                 db: "personal".to_string(),
                 uuid: Uuid::nil(),
                 fields: vec![Field::Username, Field::Password, Field::Totp],
+                from_search: false,
             }))
         );
     }
@@ -453,16 +507,16 @@ mod tests {
     #[test]
     fn a_fill_request_that_is_missing_something_or_names_another_field_is_malformed() {
         for line in [
-            r#"{"v":1,"op":"fill","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","fields":["password"]}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000"}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"not a uuid","fields":["password"]}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["notes"]}"#,
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["Password"]}"#,
+            r#"{"v":2,"op":"fill","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","fields":["password"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000"}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"not a uuid","fields":["password"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["notes"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["Password"]}"#,
             // Nothing asked for: not a fill, so not activity.
-            r#"{"v":1,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":[]}"#,
-            r#"{"v":1,"op":"fill","origin":"ftp://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":[]}"#,
+            r#"{"v":2,"op":"fill","origin":"ftp://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -470,7 +524,7 @@ mod tests {
 
     #[test]
     fn an_unlock_request_names_an_origin_and_a_database() {
-        let line = r#"{"v":1,"op":"unlock","origin":"https://example.com","db":"work"}"#;
+        let line = r#"{"v":2,"op":"unlock","origin":"https://example.com","db":"work"}"#;
 
         assert_eq!(
             decode_request(line),
@@ -480,10 +534,10 @@ mod tests {
             }))
         );
         for line in [
-            r#"{"v":1,"op":"unlock","db":"work"}"#,
-            r#"{"v":1,"op":"unlock","origin":"https://example.com"}"#,
-            r#"{"v":1,"op":"unlock","origin":"file:///x","db":"work"}"#,
-            r#"{"v":1,"op":"unlock","origin":"https://example.com","db":7}"#,
+            r#"{"v":2,"op":"unlock","db":"work"}"#,
+            r#"{"v":2,"op":"unlock","origin":"https://example.com"}"#,
+            r#"{"v":2,"op":"unlock","origin":"file:///x","db":"work"}"#,
+            r#"{"v":2,"op":"unlock","origin":"https://example.com","db":7}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -493,7 +547,7 @@ mod tests {
     fn an_unlock_answers_ok_and_nothing_else() {
         assert_eq!(
             serde_json::to_value(Response::Unlocked).unwrap(),
-            json!({"v": 1, "ok": true})
+            json!({"v": 2, "ok": true})
         );
     }
 
@@ -507,7 +561,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Response::Error(failed)).unwrap(),
             json!({
-                "v": 1,
+                "v": 2,
                 "ok": false,
                 "error": "unlock_failed",
                 "db": "work",
@@ -523,6 +577,116 @@ mod tests {
     }
 
     #[test]
+    fn a_search_request_names_an_origin_and_a_query() {
+        let line = r#"{"v":2,"op":"search","origin":"https://example.com","query":"git hub"}"#;
+
+        assert_eq!(
+            decode_request(line),
+            Ok(Request::Search(SearchRequest {
+                origin: origin("https://example.com"),
+                query: "git hub".to_string(),
+            }))
+        );
+        // An empty query is a request, answered with nothing.
+        assert!(
+            decode_request(r#"{"v":2,"op":"search","origin":"https://example.com","query":""}"#)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_search_request_that_is_missing_something_or_asks_too_much_is_malformed() {
+        let too_long = format!(
+            r#"{{"v":2,"op":"search","origin":"https://example.com","query":"{}"}}"#,
+            "a".repeat(MAX_QUERY_LEN + 1)
+        );
+        let longest = format!(
+            r#"{{"v":2,"op":"search","origin":"https://example.com","query":"{}"}}"#,
+            "a".repeat(MAX_QUERY_LEN)
+        );
+        assert!(decode_request(&longest).is_ok());
+        for line in [
+            too_long.as_str(),
+            r#"{"v":2,"op":"search","query":"x"}"#,
+            r#"{"v":2,"op":"search","origin":"https://example.com"}"#,
+            r#"{"v":2,"op":"search","origin":"https://example.com","query":7}"#,
+            r#"{"v":2,"op":"search","origin":"file:///x","query":"x"}"#,
+        ] {
+            assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_fill_says_whether_a_search_found_the_entry_and_by_default_none_did() {
+        let line = |extra: &str| {
+            format!(
+                r#"{{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]{extra}}}"#
+            )
+        };
+        let from_search = |line: String| match decode_request(&line) {
+            Ok(Request::Fill(fill)) => fill.from_search,
+            other => panic!("not a fill: {other:?}"),
+        };
+
+        assert!(!from_search(line("")));
+        assert!(!from_search(line(r#","from_search":false"#)));
+        assert!(from_search(line(r#","from_search":true"#)));
+        assert_eq!(
+            decode_request(&line(r#","from_search":"yes""#)),
+            Err(Error::MalformedRequest)
+        );
+    }
+
+    #[test]
+    fn a_search_answers_with_its_results_in_order_and_no_locked_list() {
+        let uuid = Uuid::nil();
+        let answer = Response::Search(vec![
+            Found {
+                db: "personal".to_string(),
+                uuid,
+                title: Some("GitHub".to_string()),
+                username: Some("alice".to_string()),
+                has: vec![Field::Username, Field::Password],
+                host: Some("github.com".to_string()),
+                matches_origin: true,
+            },
+            Found {
+                db: "work".to_string(),
+                uuid,
+                title: None,
+                username: None,
+                has: vec![Field::Totp],
+                host: None,
+                matches_origin: false,
+            },
+        ]);
+
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({
+                "v": 2,
+                "ok": true,
+                "results": [
+                    {
+                        "db": "personal",
+                        "uuid": uuid,
+                        "title": "GitHub",
+                        "username": "alice",
+                        "has": ["username", "password"],
+                        "host": "github.com",
+                        "matches_origin": true,
+                    },
+                    {"db": "work", "uuid": uuid, "has": ["totp"], "matches_origin": false},
+                ],
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Response::Search(Vec::new())).unwrap(),
+            json!({"v": 2, "ok": true, "results": []})
+        );
+    }
+
+    #[test]
     fn a_fill_answers_with_the_values_by_field_name() {
         let answer = Response::Fill(Values(vec![
             (Field::Password, Zeroizing::new("hunter2".to_string())),
@@ -532,7 +696,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({
-                "v": 1,
+                "v": 2,
                 "ok": true,
                 "values": {"password": "hunter2", "totp": "123456"},
             })
@@ -603,7 +767,7 @@ mod tests {
             ),
         ] {
             let value = serde_json::to_value(Response::Error(err)).unwrap();
-            assert_eq!(value["v"], 1);
+            assert_eq!(value["v"], 2);
             assert_eq!(value["ok"], false);
             assert_eq!(value["error"], code);
             assert_eq!(value["db"], "work", "{code}");

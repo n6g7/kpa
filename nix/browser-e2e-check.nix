@@ -160,7 +160,7 @@ testers.runNixOSTest {
 
     # The gate is real: the same user, asking the same socket through the same
     # host, is answered on the desktop and refused outside it.
-    request = json.dumps({"v": 1, "op": "logins", "origin": "http://shop.localhost"})
+    request = json.dumps({"v": 2, "op": "logins", "origin": "http://shop.localhost"})
     from_the_desktop = json.loads(machine.succeed(on_the_desktop(f"${hostCall} '{request}'")))
     outside = json.loads(machine.succeed(
         f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000 ${hostCall} '{request}'"
