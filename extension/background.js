@@ -16,6 +16,12 @@
 // `{written, left}`: the kinds written into the page and those left alone with
 // the reason, or an error; the values themselves go no further than the page.
 //
+// A login that asks for the username on one page and the password on the next
+// is two picks. After a pick that wrote a username and nothing more, the next
+// `logins` answer for the tab says which entry it was, as `previous: {db,
+// uuid}`, if kpa lists that entry for the new page too. See "The pick that
+// carries over" below.
+//
 // Every answer, kpa's or ours, has kpa's shape: `{v, ok: true, ...}` or
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
 // raise are `unsupported_page` (the tab isn't an http or https page),
@@ -127,7 +133,9 @@ function listLogins(tabId) {
     if (answer.logins.length === 0) {
       return { ...answer, origin };
     }
-    return { ...answer, origin, ...(await lookAtPage(tabId)) };
+    const previous = await previousPick(tabId);
+    const listed = previous && answer.logins.some((login) => sameEntry(login, previous));
+    return { ...answer, origin, ...(listed && { previous }), ...(await lookAtPage(tabId)) };
   });
 }
 
@@ -210,8 +218,91 @@ function fillLogin(message) {
     // rule for it, and only that.
     const request = { op: 'fill', db, uuid, fields, ...(fromSearch && { from_search: true }) };
     const answer = await askKpaAbout(origin, request);
-    return answer.ok ? writeValues(tabId, origin, documentId, answer.values) : answer;
+    if (!answer.ok) {
+      return answer;
+    }
+    const filled = await writeValues(tabId, origin, documentId, answer.values);
+    if (filled.ok) {
+      await carryOver(tabId, { db, uuid }, filled.written || []);
+    }
+    return filled;
   });
+}
+
+// The pick that carries over.
+//
+// A pick that wrote a username and nothing more is kept for the tab, as the
+// entry's database and uuid and the time, for `REMEMBER_MS`: the next page is
+// likely the password's, and the popup puts that entry first. A pick that wrote
+// a password or a code leaves nothing more to do, and clears it; a pick that
+// wrote nothing leaves it as it was. No title, username or value is kept.
+//
+// It is kept in the browser's session storage: in memory, never on disk, gone
+// when the browser quits, and which no page or content script reaches. A tab's
+// id isn't used again within a browser session, so a pick is never offered to
+// another tab, and nothing listens for tabs closing: every write drops the
+// picks that have expired, those of closed tabs among them.
+
+const REMEMBER_MS = 5 * 60 * 1000;
+
+const KEY_PREFIX = 'pick-';
+const pickKey = (tabId) => `${KEY_PREFIX}${tabId}`;
+
+const sameEntry = (login, pick) => login.db === pick.db && login.uuid === pick.uuid;
+
+// Whether what the storage holds is a pick, and a recent one.
+function isRecentPick(pick) {
+  if (!pick || typeof pick.db !== 'string' || typeof pick.uuid !== 'string') {
+    return false;
+  }
+  const age = Date.now() - pick.at;
+  return age >= 0 && age <= REMEMBER_MS;
+}
+
+function forget(tabId) {
+  return worked(chrome.storage.session.remove(pickKey(tabId)));
+}
+
+// Drops the picks of every tab that have expired.
+async function prune() {
+  try {
+    const items = await chrome.storage.session.get(null);
+    const expired = Object.keys(items).filter((key) => key.startsWith(KEY_PREFIX) && !isRecentPick(items[key]));
+    if (expired.length > 0) {
+      await chrome.storage.session.remove(expired);
+    }
+  } catch (e) {
+    // What is left is dropped by the next write, and offered to no one.
+  }
+}
+
+// The entry picked on the tab's previous page, or null: none, or too long ago.
+async function previousPick(tabId) {
+  const key = pickKey(tabId);
+  let pick;
+  try {
+    pick = (await chrome.storage.session.get(key))[key];
+  } catch (e) {
+    return null;
+  }
+  if (!isRecentPick(pick)) {
+    return null;
+  }
+  return { db: pick.db, uuid: pick.uuid };
+}
+
+// What a pick of the entry that wrote the kinds `written` leaves for the next
+// page.
+async function carryOver(tabId, { db, uuid }, written) {
+  if (written.length === 0) {
+    return;
+  }
+  await prune();
+  if (written.some((kind) => kind !== 'username')) {
+    await forget(tabId);
+  } else {
+    await worked(chrome.storage.session.set({ [pickKey(tabId)]: { db, uuid, at: Date.now() } }));
+  }
 }
 
 // An unlock. Once the database is open the tab's badge may count more logins,

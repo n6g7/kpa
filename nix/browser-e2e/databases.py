@@ -24,6 +24,10 @@ shop.otp = OTP
 personal.add_entry(personal.root_group, "Secure", "bob", "pw-secure", url="https://secure.localhost")
 # No URL at all: no page's logins list it, and only a search finds it.
 personal.add_entry(personal.root_group, "Bare account", "dana", "pw-bare")
+# Two logins for one site, which a sign-in over two pages offers the one picked
+# on the first page on the second.
+personal.add_entry(personal.root_group, "Inn guest", "frank", "pw-inn-guest", url="http://inn.localhost")
+personal.add_entry(personal.root_group, "Inn staff", "gina", "pw-inn-staff", url="http://inn.localhost")
 
 work = create_database(f"{directory}/work.kdbx", password=password)
 work.add_entry(work.root_group, "Work shop", "carol", "pw-work", url="http://work.localhost")
