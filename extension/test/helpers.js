@@ -69,6 +69,18 @@ class FakePort {
   }
 }
 
+const EXTENSION_ID = 'abcdefgh';
+
+// An event the browser fires, with the listeners the script gave it.
+function fakeEvent() {
+  const listeners = [];
+  return {
+    listeners,
+    addListener: (fn) => listeners.push(fn),
+    fire: (...args) => listeners.forEach((fn) => fn(...args)),
+  };
+}
+
 // `tabs` maps a tab id to the URL the browser holds for it.
 function fakeBackgroundChrome(tabs) {
   const chrome = {
@@ -79,19 +91,41 @@ function fakeBackgroundChrome(tabs) {
     // from what is injected and the arguments; throwing makes the injection
     // fail.
     injectionResult: () => null,
+    // Whether the user has granted the optional host permissions.
+    granted: false,
+    // The content scripts registered, as the script registered them.
+    registered: [],
+    // The badge of each tab: `{text, color, textColor}`.
+    badges: {},
+    // What the content script of a tab answers to a message it is sent; a tab
+    // with no entry has no content script, as the browser reports it.
+    contentScripts: {},
+    // The messages sent to the tabs' content scripts, as `[tabId, message]`.
+    toTabs: [],
     runtime: {
+      id: EXTENSION_ID,
       lastError: undefined,
-      getURL: (file) => `chrome-extension://abcdefgh/${file}`,
+      getURL: (file) => `chrome-extension://${EXTENSION_ID}/${file}`,
       onMessage: { addListener: (fn) => chrome.messageListeners.push(fn) },
+      onStartup: fakeEvent(),
+      onInstalled: fakeEvent(),
       connectNative: (name) => {
         const port = new FakePort(chrome, name);
         chrome.ports.push(port);
         return port;
       },
     },
+    permissions: {
+      onAdded: fakeEvent(),
+      onRemoved: fakeEvent(),
+      contains: async (permissions) => {
+        chrome.permissionsAsked = plain(permissions);
+        return chrome.granted;
+      },
+    },
     scripting: {
       executeScript: async ({ target, files, func, args }) => {
-        const what = files ? files[0] : 'function';
+        const what = files ? files.at(-1) : 'function';
         chrome.injections.push({
           tabId: target.tabId,
           ...(target.documentIds && { documentIds: plain(target.documentIds) }),
@@ -105,7 +139,38 @@ function fakeBackgroundChrome(tabs) {
           ...(chrome.documentId && { documentId: chrome.documentId }),
         }];
       },
+      getRegisteredContentScripts: async ({ ids }) => chrome.registered.filter((script) => ids.includes(script.id)),
+      registerContentScripts: async (scripts) => {
+        for (const script of scripts) {
+          if (chrome.registered.some((each) => each.id === script.id)) {
+            throw new Error(`Duplicate script ID '${script.id}'`);
+          }
+        }
+        chrome.registered.push(...plain(scripts));
+      },
+      unregisterContentScripts: async ({ ids }) => {
+        for (const id of ids) {
+          if (!chrome.registered.some((script) => script.id === id)) {
+            throw new Error(`Nonexistent script ID '${id}'`);
+          }
+        }
+        chrome.registered = chrome.registered.filter((script) => !ids.includes(script.id));
+      },
     },
+    action: {
+      setBadgeText: async ({ tabId, text }) => {
+        chrome.badges[tabId] = { ...chrome.badges[tabId], text };
+      },
+      setBadgeBackgroundColor: async ({ tabId, color }) => {
+        chrome.badges[tabId] = { ...chrome.badges[tabId], color };
+      },
+      setBadgeTextColor: async ({ tabId, color }) => {
+        chrome.badges[tabId] = { ...chrome.badges[tabId], textColor: color };
+      },
+    },
+    // `tabs` has no events: a background that listened to tab updates or
+    // activations would wake for every navigation and tab switch of a user who
+    // never turned the badge on, so loading one that does fails here.
     tabs: {
       get: async (id) => {
         if (!(id in tabs)) {
@@ -113,12 +178,30 @@ function fakeBackgroundChrome(tabs) {
         }
         return { id, url: tabs[id] };
       },
+      // Without `url`, every tab, with no URL: that is all a script with no
+      // host permission gets.
+      query: async ({ url } = {}) => Object.entries(tabs)
+        .filter(([, tabUrl]) => !url || /^https?:\/\//.test(tabUrl || ''))
+        .map(([id, tabUrl]) => ({ id: Number(id), ...(url && { url: tabUrl }) })),
+      sendMessage: async (tabId, message, options) => {
+        chrome.toTabs.push([tabId, plain(message), plain(options)]);
+        if (!(tabId in chrome.contentScripts)) {
+          throw new Error('Could not establish connection. Receiving end does not exist.');
+        }
+        return plain(chrome.contentScripts[tabId](message));
+      },
     },
   };
   return chrome;
 }
 
-const POPUP_SENDER = { id: 'abcdefgh', url: 'chrome-extension://abcdefgh/popup.html' };
+const POPUP_SENDER = { id: EXTENSION_ID, url: `chrome-extension://${EXTENSION_ID}/popup.html` };
+
+// What the browser says of a content script's message: its extension, its tab
+// and top frame, and the page's URL.
+function contentScriptSender(tabId, url) {
+  return { id: EXTENSION_ID, tab: { id: tabId, url }, frameId: 0, url };
+}
 
 // Loads background.js; `send` is a message from the popup (or from `sender`),
 // resolving to what the background answers it.
@@ -137,7 +220,24 @@ function loadBackground(tabs) {
       throw new Error('the listener must keep the channel open for its answer');
     }
   });
-  return { chrome, send, refused };
+  // The content script of tab `tabId` tells the background its answer may have
+  // changed.
+  const refresh = (tabId, sender = contentScriptSender(tabId, tabs[tabId])) => {
+    listener({ type: 'refresh-badge' }, sender, () => {});
+  };
+  // The user grants, or takes back, the optional host permissions, and the
+  // browser tells the extension.
+  const grant = async () => {
+    chrome.granted = true;
+    chrome.permissions.onAdded.fire({ origins: ['http://*/*', 'https://*/*'] });
+    await settle();
+  };
+  const revoke = async () => {
+    chrome.granted = false;
+    chrome.permissions.onRemoved.fire({ origins: ['http://*/*', 'https://*/*'] });
+    await settle();
+  };
+  return { chrome, send, refused, refresh, grant, revoke };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a
@@ -329,4 +429,6 @@ async function loadPopup({ tabId = 7, ask, firefox = false }) {
   };
 }
 
-module.exports = { POPUP_SENDER, loadBackground, loadPopup, plain, settle };
+module.exports = {
+  EXTENSION_ID, POPUP_SENDER, contentScriptSender, loadBackground, loadPopup, plain, settle,
+};

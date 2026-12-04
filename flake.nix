@@ -41,7 +41,9 @@
         # and newsletter boxes, hidden and covered fields, shadow roots,
         # frames, ...), in headless Chromium and in Firefox, and checks it
         # outlines the fields each page says it must, and that the outlines
-        # go again. Both browsers run inside the build sandbox; see
+        # go again. It checks too what the content script says of each page
+        # (whether it has a login form) and that it changes nothing in the
+        # page. Both browsers run inside the build sandbox; see
         # nix/extension-find-check.nix. Run it with
         # `nix build .#checks.x86_64-linux.extension-find -L`. It is for Linux
         # alone: nixpkgs builds Chromium only there, and the check leans on

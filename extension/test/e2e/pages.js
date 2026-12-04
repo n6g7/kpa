@@ -20,6 +20,12 @@ const pages = {
   'code-row': form(ROW.map((id) => text(id, 'maxlength="1" style="width:24px"')).join('')),
   // A login form in a frame of the page's own origin.
   'same-origin-frame': '<iframe src="/frame/login" width="400" height="200"></iframe>',
+  // A page with no login form: a search box.
+  'no-form': `<p>Nothing to sign in to here.</p>${form(text('q', 'name="q" placeholder="Search"'))}`,
+  // A page whose login form arrives when the test clicks in it.
+  'login-late': `<p>Nothing to sign in to yet.</p><script>
+    document.addEventListener('click', () => document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(form(LOGIN))}), { once: true });
+  </script>`,
   // A login form of the page's own, and a frame of another origin (an IP
   // address is another host to a browser) with a form that reports to the
   // server any field that is changed.

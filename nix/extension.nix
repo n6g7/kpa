@@ -32,10 +32,14 @@ let
       ../extension/manifest.chromium.json
       ../extension/manifest.firefox.json
       ../extension/background.js
+      ../extension/finder.js
       ../extension/find.js
       ../extension/fill.js
       ../extension/popup.html
       ../extension/popup.js
+      ../extension/options.html
+      ../extension/options.js
+      ../extension/watch.js
       ../extension/icons
     ];
   };
@@ -44,7 +48,8 @@ let
     browser:
     runCommand "kpa-extension-${browser}-${version}" { nativeBuildInputs = [ jq ]; } ''
       mkdir $out
-      cp ${src}/background.js ${src}/find.js ${src}/fill.js ${src}/popup.html ${src}/popup.js $out/
+      cp ${src}/background.js ${src}/finder.js ${src}/find.js ${src}/fill.js ${src}/watch.js $out/
+      cp ${src}/popup.html ${src}/popup.js ${src}/options.html ${src}/options.js $out/
       cp -r ${src}/icons $out/
       jq --slurp --arg version ${lib.escapeShellArg version} \
         '.[0] * .[1] * { $version }' \

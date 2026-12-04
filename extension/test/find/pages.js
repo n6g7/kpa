@@ -4,7 +4,8 @@
 // username and password field, the ids of the code fields, and whether the
 // popup is to say the page looks like a sign-up. `focus` loads the page with
 // its `#focus` hash, which a page's own script reads to focus a field the
-// way a user would have, before the popup opens.
+// way a user would have, before the popup opens. `watch` is what the content
+// script says of the page where that isn't whether `expect` has a field.
 
 const form = (attributes, inner) => `<form ${attributes}>${inner}</form>`;
 const text = (id, attributes = '') => `<input type="text" id="${id}" ${attributes}>`;
@@ -108,10 +109,13 @@ const pages = {
     body: `${SIGNUP}${form('id="signin"', LOGIN)}`,
     expect: { username: 'user', password: 'pass' },
   },
+  // The popup fills nothing here, since the form the user focused is a sign-up;
+  // the page has a login form all the same, which the badge counts.
   'sign-up-focused-beside-a-login': {
     body: `${SIGNUP}${form('id="signin"', LOGIN)}${focusOn('#new-user')}`,
     focus: true,
     expect: { signup: true },
+    watch: { before: true },
   },
 
   // Change-password forms get the current password alone.
@@ -180,6 +184,12 @@ const pages = {
     body: '<iframe src="/frame/login" width="400" height="200"></iframe>',
     expect: { username: 'user', password: 'pass' },
   },
+  // The frame answers a second after the page has loaded, so the content
+  // script first looks at an empty frame and finds the form once it has loaded.
+  'login-in-a-slow-frame': {
+    body: '<iframe src="/frame/slow-login" width="400" height="200"></iframe>',
+    expect: { username: 'user', password: 'pass' },
+  },
   'other-origin-frame': {
     body: `<iframe id="f" width="400" height="200"></iframe><script>
       document.getElementById('f').src = 'http://127.0.0.1:' + location.port + '/frame/login';
@@ -233,6 +243,32 @@ const pages = {
   'recovery-code': {
     body: form('', text('rec', 'placeholder="Recovery code"')),
     expect: {},
+  },
+
+  // Pages that change when the test clicks in them, in one step each, which
+  // the content script follows: `watch` is what it says before and after
+  // (`expect` is what is outlined after) and how many changes the page records
+  // of its own.
+  'login-inserted-late': {
+    body: `<p>Nothing to sign in to yet.</p><script>
+      document.addEventListener('click', () => document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(form('', LOGIN))}), { once: true });
+    </script>`,
+    expect: { username: 'user', password: 'pass' },
+    watch: { before: false, after: true, ownChanges: 1 },
+  },
+  'login-revealed-late': {
+    body: `<style>.away { display: none; }</style><div id="box" class="away">${form('', LOGIN)}</div><script>
+      document.addEventListener('click', () => document.getElementById('box').classList.remove('away'), { once: true });
+    </script>`,
+    expect: { username: 'user', password: 'pass' },
+    watch: { before: false, after: true, ownChanges: 1 },
+  },
+  'login-removed-late': {
+    body: `<div id="box">${form('', LOGIN)}</div><script>
+      document.addEventListener('click', () => document.getElementById('box').remove(), { once: true });
+    </script>`,
+    expect: {},
+    watch: { before: true, after: false, ownChanges: 1 },
   },
 
   // The outlines go as they came.
@@ -396,6 +432,8 @@ const pages = {
 // Pages the server serves for the test pages to embed, at `/frame/<name>`.
 const frames = {
   'login': form('', LOGIN),
+  // Served a second late (`slow-` frames are).
+  'slow-login': form('', LOGIN),
   // Focuses its username when the page embedding it was loaded focused.
   // The page a browser starts from to reach a page of the extension.
   'blank': '',

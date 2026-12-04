@@ -31,7 +31,9 @@
 # - The toolbar and the popup. A headless browser can't click the toolbar, so a
 #   page of the test's copy of the extension sends the shipped background the
 #   messages the popup sends (extension/test/e2e/hook.js and driver.js), and
-#   its host permission stands in for the tab access a click grants.
+#   its host permissions stand in for the tab access a click grants and for
+#   the user allowing the badge's hosts in the settings page, which a browser
+#   asks in a prompt this test can't answer.
 # - The unlock prompt. It is a script that writes down what it was asked and
 #   answers with the throwaway password, not a program that draws a window.
 # - The sites. Pages on `*.localhost` names, which a browser resolves to the

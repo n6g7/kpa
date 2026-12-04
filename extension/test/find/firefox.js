@@ -81,7 +81,8 @@ async function connectMarionette(port) {
   };
 }
 
-async function startFirefox({ binary, tree, profile, pageBase }) {
+// `prefs` are lines of `user.js` to add to the profile's.
+async function startFirefox({ binary, tree, profile, pageBase, prefs = [] }) {
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'manifest.json'), 'utf8'));
   const extensionId = manifest.browser_specific_settings.gecko.id;
   const marionettePort = await freePort();
@@ -91,6 +92,7 @@ async function startFirefox({ binary, tree, profile, pageBase }) {
     `user_pref("extensions.webextensions.uuids", ${JSON.stringify(JSON.stringify({ [extensionId]: EXTENSION_UUID }))});`,
     'user_pref("browser.shell.checkDefaultBrowser", false);',
     'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+    ...prefs,
   ].join('\n'));
   const process = spawn(binary, [
     '--headless', '--no-remote', '--marionette', '--window-size=1280,900', '--profile', profile,
@@ -121,6 +123,18 @@ async function startFirefox({ binary, tree, profile, pageBase }) {
         },
         // Brings the tab to the front, so its window gets the focus back.
         focus: select,
+        // Presses each key in turn, as the user's own keystrokes (WebDriver's
+        // key codes), in the tab.
+        press: async (...keys) => {
+          await select();
+          await marionette.call('WebDriver:PerformActions', {
+            actions: [{
+              type: 'key',
+              id: 'keyboard',
+              actions: keys.flatMap((key) => [{ type: 'keyDown', value: key }, { type: 'keyUp', value: key }]),
+            }],
+          });
+        },
         close: async () => {
           await select();
           const remaining = await marionette.call('WebDriver:CloseWindow');
