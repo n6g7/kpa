@@ -216,6 +216,7 @@ function fakeDocument() {
     locked: new FakeElement('ul'),
     key: new FakeElement('ul'),
     origin: new FakeElement('span'),
+    escfield: new FakeElement('span'),
     searchbar: new FakeElement('div'),
     search: new FakeElement('input'),
   };
@@ -230,24 +231,34 @@ function fakeDocument() {
     createElement: (tag) => new FakeElement(tag),
     addEventListener: (type, fn) => { listeners[type] = fn; },
     // A key pressed, with `target` focused (the focused element by default);
-    // whether the browser's own action for it was prevented.
-    press: (key, target = active) => {
+    // whether the browser's own action for it was prevented, and whether the
+    // event was kept from going further.
+    press: (key, target = active, modifiers = {}) => {
       let prevented = false;
-      listeners.keydown({ key, target, preventDefault: () => { prevented = true; } });
-      return { prevented };
+      let stopped = false;
+      listeners.keydown({
+        key,
+        target,
+        ...modifiers,
+        preventDefault: () => { prevented = true; },
+        stopPropagation: () => { stopped = true; },
+      });
+      return { prevented, stopped };
     },
   };
 }
 
 // Loads popup.js with the browser's active tab being `tabId`, and `ask`
 // answering the messages it sends to the background.
-async function loadPopup({ tabId = 7, ask }) {
+async function loadPopup({ tabId = 7, ask, firefox = false }) {
   const document = fakeDocument();
   const sent = [];
   let closed = false;
   const chrome = {
     tabs: { query: async () => [{ id: tabId }] },
     runtime: {
+      // Only Firefox has this.
+      ...(firefox && { getBrowserInfo: async () => ({ name: 'Firefox' }) }),
       sendMessage: async (message) => {
         sent.push(plain(message));
         return ask(message);
@@ -256,13 +267,15 @@ async function loadPopup({ tabId = 7, ask }) {
   };
   run('popup.js', { chrome, document, window: { close: () => { closed = true; } } });
   await settle();
-  const { status, logins, locked, key, origin, searchbar, search } = document.elements;
+  const { status, logins, locked, key, origin, searchbar, search, escfield } = document.elements;
   const lines = () => [...logins.children, ...locked.children];
   const fillsOf = (line) => line.child('fills');
   return {
     sent,
-    press: (keyName) => document.press(keyName),
+    press: (keyName, modifiers) => document.press(keyName, undefined, modifiers),
     closed: () => closed,
+    // What the hint for Esc says it does in the search field.
+    escapeHint: () => escfield.textContent,
     status: () => status.textContent,
     // The tone the status line has, which a style tells apart.
     statusTone: () => status.className,

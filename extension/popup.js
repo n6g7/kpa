@@ -3,12 +3,15 @@
 // database. Everything kpa or the browser says goes into the page as text,
 // never as markup.
 //
-// The popup takes the keyboard: the first line a pick can act on is selected,
-// Enter picks the selected one, the arrow keys move the selection, 1 to 9
-// pick the line of that number (the Unlock lines are numbered on from the
-// logins), `/` goes to the search field, where what is typed is looked for in
-// every entry, and Esc clears the field, or closes the popup when it isn't in
-// it.
+// The popup takes the keyboard, and the focus is in the list or in the search
+// field. In the list the first line a pick can act on is selected, Enter picks
+// the selected one, the arrow keys move the selection, 1 to 9 pick the line of
+// that number (the Unlock lines are numbered on from the logins), `/` or the
+// up arrow on the first line goes to the search field, where what is typed is
+// looked for in every entry, and Esc closes the popup. In the field the keys
+// are the text's, Enter picks the selected result, and the down arrow, Tab or
+// Esc (not in Firefox, where Esc closes the popup) goes back to the list, with
+// the query and its results as they were.
 
 const statusLine = document.getElementById('status');
 const loginList = document.getElementById('logins');
@@ -17,6 +20,12 @@ const keyList = document.getElementById('key');
 const originLine = document.getElementById('origin');
 const searchBar = document.getElementById('searchbar');
 const searchBox = document.getElementById('search');
+
+// Firefox closes its popup on Esc before the page sees the key, so there Esc
+// from the search field can't go back to the list: it closes the popup, as it
+// does anywhere, and the hint says so. Only Firefox has `getBrowserInfo`.
+document.getElementById('escfield').textContent =
+  typeof chrome.runtime.getBrowserInfo === 'function' ? 'close' : 'list';
 
 // A search is answered with at most this many entries.
 const SEARCH_LIMIT = 20;
@@ -445,35 +454,48 @@ function moveSelection(step) {
   }
 }
 
-// Esc in the search field clears it and goes back to the page's logins; out of
-// it, Esc closes the popup.
-function clearOrClose() {
-  if (document.activeElement === searchBox) {
-    searchBox.value = '';
+// The keys of the search field: the text's, except those that pick the
+// selected result or leave the field for the list. The query and its results
+// stay. A key that leaves is kept from the browser, which would close the
+// popup on Esc, and from the page's own focus order.
+function onFieldKey(event) {
+  if (event.key === 'Escape' || event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey)) {
+    event.preventDefault();
+    event.stopPropagation();
     searchBox.blur();
-    search().catch(showError);
-  } else {
-    window.close();
+  } else if (event.key === 'Enter' && selected) {
+    pick(selected);
   }
 }
 
-document.addEventListener('keydown', (event) => {
-  // In the search field the keys are the text's, except those that move
-  // through the results and pick one.
-  const typing = event.target === searchBox;
+// The keys of the list: the up arrow on its first line goes to the search field
+// above it.
+function onListKey(event) {
+  const pickable = rows.filter(isPickable);
   if (event.key === 'Escape') {
     event.preventDefault();
-    clearOrClose();
-  } else if (event.key === '/' && !typing && !searchBar.hidden) {
+    window.close();
+  } else if (event.key === '/' && !searchBar.hidden) {
     event.preventDefault();
     searchBox.focus();
   } else if (event.key === 'Enter' && selected) {
     pick(selected);
+  } else if (event.key === 'ArrowUp' && !searchBar.hidden && selected === pickable[0]) {
+    event.preventDefault();
+    searchBox.focus();
   } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     moveSelection(event.key === 'ArrowDown' ? 1 : -1);
-  } else if (!typing && /^[1-9]$/.test(event.key) && rows[Number(event.key) - 1]) {
+  } else if (/^[1-9]$/.test(event.key) && rows[Number(event.key) - 1]) {
     pick(rows[Number(event.key) - 1]);
+  }
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.target === searchBox) {
+    onFieldKey(event);
+  } else {
+    onListKey(event);
   }
 });
 

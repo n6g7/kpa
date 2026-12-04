@@ -340,8 +340,6 @@ test('the arrow keys move the selection among the logins a pick can fill', async
   assert.deepEqual(popup.selected(), [false, false, true], 'stops at the last');
   popup.press('ArrowUp');
   assert.deepEqual(popup.selected(), [false, true, false]);
-  popup.press('ArrowUp');
-  assert.deepEqual(popup.selected(), [false, true, false], 'stops at the first it can fill');
   popup.press('ArrowDown');
   popup.press('Enter');
   await settle();
@@ -980,28 +978,28 @@ test('a login of the page\'s own is not marked as from a search', async () => {
   assert.equal('fromSearch' in popup.sent.at(-1), false);
 });
 
-test('the arrow keys move through the results while the field has the focus', async () => {
+test('Enter in the field picks the selected result without leaving it', async () => {
   const popup = await searchingPopup({ searching: () => found() });
   popup.press('/');
   popup.type('a');
   await settle();
-  assert.equal(popup.press('ArrowDown').prevented, true);
-  assert.deepEqual(popup.selected(), [false, true, false]);
   popup.press('Enter');
   await settle();
-  assert.equal(popup.sent.at(-1).uuid, 's2');
+  assert.equal(popup.sent.at(-1).uuid, 's1');
+  assert.equal(popup.sent.at(-1).fromSearch, true);
 });
 
-test('digits are text in the field, and pick the line of that number out of it', async () => {
+test('digits are text in the field, and pick the line of that number once the list has the focus', async () => {
   const popup = await searchingPopup({ searching: () => found() });
   popup.press('/');
   popup.press('2');
   popup.press('1');
-  await settle();
-  assert.deepEqual(popup.sent.map((message) => message.type), ['logins']);
-  popup.press('Escape');
   popup.type('a');
+  popup.press('3');
   await settle();
+  assert.deepEqual(popup.sent.map((message) => message.type), ['logins', 'search']);
+  popup.press('ArrowDown');
+  assert.equal(popup.searchFocused(), false);
   popup.press('2');
   await settle();
   assert.equal(popup.sent.at(-1).uuid, 's2');
@@ -1049,25 +1047,41 @@ test('a page that moved on is searched again, not listed', async () => {
   assert.deepEqual(popup.sent.map((message) => message.type), ['logins', 'search', 'fill', 'search']);
 });
 
-// Esc.
+// Esc, and which of the list and the field has the focus.
 
-test('Esc in the search field clears it and goes back to the logins, without closing the popup', async () => {
+// A popup with results shown, and the field focused with a query typed.
+async function popupInTheField() {
   const popup = await searchingPopup({ searching: () => found() });
   popup.press('/');
   popup.type('hub');
   await settle();
-  popup.press('Escape');
+  return popup;
+}
+
+test('Esc in the search field takes the focus back to the list, and the query and its results stay', async () => {
+  const popup = await popupInTheField();
+  const escape = popup.press('Escape');
   await settle();
-  assert.equal(popup.searchValue(), '');
   assert.equal(popup.searchFocused(), false);
+  assert.equal(popup.searchValue(), 'hub');
   assert.equal(popup.closed(), false);
-  assert.deepEqual(popup.logins(), [['One', 'alice', 'fills username, password']]);
+  assert.deepEqual(popup.logins().map((line) => line[0]), ['Hub', 'Lab', 'Old notes']);
+  assert.equal(popup.status(), '3 entries match \u201chub\u201d.');
+  // The browser is kept from closing the popup on it.
+  assert.equal(escape.prevented, true);
+  assert.equal(escape.stopped, true);
 });
 
-test('Esc out of the field closes the popup, whatever the field holds', async () => {
+test('Esc on the list closes the popup, whatever the field holds', async () => {
+  const popup = await popupInTheField();
+  popup.press('Escape');
+  assert.equal(popup.closed(), false);
+  popup.press('Escape');
+  assert.equal(popup.closed(), true);
+});
+
+test('Esc on the list closes the popup when nothing was searched for', async () => {
   const popup = await searchingPopup({ searching: () => found() });
-  popup.type('hub');
-  await settle();
   popup.press('Escape');
   assert.equal(popup.closed(), true);
 });
@@ -1081,6 +1095,81 @@ test('Esc in the field with nothing typed leaves the field and keeps the popup',
   assert.equal(popup.closed(), false);
   popup.press('Escape');
   assert.equal(popup.closed(), true);
+});
+
+test('the down arrow in the field goes to the results: the focus moves and the selection stays', async () => {
+  const popup = await popupInTheField();
+  const down = popup.press('ArrowDown');
+  assert.equal(popup.searchFocused(), false);
+  assert.deepEqual(popup.selected(), [true, false, false]);
+  assert.equal(popup.searchValue(), 'hub');
+  assert.equal(down.prevented, true);
+  assert.equal(down.stopped, true);
+  // From the list the arrows move the selection, and 1 to 9 pick.
+  popup.press('ArrowDown');
+  assert.deepEqual(popup.selected(), [false, true, false]);
+});
+
+test('Tab in the field goes to the results, and Shift+Tab is left to the browser', async () => {
+  const popup = await popupInTheField();
+  const shifted = popup.press('Tab', { shiftKey: true });
+  assert.equal(popup.searchFocused(), true);
+  assert.equal(shifted.prevented, false);
+  const tab = popup.press('Tab');
+  assert.equal(popup.searchFocused(), false);
+  assert.equal(tab.prevented, true);
+  assert.deepEqual(popup.selected(), [true, false, false]);
+});
+
+test('the up arrow on the first line goes back to the field, and on another it moves up', async () => {
+  const popup = await popupInTheField();
+  popup.press('ArrowDown');
+  popup.press('ArrowDown');
+  assert.deepEqual(popup.selected(), [false, true, false]);
+  popup.press('ArrowUp');
+  assert.equal(popup.searchFocused(), false);
+  assert.deepEqual(popup.selected(), [true, false, false]);
+  const up = popup.press('ArrowUp');
+  assert.equal(popup.searchFocused(), true);
+  assert.equal(up.prevented, true);
+  assert.deepEqual(popup.selected(), [true, false, false], 'the selection stays');
+  assert.equal(popup.searchValue(), 'hub');
+});
+
+test('/ goes back to the field from the list, with the query as it was', async () => {
+  const popup = await popupInTheField();
+  popup.press('Escape');
+  assert.equal(popup.searchFocused(), false);
+  popup.press('/');
+  assert.equal(popup.searchFocused(), true);
+  assert.equal(popup.searchValue(), 'hub');
+});
+
+test('the up arrow on the first line goes to the field even when no result can be picked', async () => {
+  const popup = await searchingPopup({ searching: () => found([]) });
+  popup.press('/');
+  popup.type('zzz');
+  await settle();
+  popup.press('ArrowDown');
+  popup.press('ArrowUp');
+  assert.equal(popup.searchFocused(), true);
+});
+
+test('where there is no field the up arrow on the first line just stays', async () => {
+  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  const up = popup.press('ArrowUp');
+  assert.equal(popup.searchFocused(), false);
+  assert.equal(up.prevented, true);
+});
+
+test('Enter on the list picks the selected result, with the field left as it was', async () => {
+  const popup = await popupInTheField();
+  popup.press('ArrowDown');
+  popup.press('ArrowDown');
+  popup.press('Enter');
+  await settle();
+  assert.equal(popup.sent.at(-1).uuid, 's2');
+  assert.equal(popup.searchValue(), 'hub');
 });
 
 test('the Unlock lines come back with the logins when the field is cleared', async () => {
@@ -1106,4 +1195,11 @@ test('what kpa sends in a result is shown as text, never as markup', async () =>
   await settle();
   assert.equal(popup.logins()[0][0], hostile);
   assert.match(popup.url(0).text, new RegExp(hostile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('the hint for Esc in the search field says it goes back to the list, except in Firefox', async () => {
+  const chromium = await searchingPopup({ searching: () => found() });
+  assert.equal(chromium.escapeHint(), 'list');
+  const firefox = await loadPopup({ firefox: true, ask: () => loginsAnswer([ONE]) });
+  assert.equal(firefox.escapeHint(), 'close');
 });
