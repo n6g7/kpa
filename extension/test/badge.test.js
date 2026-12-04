@@ -156,11 +156,11 @@ test('after a revocation a refresh never reaches kpa', async () => {
   assert.deepEqual(requests, []);
 });
 
-test('the count is the badge, in the password orange with dark text, from one request for the tab\'s origin', async () => {
+test('the count is the badge, in the password halo\'s orange with dark text, from one request for the tab\'s origin', async () => {
   const background = watching();
   const requests = await refreshAnswered(background, answerWith('Shop', 'Shop (old)'));
   assert.deepEqual(requests, [[{ v: 2, origin: 'https://shop.example', op: 'logins' }]]);
-  assert.deepEqual(background.chrome.badges[3], { text: '2', color: '#e37400', textColor: '#1b1b1f' });
+  assert.deepEqual(background.chrome.badges[3], { text: '2', color: '#f29d04', textColor: '#1b1b1f' });
   assert.equal(background.chrome.ports[0].name, 'kpa');
   assert.equal(background.chrome.ports[0].disconnected, true);
 });
@@ -184,13 +184,13 @@ function contrast(a, b) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-test('the badge is the orange of a password field\'s outline in the page, and its text reads on it', async () => {
+test('the badge is the middle light of a password field\'s halo in the page, and its text reads on it', async () => {
   const find = fs.readFileSync(path.join(__dirname, '..', 'find.js'), 'utf8');
-  const [, outline] = /const COLORS = \{[^}]*password: '(#[0-9a-f]{6})'/.exec(find);
+  const [, middle] = /const MIDS = \{[^}]*password: '(#[0-9a-f]{6})'/.exec(find);
   const background = watching();
   await refreshAnswered(background, answerWith('Shop'));
   const { color, textColor } = background.chrome.badges[3];
-  assert.equal(color, outline);
+  assert.equal(color, middle);
   assert.ok(contrast(color, textColor) >= 4.5, `${textColor} on ${color} is ${contrast(color, textColor).toFixed(1)}:1`);
   assert.ok(contrast(color, '#ffffff') < 4.5, 'white would do, and the test is out of date');
 });

@@ -163,9 +163,9 @@ function badge(browser, server, pageUrl, when) {
   return drive(browser, server, pageUrl, { badge: when });
 }
 
-// The badge the extension draws: dark text on the password orange, as the
-// browsers report the colours.
-const BADGE_COLOR = [0xe3, 0x74, 0x00, 255];
+// The badge the extension draws: dark text on the middle light of the password
+// halo, as the browsers report the colours.
+const BADGE_COLOR = [0xf2, 0x9d, 0x04, 255];
 const BADGE_TEXT_COLOR = [0x1b, 0x1b, 0x1f, 255];
 
 // The values the page's fields hold, by id, those of frames of the page's own

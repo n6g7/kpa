@@ -241,10 +241,11 @@ const SITES = { origins: ['http://*/*', 'https://*/*'] };
 // The content script, which needs finder.js loaded before it.
 const WATCH = { id: 'kpa-watch', files: ['finder.js', 'watch.js'] };
 
-// The orange of a password field's outline in the page (find.js; a test keeps
-// the two equal, since the background can't load that script), with dark text,
-// which white on it is too faint for.
-const BADGE_COLOR = '#e37400';
+// The middle light of a password field's halo in the page, between its outline
+// orange and its yellow accent (find.js; a test keeps the two equal, since the
+// background can't load that script), with dark text, which white on it is too
+// faint for.
+const BADGE_COLOR = '#f29d04';
 const BADGE_TEXT_COLOR = '#1b1b1f';
 
 // Resolves whether the promise worked, never rejecting: a tab can close, or
