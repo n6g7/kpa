@@ -23,7 +23,16 @@ Per `docs/ssh-agent.md`.
 
 ### 0.6.0: Passkey sign-in on Linux
 
-- [ ] Design: an emulated security key, per `docs/passkeys.md` (in review)
+- [ ] Design: passkeys through the browser extension, per `docs/passkeys.md` (in review)
+- [ ] Find passkeys: discovery, `serve_passkeys`, `kpa passkeys`, and the private key out of `copy` and `list`
+- [ ] Sign-in from an unlocked database: `passkey_sign_in` on the browser socket, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+- [ ] The extension: `Turn on passkeys` and the optional site access, the page script and its relay, the background taking a relay's passkey requests
+- [ ] Unlock on demand, with the cache of hashes
+- [ ] `confirm` per site: `"once"` and `"never"`
+- [ ] Autofill: `passkey_accounts`, and a pending request's passkeys in the popup above the logins
+- [ ] Fuzz targets for the passkey requests and for passkey entries, and passkey sign-ins in the browser end-to-end test
+- [ ] The other docs: `design.md`, `browser.md` (permissions, the background, claims), `module-structure.md`, `config.example.toml`, the README
+- [ ] Threat model: cover the passkey requests, the origin check and the cache of hashes (`docs/passkeys.md` § 10)
 
 ### 0.7.0: macOS
 
@@ -42,6 +51,8 @@ Per `docs/ssh-agent.md`.
 - [ ] Refactor the other existing commands to use the new output/reply system
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
+- [ ] Consider creating passkeys, which needs a way to write a database (`docs/passkeys.md` § 9)
+- [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
 
 ## Done
