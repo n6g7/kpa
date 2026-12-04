@@ -255,27 +255,47 @@ async function checkOutlinesGo(tab, before, changedByTheTest = []) {
   );
 }
 
-async function runBrowser(browser, server) {
+// Everything the test checks of one page, in a tab of its own.
+async function checkPage(browser, server, name, page) {
+  const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
+  const tab = await browser.visit(pageUrl);
+  try {
+    await checkWatch(browser, server, page, pageUrl, tab);
+    await withDriver(browser, server, pageUrl, page, async (output) => {
+      check(page, output);
+      if (page.fill) {
+        await checkFill(page.fill.expect, output.filled, tab);
+      }
+      const { hide, remove } = (page.fill && page.fill.between) || {};
+      await checkOutlinesGo(tab, output.before, [hide, remove].filter(Boolean));
+    });
+  } finally {
+    await tab.close();
+  }
+}
+
+// What Firefox's Marionette says when a script it runs in a page is cut short,
+// which happened to one page of a long run now and then, the pages after it
+// passing. It isn't a verdict on the page, so the page is checked once more,
+// in a new tab.
+const CUT_SHORT = /NS_ERROR_OUT_OF_MEMORY/;
+
+async function runBrowser(browser, server, names) {
   const failures = [];
-  for (const [name, page] of Object.entries(pages)) {
-    const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
-    const tab = await browser.visit(pageUrl);
-    try {
-      await checkWatch(browser, server, page, pageUrl, tab);
-      await withDriver(browser, server, pageUrl, page, async (output) => {
-        check(page, output);
-        if (page.fill) {
-          await checkFill(page.fill.expect, output.filled, tab);
+  for (const name of names) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await checkPage(browser, server, name, pages[name]);
+        console.log(`ok     ${browser.name}: ${name}`);
+      } catch (error) {
+        if (attempt === 1 && CUT_SHORT.test(error.message)) {
+          console.log(`retry  ${browser.name}: ${name}: ${error.message}`);
+          continue;
         }
-        const { hide, remove } = (page.fill && page.fill.between) || {};
-        await checkOutlinesGo(tab, output.before, [hide, remove].filter(Boolean));
-      });
-      console.log(`ok     ${browser.name}: ${name}`);
-    } catch (error) {
-      failures.push(`${browser.name}: ${name}: ${error.message}`);
-      console.log(`FAILED ${browser.name}: ${name}: ${error.message}`);
-    } finally {
-      await tab.close();
+        failures.push(`${browser.name}: ${name}: ${error.message}`);
+        console.log(`FAILED ${browser.name}: ${name}: ${error.message}`);
+      }
+      break;
     }
   }
   return failures;
@@ -353,35 +373,41 @@ async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-find-'));
   const { server, port, result } = await startServer();
   const pageBase = `http://localhost:${port}`;
+  // Each browser is started for this many pages at a time. Firefox's memory
+  // grows by about 10 MB a page over a run (a page opens tabs and has scripts
+  // evaluated in each), and it is restarted before that adds up.
   const starts = [
-    ['chromium', () => startChromium({
+    ['chromium', Object.keys(pages).length, (run) => startChromium({
       binary: required('KPA_TEST_CHROMIUM'),
       tree: testTree(required('KPA_TREE_CHROMIUM'), scratch),
-      profile: path.join(scratch, 'chromium-profile'),
+      profile: path.join(scratch, `chromium-profile-${run}`),
     })],
-    ['firefox', () => startFirefox({
+    ['firefox', 20, (run) => startFirefox({
       binary: required('KPA_TEST_FIREFOX'),
       tree: testTree(required('KPA_TREE_FIREFOX'), scratch),
-      profile: path.join(scratch, 'firefox-profile'),
+      profile: path.join(scratch, `firefox-profile-${run}`),
       pageBase,
     })],
   ];
 
   const failures = [];
-  for (const [name, start] of starts) {
+  for (const [name, perRun, start] of starts) {
     const began = Date.now();
-    let browser;
-    try {
-      browser = await start();
-      browser.pageBase = pageBase;
-      await waitForRegistration(browser, { result }, pageBase);
-      failures.push(...await runBrowser(browser, { result }));
-    } catch (error) {
-      failures.push(`${name}: ${error.message}`);
-      console.log(`FAILED ${name}: ${error.message}`);
-    } finally {
-      if (browser) {
-        await browser.stop();
+    const names = Object.keys(pages);
+    for (let run = 0; run * perRun < names.length; run++) {
+      let browser;
+      try {
+        browser = await start(run);
+        browser.pageBase = pageBase;
+        await waitForRegistration(browser, { result }, pageBase);
+        failures.push(...await runBrowser(browser, { result }, names.slice(run * perRun, (run + 1) * perRun)));
+      } catch (error) {
+        failures.push(`${name}: ${error.message}`);
+        console.log(`FAILED ${name}: ${error.message}`);
+      } finally {
+        if (browser) {
+          await browser.stop();
+        }
       }
     }
     console.log(`${name}: ${Math.round((Date.now() - began) / 1000)}s`);
