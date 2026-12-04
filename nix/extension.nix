@@ -17,6 +17,10 @@
 # - Firefox takes the id from `browser_specific_settings.gecko.id` in
 #   manifest.firefox.json, a GUID chosen once, and addons.mozilla.org signs
 #   the Firefox package under it.
+# - Firefox's `gecko_android.strict_min_version` is 142, where `gecko`'s is 140:
+#   Firefox for Android has no native messaging, so kpa doesn't run there, and
+#   the key only keeps addons.mozilla.org's validator from reading the desktop
+#   minimum as Android's, which predates the `data_collection_permissions` key.
 # The native messaging host's manifest, which lets the extension start
 # `kpa-browser-host`, names the same ids (`allowed_origins` for Chromium,
 # `allowed_extensions` for Firefox), so changing either breaks the link between
