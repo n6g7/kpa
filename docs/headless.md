@@ -127,7 +127,10 @@ behaves like a screen prompt:
 The daemon never blocks on a terminal it doesn't own: it writes without
 blocking, and every wait ends at the deadline, on a lock, when the
 connection closes and when the terminal hangs up, with the modes put back on
-each of those paths.
+each of those paths. Two prompts can be on one terminal at once, when two
+unlocks passed the same one: the modes belong to the terminal, so echo goes
+off with the first prompt and comes back, as it was, only when the last one
+on that terminal ends.
 
 **Interrupts.** While the daemon reads, `^C`, `^Z` and a terminal hang-up
 reach the CLI, not the daemon. The CLI doesn't exit at once. It shuts the
