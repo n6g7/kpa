@@ -1,0 +1,1531 @@
+# kpa — browser autofill
+
+kpa fills usernames, passwords and TOTP codes into websites' login forms,
+through its own extension for Chromium-based browsers and Firefox. The
+user opens the extension from the browser's toolbar, which lists the
+logins whose URL matches the page; picking one fills it. The extension
+reaches `kpa serve` through a native messaging host: a small program the
+browser starts, which relays each request to kpa's browser socket.
+
+The browser socket and the host's relay are `frontends::browser` in `src/`,
+the host is `src/bin/kpa-browser-host.rs`, and the extension is
+`extension/`. § 11 lists the files and how each is tested.
+
+It follows `copy`'s rules ([`headless.md`](./headless.md) § 5): a secret
+leaves only for a requester on the desktop, while the display session is
+active and unlocked, and a fill asks nothing more of the user than a
+`copy` does. A locked database is unlocked on demand, on screen.
+
+## 1. Overview
+
+- **The browser's own UI starts every fill.** The extension's toolbar
+  button, or its keyboard shortcut, opens a popup listing the page's
+  logins, and Enter fills the first. Nothing of the extension runs in a
+  page until the user opens the popup on its tab, so a page can't trigger
+  it or tell it is installed before then, and has no menu of the
+  extension's to draw over (§ 3). The one exception is the badge the user
+  may turn on (§ 5.8).
+- **It shows what a pick fills.** The fields a pick would fill are
+  highlighted in the page, and each login in the popup says which of them
+  it fills, so a page kpa reads wrong is seen before the pick (§ 5.2,
+  § 5.3).
+- **Entries match by host.** An entry's URL, and the extra URLs some
+  clients store beside it, match a page on the same host or a subdomain
+  of it, over the same scheme or an upgrade from `http` to `https` (§ 4).
+- **A search reaches the other logins.** The popup's search field looks
+  for what the user types in every unlocked database that serves logins,
+  and a pick of a result fills it although its URL doesn't name the page,
+  or it has none: kpa skips the URL rule for it and nothing else (§ 5.1,
+  § 5.5).
+- **One pick fills what the page shows**: the username, the password and
+  a one-time code, whichever of the three the page has a field for, in a
+  login form. A sign-up form gets nothing. It never submits the form. A
+  login spread over several pages is one pick per page (§ 5.4).
+- **No prompt for a fill.** Picking the login is the request, as running
+  `kpa copy` is. The log names the entry and fields, as for a copy (§ 5.5).
+- **Locked databases are offered for unlock.** Under the matches from the
+  unlocked databases, the popup lists each locked database, and picking
+  one raises kpa's unlock prompt on screen (§ 5.6).
+- **An optional badge.** The toolbar icon can show how many logins kpa has
+  for a page that has a login form. It is off by default, and the user
+  turns it on in the extension's settings by allowing the extension to look
+  at every page (§ 5.8).
+- **Every database serves logins unless it opts out** with
+  `serve_logins = false` (§ 8).
+- **kpa decides what matches.** The extension sends the page's origin, as
+  the browser reports it, and kpa answers with the matching logins and,
+  for a fill, with only the fields asked for, of an entry that matches or
+  that a search found.
+- **Its own socket**, `$XDG_RUNTIME_DIR/kpa/browser`, which speaks only
+  what the extension needs, with a version of its own: the one socket
+  whose responses carry a secret (§ 7).
+- **No store listings.** Chromium-based browsers load the extension
+  unpacked. Firefox installs a package Mozilla has signed without listing
+  it, attached to each kpa release (§ 9). Listings on the Chrome Web Store
+  and addons.mozilla.org are a requirement of 1.0.0
+  ([`ROADMAP.md`](../ROADMAP.md)).
+
+## 2. Use cases
+
+**Served**
+
+- Signing in to a site from Chromium, Google Chrome, Brave, Vivaldi or
+  another Chromium-based browser, or from Firefox, with the extension
+  installed: a username and password form, a username page followed by a
+  password page, and a code page after either.
+- A login form in a frame of the page's own origin.
+- A login whose URL isn't the page's, or that has none, found by a search
+  in the popup.
+- Several logins for one site, each listed with its title, username and
+  database.
+
+**Not served**
+
+- **Saving or updating a login.** kpa is read-only ([`design.md`](./design.md)
+  § Scope). The extension never offers to save what a form submits.
+- **A form in a frame of another origin**, such as a sign-in frame a page
+  embeds from its identity provider. The extension can't reach it (§ 6.2).
+- **HTTP authentication dialogs**, which the browser draws, not the page.
+- **A browser outside the desktop**, such as one in a remote desktop
+  session, and any request while the screen is locked
+  ([`headless.md`](./headless.md) § 3).
+- **Flatpak and Snap browsers** (§ 9.5).
+- **Pages other than `http` and `https`**: `file:`, a browser's own pages,
+  another extension's.
+- **Passkeys**, which come with an emulated security key
+  ([`ROADMAP.md`](../ROADMAP.md) 0.6.0).
+
+## 3. Why an extension, and why only through the toolbar
+
+Desktop browsers on Linux take no outside password provider. Their own
+password managers keep their own stores, and the routes below the browser
+(an emulated security key, `credentialsd`) carry passkeys, never
+passwords. So kpa reaches the page through an extension.
+
+An extension can't open a Unix socket. It reaches a local program either
+over HTTP or a WebSocket to `localhost`, or through native messaging,
+where the browser starts the program and talks to it over its stdin and
+stdout. kpa has no network surface and gains none
+([`threat-model.md`](./threat-model.md) ACT-2), so it takes native
+messaging.
+
+**Not a KeePass client's extension.** kpa could speak the native messaging
+protocol of a KeePass client's existing extension and need no extension of
+its own. That extension asks for a page's logins as each page loads, draws
+its menus inside pages, offers to save logins, and keeps the key it pairs
+with in the database, which kpa never writes. Its protocol and behaviour
+belong to another project, so every rule below would be that project's.
+
+**Not a menu in the page.** Most extensions put a menu under a page's
+login fields, which needs a script in every page and permission to read
+and change every site. A menu drawn inside a page can be clickjacked: the
+page hides it, or covers it with bait of its own, and the user's click on
+the bait lands on the menu's fill. That works against inline menus of most
+password managers (Tóth, DEF CON 33, 2025), and the fixes vendors shipped
+are partial. A popup is drawn by the browser, outside the page, so a page
+can neither hide nor cover it. The toolbar route costs the suggestions
+under the field, and forms in frames of another origin (§ 6.2). In return:
+
+- the extension asks for no permission to read or change sites, only
+  `activeTab` for the tab the user opened it on. Its optional host
+  permissions are the user's to grant, for the badge (§ 5.8);
+- nothing of the extension runs in a page until the user opens the popup
+  on its tab, so pages can't detect it before then, and a hostile page
+  can't start a fill. With the badge on, a content script runs in every
+  page and changes nothing in it (§ 5.8).
+
+## 4. Which entries match a page
+
+### 4.1 The page's origin
+
+A tab shows one page, which can embed other pages in frames
+(`<iframe>`), each with an origin of its own. The extension takes the
+origin of the page the tab shows from the browser (the tab's URL, which
+`activeTab` grants), never from the page's own scripts, and sends it to
+kpa. kpa serves `http` and `https` origins only: a scheme, a host and a
+port, the port being the scheme's default when the URL names none. The
+host comes in its ASCII form, IDN hosts as punycode. A host is an IP
+address, or a name of letters, digits, `-` and `_` between non-empty
+labels, at most 253 bytes long, so a prompt can show it whole. Anything
+after the port (a path, a query, user info) is ignored. A request for any
+other origin is `malformed_request`.
+
+### 4.2 An entry's URLs
+
+An entry's URLs are its `URL` field and every custom field whose name
+starts with `KP2A_URL` (`KP2A_URL`, `KP2A_URL_1`, …), the extra URLs
+Android KeePass clients write and desktop clients read. Protected values
+count: matching reads them inside kpa, and only the fact of a match
+leaves.
+
+Each value is read as a URL:
+
+- A value without a scheme is an `https` URL: `example.com/login` is
+  `https://example.com/login`. A value starts with a scheme when it begins
+  `<scheme>:` and what follows isn't a port, so `example.com:8443/login`
+  is a host and a port, and `mailto:me@example.com` has a scheme.
+- A scheme other than `http` and `https` (`androidapp://`, `ssh://`) is
+  ignored.
+- The host is lowercased, put in its ASCII form and stripped of a trailing
+  dot. The path, query, fragment and user info are ignored.
+- A port is the one the URL names. A URL that names its scheme's default
+  port (`https://example.com:443`) names none.
+- A value that doesn't parse as a URL with a host, such as a pattern with
+  `*` in it, is ignored, and so is one whose host isn't a host as § 4.1
+  defines it.
+
+### 4.3 The rule
+
+An entry's URL matches a page when all three hold:
+
+- **Host:** the page's host is the URL's host, or a subdomain of it on a
+  label boundary. An IP address matches only itself.
+- **Scheme:** an `https` page takes `https` and `http` URLs; an `http`
+  page takes only `http` URLs. A secret saved for a site's `https` pages
+  never goes to an unencrypted one.
+- **Port:** if the URL names a port, the page's port is that port. A URL
+  that names none takes any port.
+
+| Entry URL | Matches | Doesn't match |
+| --- | --- | --- |
+| `example.com` | `https://example.com`, `https://login.example.com`, `https://example.com:8443` | `http://example.com`, `https://notexample.com`, `https://example.org` |
+| `https://login.example.com/sso` | `https://login.example.com`, `https://eu.login.example.com` | `https://example.com`, `https://www.example.com` |
+| `http://router.lan` | `http://router.lan`, `https://router.lan` | |
+| `https://192.168.1.1:8443` | `https://192.168.1.1:8443` | `https://192.168.1.1`, `https://192.168.1.10:8443` |
+
+No public suffix list: an entry is the user's own statement of where it
+belongs, and the rule never widens it beyond the host it names. An entry
+whose URL is a public suffix (`com`, `github.io`) matches every site under
+it; § 10 says what that gives its author.
+
+An entry matches if any of its URLs matches. The rule decides which
+entries `logins` offers for a page and what a fill is checked against. A
+`search` also lists entries it doesn't match, marked as such, and a fill of
+one of those skips the rule (§ 5.5).
+
+### 4.4 Which entries are offered
+
+An entry is offered when one of its URLs matches and it can be filled at
+all:
+
+- its database is unlocked and doesn't set `serve_logins = false`;
+- it isn't in the recycle bin;
+- neither it nor a group above it carries the custom data
+  `BrowserHideEntry` set to `true`, a KeePass client's mark for an entry
+  kept out of browsers;
+- it has a username, a password or a TOTP seed.
+
+A search finds an entry under the same conditions, without the URL rule.
+
+kpa doesn't read the per-site allow and deny lists a KeePass client keeps
+in an entry's custom data: they record that client's own prompts, and kpa
+has none. Expired entries are offered, as `list` and `copy` serve them.
+
+### 4.5 Order
+
+The matches come in this order: an entry whose URL's host is the page's
+own before one that matches through a parent domain, the closer parent
+first; then by title, without regard to case, an entry whose title isn't
+shown (protected or empty) first among its ties, so a protected title never
+decides an order; then by the databases' order in the config.
+
+## 5. Filling
+
+### 5.1 The popup
+
+The user opens the popup from the extension's toolbar button or its
+keyboard shortcut, `Alt+K` unless they set another in the browser's
+settings. Until then, while the badge is off (§ 5.8), nothing happens: kpa
+isn't asked, and nothing of the extension runs in the page.
+
+Opening the popup sends kpa a `logins` request for the tab's origin
+(§ 7.4). The popup shows:
+
+- a header: kpa's icon, `kpa` and the page's host, plain `http` marked;
+- a search field, once kpa has answered the listing (below);
+- a status line, toned as information, warning, error or waiting, saying
+  why there is nothing, when that is so: no login for the site (in an
+  unlocked database, when some are locked), a page that isn't `http` or
+  `https`, a browser outside the desktop or a locked screen
+  (`no_display`), `kpa serve` not reachable or the host not installed, or a
+  kpa that speaks another version of the protocol;
+- a thin legend of the highlight's colours (§ 5.3);
+- one row per match: its number, its title and username, its database, and
+  three squares that say which of username, password and code a pick fills
+  (§ 5.3). As in `list`, a protected title or username is left out, and
+  every string is shown as text, never as markup. The database's name is
+  left out of every row when all the logins and Unlock lines shown come
+  from one database, since the popup can't see the databases that have
+  nothing to show;
+- under them, one `Unlock <database>` line per locked database that serves
+  logins, whether or not anything matched, numbered on from the logins;
+- a footer of the keys below.
+
+The popup follows the browser's colour scheme, has square corners, and is
+plain HTML, CSS and JavaScript, with nothing fetched.
+
+The popup takes the keyboard. Lines are numbered in the order listed, the
+logins and then the Unlock lines, the first nine only. The first login a
+pick can fill (§ 5.3), the one picked on the previous page first and marked
+`last pick` when there is one (§ 5.4), is selected, marked by a bar and a
+tint, so the shortcut and then Enter fill it; with no such login, the first Unlock line
+is selected, so Enter unlocks it. The arrow keys move the selection among
+the lines a pick or an unlock can use, 1 to 9 pick the line of that number,
+a click picks a line, and Esc closes the popup (or clears the search
+field, below). A login a pick can't fill is listed as having nothing to
+fill, and neither a click nor its number picks it. A second unlock while
+one waits for its prompt is ignored.
+
+**Search.** The search field is under the header, and absent when kpa
+can't answer the listing (no daemon, no host, another version, no
+display), since it couldn't answer a search either. `/` goes to it. What is
+typed goes to kpa as it is typed (`search`, § 7.4), trimmed and at most 64
+characters, and the results take the place of the page's logins. The Unlock
+lines are hidden while results show, since locked databases aren't
+searched. An empty field brings the page's logins back, and an answer to an
+earlier query that arrives after a later one is dropped.
+
+A result is a row like a login's: its number, title and username, where it
+belongs, its database (when the results come from more than one) and the
+three squares of what a pick fills. Where it belongs is the host kpa gives,
+or `no URL`. For a result that doesn't match the page, the host is in the
+warning colour with a ⚠ in front, and its `title` and accessible name say
+`not this site`. The status line says how many entries match, `No entry
+matches “…”` when none does, or, at kpa's cap of 20 results, that these are
+the first 20 and to type more to narrow them. When there are results and
+the page has nothing the popup can fill, the status line says that instead
+(§ 5.3).
+
+In the field, the arrow keys and Enter move through the results and pick
+one, and the digits are text; outside it, the digits pick the line of that
+number. Esc in the field clears it and goes back to the logins, and outside
+it closes the popup. A pick of a result fills like any other, with no
+prompt, and tells kpa the entry comes from a search (`from_search`, § 5.5).
+If the page moves on, or the result has gone (`not_found`, `locked` or
+`stale`), the popup searches again.
+
+### 5.2 Finding the fields
+
+When the popup lists a login, the extension runs the find script
+(`finder.js`, which finds the fields, and `find.js`, which highlights them)
+in the page the tab shows, to find the fields a pick would fill. kpa is
+asked first because the script touches the page (§ 5.3), so it runs only on
+a site kpa has a login for. For a page kpa had none for, it runs once a
+search has found something, which the user asked for (§ 5.1). It looks
+through the page, its frames of the same origin, and the shadow roots in
+both, closed ones included (the subtrees a web component keeps out of the
+page's own queries).
+
+A field counts only if the user can see it and type into it: enabled, not
+read-only, at least 10 pixels wide and high, not hidden by `display`,
+`visibility` or an opacity under 0.7 on it or a parent, and the topmost
+element at its centre is the field or its label. A form a page keeps out
+of sight gets nothing. The script asks the browser what is at a field's
+centre, which it can answer only for what is in the window, so a field
+below the fold doesn't count and the popup says to scroll to the form. A
+field in a frame counts only if the frame does. Fields that fail the test
+are left out before the form is classified: a form whose password field is
+hidden can still be a username page.
+
+The fields come from one form: the one holding the field the user last
+focused, if it has a field to fill or reads as a sign-up, else the first in
+the page that has a field to fill, else the first sign-up form. The inputs
+outside any `<form>` count as one form per document. A form's words are
+its id, name, class, role and action, the headings in it and its submit
+button's text; a field's are its name, id, placeholder, `aria-label` and
+labels.
+
+A form with a password field (`<input type="password">`) is one of three
+kinds:
+
+- **A sign-up form**: every password field is marked
+  `autocomplete="new-password"`; or, with none marked, it has two password
+  fields (a password and its confirmation) and doesn't read as a password
+  change; or no password field is marked `current-password` and its words
+  read as a sign-up (`register`, `sign up`, `create account`, `join`, …)
+  and not as a sign-in. A `current-password` mark outweighs words such as
+  `join` in a class name.
+- **A change-password form**: a field marked `current-password` beside
+  one marked `new-password`; or, with none marked, three password fields
+  (the current password, the new one and its confirmation), or two in a
+  form whose words read as a password change (`change password`,
+  `current password`, …).
+- **A login form**: any other.
+
+kpa fills login forms, and the current password alone of a
+change-password form. A sign-up form gets nothing, since kpa never saves a
+login (§ 2), and the popup says the page looks like a sign-up. In the form
+it fills:
+
+- **Password**: in a login form, its password field, the one marked
+  `current-password` if there are several, else the first; in a
+  change-password form, the current password's field.
+- **Username**, in a login form: the field marked
+  `autocomplete="username"`, else one marked `email`, else the nearest
+  text, email or tel field before the password.
+- **Code**: the field marked `autocomplete="one-time-code"`; or a row of
+  four to eight single-character fields (`maxlength="1"`), which take one
+  digit each (§ 5.4), when the marked field is one of them or none is
+  marked; else a text, number or tel field whose name, id, label or
+  placeholder reads as a one-time code (`otp`, `2fa`, `verification code`,
+  …) and not as a postal, promo or recovery code.
+
+A form without a password field can still be a step of a sign-in split
+across pages. It is a code page when it has a code field as above, and
+otherwise a username page, whose field is the one marked
+`autocomplete="username"` or `email`, else the one text or email field
+whose name, id, label, placeholder or `aria-label` reads as a login
+(`user`, `login`, `email`, …), in a form that doesn't read as a search, a
+newsletter, a subscription or a sign-up, the field's own words counting
+as well as the form's. Words are matched in English only.
+
+What larger password managers add on top, kpa leaves out: predictions
+from a server or a trained model, tables of per-site exceptions, and word
+lists in many languages. They find the fields on more pages. kpa shows
+what it found instead (§ 5.3), and a page it reads wrong is left to
+`kpa pick` or `kpa copy`.
+
+### 5.3 Showing the fields
+
+Each field found is highlighted in its kind's colour, and the popup's
+legend shows which colour is which. Each login's row says which of
+username, password and code a pick fills, those the page has a field for
+and the entry has a value for, as three squares in fixed slots in that
+order: a square is filled in the colour of its kind's highlight when a
+pick fills that kind, and is an empty outline when it doesn't. The position
+says which kind, so the row reads without telling colours apart, and the
+group says it in words as its `title` and accessible name (`fills username,
+password`, or `fills nothing here`). A login with none is listed as having
+nothing to fill, and can't be picked. When nothing is highlighted, the popup says why: the page
+looks like a sign-up form, the script found no field it can see (scroll to
+the form and open kpa again), or the script couldn't read the page.
+
+The highlight is CSS only. It adds nothing to the page and moves nothing
+in it, and the page's border is untouched. It has two parts:
+
+- a faint 1 px outline in the kind's colour, drawn inside the field's edge
+  so a parent that clips its content doesn't hide it, set as an inline
+  style with `!important`;
+- a halo of three lights, in the kind's colour, an accent and a colour
+  between the two, 120° apart around the field and turning around it once
+  every 4 seconds: an animation of the field's `box-shadow`. Under
+  `prefers-reduced-motion` the lights hold still, as one steady glow in
+  the kind's colour.
+
+The find script takes the highlight off itself, so nothing outside the page
+has to remember it, and a background the browser stopped can't leave it
+behind. The field's inline outline goes back as the page had it and the
+animation ends when the page's window gets the focus back (what closing
+the popup does), on a `pointerdown` in the page, when the tab is shown or
+hidden, and when a fill is done.
+
+The page can see the highlight, and so tell the popup is open on its tab,
+and it can remove it. That gains it nothing: a fill gives a page only a
+login matched to its own origin, and the page can read every field it is
+given, whichever kpa chose. The highlight is there to catch kpa's mistakes
+on an honest page.
+
+### 5.4 What a pick fills
+
+1. **It asks kpa for the fields shown**, among those the entry has
+   (§ 7.4): the kinds the page has a field for and the login has a value
+   for, with the origin the logins were listed for, and, for a pick from a
+   search, that the entry comes from one. The background reads
+   the tab's origin again; if it isn't the one listed, it answers
+   `origin_changed` and the popup lists again instead of filling.
+2. **It fills them.** A second script (`fill.js`) writes each value into
+   the field shown for it, after checking that the field is still in the
+   page, still counts (§ 5.2), and that its document's origin is still the
+   one kpa matched. The fields the find script found stay in the
+   extension's isolated world, apart from the highlight, so a fill doesn't
+   depend on the highlight still being up.
+3. **It acts as typing would.** Each write raises the events a page's own
+   code listens for: `focus` and `focusin`, the value, `input` and
+   `change`, then `blur` and `focusout`, which wait for the next field to be
+   written. A page's window that has no focus, as the page's hasn't while
+   the popup is open, gets no focus events from `focus()`, so the script
+   raises them itself where the browser didn't. The field written last is
+   not blurred: it keeps the focus, so that when the popup closes and the
+   page's window gets the focus back, the caret is in it (the password of a
+   login form, the code of a code page, the last digit of a row, the
+   username of a username page) and Enter submits the form. The page sees
+   `focus` on that field twice, once from the fill and once from the browser
+   when the window gets the focus back, with no `blur` between. A fill that
+   leaves a kind alone keeps the focus on the last field it wrote, so
+   closing the popup by hand lands there too. Before
+   a kind is written, the blur of the field written before it has been
+   raised and the kind's checks run again, since a page's blur handler may
+   change the page: a field the page has removed or hidden by then is left
+   alone. The script runs in the extension's isolated world (§ 6.1), where
+   setting a field's value reaches the browser's own setter, below the one
+   frameworks such as React put on their fields, so they see the change.
+
+A field is left as it is when its `maxlength` is shorter than its value,
+when it has gone from the page or stopped counting, and, for a row of
+digit fields, when the row has no field for each digit of the code: a row
+takes one digit each only when it has as many fields as the code has
+digits. The popup then stays open and says which fields were left and why;
+otherwise it closes once every value is written. A pick that kpa answers
+with an error shows it under the list, and `not_found`, `locked` and
+`stale`, which say the list is out of date, list again first.
+
+It never submits the form (the focus it leaves is for the user's Enter),
+never fills a field it didn't show, and keeps nothing. The TOTP code is
+generated when kpa answers the fill, so it is current. A username page
+followed by a password page, or a code page after the password, is another
+pick from the popup on each page, and nothing is filled without a pick.
+
+**A sign-in over two pages.** After a pick that wrote a username and nothing
+more, the background keeps which entry it was, for that tab and for five
+minutes, in the browser's session storage: in memory only, never on disk,
+gone when the browser quits, and not reachable by pages or content
+scripts. It keeps the entry's database, its uuid and the time, and no title,
+username or value. A pick that wrote a password or a code ends the sign-in
+and clears it; a pick that wrote nothing, a pick kpa refuses and a page that
+moved on leave it as it was. Every write drops the picks that have expired,
+those of closed tabs among them, so nothing listens for tabs closing, and a
+tab's id isn't used again within a browser session, so a pick is never
+offered to another tab.
+
+When the popup next lists the tab's logins and kpa lists that entry for the
+new page too, the answer says so (`previous: {db, uuid}`, § 7.4). The popup
+puts that login first, selects it and marks it with a muted note, `last
+pick`, whose title and accessible name read `picked on the previous page`, so
+that Enter or `1` fills it, with the kinds of field the new page has. An
+entry kpa doesn't list for the page, because it is another site's or was
+found by a search, isn't offered: nothing is searched for, and nothing is
+filled with `from_search`, on the user's behalf. A login the new page can
+fill nothing of isn't moved.
+
+The values go straight into their fields, not through the clipboard. A
+copy reaches every program that reads the clipboard while it is offered
+([`threat-model.md`](./threat-model.md) T-6), and can be pasted anywhere;
+a fill reaches only the fields of the origin kpa matched.
+
+**The values go to one document.** The listing says which document the
+find script ran in, by the `documentId` the browser gives an injection's
+result. The pick carries it, and both injections of a fill (the script and
+the call that hands it kpa's values) name it as their target
+(`documentIds`). An injection into any other document is refused, so
+whatever the tab does between the listing and the write, the values don't
+enter another origin's renderer process. If the tab has moved on, the popup
+lists again. After a navigation Firefox refuses the injection, and
+Chromium may deliver it to the old document, which it keeps for the Back
+button: the fields there no longer pass the check, so the values reach
+only the origin the user picked for, and nothing reaches the new page.
+
+Chromium has `documentId` from version 106 and Firefox from 153. The
+extension's minimum is Chromium 121 and Firefox 140, so on Firefox 140 to
+152 the listing carries no document id and nothing is pinned. There the
+background checks the page's origin first, in a script of its own, and
+fills only if it is still the one listed. That narrows the time in which
+the tab can move to another origin before the values arrive, and doesn't
+close it.
+
+### 5.5 Who may fill, and why there is no prompt
+
+The browser socket answers only a requester on the desktop while the
+display session is active and unlocked: `copy`'s gate
+([`headless.md`](./headless.md) § 5), for the same reason, since a secret
+must reach only the desk. Anything else is `no_display`, a `logins`
+request included, so the popup says kpa can't fill here before it lists
+anything. The host the browser starts runs in the browser's cgroup, so a
+browser on the desktop passes the gate.
+
+The request is decoded first, so a malformed one, or one of another
+version, is answered as such wherever it comes from; nothing is listed
+either way. A `logins` or `fill` that decodes reads the gate when it
+arrives, as `copy` does: a fill never waits on a prompt, so a screen that
+locks after the check doesn't stop that fill, and the next request is
+`no_display`. An `unlock` answers an unknown database, one that opts out
+and one whose unlock is under way before it reads the gate, as `kpa
+unlock` does, since a requester outside the desktop could read the config
+for the same. Its gate comes once the unlock has its token (§ 5.6).
+
+A fill raises no prompt. Any process of the user can already `copy` any
+secret of an unlocked database ([`threat-model.md`](./threat-model.md)
+T-18), so a prompt would cost every fill a second step without keeping
+anything from a process that skips the extension. What URL matching adds
+is for the user's own clicks on the page's own list: a login goes only to a
+page on the host its entry names, so a look-alike domain gets nothing.
+
+A fill of an entry that a search found (`from_search: true`) skips the URL
+rule and nothing else. The gate, `serve_logins`, a locked or changed
+database, the recycle bin, the hide mark, the empty `fields` rule and
+`field_empty` all hold. So a login can go to a page its entry doesn't name,
+when the user picks it from a search of their own, by what they typed: the
+claim that a login goes only to the hosts its entry names holds for a pick
+from the page's list, and not for one from a search.
+
+### 5.6 Unlocking from the popup
+
+Picking `Unlock <database>` sends an `unlock` request. The popup shows a
+waiting line, and the extension's background keeps the request open until
+kpa answers, whether or not the popup is still there: the browser closes a
+popup that loses the focus, as kpa's prompt may make it. A popup still open
+when the unlock succeeds lists the logins again; one opened again lists
+that database's matches.
+
+kpa runs the unlock's four steps ([`design.md`](./design.md) § Unlocking)
+with the fill's gate read after the unlock's token is taken, so a screen
+lock either shows in that read and refuses with `no_display`, or cancels
+the token and ends the prompt: no prompt is raised behind a locker. It
+asks on screen only:
+`Unlock database work to find a login for example.com?`. Its prompt data
+is `{"v":1,"database":"work","site":"example.com"}`, `site` being the
+page's host as a URL writes it (an IPv6 address in brackets), without
+scheme, port or path, escaped as every string of the prompt data is. A
+database that is unlocked already answers at once.
+
+The prompt ends as any unlock prompt does: answered, after
+`prompt_timeout`, or by a lock. `unlock_in_progress` comes before the gate,
+as for `control`'s `unlock`. A prompt that nobody answered in time and one
+a lock ended are `prompt_cancelled`, as one the user dismissed is. A
+database that can't be opened for a reason other than its password (its
+file or keyfile is missing or unreadable, not a database kpa reads or above
+its limits, or the prompt couldn't be shown) is `unlock_failed`, with a
+`detail` in words of kpa's own, never anything from inside the file: the
+parser's text of a malformed file can carry bytes out of the decrypted
+database, so such a file has no `detail`.
+
+### 5.7 Activity, lock and the log
+
+- A fill counts as activity for its database once answered, as `copy`
+  does. A `logins` request doesn't, so opening the popup on page after
+  page keeps no database unlocked.
+- kpa keeps nothing per fill, so a lock has nothing of the browser front
+  end's to end but an unlock prompt.
+- A fill is logged at `info` as a copy is: the fields, the entry's title
+  and the database (`filled username, password of "Shop" from "personal"`),
+  the entry's uuid standing in for a protected title. The site isn't
+  logged, since it would put the entry's URL in the log
+  ([`design.md`](./design.md) § Secrets). `logins` is a read and isn't
+  logged; an unlock is logged as every unlock is. A search is a read too:
+  it isn't logged and isn't activity. A fill of a searched entry says so in
+  its line (`filled password of "Shop" from "personal", found by search`),
+  still without the site.
+- A fill or an unlock that fails is a `warn` with its error and database,
+  never the site, as a failed copy is. A request rejected as malformed or
+  of another version is a `warn` too; `no_display` isn't logged.
+
+### 5.8 The badge on the toolbar icon
+
+The toolbar icon can show how many logins kpa has for the page in the tab,
+when the page has a login form. It is off by default. The extension's
+settings page, opened in a tab from the browser's extensions page, has one
+switch for it, `Show the number of matching logins on the toolbar icon`,
+with a note on what it allows. Turning it on asks the browser for the
+extension's optional host permissions, `http://*/*` and `https://*/*`; the
+browser shows its own prompt, and the request is made in the click's own
+turn, as browsers require. Turning it off gives the permissions back. The
+switch shows what the browser says is granted, so revoking the permissions
+in the browser's own settings shows as off. The page sends the background
+nothing.
+
+The background owns the content script. It registers `finder.js` and
+`watch.js` for every `http` and `https` page at `document_idle`, and runs
+them in the pages already open, when the permissions are held: as they are
+added, and as the extension starts or is installed. When they aren't held
+(never granted, taken back, or withheld by Firefox), it unregisters the
+script, tells the copies in open pages to stop, and clears every tab's
+badge. Changes are applied one at a time.
+
+**The content script** (`watch.js`, run after `finder.js`, which does the
+looking) runs in the page's top frame, in the extension's isolated world.
+It reports whether any form of the page has a field a pick would fill (a
+login form, the current password of a change-password form, a username
+page or a code page, never a sign-up, search or newsletter form),
+whichever field the user has focused. It changes nothing in the page: no
+highlight, attribute, node, event or request, and what it holds is out of
+the page's reach. It looks when the page is idle and again after changes
+(nodes added or removed, and a `class`, `style`, `hidden` or `open`
+attribute changed), a look following the first change of a burst by 500 ms
+and, on a page where looks are slow, by as long as keeps them to about 5%
+of the time. A frame of the page's own origin that finishes loading counts
+as a change. Its limits:
+
+- Changes inside a shadow root or a frame aren't observed after the page
+  loads; the page is looked at again when something outside them changes.
+- A field below the fold doesn't count, as in § 5.2, so a form scrolled
+  out of view at the time of a look gives no badge until the next look.
+- On a page that changes constantly the badge follows within a second or
+  so.
+
+It sends the background `{type: 'refresh-badge'}`, with nothing else, when
+its answer changes, and, while the answer is yes, when the tab is shown,
+the window gets the focus back or the browser restores the page from its
+back/forward cache.
+
+**The badge.** On a `refresh-badge` the background asks the tab's content
+script whether its page has a login form, and only if it does asks kpa for
+the `logins` of the tab's origin, read from the browser. The badge is the
+count (`99+` over 99), in dark text on the orange that is the middle light
+of a password field's halo (§ 5.3), set for that tab. There is none for
+zero matches, for locked databases, which add nothing and raise no prompt,
+for `no_display` or for any other error. When kpa has answered, the origin
+and the form are checked again, so a page that moved on gets no badge. A
+successful `unlock` from the popup refreshes the tab's badge, and the
+browser resets a tab's badge when the tab navigates. The background has no
+`tabs.onUpdated` or `tabs.onActivated` listener, which would wake it on
+every navigation and tab switch of a user who never turned the badge on.
+
+**Who may refresh it.** The background accepts `refresh-badge` only from
+this extension's content script in the top frame of a tab showing an
+`http` or `https` page, and only while the permissions are held. It
+carries nothing the background trusts: the origin comes from the browser.
+A message from a sub-frame, another extension or a page of this extension,
+or one that comes while the permissions aren't held, is ignored and never
+reaches kpa. A hostile page can still make the extension ask kpa about the
+page's own origin, at most about twice a second, by adding and removing a
+login form. The answer goes to the badge, never to the page, and the page
+can't read the badge.
+
+## 6. The extension
+
+### 6.1 What runs where
+
+An extension is several parts, each run by the browser in a place of its
+own, which talk to each other by messages:
+
+```
+toolbar button
+or shortcut ────▶ popup
+                    │ extension messages
+                  background ─── scripting.executeScript ──▶ find and fill scripts
+                    │ native messaging: stdin and stdout     (in the tab's page,
+                  kpa-browser-host                            isolated world)
+                    │ $XDG_RUNTIME_DIR/kpa/browser
+                  kpa serve: frontends::browser
+```
+
+- **The popup** is the small window the browser opens under the
+  extension's toolbar button: a page of the extension's own, drawn by the
+  browser over the tab and out of the page's reach. It lists the logins
+  and takes the pick, and the browser closes it as soon as it loses the
+  focus.
+- **The background** is the extension's script with no window (a service
+  worker in Chromium, an event page in Firefox), which the browser starts
+  when the popup sends it a message and stops once it is idle. It is the
+  one part that talks to kpa: it reads the tab's origin from the browser,
+  opens a native messaging connection for each request, which starts the
+  host, and closes it once answered. It also injects the scripts. A
+  request outlives the popup there, as an unlock must once kpa's prompt
+  takes the focus. It answers only the popup: a message that comes from a
+  tab, or from any page of the extension other than `popup.html`, is
+  ignored, so a script in a web page can't ask. It also asks kpa for the
+  popup's searches and, for a user who has turned on the badge, registers
+  the content script and sets the icon's badge (§ 5.8).
+- **The find and fill scripts** run in the page the tab shows, in the
+  extension's isolated world: they see and change the page's document,
+  its fields included, but their JavaScript is apart from the page's, so
+  the page's scripts can't see or call them, or read the values the fill
+  script is handed before it writes them. Both share the page's isolated
+  world, so the fill script finds the fields the find script found. They
+  are injected into the tab's top frame and reach the frames of the same
+  origin through the page's document; they aren't injected into every
+  frame, since Chromium fails the whole injection when one frame is of an
+  origin the extension can't reach.
+- **The content script** (`watch.js`) exists only for a user who has
+  turned on the badge: the background registers it for every `http` and
+  `https` page, and it runs in the page's top frame, in the extension's
+  isolated world, apart from the page's scripts as the others are. It reads
+  the page and changes nothing in it (§ 5.8).
+- **The settings page** (`options.html`, `options.js`) is a page of the
+  extension's own, opened in a tab. It has the one switch for the badge
+  (§ 5.8).
+- **`kpa-browser-host`** is the native messaging host: the program the
+  browser starts for the extension and talks to over its stdin and
+  stdout, which relays each request to the browser socket (§ 7).
+
+One fill, from end to end:
+
+1. The user presses the shortcut or clicks the toolbar button. The
+   browser opens the popup and grants the extension the tab (§ 6.2).
+2. The popup asks the background for the tab's logins. The background
+   reads the tab's URL from the browser, sends kpa a `logins` request for
+   its origin, and the popup lists what kpa answers.
+3. If kpa matched a login, the background injects the find script, which
+   highlights the fields it finds (§ 5.2, § 5.3) and returns their kinds
+   and the document it ran in. The popup says what each login fills. For
+   a page kpa had no login for, the background injects it when a search
+   finds an entry.
+4. The user picks a login. The background reads the tab's origin again,
+   sends kpa a `fill` request for that entry and those kinds, and injects
+   the fill script into that document with kpa's answer, which writes each
+   value into its field (§ 5.4). The popup closes once every value is
+   written.
+
+The extension stores no cache, no logins and no setting of its own, since
+the badge's switch is the browser's record of the permissions. It keeps one
+thing, for five minutes and in memory: the pick of § 5.4.
+
+### 6.2 Permissions
+
+`activeTab`, `scripting`, `nativeMessaging` and `storage` (for § 5.4's
+pick), and no host permission granted. `activeTab` grants the tab the user
+opened the popup on, by the toolbar button or the shortcut: the page it
+shows and that page's frames of the same origin, until the tab moves to
+another page. Frames of another origin would need a host permission for
+each site, which kpa doesn't ask for. Of these, only `nativeMessaging`
+shows a warning when installing.
+
+The manifest also declares `optional_host_permissions` for `http://*/*`
+and `https://*/*`, which the extension never asks for by itself: only the
+settings page's switch does, as the answer to the user's click, and the
+user can take them back there or in the browser's own settings. With them
+the background registers a content script (§ 5.8); the shipped manifest
+declares none, and has no `host_permissions`.
+
+The extension has no declared content script, no web-accessible resource
+and no `externally_connectable` key, so no page can reach it or find it
+before the popup is opened on its tab, unless the user has turned on the
+badge: the content script then runs in every `http` and `https` page,
+changes nothing in it, and gives the page nothing to see (§ 5.8).
+
+### 6.3 Browser versions
+
+Chromium 121 and Firefox 140. Chromium 121 is the first in which every
+asynchronous extension API returns a promise, as Firefox's do, so one
+script calls the same `chrome.*` APIs in both. Firefox 140 is the
+first to show an extension's data collection declaration
+(`data_collection_permissions`, declared as none), which
+addons.mozilla.org asks of every new extension.
+
+A fill's pinning to one document needs `documentId`, which Chromium has
+from 106 and Firefox from 153 (§ 5.4). On Firefox 140 to 152 a fill checks
+the page's origin before it writes, and the window between the check and
+the write stays open.
+
+### 6.4 The code
+
+One source tree serves both browsers: the same scripts and popup, calling
+APIs both browsers have. Only the manifest differs, in the keys one
+browser reads and the other warns about. Chromium's names the background
+as a service worker and carries the `key` that fixes its id and its oldest
+version; Firefox's names the background's script and carries
+`browser_specific_settings` (its id, its oldest version and its data
+collection, none). `extension/manifest.json` holds the rest: the
+permissions, the optional host permissions, the icons, the toolbar action
+that opens `popup.html`, the settings page (`options_ui`, opened in a tab),
+and the `_execute_action` command that suggests the shortcut `Alt+K`.
+Packaging adds each browser's keys and the version, which is kpa's
+(§ 9.2), so `extension/` itself can't be loaded unpacked; the built trees
+can.
+
+The icons are kpa's padlock, as PNGs of 16, 32, 48 and 128 pixels, drawn
+by the script that draws the tray's and the README's icons, but cropped
+tighter than the tray's: the locked icon alone, on grids of their own at 16
+and 32 pixels, with the body as wide as the square and no room above the
+shackle for the raised one, and the master cropped to the icon's box at 48
+and 128 (`assets/icon/colour/extension*.svg`). The popup's header shows the
+48 pixel one at 20 pixels.
+
+Plain JavaScript, with no libraries, no bundler and no minification: what
+is reviewed is what ships, and a Firefox package needs no source archive
+to be signed.
+
+## 7. The host and the browser socket
+
+### 7.1 Starting the host
+
+The browser starts the program a host manifest names, only for the
+extension the manifest allows (§ 9.1), with arguments of its own: the
+extension's origin in Chromium, the manifest's path and the extension's
+id in Firefox. A manifest can't add arguments of its own, so the host
+can't be a `kpa` subcommand, whose parser would refuse the browser's. It
+is a second binary of kpa's one Cargo package, `kpa-browser-host`:
+`src/bin/kpa-browser-host.rs` beside `src/main.rs`, both built on the
+`kpa` library, so one build and one package carry both. It takes no
+arguments of its own and ignores the browser's, since any process of the
+user could start it with any.
+
+Like every kpa process, it forbids its own core dumps before anything
+else. It exits when the browser closes its stdin.
+
+### 7.2 Relaying
+
+Native messaging frames are a 32-bit length in the machine's byte order
+and that many bytes of UTF-8 JSON. The host relays without reading the
+JSON:
+
+- each frame from the browser goes as one line on a new connection to the
+  browser socket, and the line kpa answers goes back as one frame. Frames
+  are answered in the order they arrive, one at a time;
+- a frame over 64 KiB, the socket's request cap, is read and dropped, so
+  that the frames after it are still read at their boundaries, and is
+  answered `malformed_request` without a connection. A frame of exactly
+  64 KiB is relayed, and the socket refuses it, since a line must stay
+  under its cap;
+- with no socket to connect to, or if talking to it fails after connecting
+  (a write that fails, a daemon that closes without answering), the host
+  answers itself, with `daemon_unreachable`, so the extension can tell a
+  missing daemon from a missing host;
+- an answer over 1 MiB, the most a browser takes from a host, is replaced
+  by `too_large`;
+- an answer is read into one buffer that never grows, so no reallocation
+  frees a copy of it unwiped. The buffer is zeroized after each frame and
+  when it is dropped. The host reads and writes the raw stdin and stdout
+  descriptors, not buffered handles, which would keep copies of what
+  passes through them.
+
+### 7.3 The socket
+
+`$XDG_RUNTIME_DIR/kpa/browser`, bound and checked like the control socket
+([`protocol.md`](./protocol.md) § Connections): mode 0600, only the
+daemon's uid, line-delimited JSON, one request and one response per
+connection, a request line capped at 64 KiB, 5 seconds in all to send it
+and to take the answer, and a cap on concurrent connections. The
+`transport` subsystem serves both sockets. A request that comes with a
+file descriptor is `malformed_request`: the host passes none.
+
+Its path is fixed (`frontends::browser::socket_path`), so the host finds it
+with no config. It exists unless every database sets
+`serve_logins = false`, and failing to bind it stops `kpa serve`, as the
+agent's socket does. With no absolute `$XDG_RUNTIME_DIR`, where the host
+looks, `kpa serve` starts without it: headless setups run that way. The
+opening lines of `kpa serve` give the socket's path or say why there is
+none.
+
+It is a socket and a front end of its own, not more `control` ops, for two
+reasons:
+
+- **It is all the extension can reach.** The host relays without reading
+  (§ 7.2), so whatever the socket answers, the extension can ask: on the
+  browser socket, a site's logins, a search, a fill and an unlock. A
+  search answers at most 20 entries of the unlocked databases that serve
+  logins for a typed query, with what the popup shows of each: no title or
+  username the user marked protected, no URL of theirs but its host when it
+  matches the page, and no database that opts out. On `control` it
+  could also ask for `list`, every entry's title and username, those of
+  databases that opt out included, and `ssh_approve`. The extension can't
+  open a socket itself, so what this socket speaks bounds what the
+  extension can do, even one a page has taken over. On one socket the
+  daemon couldn't bound it, since kpa can't tell the host's connections
+  from the CLI's ([`threat-model.md`](./threat-model.md) NG-1).
+- **It has a version of its own.** `control` refuses a request of another
+  version ([`protocol.md`](./protocol.md) § Version), which suits a CLI
+  installed with its daemon. The extension updates apart from kpa
+  (§ 9.2), in a browser that stays open for days, so on `control` every
+  change to that protocol would stop filling until the extension caught
+  up.
+
+### 7.4 The protocol
+
+Every request carries `v` and `op`, and every answer `v` and `ok`, as on
+the control socket.
+
+| Request | Carries | Answer |
+| --- | --- | --- |
+| `logins` | `origin` | `logins`: per match its `db`, `uuid`, `title` and `username` (each left out when protected or empty) and `has`, which of `username`, `password` and `totp` it has; `locked`: the locked databases that serve logins |
+| `search` | `origin`, `query`: at most 256 bytes | `results`: at most 20, each with a login's `db`, `uuid`, `title`, `username` and `has`, the `host` of its URL (left out when there is none to show) and `matches_origin` |
+| `fill` | `origin`, `db`, `uuid`, `fields`: some of `username`, `password`, `totp`, and `from_search`, false unless given | `values`: each asked field's value, `totp` being the current code |
+| `unlock` | `origin`, `db` | once the database is unlocked; a database that is unlocked already answers at once |
+
+An `op` or a field this build doesn't know, and an origin that isn't one
+(§ 4.1), is `malformed_request`. So is a `fill` for no field: an answered
+fill counts as activity, and one that fills nothing would keep a database
+unlocked for nothing. A field named twice in `fields` is answered once.
+
+A `search` looks through the unlocked databases that serve logins, and
+finds an entry under the conditions `logins` offers it under, except its
+URL (§ 4.4). A locked database is neither searched nor listed: `logins`
+offers to unlock it. The query is split on whitespace, and each word must
+be somewhere in the entry's title, username or URLs (`URL` and
+`KP2A_URL*`), without regard to case; a query with no word finds nothing.
+What the user marked protected, a title, a username or a URL, is not
+searched, and a protected title or username is not shown. The matches for
+the page come first, in § 4.5's order, and then the others by title, with
+the databases' order breaking ties; the first 20 are answered.
+`matches_origin` says whether one of the entry's URLs matches the page, a
+protected one included. The `host` is that of the URL that matches the
+page, a protected one included, else of the first URL that isn't
+protected. A search is a read: it counts as no activity. The gate is
+`logins`'s.
+
+`fill` checks again that the entry is offered for the origin (§ 4.4), with
+the rule `logins` uses, or, with `from_search`, that it can be filled at
+all. A field the entry lacks, or a seed that makes no
+code, fails the whole fill with `field_empty`, and none of the others is
+answered. Its answer is serialized into a zeroizing buffer of exactly its
+size, as the control socket's are, and its values are held in zeroizing
+buffers and never shown by `Debug`. A database whose file changed since its
+unlock is locked by the read, as everywhere ([`design.md`](./design.md)
+§ Files and freshness): `logins` lists it under `locked`, and `fill`
+answers `stale`.
+
+An error answer carries `error`, usually the `db` it is about, and
+sometimes a `detail` for a person, never made from a request's content or
+from a database file's. The codes are `protocol.md`'s where it has them:
+
+| `error` | When |
+| --- | --- |
+| `version_mismatch` | the request's `v` isn't kpa's; the answer carries kpa's `v` |
+| `malformed_request` | not a request the socket knows (above, a query over 256 bytes included), a request with a file descriptor, a line over the cap, or, from the host, a frame over it |
+| `no_display` | the gate (§ 5.5); names no database |
+| `unknown_db` | the database isn't configured, or sets `serve_logins = false` |
+| `locked`, `stale` | the database is locked, or its file changed since its unlock and it is locked now |
+| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill |
+| `field_empty` | `fill` names a field the entry lacks, or a seed that makes no code |
+| `unlock_in_progress` | another unlock of the database is asking for the password |
+| `prompt_cancelled` | the unlock's prompt ended without a password: dismissed, unanswered in time, or ended by a lock |
+| `wrong_credentials` | the password or keyfile doesn't open the database |
+| `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
+| `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
+| `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
+
+**The version.** `v` is this protocol's own, a number that changes when a
+request or an answer does: kpa speaks 2. The extension
+and kpa update separately, so a request with another `v` is answered with
+the one kpa speaks, whatever else it holds, and the popup says which side
+to update. A request of another version is told so even when its `op` is
+one this build doesn't know.
+
+**What the background adds.** The popup talks to the background in the same
+shape: `{v, ok: true, …}` or `{v, ok: false, error, detail?}`. A `logins`
+answer says which `origin` it is for and, when there is a match, carries
+`page`, what the find script found (`{signup, fields}`, null if the script
+couldn't run) and the `documentId` it ran in, and `previous: {db, uuid}`
+when the tab's last pick wrote a username and nothing more, less than five
+minutes ago, and kpa lists that entry for this page (§ 5.4). A `fill` answer is
+`{written, left}`: the kinds written and those left alone with the reason,
+never a value. A `search` answer is kpa's; when the popup asks the
+background to look at the page (`lookAtPage`) and the search found
+something, it also carries `page` and `documentId`, for a page kpa had no
+login for, where the find script hadn't run. A `fill` message that carries
+`fromSearch` is sent to kpa as `from_search`. A `search` message whose query
+isn't text is `malformed_request`, and the background refuses both before it
+asks kpa. The background raises four errors of its own:
+`unsupported_page` (the tab isn't `http` or `https`), `origin_changed` (a
+pick for a page that isn't the one listed), `fill_failed` (the script
+couldn't write into the page) and `host_unavailable` (the browser couldn't
+start or keep the host: it isn't installed, or it exited without
+answering). A `version_mismatch` carries the extension's own version as
+`extension_v`. The content script's `refresh-badge`, and the `has-login-form`
+and `stop` messages the background sends it, are the badge's (§ 5.8).
+
+## 8. Configuration
+
+| Setting | Where | Default | Meaning |
+| --- | --- | --- | --- |
+| `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
+
+```toml
+[[database]]
+name = "personal"
+path = "~/vaults/personal.kdbx"
+
+[[database]]
+name = "work"
+path = "~/vaults/work.kdbx"
+serve_logins = false        # never offered or filled in a browser
+```
+
+An unknown key in `[[database]]` is a config error naming it: a misspelt
+`serve_logins` would otherwise serve the database it was meant to keep
+out. When every database sets `serve_logins = false`, kpa opens no browser
+socket. [`config.example.toml`](../config.example.toml) documents the key.
+
+## 9. Installing
+
+### 9.1 What is installed
+
+Per user:
+
+1. **The extension**, in each browser profile (§ 9.2).
+2. **A host manifest**, `kpa.json`, in each browser's directory for them:
+   `~/.mozilla/native-messaging-hosts/` for Firefox,
+   `~/.config/chromium/NativeMessagingHosts/` for Chromium, and each
+   other Chromium-based browser's own (`~/.config/google-chrome/`,
+   `~/.config/BraveSoftware/Brave-Browser/`, `~/.config/vivaldi/`), under
+   `$XDG_CONFIG_HOME` where it is set. It names
+   `kpa-browser-host` by absolute path and the extension that may start
+   it, by id:
+
+```json
+{"name": "kpa", "description": "kpa", "type": "stdio",
+ "path": "/path/to/kpa-browser-host",
+ "allowed_origins": ["chrome-extension://<id>/"]}
+```
+
+   Firefox's has `allowed_extensions` with the extension's id instead of
+   `allowed_origins`.
+
+The extension's manifests fix its ids. Chromium derives an id from the
+public `key` in `manifest.chromium.json`: the first 16 bytes of the
+SHA-256 of the key's DER, in hex, with the digits 0 to f written as a to p.
+Firefox's is the `gecko.id` in `manifest.firefox.json`. The Nix package
+derives both ids from those files when it builds, and `kpa browser
+register` holds them as constants that a unit test checks against the
+files, so no manifest names an id the extension doesn't have.
+
+The user doesn't write the manifests: the home-manager module links them
+(§ 9.3), `kpa browser register` writes them without it (§ 9.4), and a
+browser package that takes a list of native messaging hosts finds them in
+kpa's package (§ 9.3).
+
+### 9.2 The extension's packages
+
+The extension's version is kpa's, read from `Cargo.toml` when the trees are
+built (`nix build .#extension-chromium`, `.#extension-firefox`), so
+release-please's bump of `Cargo.toml` is the only bump a release needs.
+Each release builds two packages:
+
+- **Chromium-based browsers** load the extension unpacked, with the
+  browser's developer mode on. Its manifest carries a fixed public `key`,
+  which fixes its id, so the host manifest can name it. The release
+  attaches the directory as a zip.
+- **Firefox** keeps only extensions Mozilla has signed. The release
+  workflow has each version signed through addons.mozilla.org's unlisted
+  channel, which signs without listing or review, and attaches the
+  signed `.xpi`. Its manifest carries a fixed `gecko.id`. A build between
+  releases is unsigned: Firefox loads it as a temporary add-on, or keeps
+  it in the Developer Edition, Nightly and ESR builds with signature
+  checks turned off.
+
+`.github/workflows/extension-release.yml` runs when a release is published,
+and by hand. It builds both trees and checks that the version in each is
+the release's tag, so a tag on a commit that wasn't bumped fails before
+anything is signed or attached. It packs the Chromium zip, lints and builds
+the Firefox package with `web-ext`, signs it (`web-ext sign
+--channel=unlisted`), checks that each package is a zip whose manifest has
+the right version (Firefox's the right id, Chromium's its `key`), and
+attaches them to the release. The signing credentials are repository
+secrets that reach the signing step's environment alone, and the job has
+no permission beyond writing the release's assets. Without the
+credentials, as in a fork, the signing is skipped and the release carries
+the Chromium zip alone: an unsigned Firefox package is never attached.
+Run by hand, the workflow builds and checks both packages and signs and
+uploads nothing. It is a workflow of its own, apart from release-please's,
+so that the dry run doesn't run release-please.
+
+The extension doesn't update itself: a new kpa release comes with new
+packages to install, and until then the popup reports a version mismatch
+if the protocol changed. A Firefox package that fetched each release's
+update on its own would run ahead of a kpa its user has pinned.
+
+### 9.3 The home-manager module
+
+`services.kpa.browsers` lists the browsers to write host manifests for
+(`"firefox"`, `"chromium"`, `"google-chrome"`, `"brave"`, `"vivaldi"`),
+none by default. For each one listed, the module links the package's
+manifest where that browser reads it: `~/.mozilla/native-messaging-hosts/`
+for Firefox, `NativeMessagingHosts/` under the browser's directory in the
+config home for the others. When a Chromium-based browser is listed, it
+also links the unpacked Chromium extension at a stable path,
+`$XDG_DATA_HOME/kpa/browser-extension` (`xdg.dataFile`), the one to load,
+so an upgrade reaches the browser at its next start. Firefox needs no
+unpacked tree, so listing it alone links none. Installing the extension in
+a profile is the user's step. The option requires `services.kpa.enable`,
+which an assertion checks.
+
+The package generates the manifests, so they carry the ids derived from
+the extension's own manifests (§ 9.1) and the module and `kpa browser
+register` can't name different ones. It carries them at
+`etc/chromium/native-messaging-hosts/kpa.json` and
+`lib/mozilla/native-messaging-hosts/kpa.json`, where browser packages that
+take a list of native messaging hosts look for them, each naming
+`kpa-browser-host` in the package by its store path, and the unpacked
+Chromium extension at `share/kpa/browser-extension`.
+
+### 9.4 Without home-manager
+
+`kpa browser register` needs no daemon. It writes `kpa.json` into the
+manifest directory of each browser § 9.3 lists whose own configuration
+directory exists (`~/.mozilla` for Firefox, the browser's directory in the
+config home for the others), and says on stdout what it did for each:
+wrote it, found it already up to date, or left it alone as managed
+elsewhere. With no such browser it prints `wrote nothing: no supported
+browser has a configuration directory` and exits 0.
+
+It names `kpa-browser-host` by the path it is found at on `PATH`, without
+following links: a Nix profile's `bin/kpa-browser-host` is a link that
+outlives an upgrade, while the store path behind it can go at the next
+garbage collection. A relative `PATH` entry is skipped, since a manifest
+needs an absolute path, and the command fails if the host isn't on `PATH`.
+
+- A manifest already as it would write it is left alone, so the command
+  can run again after kpa moves.
+- A manifest that is a link is left alone and reported as managed
+  elsewhere, with exit status 0: a package manager or a home-manager
+  module almost always owns it, and a file in its place would make that
+  owner's next activation fail.
+- A new manifest takes the old one's place whole, written to a temporary
+  file and renamed, so a browser never reads half of one.
+- A browser whose manifest can't be written is reported on stderr and the
+  command exits non-zero, but the other browsers are still written.
+
+The browsers' directories come from `$HOME` and `$XDG_CONFIG_HOME`. A
+variable that is empty or holds a relative path counts as unset, as the
+XDG Base Directory specification says, and `kpa serve` and every other
+command find their config file by the same rule.
+
+### 9.5 Sandboxed browsers
+
+A Flatpak or Snap browser can start a native host only inside its sandbox,
+where kpa's socket isn't reachable, so its extension reports kpa as not
+installed. kpa doesn't support them.
+
+### 9.6 Day to day
+
+| Action | What happens |
+| --- | --- |
+| Pressing the shortcut, or clicking the toolbar button, on a site's login page | It lists the site's logins from the unlocked databases, and an `Unlock` button per locked one. The fields a pick would fill are highlighted, and each login says which it fills |
+| Opening the popup on a page kpa reads wrong | The highlight is on the wrong fields, or missing: the user closes the popup and uses `kpa pick` instead |
+| Picking a login: Enter for the first, 1 to 9 for the others | Its username and password are filled, and the caret is in the password once the popup has closed. The user submits the form, with Enter if they like |
+| Opening the popup on a sign-up form | Nothing is highlighted, and the popup says the page looks like a sign-up |
+| Opening the popup on a change-password form | The current password's field is highlighted, and a pick fills it alone |
+| Picking a login on a username-only page | The username is filled; on the password page that login is listed first, selected and marked `last pick`, so Enter fills the password |
+| Picking a login on a page asking for a code | The current TOTP code is filled |
+| Pressing `/` and typing | The search field takes the text; the results, from every unlocked database, take the place of the page's logins, with a count, and the Unlock lines go. A result that isn't for this page shows its host in the warning colour behind a ⚠, or `no URL` |
+| Picking a search result for another site, or with no URL | The page's fields are filled as for any login, with no prompt |
+| Pressing Esc | In the search field, it clears the field and brings the page's logins back; elsewhere, the popup closes |
+| Picking `Unlock work`, by click, Enter or its number | The popup waits; kpa asks `Unlock database work to find a login for example.com?`; once it is answered, the popup, if it is still open, lists the database's logins, and opening it again does |
+| A pick of a login whose database has locked or changed on disk since the list | The popup lists again and says the database is locked |
+| A site with no login in kpa | The popup says so |
+| Turning on the badge in the extension's settings | The browser asks to allow the extension to look at every page. Once it is allowed, the toolbar icon shows the number of logins kpa has for a page with a login form, and nothing for none |
+| Turning the badge off, or taking the permissions back in the browser | The content script stops and every badge goes |
+| An `http` page of a site saved as `https` | No login is offered |
+| Screen locked, or the browser outside the desktop | The popup says kpa can't fill here |
+
+## 10. Claims
+
+What kpa claims here and what it accepts, in the terms of
+[`threat-model.md`](./threat-model.md), which carries them as G-3.7, G-12.6
+and G-16, and in the clauses and threats those cite.
+
+**The boundaries.** kpa's browser socket (TB-9), whose untrusted side is
+every process of the user: the host a browser starts, and anything else
+running as the user. And the page (TB-10), whose untrusted side is
+everything it can do to the fields the extension reads and fills.
+
+**Claims**
+
+- **Read-only holds** (G-1). No request writes a database, and the daemon
+  writes no file for the browser. The one file kpa writes for it is a host
+  manifest, from `kpa browser register`, which the user runs (§ 9.4).
+- **Secrets leave by a second route** (G-3.7): a `fill` answer on the
+  browser socket, carrying only the fields the request names (username,
+  password, the current TOTP code; never notes, other fields, attachments
+  or the TOTP seed), of an entry offered for the origin the request
+  claims, in a database that doesn't opt out, for a requester on the
+  desktop while the display session is active and unlocked. No other
+  response on any socket carries a secret.
+- **The extension reaches only what the socket speaks** (G-16.1): a site's
+  logins, a search, a fill and an unlock. It can't `list`, `copy` or `ssh_approve`,
+  and can't reach a database that opts out, even once a page has taken it
+  over.
+- **A page gets only what is filled into it**, after a pick on its own tab
+  (G-16.2, G-16.3). It can't start a fill or list logins, and can't tell
+  the extension is installed before the popup is opened on its tab, unless
+  the user has turned on the badge (§ 5.8), whose content script changes
+  nothing in the page and gives it nothing to see. A login is filled only
+  into the fields highlighted before the pick, in a frame of the origin kpa
+  matched, never into a field the user can't see, and never submitted.
+  Where the browser names documents, a tab that has moved to another origin
+  since the list gets nothing (§ 5.4).
+- **A login goes only to the hosts its entry names**, for the fills the
+  extension makes from the page's own list (G-16.4, § 4.3): a look-alike
+  domain, a parent domain and an `http` page of an `https` site get
+  nothing. A fill of an entry the user found by a search skips that rule and
+  nothing else (§ 5.5).
+- **No prompt where nobody can see it** (G-12.6). An unlock from the popup
+  is asked on screen only, for a requester on the desktop while the display
+  session is active and unlocked.
+- **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
+  unlock prompt in flight. The answer's buffers in kpa and in the host are
+  zeroized.
+- **Nothing persisted** (G-4). The extension stores nothing on disk and
+  keeps in memory, for five minutes, only the database and uuid of an entry
+  picked for a username (§ 5.4), none of which is an asset; and a fill's
+  log line names the entry and fields, never the site.
+- **The socket's input is only data** (G-11). Requests are bounded, a
+  malformed or flooding client is refused without crashing the daemon, and
+  the decoder and the host's frame reader are fuzzed.
+- **Entry content is only data** (G-10). Titles and usernames are shown as
+  text in the popup, and entry URLs are parsed for matching, never fetched.
+  A search shows the host of one, as text.
+
+**Accepted**
+
+- **Any process of the user can reach the socket and fill any login, for
+  any origin it claims** (NG-1, T-18), as it can `copy` it, and can search
+  the titles, usernames and URL hosts of the unlocked databases that serve
+  logins, as it can `list` them. Matching keeps
+  the user's own clicks from filling the wrong site; it is not a boundary
+  inside the uid.
+- **The origin is the browser's word**, passed on by the extension
+  (ASM-9). The popup shows the logins kpa matched for it.
+- **The extension is trusted inside the browser** (ASM-9, NG-5). It sees
+  the logins it lists and the values it fills. A compromised extension
+  gets those for the tabs it is opened on.
+- **What the page does with a filled value** (NG-5). A page on a host an
+  entry covers gets that entry's values when the user picks it there:
+  through a flaw in the site, or content of someone else's on a subdomain
+  the entry's URL covers.
+- **Whoever writes entries in a served database can add a login** (ACT-4,
+  T-13). An entry planted with a site's URL, or with a public suffix as its
+  URL, shows up under the title its author chose. Filling it gives the page
+  its author's values, nothing of the user's.
+- **The badge asks kpa without the popup** (T-26, T-28). With it on, the
+  extension reads every `http` and `https` page for a login form and asks
+  kpa for the logins of the origin of those that have one, at most about
+  twice a second for a page that adds and removes a form. The count goes to
+  the icon and never to the page.
+- **The browser holds what it is given** (NG-5). The values pass
+  through the extension's JavaScript, which can't zeroize them, and the
+  page's fields.
+- **The window on Firefox 140 to 152** (T-26). Where the browser names no
+  document, a tab that moves to another origin between the origin check and
+  the write can receive the values in the extension's isolated world, where
+  the fill script finds none of the fields it was given and writes nothing.
+
+## 11. Code
+
+One front end, a second binary and the extension, and the reads they need
+from the core. [`module-structure.md`](./module-structure.md) has every
+subsystem.
+
+| Subsystem | Is | Uses |
+| --- | --- | --- |
+| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the host's relay, and `kpa browser register` | `databases`, `otp`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
+
+```
+src/
+  bin/kpa-browser-host.rs   hardening, then the host's relay
+  frontends/browser/
+    mod.rs              the socket's path; the Api, its gate and one arm per op
+    proto.rs            requests, answers and errors; the protocol's version
+    origin.rs           the page's origin, and an entry URL's scheme, host and port
+    matching.rs         an entry's URLs against an origin, and which entries are offered
+    logins.rs           the listing and its order
+    search.rs           the search: its results and their order
+    fill.rs             the fill
+    unlock.rs           the unlock from the popup, and its message
+    host.rs             kpa-browser-host's relay: frames in and out, one connection each
+    register.rs         the host manifests, and the browsers' directories for them
+    cli.rs              kpa browser register: find the host on PATH, register, say what was done
+extension/
+  manifest.json         what both browsers read
+  manifest.chromium.json, manifest.firefox.json
+                        the keys one browser reads alone, added at packaging
+  background.js         native ports, the tab's origin, injecting the scripts, the badge
+  popup.html, popup.js  the list of logins, the search and the pick
+  options.html, options.js
+                        the settings page: the badge's switch
+  finder.js             finding the fields: a page's forms, and the gate a field passes
+  find.js, fill.js      highlighting the fields found, and filling them
+  watch.js              the content script: whether a page has a login form
+  icons/                kpa's padlock, as PNGs
+  test/                 the extension's tests (below)
+nix/
+  extension.nix         each browser's tree
+  package.nix           the host's manifests and the unpacked extension, in the package
+  hm-module.nix         services.kpa.browsers
+.github/workflows/extension-release.yml
+                        the release's packages
+```
+
+- **`databases`** knows the two KeePass conventions the front end needs
+  and no `keepass` type leaves it: `Entry::in_recycle_bin`, and
+  `Entry::hidden_from_browsers`, true when the entry or a group above it
+  carries `BrowserHideEntry` set to `true`. `keepass` reads a custom-data
+  value that decodes as base64 as bytes, and `true` does, so the text and
+  the bytes base64 makes of it both count. The front end reads the rest
+  through `Entry::fields()` like any reader: the `URL` and `KP2A_URL*`
+  fields, the title and username, and which of username, password and seed
+  an entry has (`otp::has_seed`, with `otp::code` making the code).
+- **`config`** has `serve_logins` on `[[database]]`, which refuses unknown
+  keys. It finds its default file, and expands `~/`, through `paths`, whose
+  `home_dir` and `config_dir` the browser directories use too.
+- **`transport`** serves the control and the browser sockets: a front end
+  gives it a `Handler`. `authz::may_receive_secret`, the gate `copy` and a
+  fill share, is `authz`'s.
+- **`hardening`** holds the call that forbids core dumps, which both
+  binaries make first.
+- **`prompt`**'s data needs no change: a question's data fields are its
+  asker's, and the unlock's `site` is the browser front end's.
+- **Portability.** The socket, the host and the extension are OS-neutral.
+  Who is asking goes through the request-origin seam
+  ([`portability.md`](./portability.md)); the socket's path is
+  `frontends::browser::socket_path(runtime_dir)`, under the runtime
+  directory `paths` resolves; `register.rs` is the host-manifest seam. On
+  macOS, host manifests have other directories and the same code serves
+  Chromium and Firefox there.
+- **Dependencies.** `url`, for parsing entry URLs and putting hosts in
+  their ASCII form. The extension has none.
+
+**Testing**
+
+- **Matching** alone: the rule's table (§ 4.3), scheme-less values, ignored
+  schemes, wildcard patterns, IP addresses, IDN hosts, trailing dots,
+  `KP2A_URL` fields, protected URLs, the hide mark on an entry and on a
+  group, the recycle bin, entries with no username, password or seed, and
+  the order. A query's words found in a title, a username and a URL
+  without regard to case, all of them needed, nothing found by a protected
+  value, `matches_origin` by closeness, and which host is shown.
+- **The front end** against a real `Databases`, with scripted prompts,
+  through its socket (`tests/browser.rs`): the gate on every refused
+  combination, a database that opts out, a fill asking for a field the
+  entry lacks, an entry that stops matching, a changed file, a version
+  mismatch, the unlock's prompt and its data, a search's results, order,
+  cap of 20 and gate, and a fill of a searched entry (filled for a page its
+  URLs don't name; refused for the recycle bin, the hide mark, nothing to
+  fill, an opted-out or a locked database). The races are tests: a lock
+  while the unlock prompt is up, the display session locking between the
+  unlock's token and its gate, and a screen that locks while a fill waits.
+  Through `kpa serve`: the socket is bound, there is none when every
+  database opts out or without a runtime directory, and a bind that fails
+  stops the daemon. A test pins the fill's log line.
+- **The host**: its relay against a socket in a scratch directory (a round
+  trip, several frames, an oversized frame and the frame after it, a frame
+  of exactly the cap, no daemon, a daemon that closes without answering, an
+  answer of exactly 1 MiB and one byte over, stdin closed between frames
+  and at every cut point inside one, the buffer all zero after a wipe); and
+  the real binary, started with Chromium's arguments, Firefox's, none and
+  hostile ones, checking several frames, a clean exit when stdin closes,
+  no `XDG_RUNTIME_DIR`, and that its `/proc/<pid>/mem` can't be opened.
+- **Registering**: the real `kpa` against a scratch home and `PATH`
+  (`tests/browser_register.rs`): only the browsers present get manifests,
+  each in its own directory, a configuration home of its own moves the
+  Chromium-based ones, the contents of each manifest with the Chromium id
+  derived from the extension manifest's key, a link on `PATH` kept as a
+  link, a second run that changes nothing (the manifests' directory is
+  read-only, so a write would fail), a manifest that names another host
+  rewritten, a manifest that is a link left alone while the others are
+  written, no host on `PATH`, no browser installed, and one browser failing
+  without stopping the others.
+- **Fuzzing**: `browser_request` drives the socket's decoder, and
+  `browser_host_frames` the relay with arbitrary stdin bytes.
+- **The extension**: `node --test "extension/test/*.test.js"`, with Node's
+  built-ins only. The scripts run unmodified in `node:vm` with a small fake
+  DOM and a fake `chrome`. They cover the background's requests and answers
+  (the origin forms, the two kinds of unreachable, the version mismatch in
+  both directions, an unlock that outlives the popup, the sender check, what
+  a fill asks of kpa and injects, the origin read again, values never
+  returned, a search and a fill from one), the popup's rows, squares,
+  numbering, keys and states, its search field and results, the pick that
+  carries over (what is kept and for how long, when it is cleared and
+  offered, the popup's order and note), the fill's
+  focus (the field written last keeps it and isn't blurred, a kind left
+  alone keeps it on the last field written, a field the page removes when
+  the one before it is blurred is left alone), the badge (the
+  content script registered with the permissions and unregistered without
+  them, the counts, who may refresh it), the content script, the settings
+  page against fakes, and the manifests (permissions, optional host
+  permissions exactly `http` and `https`, no content script, each icon a
+  PNG of the size it names).
+  CI runs them in its `extension` job, which also builds both trees.
+- **Finding and filling the fields**, in a flake check (`extension-find`)
+  that runs `find.js` and `fill.js` in headless Chromium and Firefox,
+  inside the Nix build sandbox, so pages lay out as a user's would. Test
+  pages, each of a shape § 5.2 names or turns down (a sign-up form beside a
+  login form, sign-up and change-password forms with and without
+  `autocomplete` marks, a search box, a newsletter box, hidden forms, a
+  covered field, fields in open and closed shadow roots, same-origin and
+  other-origin frames, a login in a frame that loads a second late, a
+  postal code field beside a code field), name the
+  fields each must find. The check also verifies the highlight's priority
+  and offset, that a second run finds the same, and that giving the page
+  the focus back restores its inline styles exactly. Fill pages cover a
+  login form, a one-time-code field, a row of six digit fields and one of
+  another length, a short `maxlength`, a field hidden or removed after it
+  was found, a fill after the highlight had gone, a fill for another
+  origin, a tab that moved to another origin before the fill, and a
+  same-origin frame. A page tracks its fields' values the way a framework
+  does, and each filled field must get `focus`, `input`, `change` and
+  `blur` in order, the field written last excepted: it isn't blurred and is
+  the page's active element once the fill is done. No other field gets any
+  event. Both browsers always run:
+  one that doesn't start fails the check. The test's copy of each tree grants the
+  optional hosts, standing in for the toolbar click and for the user
+  allowing the badge, so that the background registers the content script
+  itself, and adds a driver page that injects the shipped scripts; nothing
+  test-only is in the shipped files. For every test page the check also
+  asks the real content script whether the page has a login form (yes on
+  the login pages; no on sign-up, search, newsletter, hidden and covered
+  forms), follows a form inserted, revealed and removed late, and reads the
+  page's own record of every change made to it: none from the content
+  script. In Firefox it runs the opt-in too, from the settings page: the
+  shipped tree starts with no host granted, the switch is pressed with the
+  keyboard, and the background registers the content script and runs it in
+  the page already open; pressing it again takes the hosts back, and the
+  script is unregistered and the open page's copy stops. CI runs the check
+  as a step of the `extension` job.
+- **End to end**, in a flake check (`browser-e2e`, from
+  `nix/browser-e2e-check.nix` and `extension/test/e2e/`): a NixOS VM with a
+  real `kpa serve`, run as the user's service so that the host a browser
+  starts counts as on the desktop, the package's own host and manifests,
+  and the extension's trees as they ship, in headless Chromium and Firefox,
+  filling pages the VM serves. Each browser runs a login form, a username
+  page then a password page, a code page with one field and with a row of
+  digit fields, a frame of the same origin, a frame of another origin (the
+  page's own form is filled, and the frame, which reports every event on
+  its fields to the server, hears nothing), an `http` page for an `https`
+  entry (nothing is listed, and a fill is `not_found`), a fill after the
+  page was reloaded (the old document's fill is refused and the reloaded
+  page holds nothing), a locked database unlocked from the popup (with the
+  prompt's message and data checked and the logins listed and filled
+  after), a search that finds an entry with no URL at all (a fill of it
+  that isn't marked as from a search is `not_found`, and the marked one
+  fills the page), a sign-in over two pages (on a site with two logins,
+  the second listing names the first page's pick as `previous`, a pick of it
+  writes that login's password, and after it nothing is offered), and the
+  badge: the count on a login page, in its
+  colours; none for a page without a login form, a site kpa has no login
+  for, or a locked database, which raises no prompt until it is unlocked
+  from the popup; a form that arrives late is found, and the badge goes
+  when the tab moves to a page without one. After each fill the field
+  written last is the page's active element. The gate is exercised for real:
+  the same user's `logins` request through the same host is answered
+  `no_display` from the test's shell, outside the desktop, and is answered
+  from the user's service manager. What stands in for something:
+  - A headless browser can't click the toolbar button or open the popup, so
+    a driver page sends the shipped background the messages the popup
+    sends, through a hook that answers with the background's own handler.
+    The answers are the shipped code's, with the host and `kpa serve`
+    behind it. The popup's UI and the background's check that only the
+    popup may ask are the Node tests'.
+  - The driver page, the hook and the optional hosts, granted as host
+    permissions, are in the test's copy of each tree alone. The grant
+    stands in for the tab access a click gives and for the user allowing
+    the badge in the settings, a prompt a headless browser can't answer
+    (the Node tests cover the grant and its revocation with fakes). The
+    test asserts that the shipped trees have no host permission, exactly
+    the optional hosts `http://*/*` and `https://*/*`, no declared content
+    script, the settings page, no web-accessible resource, no
+    `externally_connectable` key, and only the extension's own files.
+  - The unlock prompt is a script that writes down what it was asked and
+    answers with a throwaway password. The pages are plain HTTP on
+    `*.localhost` names, which a browser resolves to the machine itself;
+    there is no TLS.
+  - The display session is a console login: logind gives the user a `tty`
+    session, which kpa treats as their display session when no graphical
+    one exists. A Wayland or X11 session isn't exercised.
+  - The host manifests are linked with `systemd.tmpfiles` and
+    `environment.etc`, not through the home-manager module.
+  - Both browsers in the VM name documents, so the fill's pinning is what is
+    exercised; the origin check for a browser without `documentId` isn't,
+    and the test says which path it ran.
+
+  CI runs the check in its `browser-e2e` job, which lets the runner's user
+  have KVM before Nix is installed. Without KVM the VM boots in software
+  and the check takes minutes.
+- **The home-manager module**, in a flake check (`hm-module-browsers`,
+  `nix/hm-module-check.nix`) that evaluates it against stubbed
+  home-manager options, since the flake has no home-manager input: several
+  lists of browsers and what each links (both manifests and the extension;
+  nothing beyond the config file for none; no extension for Firefox alone;
+  each Chromium-based browser in its own directory), that the sources point
+  into the package, that both manifests name the package's host and the
+  ids of the extension's manifests, and that the assertion fails when the
+  service isn't enabled. It shows what the module defines for `home.file`,
+  `xdg.configFile` and `xdg.dataFile`, not what home-manager does with
+  them when it builds a generation.
+
+## Sources
+
+- [Native messaging (MDN)](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)
+- [Native messaging (Chrome)](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
+- [`activeTab` (Chrome)](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
+- [Signing and distributing an add-on (Firefox Extension Workshop)](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
+- [DOM-based extension clickjacking (Marek Tóth, 2025)](https://marektoth.com/blog/dom-based-extension-clickjacking/)
