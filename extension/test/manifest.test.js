@@ -96,3 +96,12 @@ test('Firefox: a braced GUID, version 140, no data collected', () => {
   assert.equal(gecko.strict_min_version, '140.0');
   assert.deepEqual(gecko.data_collection_permissions, { required: ['none'] });
 });
+
+// Firefox for Android has no native messaging, so kpa doesn't run there. The
+// key only keeps addons.mozilla.org's validator from reading the desktop
+// minimum as Android's: 140 predates `data_collection_permissions`, which
+// Firefox for Android takes from 142.
+test('Firefox for Android: version 142, where data_collection_permissions begins', () => {
+  const settings = manifest('manifest.firefox.json').browser_specific_settings;
+  assert.deepEqual(settings.gecko_android, { strict_min_version: '142.0' });
+});
