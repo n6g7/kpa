@@ -11,19 +11,21 @@ were enumerated per trust boundary with STRIDE. The ID prefixes (`A-`,
 them in findings. IDs are stable: retire an entry rather than renumber.
 
 Mechanisms and their rationale live in [`design.md`](./design.md),
-[`headless.md`](./headless.md) and [`ssh-agent.md`](./ssh-agent.md). This
+[`headless.md`](./headless.md), [`ssh-agent.md`](./ssh-agent.md) and
+[`browser.md`](./browser.md). This
 file states *claims*, not implementation status — whether the code meets a
 claim is exactly what a review checks.
 
 ## 1. System
 
 kpa is a long-lived daemon (`kpa serve`) that holds one or more `.kdbx`
-files decrypted in memory. It has four front ends:
+files decrypted in memory. It has five front ends:
 
 | Front end | What it carries |
 | --- | --- |
 | Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
+| Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), and an unlock of a database that serves logins, asked on screen (`unlock`). It exists unless every database opts out of serving logins |
 | Tray | A status icon on the session bus: lock state, and a menu to lock and unlock |
 | Lock triggers | logind on the system bus (screen lock, suspend), an idle timer per database, and a vault file that changed on disk |
 
@@ -32,16 +34,30 @@ the one that also runs a program: it hands the index to the user's `fzf`,
 found on `PATH`, through a pipe, and sends a `copy` for the entry and field
 chosen there.
 
+The browser extension is the one client that writes a secret into a page.
+Opened from the browser's toolbar on a tab, it asks for the logins of the
+tab's origin or searches every entry by what the user types, highlights the
+fields a pick would fill, and on a pick writes
+the values kpa answers into those fields. A user who turns on its badge
+also has it read every page for a login form, and show on the toolbar icon
+how many logins kpa has for the origin of those that have one. It reaches
+kpa through `kpa-browser-host`, a program the browser starts for it, which relays each
+request line to the browser socket without reading it.
+
 The daemon asks the user two things: the master password, on screen through
 a configured prompt program or on the terminal a request passed, and whether
 a signature may be made, on screen through a second program. A prompt
 program is handed the question as a line of text, and the pieces it is made
 of as data.
 
-There is no operation that returns a secret to the caller (a signature is
-not the key), and none that writes a database. Besides its two sockets, the
-one file kpa creates is a cache of the SSH keys' public halves, so they are
-listed while their database is locked. Besides its config, the databases
+No operation on the control socket or the agent socket returns a secret to
+the caller (a signature is not the key), and none on any socket writes a
+database. `fill` on the browser socket returns the username, password or
+current code of one entry, to the extension's host (G-3.7). Besides its three
+sockets, the one file the daemon creates is a cache of the SSH keys' public
+halves, so they are listed while their database is locked. `kpa browser
+register`, which the user runs, writes the host manifest a browser reads, in
+the browser's own directory. Besides its config, the databases
 and their keyfiles, the files it reads are the `known_hosts` files config
 lists, to show the host a signature is for by its name.
 
@@ -57,6 +73,9 @@ graph LR
     serve <-->|"TB-6 D-Bus"| bus["tray host, logind,<br/>service manager"]
     serve -.->|"TB-7 must not cross"| disk["disk: swap, cores, logs"]
     serve -->|"public keys only"| cache["key cache"]
+    host["kpa-browser-host"] -->|"TB-9 browser socket"| serve
+    ext["browser extension"] -->|"native messaging"| host
+    ext <-->|"TB-10 fields read,<br/>values filled"| page["web page"]
     serve -->|"TB-3 entry content"| client
     client -->|"kpa pick: the index,<br/>on a pipe"| picker["fzf"]
 ```
@@ -82,7 +101,9 @@ The keyfile is plaintext at rest: its protection is the filesystem's
 Public keys are not assets. They are public by design, which is what lets
 the key cache hold them. Lock state, entry counts and entry UUIDs are not
 assets either: the tray shows the first two, and the log names an entry by
-its UUID. Nor are the hosts a key is used for: a host key is public, and
+its UUID, as the browser extension does, for five minutes, for the entry
+picked on a sign-in's first page (G-4.6). Nor are the hosts a key is used
+for: a host key is public, and
 the name shown for it is one a `known_hosts` file gives in the clear.
 Prompts, listings and the log name them.
 
@@ -91,17 +112,18 @@ Prompts, listings and the log name them.
 | ID     | Actor                                                                                                                 | In scope? |
 | ------ | --------------------------------------------------------------------------------------------------------------------- | --------- |
 | ACT-1  | Another local uid (other user, system service account)                                                                | Yes       |
-| ACT-2  | Network attacker                                                                                                      | Yes — kpa has no network surface of its own, and must not gain one. What a remote party sends reaches kpa only inside the agent protocol, through the user's own `ssh` (ACT-11, ACT-12) |
+| ACT-2  | Network attacker                                                                                                      | Yes — kpa has no network surface of its own, and must not gain one. What a remote party sends reaches kpa only inside the agent protocol, through the user's own `ssh` (ACT-11, ACT-12), and, for a page the user visits, as the origin the browser reports for the tab (ACT-13) |
 | ACT-3  | Whoever can write the `.kdbx` or keyfile but doesn't know the key: a sync service or sync peer, a backup restore, a shared drive | Yes |
 | ACT-4  | Author of entry content in a database the user can open — titles, fields, attachments: a colleague in a shared vault, an imported file | Yes |
 | ACT-5  | Careless same-uid software: clipboard-history managers, shell history, terminal scrollback, log collectors, crash reporters, backup/indexing tools — records what passes by, doesn't target kpa | Yes |
-| ACT-6  | Same-uid code running in a sandbox (Flatpak-style, container, browser renderer) that has been granted neither socket, or the agent socket alone | Yes |
+| ACT-6  | Same-uid code running in a sandbox (Flatpak-style, container, browser renderer) that has been granted neither the control socket nor the browser socket, or the agent socket alone | Yes |
 | ACT-7  | Someone with physical access: to a locked session, an unattended unlocked session (without the master password), a suspended machine, or a powered-off disk | Yes |
 | ACT-8  | Malicious code running unsandboxed as the user, persistently: it can wait for an unlock, log keystrokes, replace binaries | **No** — NG-1 |
 | ACT-9  | root, the kernel, firmware, hardware                                                                                  | **No** — NG-2 |
 | ACT-10 | Short-lived malicious code running unsandboxed as the user: a package install script, a one-off exploited process. It runs once, briefly, and doesn't persist | Partly — T-18 |
 | ACT-11 | A host the user forwards the agent to: its root, or anything there that can reach the forwarded socket. It sends what it likes on the forwarded connection, session-binds for further hosts included | Yes, for keys allowed on forwarded connections |
 | ACT-12 | An SSH server the user's `ssh` connects to, from this machine or from a forwarded host. It chooses the host key or host certificate, the session identifier and the signature that reach kpa in a session-bind, and which of the offered keys it asks a signature from | Yes |
+| ACT-13 | A web page the user visits, and whoever writes it or can put content on its site: its scripts, its frames, the fields and attributes the extension reads, and the fields it fills. It decides what a form looks like and what happens to a value once it is in a field | Yes, for what the extension reads and writes (T-26, T-27) |
 
 ## 4. Trust boundaries
 
@@ -109,12 +131,14 @@ Prompts, listings and the log name them.
 | ---- | ---------------------------------------------------------------------------------------------- | -------------- |
 | TB-1 | The control socket under `$XDG_RUNTIME_DIR`: uid separation via filesystem permissions. It accepts one inbound file descriptor with a request, a terminal, which the daemon writes a prompt to and reads A-1 from | Request bytes and the descriptor (ACT-1, ACT-6 must not reach it; ACT-5 clients may be buggy, and a same-uid client can pass any terminal it can open); for a client, whoever answers at the path (ACT-1 must not) |
 | TB-2 | Reading `.kdbx` and keyfile: header and KDF parameters before authentication, payload after     | File bytes (ACT-3) |
-| TB-3 | Decrypted entry content flowing out: to control clients and what they print, from `kpa pick` to `fzf`, to agent clients as identity comments, into prompt messages and their data, into the log | Entry content (ACT-4) |
+| TB-3 | Decrypted entry content flowing out: to control clients and what they print, from `kpa pick` to `fzf`, to agent clients as identity comments, to the browser extension's popup as the title and username of a login, into prompt messages and their data, into the log | Entry content (ACT-4) |
 | TB-4 | The clipboard (Wayland data-control): visible to every client of the compositor                | Readers (ACT-5) |
 | TB-5 | The prompt subprocesses: each is handed a message and the data behind it, in its environment; the unlock prompt's stdout carries the password, the confirm prompt's an `Allow` or a `Deny` | The user's view of a prompt: anything that can draw on screen (ACT-6) can imitate it (NG-8). The programs themselves are trusted (ASM-3) |
 | TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1) |
 | TB-7 | Process memory → anything persistent: files, logs (including kpa's own operation log, which a supervisor may persist), stderr, swap, core dumps, child argv/env | Everything persistent (ACT-5, ACT-7) |
 | TB-8 | The agent socket under `$XDG_RUNTIME_DIR/kpa/`, bound and checked like TB-1. Same-uid clients reach it directly; remote hosts reach it through a forwarding channel the user opened | Request bytes, session-bind contents (a host key or host certificate, a session identifier, a signature), and the data to be signed (ACT-5, ACT-6, ACT-10, ACT-11; inside a session-bind, ACT-12) |
+| TB-9 | The browser socket under `$XDG_RUNTIME_DIR/kpa/`, bound and checked like TB-1. The native messaging host a browser starts reaches it, and so does any other process of the user. A `fill` answer on it carries a secret out | Request bytes (ACT-1 and ACT-6 must not reach it; any process of the user can: NG-1, T-18); for the host, whoever answers at the path (ACT-1 must not) |
+| TB-10 | The page and the extension: what the extension reads of a page (the tab's frames, fields and their attributes, and, with the badge on, every page's, for a login form) and writes into it (the values of a fill), and what the page can observe or do in return | The page: its scripts, frames and markup (ACT-13) |
 
 ## 5. Assumptions
 
@@ -129,8 +153,9 @@ kpa (see §9).
   the built-in default, and `ssh_agent.confirm_prompt`), the `fzf` that
   `kpa pick` runs, every `$PATH` directory searched to find them, the paths
   the config points to, the `known_hosts` files it lists (by default the
-  user's and the system's) and kpa's cache directory are chosen by the user
-  and writable only by them, or by root. The prompt programs are trusted:
+  user's and the system's), kpa's cache directory and the native messaging
+  host manifests under the user's home are chosen by the user and writable
+  only by them, or by root. The prompt programs are trusted:
   the unlock prompt with the master password, which it doesn't store or
   send, and the confirm prompt to report the answer the user gave. Where
   their output channels lead is kpa's responsibility, not theirs (T-4).
@@ -184,6 +209,14 @@ kpa (see §9).
   channel with `is_forwarding` before a byte from the remote side crosses
   it, and binds a connection it authenticates on to that session. kpa tells
   forwarded use from local use by those bindings alone (NG-9).
+- **ASM-9** — The browser is trusted with the extension and the tab. It
+  keeps a page's scripts apart from the extension's, in a world of their
+  own that they can't see into or call; it starts `kpa-browser-host` only
+  for the extension the host manifest names, and runs only extensions the
+  user installed; and it tells the extension the tab's real URL. kpa trusts
+  it as it trusts the compositor (ASM-4): a compromised browser or
+  extension gets the logins it lists and the values it fills, for the tabs
+  the user opens it on (NG-5).
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
@@ -204,35 +237,40 @@ for a channel and G-4 for anything persistent:
 | Asset | May reach |
 | --- | --- |
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
-| A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field |
+| A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7) |
 | A-2 TOTP seeds, attachments, SSH private keys, old versions of entries | Nothing outside the process |
-| A-3 | The answers to `list`, `ssh_keys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a copied entry's title, in the log |
+| A-3 | The answers to `list`, `ssh_keys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them; the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a copied or filled entry's title, in the log |
 | A-6 | Signatures on the agent socket, under G-13 and G-14 |
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
   any file next to a database or keyfile, and never holds their fds beyond
-  the read. No request on either socket, no tray action and no lock trigger
+  the read. No request on any socket, no tray action and no lock trigger
   can cause such a write, and the agent takes no key (G-15). Besides its
-  sockets, the one file kpa creates is its own: the key cache, in its cache
-  directory (G-4).
+  sockets, the one file the daemon creates is its own: the key cache, in its
+  cache directory (G-4). The one other file kpa writes is a host manifest,
+  which `kpa browser register` writes in a browser's own directory when the
+  user runs it, and nowhere else.
 - **G-2 No access across the uid boundary.** No other uid and no network
-  peer can issue requests on either socket, read responses, receive a
+  peer can issue requests on any socket, read responses, receive a
   client's requests in kpa's place, or obtain A-1–A-3 or a signature from
   kpa by any channel. Two things qualify that. A host the user forwards the
   agent to reaches the agent socket through the user's own `ssh`, and gets
   what G-14 allows it. And what a prompt says is out of kpa's hands once a
   prompt program puts it on its command line (T-24).
-- **G-3 Secrets leave only by explicit `copy`, only to the clipboard.**
+- **G-3 Secrets leave only by an explicit `copy`, to the clipboard, or an
+  explicit `fill`, to the browser extension.**
   1. A-1 never leaves the process, and only the user's own typing enters
      it: on screen, into the prompt program, or on a terminal the daemon
      itself reads from. It is never in a request, never in a response, and
      never passes through a client: `kpa unlock` passes its terminal and
      sees no more than the answer. The daemon holds A-1 in a zeroizing
      buffer for that one unlock.
-  2. A-2 is never in a response on either socket, stdout, stderr, a log, an
-     error string, an identity comment, a prompt's message or data, the
-     tray, a child's argv or environment — only in the clipboard offer,
-     after a `copy` naming that exact field.
+  2. A-2 is never in a response on the control socket or the agent
+     socket, or on the browser socket except a `fill`'s (clause 7), and
+     never in stdout, stderr, a log, an error string, an identity comment,
+     a prompt's message or data, the tray, a child's argv or environment —
+     only in the clipboard offer, after a `copy` naming that exact field,
+     and in the answer to a `fill` (clause 7).
   3. `copy` itself offers only for a requester on the desktop, while the
      display session is active and unlocked (`docs/headless.md` § 5);
      anything else fails with `no_display` before the clipboard is touched.
@@ -245,8 +283,8 @@ for a channel and G-4 for anything persistent:
      or a protected Notes' *name* still appears there — a name alone
      carries none of A-2, the same way a title's existence isn't A-2
      either.
-  5. A TOTP seed never leaves the process: what `copy` offers for `totp` is
-     the code of the moment. "TOTP seed" means the entry's `otp` field or one
+  5. A TOTP seed never leaves the process: what `copy` offers and `fill`
+     answers for `totp` is the code of the moment. "TOTP seed" means the entry's `otp` field or one
      of its `TimeOtp-Secret`, `-Hex`, `-Base32` and `-Base64` fields (KeePass
      2.x's built-in TOTP), the ones kpa generates codes from: `list` never
      names them and `copy` answers `field_empty` for each. A seed stored
@@ -259,6 +297,24 @@ for a channel and G-4 for anything persistent:
      hands every attachment out only as a derive-only value, and the code
      that parses a key from one and signs with it (`ssh`) is the only reader
      outside tests that the build allows (below).
+  7. `fill`, on the browser socket, answers only the fields its request
+     names — the username, the password and the current TOTP code, never
+     Notes, another field, an attachment or the TOTP seed — of one entry
+     that is offered for the origin the request claims (`docs/browser.md`
+     § 4.4): its database is unlocked and serves logins (`serve_logins`
+     isn't `false`), and the entry is neither in the recycle bin nor marked
+     `BrowserHideEntry`. A fill the request says a search found
+     (`from_search`) skips the URL rule and nothing else. A field the entry
+     lacks fails the whole fill. It
+     answers only a requester on the desktop while the display session is
+     active and unlocked, as clause 3 says of `copy`: anything else is
+     `no_display`, before anything is listed, a `logins` request included.
+     `logins` and `search` answer titles and usernames, each left out when
+     protected (A-3), and `has`, which of the three fields an entry has; a
+     search also answers the host of one of an entry's URLs, the one that
+     matches the page or else the first that isn't protected, and at most
+     20 results for a typed query. No other
+     response on any socket carries a secret.
 
   What makes clauses 5 and 6 a rule of the build and not of review: a
   derive-only value is a `Secret`, which is not a reference to its contents
@@ -284,14 +340,15 @@ for a channel and G-4 for anything persistent:
   the KDBX decryption. The full fix is upstream: `StringValue` must
   deserialize `@ProtectInMemory` into `Value::protected`. Until then, a
   `list` that returns such a field violates G-3 and T-4 as written.
-- **G-4 No secret persisted.** kpa itself — the daemon and every CLI process
-  — never writes A-1 or A-2 to disk or to its own stdout/stderr, and
-  prevents its own core dumps.
+- **G-4 No secret persisted.** kpa itself — the daemon, every CLI process
+  and the browser host — never writes A-1 or A-2 to disk or to its own
+  stdout/stderr, and prevents its own core dumps.
   1. A-3 reaches stdout only as the answer the CLI was asked for: a
      listing, or the line `kpa pick` prints of the entry it copied from. The
      operation log names the operation, the database and how it ended. Of a
-     vault it carries an entry's UUID and, for a `copy`, the name of the
-     field copied and the entry's unprotected title; of an SSH key, its
+     vault it carries an entry's UUID and, for a `copy` or a `fill`, the
+     names of the fields and the entry's unprotected title, never the site
+     a fill was for; of an SSH key, its
      fingerprint and the name config gives it. Nothing else from a vault is
      logged, at any level (`docs/design.md` § Secrets). A signature's line
      also says what it was for and names the hosts its connection is bound
@@ -306,16 +363,23 @@ for a channel and G-4 for anything persistent:
      the read and puts it back.
   5. Keeping memory out of swap is the host's (ASM-6): kpa does not lock
      its memory.
+  6. The browser extension stores nothing on disk: no cache, no logins,
+     and no setting of its own, since the badge's switch is the browser's
+     record of the permissions. The one thing it keeps, for five minutes
+     and in the browser's session memory, is the database name and uuid of
+     an entry picked for a username, none of A-1–A-3 (§ 2). The host keeps no file, and the buffer it reads an answer into
+     is zeroized after each frame (G-6).
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
      `idle_timeout` without activity on it; on explicit request, from the
      control socket or the tray; and when its file is found changed (G-8).
   2. Activity is a successful `list` or `ssh_keys` of that database, a
-     successful `copy` from it, a successful local signature with one of
+     successful `copy` or `fill` from it, a successful local signature with one of
      its keys, and the unlock that installed it. Each database has its own
      idle timer, so using one does not keep another unlocked. `status`,
-     `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, listing identities,
+     `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `logins`, `search`, listing
+     identities,
      a forwarded signature, and refused or malformed requests are not
      activity.
   3. Locked means kpa has dropped that database and serves nothing from it
@@ -334,8 +398,12 @@ for a channel and G-4 for anything persistent:
      when the lock landed may finish.
   8. A pending request expires five minutes after it was last refused, and
      an approval for one signature after `ssh_agent.retry_window`.
+  9. A `fill` leaves nothing in kpa to expire: the values are in the answer
+     and then in the page's fields, not in kpa. A lock ends the prompt of an
+     unlock asked from the extension's popup as it ends any (clause 5).
 - **G-6 Lock clears what kpa owns.** On lock, every copy of A-2 that kpa
-  itself made or controls is zeroized, the agent's private keys included, and
+  itself made or controls is zeroized, the agent's private keys and the
+  host's buffer for an answer included, and
   so is every field value and attachment of the open database: a protected
   one by its `SecretBox` when it drops, an unprotected one overwritten in
   place before the database is dropped, which every lock, every unlock thrown
@@ -348,7 +416,7 @@ for a channel and G-4 for anything persistent:
   kpa no longer owns.
 - **G-8 Freshness.** kpa never serves data from, or signs with a key of, a
   database whose file has changed since unlock. The file is checked before
-  each use, by every request on either socket that reads or asks after the
+  each use, by every request on any socket that reads or asks after the
   database, `status` included, and one that doesn't answer the check in
   time counts as changed.
 - **G-9 Untrusted file input is only data.** A crafted `.kdbx` or keyfile
@@ -358,21 +426,31 @@ for a channel and G-4 for anything persistent:
   authenticates nowhere and kpa serves nothing from, the block that ends
   the payload and whatever follows it, are no part of that.
 - **G-10 Entry content is only data.** Entry fields and attachments (ACT-4)
-  cannot alter protocol framing on either socket, inject into the CLI's
-  terminal output, an identity comment or a log line, reshape the question
-  a prompt asks, or change which entry or field a `copy` resolves to. They
+  cannot alter protocol framing on any socket, inject into the CLI's
+  terminal output, the extension's popup, an identity comment or a log
+  line, reshape the question a prompt asks, or change which entry or field
+  a `copy` or a `fill` resolves to. They
   decide which SSH keys exist and what they are called, never their policy
   (G-13). In `kpa pick`, an entry's text stays inside its own line of the
   list, and the entry and field copied are those of the line the user
   chose. Nor can entry content crash or hang a request or an unlock, or
   make an unlock take memory out of proportion to its file. The same holds
   for the text a request carries (a database name, a login's user, a
-  signature's namespace, a command name) and for the name a host goes by,
-  from a `known_hosts` file or a host certificate.
+  signature's namespace, a command name, a page's host) and for the name a
+  host goes by, from a `known_hosts` file or a host certificate. In the
+  extension's popup an entry's text is shown as text, never as markup. An
+  entry's URLs decide which pages it is offered for (G-16.4) and what
+  a search finds, and nothing else: they are parsed, never fetched, and a
+  pattern or a value that isn't a URL with a host matches nothing. A search
+  shows the host of one, as text, and never finds an entry by what is
+  protected.
 - **G-11 Robust sockets.** Malformed, oversized, slow, or flooding clients,
-  on the control socket or the agent socket, are refused without crashing
-  the daemon or starving other clients, and forwarded connections cannot
-  take every slot on the agent socket.
+  on the control socket, the agent socket or the browser socket, are
+  refused without crashing the daemon or starving other clients, and
+  forwarded connections cannot take every slot on the agent socket. The
+  native messaging host is bounded the same way: a frame over the socket's
+  cap, a frame cut short, no daemon to ask and an answer over what a
+  browser takes end in an answer or a clean exit, never a crash or a hang.
 - **G-12 No prompt where nobody can see it.**
   1. A request from outside the desktop, or one that arrives while the
      screen is known to be locked, never raises a prompt on screen.
@@ -387,6 +465,14 @@ for a channel and G-4 for anything persistent:
      is kept pending for `kpa ssh approve`. The agent socket takes no
      terminal, so a locked database is unlocked with `kpa unlock`.
   5. Prompts take the screen one at a time.
+  6. An unlock from the browser extension's popup is asked on screen only,
+     for a requester on the desktop while the display session is active
+     and unlocked; anything else is `no_display`, and no prompt is raised.
+     The gate is read once the unlock has its token, so a screen lock
+     between the two either refuses the unlock or cancels its prompt. An
+     unknown database, one that opts out of serving logins and one whose
+     unlock is under way are answered before the gate, as `kpa unlock`'s
+     are.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
   prompt the user answers. Vault content cannot change a key's policy.
@@ -423,6 +509,49 @@ for a channel and G-4 for anything persistent:
 - **G-15 The agent never accepts a key or a secret.** Add, remove, `LOCK`
   and `UNLOCK` all fail, and so does every extension but session-bind and
   `query`. No password crosses the agent socket.
+- **G-16 The browser extension reaches only the browser socket, and a page
+  gets only what the user fills into it** (`docs/browser.md` § 4, § 5,
+  § 7.3).
+  1. What the extension can ask of kpa is what the browser socket speaks:
+     the logins that match an origin, a search of the logins by a typed
+     query, a fill of one of them and an unlock of a database that serves
+     logins. A search answers at most 20 entries, with no title or
+     username that is protected, and none of a database that opts out. It can't `list`
+     every entry, `copy`, approve a signature or reach a database that opts
+     out, even once a page has taken it over. It can't open a socket
+     itself, so the socket bounds it.
+  2. Nothing of the extension runs in a page until the user opens its popup
+     on that tab: it declares no content script, no web-accessible resource
+     and no host permission, only `activeTab` for the tab the popup was
+     opened on. A page can't start a fill or list logins, and can't tell the
+     extension is installed before then. The one exception is the badge,
+     which the user turns on in the extension's settings by allowing it to
+     look at every `http` and `https` page: the background then registers a
+     content script that reads the page for a login form, changes nothing in
+     it, and sends the background only that its answer changed. It runs in
+     the top frame, in the extension's isolated world, and the background
+     accepts its message from that frame alone. A page still can't start a
+     fill or read a login, and the count goes to the toolbar icon, never to
+     the page.
+  3. A page gets only the values a pick on its own tab fills into it. A
+     value goes only into a field the popup showed before the pick, in a
+     frame of the origin kpa matched, that the user can see and type into,
+     and the form is never submitted: the field written last keeps the
+     focus, for the user's Enter. The origin is the browser's report of
+     the tab's URL, never the page's word. Where the browser names
+     documents (Chromium 106 and later, Firefox 153 and later), a tab that
+     has moved on to another origin since the logins were listed gets
+     nothing.
+  4. An entry is offered, and filled from the page's list, only for the
+     pages its URLs name: the
+     page's host is the URL's host or a subdomain of it on a label
+     boundary, over the same scheme or an upgrade from `http` to `https`,
+     on the port the URL names if it names one. A look-alike domain, a
+     parent domain and an `http` page of an `https` site get nothing. There
+     is no public suffix list: an entry is the user's own statement of
+     where it belongs. A fill of an entry the user found by a search
+     (`from_search`) is the one exception: it skips this rule and nothing
+     else.
 
 ## 7. Threats
 
@@ -430,8 +559,8 @@ Format: **ID · title** (STRIDE) — actor · boundary · asset → goal.
 "Residual" is what remains after the design's response, and points to the
 non-goal that accepts it.
 
-**T-1 · Other uid reaches a socket, or answers in its place** (S, I, E) — ACT-1 · TB-1, TB-8 · A-1–A-3, A-6 → G-2  
-Response: both sockets live in `$XDG_RUNTIME_DIR/kpa/`, each created under
+**T-1 · Other uid reaches a socket, or answers in its place** (S, I, E) — ACT-1 · TB-1, TB-8, TB-9 · A-1–A-3, A-6 → G-2  
+Response: the three sockets live in `$XDG_RUNTIME_DIR/kpa/`, each created under
 umask `0177` so it is never connectable by others, mode `0600`; an empty or
 relative `$XDG_RUNTIME_DIR` is treated as unset; an existing parent
 directory must be owned by the user and not group- or world-writable;
@@ -451,19 +580,25 @@ Response: no listening network socket, no outbound connections. Agent
 forwarding is the one path from the network: it is reached only through
 the user's own `ssh` client, and G-14 confines it (T-20). The servers that
 `ssh` talks to reach kpa the same way, in what a session-bind carries
-(T-21). Any other network-reachable surface is a vulnerability.
+(T-21). A web page doesn't reach kpa: the extension asks for the tab's
+origin as the browser reports it, through native messaging, which the
+browser starts and the host relays to a Unix socket, not through a port on
+`localhost` (T-26). Any other network-reachable surface is a vulnerability.
 
-**T-3 · kpa modifies the vault** (T) — any · TB-1, TB-2, TB-8 · A-4 → G-1  
-Response: the control protocol has no write op; the agent answers every
+**T-3 · kpa modifies the vault** (T) — any · TB-1, TB-2, TB-8, TB-9 · A-4 → G-1  
+Response: the control protocol and the browser protocol have no write op; the agent answers every
 message that adds, removes, locks or unlocks with a failure; the KDBX
 library is built without save support; files are opened, read whole, and
 closed before the KDF runs. In scope: any write, temp file, lock file,
 permission or timestamp change, or long-held fd, next to a database or
-keyfile; the key cache written anywhere but kpa's own cache directory.
+keyfile; the key cache written anywhere but kpa's own cache directory; a
+host manifest written by anything but `kpa browser register`, or outside a
+browser's own directory.
 
-**T-4 · Secret leaks through an output channel** (I) — ACT-5 · TB-1, TB-3, TB-5, TB-7, TB-8 · A-1, A-2 → G-3  
+**T-4 · Secret leaks through an output channel** (I) — ACT-5 · TB-1, TB-3, TB-5, TB-7, TB-8, TB-9 · A-1, A-2 → G-3  
 Response: no `get` op; `list` is an index with protected fields and Notes
-omitted; the agent returns signatures, never a key; errors carry codes,
+omitted, `logins` and `search` indexes of the same kind, and `fill` answers only the
+fields its request names (G-3.7); the agent returns signatures, never a key; errors carry codes,
 not vault content; a prompt's message and data are made of config, entry
 metadata, what the request says and the names of its hosts; the prompt
 gets its own stderr, never the daemon's; requests are never logged, and
@@ -471,7 +606,9 @@ decode errors carry no request content. No request or response carries
 the master password, and the CLI never holds it: the daemon reads it from
 the terminal with echo off, into a zeroizing buffer capped at
 `MAX_ANSWER_LEN` that never grows. In scope: a protected field, a TOTP
-seed or key material in any response, identity comment, error message,
+seed or key material in any response (a `fill` answer with a field it
+wasn't asked for, a `logins` or `search` answer with a protected title or username),
+identity comment, error message,
 `Debug`/`Display` output, panic message, log line, prompt message or
 data, tray tooltip, line `kpa pick` hands `fzf`, or a child process's
 argv/env; the prompt's stdout, stderr, or exit status reaching a response,
@@ -492,8 +629,9 @@ name, empty. A prompt program is a process of its own, which `exec` makes
 dumpable again and which inherits the daemon's core-file limit: one that
 crashes while it holds the typed password can leave a core where that
 limit allows one (the home-manager unit sets it to zero). In scope: a core
-file of the daemon or a CLI process; any file kpa creates other than its
-sockets and the key cache; anything in the cache beyond public keys; a
+file of the daemon, a CLI process or the host; any file kpa creates other
+than its sockets, the key cache and the host manifests `kpa browser
+register` writes; anything in the cache beyond public keys; a
 `kpa pick` whose `fzf` writes a history.
 
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  
@@ -553,7 +691,8 @@ after the lock gets the secret).
 **T-9 · Plaintext survives a lock in kpa-owned memory** (I) — ACT-7 · TB-7 · A-1, A-2 → G-6  
 Response: protected values and every kpa-made copy (prompt buffer,
 `list` entries, serialized responses, the clipboard's copy, the agent's
-private keys) are zeroized on drop; the prompt buffer never reallocates;
+private keys) are zeroized on drop, and so is the host's buffer for an
+answer, which never grows; the prompt buffer never reallocates;
 an attachment is read where it lies, never copied; every field value and
 attachment of an open database is wiped in place when the database is
 dropped, old versions of entries excepted. In scope: clones,
@@ -660,7 +799,9 @@ title or UUID collision across databases that makes a `copy` resolve to a
 different entry than the one listed; a field's key reaching another
 field's `copy` target, or a name `list` shows copying another field; entry
 text that adds a line to `kpa pick`'s list, or makes it copy from an entry or field other than
-those of the line chosen; entry content that panics or hangs a request,
+those of the line chosen; entry text that reaches the extension's popup as
+markup, or an entry URL that makes a `fill` resolve to another entry than
+the one picked; entry content that panics or hangs a request,
 an unlock or the key scan, or makes an unlock take memory out of
 proportion to its file (an attachment the scan parses, a field `copy`
 computes from, a payload that inflates); vault content that makes a key
@@ -668,27 +809,35 @@ forwardable, exempt from approval, or served from a database that doesn't
 opt in. Residual: whoever writes a shared vault's entries decides which
 keys a database that opts in serves, and what they are called, so a title
 can imitate another key's. Config's `name` and `serve = false` are the
-user's answer. An entry's title can imitate an entry of another database
+user's answer. Likewise they decide which entries the browser socket
+offers for a page: an entry planted with a site's URL, or with a public
+suffix as its URL, is listed under the title its author chose, and filling
+it gives the page its author's values, nothing of the user's (T-27). An entry's title can imitate an entry of another database
 the same way: in `kpa pick` the database's name ends each line, and a
 long enough title pushes it out of view. Another residual: `keepass`
 decompresses without a limit, so a compressed vault's inflated size is
 bounded only by the file ceiling (T-11) times its compression ratio.
 
-**T-14 · Socket abuse** (D) — ACT-5 · TB-1 · — → G-11  
+**T-14 · Socket abuse** (D) — ACT-5 · TB-1, TB-9 · — → G-11  
 Response: 64 KiB line cap, 5 s total deadline per request and per
 response, bounded concurrent connections, failed spawns drop one
 connection. These guard against clients that are slow, stuck or broken. A
 same-uid process that means to stop the daemon can kill it outright
-(NG-7), so a finding here is Low. The agent socket's traffic is T-21.
+(NG-7), so a finding here is Low. The browser socket is served by the same
+transport, so the same limits apply to it. The host refuses a frame over
+the cap itself, without a connection, and ends when the browser closes its
+stdin, in the middle of a frame or not; the socket's decoder and the host's
+relay are fuzzed, as `decode_request` is. The agent socket's traffic is
+T-21.
 
-**T-15 · Sandboxed process reaches kpa** (E, I) — ACT-6 · TB-1, TB-6, TB-8 · A-1–A-3, A-6 → G-2, G-13  
-Response: both sockets are filesystem paths, absent from a sandbox unless
+**T-15 · Sandboxed process reaches kpa** (E, I) — ACT-6 · TB-1, TB-6, TB-8, TB-9 · A-1–A-3, A-6 → G-2, G-13  
+Response: the sockets are filesystem paths, absent from a sandbox unless
 granted. A sandbox granted the agent socket alone is a local agent client
 (NG-9): it lists the keys and their names, and gets signatures under each
 key's approval policy. There the approval is a gate it cannot open by
 itself: it has no control socket, and no way to answer a prompt unless
-the compositor gives it one (NG-8). It cannot unlock, list entries or
-copy. Residual: an approval is per key and destination, not per client,
+the compositor gives it one (NG-8). It cannot unlock, list entries, copy
+or fill a login. Residual: an approval is per key and destination, not per client,
 so what the user approved for themselves serves the sandbox too until
 lock. A sandbox with session-bus access can read the tray's state
 (config names, lock state, entry counts, the code of the last failed
@@ -712,13 +861,16 @@ serves it under the configured name, its SSH keys included. The format
 binds neither version nor identity, so kpa cannot detect it in general;
 G-8 covers only a change after unlock. Residual: NG-6.
 
-**T-18 · Short-lived code harvests an unlocked vault** (I, E) — ACT-10 · TB-1, TB-8 · A-2, A-3, A-6 → G-5  
+**T-18 · Short-lived code harvests an unlocked vault** (I, E) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-3, A-6 → G-5  
 Accepted risk. Response: time only — a locked database yields nothing but
 its public keys, and unlocking takes its credentials: a password only the
 user can type, a keyfile, or both. The daemon is non-dumpable, so same-uid
 code cannot attach to it or read its memory: what ACT-10 gets is what the
 sockets serve. Residual: while a database is unlocked, ACT-10 can `list`
-and `copy` everything those two serve; per-caller authorization is ruled
+and `copy` everything those two serve, and on the browser socket list the
+logins of any origin it names, search them and `fill` them (the username, password and
+current code of any entry of a database that serves logins), as it could
+`copy` them; per-caller authorization is ruled
 out for the reasons in NG-1, and read notifications (T-16) are the planned
 mitigation. It can also sign with any key already approved, and get its
 own local requests approved: on screen its request looks like the user's
@@ -740,13 +892,15 @@ user's own file, so ACT-10 can add a key to it: that key is listed while
 its database is locked and can raise an unlock prompt, signs nothing, and
 goes when the next unlock rewrites the cache.
 
-**T-19 · Misrouted prompt** (S) — ACT-5, ACT-10 · TB-1, TB-8 · A-1, A-6 → G-12  
+**T-19 · Misrouted prompt** (S) — ACT-5, ACT-10 · TB-1, TB-8, TB-9 · A-1, A-6 → G-12  
 A prompt raised where nobody can answer it, or answer it unnoticed: on an
 unattended desk screen, or on a terminal somewhere other than where the user
 expects it. Response: classification errs toward the terminal rather than
 the screen (`docs/headless.md` § 3) — the worst a misclassification does is
 ask on a terminal instead of on screen, or refuse a signature a prompt
-would have allowed, never the other way; an unanswered prompt times out
+would have allowed, never the other way; an unlock from the extension's
+popup has no terminal to fall back to, so outside the desktop it is
+refused with `no_display`; an unanswered prompt times out
 (G-5); a lock ends any prompt still open; a terminal prompt ends when its
 requester leaves or the terminal hangs up, and `kpa unlock` waits for the
 daemon after `^C`, so the terminal is back before the shell has it. For a
@@ -858,7 +1012,8 @@ Look-alike prompts and answers the user didn't give are NG-8's.
 **T-24 · Prompt message read by another uid** (I) — ACT-1 · TB-3, TB-5 · A-3 → G-2  
 A prompt's message names the database and, for the agent's prompts, the
 key, the remote user, the destination and the hosts a forwarded request
-came through. The data handed with it holds the same pieces, with the
+came through, and, for an unlock from the browser extension, the host of the
+page. The data handed with it holds the same pieces, with the
 fingerprints of the key and the hosts. The key's name is its entry's
 title unless config gives it one. Response: kpa hands both to the prompt
 program in its environment (`KPA_PROMPT_MESSAGE`, `KPA_PROMPT_DATA`),
@@ -936,18 +1091,99 @@ for something other than what the prompt asked about. Residual:
   client: approving one unbound use approves every unbound use of that
   key until lock.
 
+**T-26 · A page reads or steers what the extension fills** (I, S, E) — ACT-13 · TB-10 · A-2, A-3 → G-16
+Response: nothing of the extension is in a page until the popup is opened
+on its tab: no content script, no web-accessible resource, no host
+permission. The exception is the badge the user may turn on (G-16.2): a
+content script that the background registers then reads each page for a
+login form and changes nothing in it. The extension's scripts run in an isolated world, so the
+page's scripts can't see or call them, or read the values the fill script
+is handed before it writes them; setting a field's value there reaches the
+browser's own setter, below the one a framework puts on it. What the
+extension keeps between popups, an entry's database and uuid for five
+minutes, is in the browser's session storage, which no page or content
+script reaches. The tab's
+origin is read from the browser, never from the page. The fields are
+found and shown before the pick, by kind, and a fill writes only into a
+field that is still in the page, still passes the visibility check and is
+in a document of the matched origin, and never submits (the field written
+last keeps the focus, for the user's Enter). Only the top frame
+and the frames of its own origin are read. The values go to the document
+the logins were listed for: both injections name its `documentId`, so an
+injection into another document is refused. Residual: the page can see
+the highlight, so it can tell the popup is open on its tab, and it can
+remove it; with the badge on, it can make the extension ask kpa about its
+own origin, at most about twice a second, by adding and removing a login
+form, and the answer goes to the icon, never to the page; it can read every field it is given, whichever kpa chose; on
+Firefox 140 to 152, which name no document, a check of the page's origin
+before the write narrows the window in which a tab moves to another origin
+without closing it, and what reaches the other origin is in the extension's
+isolated world, where the fill script finds none of its fields and writes
+nothing. What a page does with a value once it is filled in is NG-5. In
+scope: a page, frame or script that learns the extension is installed
+before the popup is opened, or, with the badge on, from the content
+script; that starts a fill or reads a login before a pick; that reads values out of the fill script's world; a value written
+into a field the user couldn't see or the popup didn't show, or into a
+frame of another origin; a value that reaches a document of another origin
+than the one listed, on a browser that names documents; a form that is
+submitted.
+
+**T-27 · A login is offered to the wrong site** (S, I) — ACT-4, ACT-13 · TB-9, TB-10 · A-2 → G-16, G-3
+Response: one matching rule, in kpa and nowhere else. An entry's URLs, from
+its `URL` field and the `KP2A_URL*` fields, are parsed (a scheme other
+than `http` and `https`, a pattern and a value without a host match
+nothing) and compared with the origin the browser reports: the host on a
+label boundary, the scheme (an `http` page never takes an `https` URL's
+login) and the port. `fill` checks the rule again for the entry it names, unless the request
+says a search found it, which skips the URL rule and nothing else.
+The popup lists what kpa matched, and kpa's answer names the entry, not the
+page. Residual: the origin is the requester's word, so any process of the
+user can ask for any (NG-1, T-18); an entry whose URL is a public suffix
+matches every site under it, there being no suffix list, and whoever
+writes the vault can plant one (T-13); content of someone else's on a
+subdomain an entry's URL covers gets its values when the user picks it
+there (NG-5). In scope: an entry offered for a page its URLs don't name: a
+look-alike host, a match across part of a label, an `http` page for an
+`https` URL, another port, an IP address matched as a name; an entry in
+the recycle bin, marked `BrowserHideEntry` (on it or on a group above it),
+or in a database that opts out, offered or filled; a fill that answers for
+another entry than the one named, or that skips the check `logins` makes without saying a search found its
+entry, or that says so and skips more than the URL rule.
+
+**T-28 · The extension's route to kpa is turned to another use** (E, T) — ACT-5, ACT-6, ACT-10, ACT-13 · TB-9 · A-2, A-3 → G-16, G-2
+Response: the extension's only way to kpa is native messaging to
+`kpa-browser-host`, which the browser starts only for the extension the
+host manifest names and which relays to the browser socket alone, without
+reading what it relays. The socket speaks four ops and nothing of
+`control`'s. The host takes no arguments and ignores the browser's, since
+any process of the user could start it with any. The background answers
+the popup only: a message from a tab, or from a page of the extension
+other than the popup, is ignored. With the badge on, it also takes the
+content script's `refresh-badge`, from the top frame of a tab showing an
+`http` or `https` page and while the permissions are held, which carries
+nothing the background trusts: the origin comes from the browser. Residual: any process of the user can
+speak the socket directly (NG-1, T-18); one that edits the host manifest or
+the extension's files is ACT-8 (NG-1). In scope: a request the extension
+can send, through the host or the background, that reaches `list`, `copy`,
+`ssh_approve` or a database that opts out, or a search that answers more
+than 20 results, a protected title or username, or the host of a protected
+URL that doesn't match the page; the host acting on its
+arguments or on what it relays; a web page, a sub-frame or another extension
+that makes the background send a request, and a `refresh-badge` that is
+accepted while the permissions aren't held.
+
 ## 8. Non-goals
 
 Explicitly not defended. A finding that reduces to one of these is out of
 scope, or at most hardening.
 
 - **NG-1 Persistent malicious same-uid code (ACT-8).** It can wait for an
-  unlock, connect to either socket, copy any secret, sign with any served
+  unlock, connect to any socket, copy or fill any secret, sign with any served
   key and approve its own requests, read the clipboard, read the `.kdbx`,
   log keystrokes, replace a prompt program, `fzf` or the `kpa` binary, and
   edit the config. There is deliberately no per-caller authorization:
   inside the uid boundary it would be theater. This includes "a same-uid
-  process can list/copy/sign/lock/unlock", "the sockets have no
+  process can list/copy/fill/sign/lock/unlock", "the sockets have no
   authentication" and "a same-uid process can approve a signature".
   Short-lived code (ACT-10) gets the same access but only while a database
   is unlocked (T-18).
@@ -970,7 +1206,12 @@ scope, or at most hardening.
   ignoring the tag, a launcher's display or storage of the `list` index,
   what `fzf` does with `kpa pick`'s list under the user's own options,
   what an SSH client shows of a key's name, what a server does with a
-  signature.
+  signature, what a page does with a value filled into it (its scripts read
+  every field they are given, and a host an entry's URL covers gets that
+  entry's values when the user picks it there, through a flaw in the site or
+  content of someone else's on a subdomain), and what the browser and the
+  extension do with what they are given (the values pass through the
+  extension's JavaScript, which can't zeroize them).
 - **NG-6 Offline attacks on the `.kdbx`.** KDF strength, password quality,
   and the format's cryptography are the KeePass ecosystem's concern; kpa
   reads files with whatever parameters the user's client wrote, and cannot
@@ -1010,7 +1251,9 @@ Severity follows the asset and the actor's reach, not CVSS:
 - **Critical** — A-1/A-2 to ACT-1/ACT-2; a signature for ACT-1 or ACT-2;
   any write to the vault (G-1); code execution from a crafted file or from
   agent traffic (G-9, G-11).
-- **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a lock that
+- **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a login
+  filled into a page its entry doesn't name other than by the user's pick
+  from a search, or a value written where the user wasn't shown it (G-16); a lock that
   doesn't happen or doesn't hold (G-5), a signature from a locked database
   included; a signature without the approval its key's policy asks for
   (G-13, G-14); memory corruption from file or socket input.
