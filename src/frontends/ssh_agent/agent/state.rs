@@ -50,8 +50,12 @@ pub(super) struct Scanned {
     /// § 6.4), kept until lock. `ssh-key`'s private key types zeroize their
     /// secret material when they drop (Ed25519, ECDSA and RSA alike), and an
     /// RSA signature's per-signature `rsa::PrivateKey`, built from the key
-    /// for that one signature, zeroizes on drop too.
-    pub(super) private_keys: HashMap<Fingerprint, PrivateKey>,
+    /// for that one signature, zeroizes on drop too. The keys are boxed: an
+    /// Ed25519 seed or an ECDSA scalar sits inline in a `PrivateKey`, and
+    /// the map moves its entries without wiping the old table when it
+    /// grows. A box moves as a pointer, and the key stays where it was
+    /// read until it drops.
+    pub(super) private_keys: HashMap<Fingerprint, Box<PrivateKey>>,
 }
 
 impl SshState {
@@ -265,7 +269,7 @@ mod tests {
             .get_mut("personal")
             .unwrap()
             .private_keys
-            .insert(fingerprint, test_key(1));
+            .insert(fingerprint, Box::new(test_key(1)));
 
         databases.lock("personal").unwrap();
 

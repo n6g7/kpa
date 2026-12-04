@@ -49,9 +49,9 @@ pub(super) fn sign(
     let (open, scanned) = hold.unlocked_mut().ok_or(Refused::Locked)?;
     let private_key = match scanned.private_keys.entry(fingerprint) {
         Entry::Occupied(cached) => cached.into_mut(),
-        Entry::Vacant(vacant) => vacant.insert(
+        Entry::Vacant(vacant) => vacant.insert(Box::new(
             keys::read_private_key(open, entry_uuid, fingerprint).ok_or(Refused::SigningFailed)?,
-        ),
+        )),
     };
     sign_with(private_key, data, flags).ok_or(Refused::SigningFailed)
 }
@@ -185,6 +185,46 @@ mod tests {
             sign_in(&locked, fingerprint(&key), 0),
             Err(Refused::Locked)
         ));
+    }
+
+    /// The state keeps the private keys boxed, so growing the map (it
+    /// rehashes at the fourth and eighth key) moves pointers and never a
+    /// key's inline seed. A lock drops them all.
+    #[test]
+    fn more_keys_than_the_map_first_holds_are_kept_boxed_until_lock() {
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant, SystemTime};
+
+        use crate::databases::Databases;
+        use crate::frontends::ssh_agent::agent::SshState;
+        use crate::ssh::testing::{database, key_entry};
+
+        const IDLE: Duration = Duration::from_secs(3600);
+        let keys: Vec<PrivateKey> = (1..=9).map(test_key).collect();
+        let mut databases = Databases::for_test(vec![database("personal", vec![])], IDLE);
+        let state = Arc::new(SshState::new(None, IDLE));
+        databases.observe(state.clone());
+        databases.install_for_test(
+            "personal",
+            keys.iter().map(|key| key_entry("github", key)).collect(),
+        );
+
+        let mut hold = state
+            .hold(&databases, "personal", Instant::now(), SystemTime::now())
+            .expect("a configured database");
+        for key in &keys {
+            let raw = sign(&mut hold, fingerprint(key), b"data", SignFlags::new(0)).expect("signs");
+            let signature = Signature::decode(&mut raw.as_slice()).expect("signature decodes");
+            signature::Verifier::verify(key.public_key(), b"data", &signature).expect("verifies");
+        }
+        let (_, scanned) = hold.unlocked().expect("unlocked");
+        let kept: &HashMap<Fingerprint, Box<PrivateKey>> = &scanned.private_keys;
+        assert_eq!(kept.len(), keys.len());
+        drop(hold);
+
+        databases.lock("personal").expect("locks");
+        assert!(state.inner().scanned.is_empty());
     }
 
     #[test]
