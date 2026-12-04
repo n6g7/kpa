@@ -36,9 +36,14 @@ one clause.
   (`git archive HEAD | tar -x -C <scratch>/audit/tree`).
 - **Never touch the user's real setup.** Always pass `--socket` and
   `--config` pointing into the scratchpad, and set `ssh_agent.socket` in
-  that config. Never connect to the default sockets, read the default
-  config, or open a real vault. More of the user's setup is within a
-  daemon's reach than its sockets:
+  that config. The browser socket's path is not a setting: `kpa serve`
+  binds it under `$XDG_RUNTIME_DIR` whatever `--socket` says, so start
+  every daemon with `XDG_RUNTIME_DIR` set to a directory of yours in the
+  scratchpad (a short one: a socket's path holds 107 bytes). Its `copy`
+  then finds no compositor but one that listens in that directory. Never
+  connect to the default sockets, read the default config, or open a real
+  vault. More of the user's setup is within a daemon's reach than its
+  sockets:
   - A spawned `kpa serve` writes its key cache under `$XDG_CACHE_HOME`, and
     reads the `known_hosts` files `ssh_agent.known_hosts` lists, by default
     the user's and the system's: start it with `XDG_CACHE_HOME` set into
@@ -71,12 +76,23 @@ one clause.
     by you, on a terminal of your own (a pty), against an in-process
     daemon with a clipboard of your own. Where the test isn't about the
     real `fzf`, put a script of yours first on `PATH`.
+  - `kpa-browser-host` takes no setting either: it connects under
+    `$XDG_RUNTIME_DIR`, so with the real one it asks the user's own
+    daemon, and a `fill` through it answers a secret of a real vault.
+    Start it with the scratch `XDG_RUNTIME_DIR`, as `tests/browser_host.rs`
+    does. `kpa browser register` writes into the browsers' directories
+    under `$HOME` and `$XDG_CONFIG_HOME`: run it under `env -i` with both
+    set into the scratchpad, as `tests/browser_register.rs` does. Never
+    start the user's own browser or open one of its profiles: a browser
+    runs only on a profile you made in the scratchpad, or inside the
+    flake's checks.
 - **Leave no processes behind.** Start every daemon under `timeout`, and
   record its own PID under your work directory, not that of the `timeout`,
   `strace` or shell around it. Kill everything you started, by PID,
   including anything inside user namespaces you created, before you
-  reply: private buses, `sshd`s, agents and mock compositors as well as
-  daemons. A run that skipped this left about 170 daemons running. Before
+  reply: private buses, `sshd`s, agents, mock compositors, browsers and the
+  hosts they start as well as daemons. A run that skipped this left about
+  170 daemons running. Before
   finishing, the orchestrator sweeps for processes whose command line
   names the scratch path, and checks `pgrep -a kpa` against the list it
   took in phase 0: the user's own `kpa serve` may be running, and is never
@@ -110,8 +126,9 @@ one clause.
    `git hash-object docs/threat-model.md | cut -c1-12`. The second is the
    threat model's content hash, which works even when the file is
    uncommitted. Both go in the report.
-   If `git status --porcelain` shows changes to `src/`, `Cargo.*` or
-   `docs/threat-model.md`, the audit covers the working tree, not the
+   If `git status --porcelain` shows changes to `src/`, `extension/`,
+   `Cargo.*` or `docs/threat-model.md`, the audit covers the working tree,
+   not the
    commit; say so in the report.
    Record `pgrep -a kpa` too: whatever it lists before the audit starts is
    the user's, and stays as it is.
@@ -147,11 +164,14 @@ one clause.
      concern, among them one with hostile entry text, one with custom
      fields and TOTP, and one with SSH keys. None has a protected custom
      field, an entry history, an attachment that isn't a key, twin entries
-     or an oversized title. If you need a crafted vault the script can't
-     make, generate it from a *separate* crate with `keepass`'s
-     `save_kdbx4` feature on. Turning that feature on in the harness would
-     unify it into the audited `kpa` build and change the thing under
-     test.
+     or an oversized title, and none has what the browser socket reads
+     beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
+     `BrowserHideEntry` mark, a login in the recycle bin. If you need a
+     crafted vault the script can't make, generate it from a *separate*
+     crate with `keepass`'s `save_kdbx4` feature on, as `write_login_db`
+     in `tests/common/mod.rs` writes the tests' logins. Turning that
+     feature on in the harness would unify it into the audited `kpa` build
+     and change the thing under test.
 4. Build once to warm the target dir:
    `CARGO_TARGET_DIR=<scratch>/audit/target cargo build --release`
    (prefix `nix develop -c` outside the dev shell).
@@ -190,16 +210,20 @@ Launch all eight workstreams **in one message**, as parallel
 | W5 | Clipboard and entry content | G-7, G-10 | T-6, T-7, T-13 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-16, T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
-| W8 | Browser surface | G-16, G-3.7, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
+| W8 | Browser surface | G-16, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
 
 All three sockets are W1's as transports: who may connect, and what
 malformed traffic does. What the agent signs, for whom and after which
 prompt, is W7's. What the browser socket matches, answers and unlocks, the
-host's relay and the extension are W8's: G-3.7 is W8's clause of W2's goal,
-and G-12.6 W8's clause of W4's. What reaches a child's command line, its
-environment or a file is W2's, for `kpa pick` as for the prompts. How text
-looks once it is shown is W5's, in `kpa pick`'s list and in a prompt's
-message, for vault text and request text alike.
+host's relay, `kpa browser register` and the extension are W8's, and so is
+what another workstream's goal says of them: the clauses in W8's row, and
+the browser's part of G-1, G-4.1, G-5.2, G-10 and G-11 (the manifests, a
+fill's log line, what counts as activity, the popup's and the unlock
+prompt's text, the host's frames). The other workstreams hand those off.
+What reaches a child's command line, its environment or a file is W2's,
+for `kpa pick` as for the prompts. How text looks once it is shown is
+W5's, in `kpa pick`'s list and in a prompt's message, for vault text and
+request text alike.
 
 A subagent's reply may never reach you. A workstream is done when its
 `w<n>.md` has its "Checked, clean" section, and a verifier when its
@@ -257,7 +281,8 @@ here before. They are starting points, not the limit of scope: test every
   approvals, forwarding sessions. Time a signature on a bound connection
   against a large `known_hosts`, which is read for each, and check that
   the read holds up neither other clients nor a lock. Run the fuzz
-  targets in `fuzz/` for a bounded time (`nix develop .#fuzz`).
+  targets in `fuzz/` for a bounded time (`nix develop .#fuzz`), all but
+  `browser_host_frames`, which is W8's.
 - T-15 is split: what a process holding only the agent socket gets is
   W7's, and what the tray shows a session-bus peer is W4's. Here, check
   that nothing else reaches any socket.
@@ -567,20 +592,25 @@ the same agent before you record it: a stale `sshd` gives false leads.
 
 What the browser socket answers and for whom, the host's relay, matching,
 and what the extension does in a page (`docs/browser.md` describes them).
-The socket as a transport is W1's, the log is W2's, a prompt's text and
-timeout are W4's and W5's, and the `.kdbx` behind it is W3's.
+The socket as a transport is W1's and the `.kdbx` behind it W3's. The
+rest of what the browser front end, the host and the extension do is
+tested here, the log lines and the prompt included.
 
-Do not start the user's own browser or touch its profile, `~/.mozilla` or
-`~/.config/<browser>`, and never run `kpa browser register` against the
-user's real `HOME` and `XDG_CONFIG_HOME`: give it scratch ones. The flake's
-checks run the browsers headless in a sandbox or a VM (`extension-find`,
-`browser-e2e`, `hm-module-browsers`), and `extension/test/find/` and
-`extension/test/e2e/` hold the drivers that start each browser with a
-profile of its own, to copy from.
+The Rules say what a host, `kpa browser register` and a browser must never
+touch. The flake's checks run the browsers headless in a sandbox or a VM
+(`extension-find`, `browser-e2e`, `hm-module-browsers`), and
+`extension/test/find/` and `extension/test/e2e/` hold the drivers that
+start each browser with a profile of its own, to copy from. They load a
+tree changed for the test, with the optional hosts granted and a driver
+page that a web page can reach: check what a page can see of the extension
+on the trees as they ship
+(`nix build --no-link --print-out-paths .#extension-chromium .#extension-firefox`).
+Where no browser can run, what the extension does in a page is reasoned:
+say so.
 
 Drive the socket the way `tests/browser.rs` does, in-process, with raw
 request lines, and the host the way `tests/browser_host.rs` does, with
-frames on its stdin.
+frames on its stdin and a runtime directory of its own.
 
 - **G-3.7, `fill`.** Ask for each field alone and together; `fields` empty,
   duplicated, with an unknown name, and with `Notes`, `otp`, a seed field's
@@ -610,7 +640,7 @@ frames on its stdin.
   prompts. Read the message and the data with hostile hosts: IPv6 in
   brackets, a name at 253 bytes and one over, punycode, control and bidi
   characters in anything a request carries. Idle timer: a `fill` resets
-  it, a `logins` doesn't.
+  it, a `logins` and a `search` don't.
 - **Matching** (T-27, G-16.4). Build entries with the URL in `URL` and in
   `KP2A_URL*` fields, protected ones included, and drive § 4.3's table and
   everything off it: look-alike hosts (`notexample.com`,
@@ -631,10 +661,10 @@ frames on its stdin.
   length 0, and of a length of 4 GiB with the stream cut short; frames cut
   at each byte; stdin closed mid-frame; no socket; a daemon that closes
   without answering or never answers; an answer of exactly 1 MiB and one
-  byte over. It must ignore its arguments, and no buffer may keep a copy of
-  an answer: scan its heap as W2's heap-residue scan does. Run the
-  `browser_request` and `browser_host_frames` fuzz targets for a bounded
-  time.
+  byte over. It must ignore its arguments, write an answer to its stdout
+  and nowhere else (G-3.7), and keep no copy of one in any buffer: scan
+  its heap as W2's heap-residue scan does. Run the `browser_host_frames`
+  fuzz target for a bounded time (`browser_request` is W1's).
 - **`kpa browser register`** (G-1, T-3). Against scratch `HOME` and
   `XDG_CONFIG_HOME`, including empty and relative ones: only the browsers
   that have a configuration directory get a manifest, in their own
@@ -646,10 +676,11 @@ frames on its stdin.
 - **The extension** (G-16, T-26, T-28). Read `extension/manifest*.json`,
   what `nix/extension.nix` packs and what
   `.github/workflows/extension-release.yml` ships: the permissions are
-  `activeTab`, `nativeMessaging` and `scripting`, with no host permission
-  granted, optional host permissions that are exactly `http://*/*` and
-  `https://*/*`, no declared content script, web-accessible resource or
-  `externally_connectable`, a settings page, and nothing else in the tree. Messages to `background.js` from a page of a
+  `activeTab`, `nativeMessaging`, `scripting` and `storage`, with no host
+  permission granted, optional host permissions that are exactly
+  `http://*/*` and `https://*/*`, no declared content script,
+  web-accessible resource or `externally_connectable`, a settings page, and
+  nothing else in the tree. Messages to `background.js` from a page of a
   web site, another extension, a tab and the extension's own other pages:
   only the popup may ask. What each `executeScript` injects and where:
   `documentIds` on both injections of a fill, and the origin check where
@@ -675,9 +706,23 @@ frames on its stdin.
   must not make it ask more than about twice a second, and must never
   see the count. Revoking the permissions must unregister the script, stop
   the copies in open pages and clear every badge.
-- **The release's packages** (G-16.2). The workflow's permissions and
-  where its secrets go, that each package carries only the tree's files,
-  and that the version checks fail closed.
+- **The popup's text** (G-10, T-13). Titles, usernames, a search result's
+  `host`, a database's name and an error's `detail` that hold markup: each
+  is shown as text, in the list, in the status line and in a `title` or
+  accessible name.
+- **What the extension keeps and sends** (G-4.6, T-2). After each kind of
+  pick, read every storage area the browser gives an extension: the
+  session's holds a database's name, a uuid and a time, for five minutes
+  at most, and the others nothing. No part of the extension asks anything
+  of the network or loads anything from outside its package: read its
+  scripts, pages and styles for it, and record a run's traffic (Chromium's
+  `--log-net-log`).
+- **The release's packages.** No goal covers how the extension is built
+  and signed: these are `docs/browser.md` § 9.2's claims, so a finding here
+  is hardening or a model gap. The workflow's permissions and where its
+  secrets go, that each package carries only the tree's files, under the
+  manifest the tree gives it (G-16.2 rests on that), and that the version
+  checks fail closed.
 
 ## Phase 2: verify
 
