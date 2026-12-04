@@ -24,6 +24,7 @@
   const MIN_OPACITY = 0.7;
   const TEXT_TYPES = ['text', 'email', 'tel'];
   const CODE_TYPES = ['text', 'number', 'tel'];
+  const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
   // Words are matched in English only. A word ends where a letter does, so
   // `sign_up-form` has the words `sign up` and `form`.
@@ -38,11 +39,27 @@
   const CODE = word(`otp|totp|2fa|mfa|tfa|one${SEP}time|(?:verification|security|authentication|auth|sms)${SEP}code|authenticator|two${SEP}(?:factor|step)|2${SEP}step`);
   const NOT_CODE = word(`postal|zip|post${SEP}code|promo|promotion|coupon|voucher|discount|gift|recovery|backup|referral|invite`);
 
+  // The shadow root of an element, closed ones included, or null. Only HTML
+  // elements host one, and Chromium's `chrome.dom.openOrClosedShadowRoot`
+  // throws for any other element (an SVG icon, say), which would end the walk
+  // through the page. The namespace says what an element is whichever window it
+  // belongs to, which `instanceof` doesn't for the elements of a frame. If the
+  // call throws all the same, the open shadow root is the one found.
   function shadowRootOf(element) {
+    if (element.namespaceURI !== HTML_NAMESPACE) {
+      return null;
+    }
     if ('openOrClosedShadowRoot' in element) {
       return element.openOrClosedShadowRoot;
     }
-    return chrome.dom ? chrome.dom.openOrClosedShadowRoot(element) : element.shadowRoot;
+    if (chrome.dom) {
+      try {
+        return chrome.dom.openOrClosedShadowRoot(element);
+      } catch (e) {
+        return element.shadowRoot;
+      }
+    }
+    return element.shadowRoot;
   }
 
   // The document of a frame of the page's own origin, which is the only kind

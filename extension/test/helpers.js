@@ -222,7 +222,10 @@ function contentScriptSender(tabId, url) {
 // resolving to what the background answers it.
 function loadBackground(tabs) {
   const chrome = fakeBackgroundChrome(tabs);
-  run('background.js', { chrome, Date: { now: () => chrome.now } });
+  // What the script logs as warnings, as text.
+  const warnings = [];
+  const console = { warn: (...parts) => warnings.push(parts.map(String).join(' ')) };
+  run('background.js', { chrome, console, Date: { now: () => chrome.now } });
   const [listener] = chrome.messageListeners;
   const refused = (message, sender) => {
     let answered = false;
@@ -252,7 +255,7 @@ function loadBackground(tabs) {
     chrome.permissions.onRemoved.fire({ origins: ['http://*/*', 'https://*/*'] });
     await settle();
   };
-  return { chrome, send, refused, refresh, grant, revoke };
+  return { chrome, warnings, send, refused, refresh, grant, revoke };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a

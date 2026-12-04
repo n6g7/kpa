@@ -160,6 +160,30 @@ test('a page the script can\'t run in leaves the logins, with no page', async ()
   assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: null });
 });
 
+test('a find script that throws is a warning in the service worker\'s console, with the error', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  background.chrome.injectionResult = () => {
+    throw new Error('Error in invocation of dom.openOrClosedShadowRoot(HTMLElement element)');
+  };
+  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.equal(background.warnings.length, 1);
+  assert.match(background.warnings[0], /kpa: the find script could not run in the tab:.*dom\.openOrClosedShadowRoot/);
+});
+
+test('a find script that ends with no result is a warning too', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  background.chrome.injectionResult = () => undefined;
+  const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.equal(reply.page, null);
+  assert.deepEqual(background.warnings, ['kpa: the find script gave no result for the tab']);
+});
+
+test('a find script that finds the page warns of nothing', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
+  assert.deepEqual(background.warnings, []);
+});
+
 test('a script in a web page is refused: its message has a tab', async () => {
   const background = loadBackground({ 3: 'https://example.com/' });
   const sender = { ...POPUP_SENDER, tab: { id: 3, url: 'https://example.com/' } };

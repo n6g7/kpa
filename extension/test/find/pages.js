@@ -22,6 +22,11 @@ const shadowLogin = (mode) => `<div id="host"></div><script>
   root.innerHTML = '<form><input type="text" id="user" name="user"><input type="password" id="pass"></form>';
 </script>`;
 
+// An SVG icon, which is not an HTML element: a login page has them around its
+// form, in it and inside its button.
+const icon = (id) => `<svg ${id ? `id="${id}"` : ''} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+  <title>icon</title><g><circle cx="8" cy="8" r="6"/><path d="M2 2h4"/>${id ? '' : '<use href="#mark"/>'}</g></svg>`;
+
 // Makes the page's fields track their values the way a framework does: each
 // field's `value` setter is overridden on the field itself, and a change is
 // taken from an `input` event only if the field's value differs from the one
@@ -202,6 +207,28 @@ const pages = {
   },
   'open-shadow-root': { body: shadowLogin('open'), expect: { username: 'user', password: 'pass' } },
   'closed-shadow-root': { body: shadowLogin('closed'), expect: { username: 'user', password: 'pass' } },
+
+  // A login page with elements that aren't HTML ones, which a browser may
+  // refuse to look for a shadow root in: SVG icons around and in the form, in
+  // a shadow root and in a frame of the page's own origin, and a MathML one.
+  'login-with-svg-icons': {
+    body: `${icon('mark')}<math><mi>x</mi></math>
+      ${form('', `<span>${icon()}${text('user', 'name="user"')}</span>
+        <span>${password('pass')}${icon()}</span><button>${icon()} Log in</button>`)}
+      <div id="host"></div><script>
+        document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '${icon().replace(/\n\s*/g, '')}<p>Powered by</p>';
+      </script>
+      <iframe src="/frame/svg-icons" width="400" height="100"></iframe>`,
+    expect: { username: 'user', password: 'pass' },
+  },
+
+  // The user last focused an SVG element, which is looked at for a shadow root
+  // too, as the focus is followed through shadow roots and frames.
+  'login-with-an-svg-element-focused': {
+    body: `<svg id="toggle" tabindex="0" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>${form('', LOGIN)}${focusOn('#toggle')}`,
+    focus: true,
+    expect: { username: 'user', password: 'pass' },
+  },
 
   // The form the user last focused, else the first.
   'two-logins': {
@@ -434,6 +461,8 @@ const frames = {
   'login': form('', LOGIN),
   // Served a second late (`slow-` frames are).
   'slow-login': form('', LOGIN),
+  // Icons and nothing to fill.
+  'svg-icons': `${icon('frame-mark')}<p>Terms</p>${icon('frame-other')}`,
   // Focuses its username when the page embedding it was loaded focused.
   // The page a browser starts from to reach a page of the extension.
   'blank': '',

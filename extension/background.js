@@ -112,8 +112,14 @@ async function askKpaAbout(origin, request) {
 async function lookAtPage(tabId) {
   try {
     const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['finder.js', 'find.js'] });
+    if (!injection.result) {
+      // The script ended without its answer: an error of its own shows in the
+      // page's console, under the extension's.
+      console.warn('kpa: the find script gave no result for the tab');
+    }
     return { page: injection.result || null, documentId: injection.documentId };
   } catch (e) {
+    console.warn('kpa: the find script could not run in the tab:', e);
     return { page: null };
   }
 }
