@@ -5,9 +5,9 @@ the current one. Each gets its design written in `docs/` before its
 implementation starts, and its tasks are listed in [`TODO.md`](./TODO.md)
 under the same name.
 
-Each milestone is one minor release. The numbers are tentative: a patch
-release can come between two milestones, and a change of order or scope
-moves them.
+Each milestone before 1.0.0 is one minor release. The numbers are
+tentative: a patch release can come between two milestones, and a change
+of order or scope moves them.
 
 Every milestone keeps kpa read-only (`docs/design.md` § Scope). Creating a
 passkey, saving a new login or editing an entry happens in a KeePass client
@@ -18,25 +18,11 @@ over the same file.
 | Capability | Linux | macOS | Android |
 |---|---|---|---|
 | Search and copy: the CLI, `kpa pick`, the tray | Built | 0.7.0 | Not planned: autofill covers it |
-| SSH agent | Built, ships in 0.4.0 | 0.7.0 | Unscheduled: few SSH clients there use another app's keys |
+| SSH agent | Built | 0.7.0 | Unscheduled: few SSH clients there use another app's keys |
 | Login autofill | 0.5.0: a browser extension | 0.7.0: the same extension, and the credential provider extension | 0.8.0: the Autofill service and Credential Manager |
 | Passkey sign-in | 0.6.0: an emulated security key | 0.7.0: a credential provider extension | 0.8.0: Credential Manager |
 
 Windows is out of scope ([`docs/portability.md`](./docs/portability.md)).
-
-## 0.4.0: SSH agent
-
-The SSH agent ([`docs/ssh-agent.md`](./docs/ssh-agent.md)), `kpa pick`
-and everything else merged since 0.3.0. The code is done.
-
-- **Gate:** a security audit of all of kpa against
-  [`docs/threat-model.md`](./docs/threat-model.md), with its high and medium
-  findings fixed, and the threat model covering the agent.
-- **`ssh-key` 0.7.0:** kpa pins `=0.7.0-rc.12`. The release takes `ssh-key`
-  0.7.0 if it is out by the time the audit is done; otherwise it ships on
-  the release candidate, and the move to `ssh-key` 0.7.0 is kpa 0.4.1. kpa is a
-  binary built from its committed `Cargo.lock`, so an exact pin on a
-  release candidate affects no one else's build.
 
 ## 0.5.0: Login autofill in browsers
 
@@ -104,3 +90,19 @@ through Credential Manager. Design: `docs/android.md`, in review on
   unscheduled ([`TODO.md`](./TODO.md)).
 - **Its design settles:** how the app reads a database file another app
   syncs, how it unlocks and locks, and which parts of the core it shares.
+
+## 1.0.0
+
+1.0.0 follows the milestones above and waits for two things. It has no
+design of its own, and its tasks are in [`TODO.md`](./TODO.md) under the
+same name.
+
+- **Released dependencies only.** Every dependency is on a released
+  version, with no pre-release pin. kpa pins `ssh-key` at `=0.7.0-rc.12`, in
+  `Cargo.toml` and `fuzz/Cargo.toml`, and no other dependency is a
+  pre-release. Until it moves, the pin affects no one else's build: kpa is
+  a binary built from its committed `Cargo.lock`.
+- **The browser extension in the stores.** The extension is published on
+  the Chrome Web Store and addons.mozilla.org, so it installs and updates
+  from there, in place of the unpacked Chromium build and the unlisted
+  signed Firefox package that each release attaches.
