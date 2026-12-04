@@ -961,10 +961,12 @@ scope, or at most hardening.
   parser copies, and keeps the unprotected values of an entry's old
   versions as plain strings, out of reach of kpa's wipe; these can survive
   a lock. So can whatever `ssh-key` allocates while it decodes a private
-  key, and what it leaves on a thread's stack while it decodes one or
-  signs with it: kpa does not wipe stacks. This covers memory hygiene
-  only: parser bugs are in scope (G-9, G-11, ASM-5). A finding that kpa
-  could avoid such a copy (a different API, not cloning) is hardening.
+  key, and what the `url` crate allocates while it parses an entry's URL
+  for the browser socket, and what `ssh-key` leaves on a thread's stack
+  while it decodes a key or signs with it: kpa does not wipe stacks. This
+  covers memory hygiene only: parser bugs are in scope (G-9, G-11, ASM-5).
+  A finding that kpa could avoid such a copy (a different API, not
+  cloning) is hardening.
 - **NG-5 What other programs do with data kpa handed them**: the prompt
   programs' memory and command lines, the compositor, clipboard managers
   ignoring the tag, a launcher's display or storage of the `list` index,

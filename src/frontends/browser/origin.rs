@@ -6,6 +6,7 @@ use std::fmt;
 use std::net::IpAddr;
 
 use url::Url;
+use zeroize::Zeroizing;
 
 /// The schemes kpa serves: pages other than these never match anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +31,11 @@ const MAX_HOST_NAME_LEN: usize = 253;
 
 /// A host in the one form two of them are compared in: a name lowercased,
 /// in its ASCII form (an IDN host as punycode) and without a trailing dot,
-/// or an IP address.
+/// or an IP address. A name is zeroized when it drops, since an entry's
+/// protected URL can be what it was read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Host {
-    Domain(String),
+    Domain(Zeroizing<String>),
     Ip(IpAddr),
 }
 
@@ -59,7 +61,7 @@ impl Host {
                 };
                 name.split('.')
                     .all(label_ok)
-                    .then(|| Host::Domain(name.to_ascii_lowercase()))
+                    .then(|| Host::Domain(Zeroizing::new(name.to_ascii_lowercase())))
             }
         }
     }
@@ -133,7 +135,8 @@ impl EntryUrl {
         let url = if has_scheme(value) {
             Url::parse(value)
         } else {
-            Url::parse(&format!("https://{value}"))
+            // A copy of what may be a protected value.
+            Url::parse(&Zeroizing::new(format!("https://{value}")))
         }
         .ok()?;
         Some(EntryUrl {
@@ -167,7 +170,7 @@ mod tests {
     use super::*;
 
     fn domain(name: &str) -> Host {
-        Host::Domain(name.to_string())
+        Host::Domain(Zeroizing::new(name.to_string()))
     }
 
     #[test]
