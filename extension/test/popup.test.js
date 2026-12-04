@@ -1211,11 +1211,20 @@ const withPrevious = (logins, previous, kinds) => ({ ...loginsAnswer(logins, [],
 test('the login picked on the previous page comes first, is selected, and says why', async () => {
   const popup = await loadPopup(answering(withPrevious(TWO, { db: 'work', uuid: 'u2' }, ['password'])));
   assert.deepEqual(popup.logins(), [
-    ['Second', 'bob', 'picked on the previous page', 'work', 'fills password'],
+    ['Second', 'bob', 'last pick', 'work', 'fills password'],
     ['First', 'alice', 'personal', 'fills password'],
   ]);
   assert.deepEqual(popup.numbers(), ['1', '2']);
   assert.deepEqual(popup.selected(), [true, false]);
+});
+
+test('the note is short, and a hover and a screen reader get the whole of it', async () => {
+  const popup = await loadPopup(answering(withPrevious(TWO, { db: 'work', uuid: 'u2' }, ['password'])));
+  const note = popup.line(0).child('who').children.find((part) => part.hasClass('again'));
+  assert.equal(note.textContent, 'last pick');
+  assert.equal(note.title, 'picked on the previous page');
+  assert.equal(note.attributes['aria-label'], 'picked on the previous page');
+  assert.equal(note.attributes.role, 'note');
 });
 
 test('Enter picks it, with the kinds of field this page has', async () => {
@@ -1245,14 +1254,14 @@ test('a login this page can fill nothing of is not moved, and says nothing', asy
   // Second has no username for a username page to take.
   const popup = await loadPopup(answering(withPrevious(TWO, { db: 'work', uuid: 'u2' }, ['username'])));
   assert.deepEqual(popup.logins().map(([title]) => title), ['First', 'Second']);
-  assert.equal(popup.logins().flat().includes('picked on the previous page'), false);
+  assert.equal(popup.logins().flat().includes('last pick'), false);
   assert.deepEqual(popup.selected(), [true, false]);
 });
 
 test('an entry the answer does not list is not invented', async () => {
   const popup = await loadPopup(answering(withPrevious(TWO, { db: 'work', uuid: 'gone' }, ['password'])));
   assert.deepEqual(popup.logins().map(([title]) => title), ['First', 'Second']);
-  assert.equal(popup.logins().flat().includes('picked on the previous page'), false);
+  assert.equal(popup.logins().flat().includes('last pick'), false);
 });
 
 test('an entry in another database with the same uuid is not it', async () => {
@@ -1263,7 +1272,7 @@ test('an entry in another database with the same uuid is not it', async () => {
 test('without a previous pick the order is kpa\'s, with no note', async () => {
   const popup = await loadPopup(answering(loginsAnswer(TWO, [], pageWith('password'))));
   assert.deepEqual(popup.logins().map(([title]) => title), ['First', 'Second']);
-  assert.equal(popup.logins().flat().includes('picked on the previous page'), false);
+  assert.equal(popup.logins().flat().includes('last pick'), false);
 });
 
 test('a search cleared brings the page\'s logins back with it first', async () => {
@@ -1289,5 +1298,5 @@ test('a search result is not marked, even when it is that entry', async () => {
   });
   popup.type('sec');
   await settle();
-  assert.equal(popup.logins().flat().includes('picked on the previous page'), false);
+  assert.equal(popup.logins().flat().includes('last pick'), false);
 });

@@ -145,7 +145,12 @@ function loginLine(row, index, showDb) {
     who.append(element('span', 'username', login.username));
   }
   if (row.previous) {
-    who.append(element('span', 'again', 'picked on the previous page'));
+    // Short on the line; the whole of it for a hover and a screen reader.
+    const note = element('span', 'again', 'last pick');
+    note.title = 'picked on the previous page';
+    note.setAttribute('role', 'note');
+    note.setAttribute('aria-label', 'picked on the previous page');
+    who.append(note);
   }
   if (row.fromSearch) {
     who.append(resultUrl(login));
