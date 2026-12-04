@@ -132,12 +132,15 @@ impl std::fmt::Display for VaultFile {
     }
 }
 
-/// The file identity the freshness guard compares.
+/// The file identity the freshness guard compares first.
 ///
 /// `(dev, ino, size, mtime, ctime)`, with nanosecond precision on both
 /// times. `open` takes one with `fstat` on the fd it reads, before and
 /// after the read; `is_unchanged` takes one with `stat` on the path. Any
-/// difference means the file is no longer the one that was opened.
+/// difference means the file is no longer the one that was opened. A store
+/// through a shared writable mapping to a page that is already dirty moves
+/// none of the five, so a `Fingerprint` alone does not see it: a [`Stamp`]
+/// adds a digest of the bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fingerprint {
     pub dev: u64,
@@ -174,10 +177,64 @@ impl Fingerprint {
     }
 }
 
+/// What the freshness guard keeps of a read: the file's [`Fingerprint`] and
+/// the SHA-256 of the bytes that were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    fingerprint: Fingerprint,
+    digest: [u8; 32],
+}
+
+impl Stamp {
+    /// The stamp of the file at `path`, read the way `open` reads the
+    /// database: a regular file of at most [`VaultFile::Database`]'s limit,
+    /// opened without blocking, hashed as it streams through a fixed
+    /// buffer. The `fstat` before and after the read must agree, or the
+    /// file changed under it (`VaultError::Changed`).
+    pub fn from_file(path: &Path) -> Result<Stamp, VaultError> {
+        let kind = VaultFile::Database;
+        let mut file = open_regular(path, kind, VaultError::NotFound)?;
+        let before = Fingerprint::from_metadata(&file.metadata()?);
+        let mut hasher = Sha256::new();
+        let mut chunk = vec![0u8; 64 << 10];
+        let mut read = 0u64;
+        // One byte past the limit, as `read_bounded` does, so a file that
+        // grew or lies about its size is refused instead of read to its end.
+        let mut bounded = file.by_ref().take(kind.limit() + 1);
+        loop {
+            let n = match bounded.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err.into()),
+            };
+            read += n as u64;
+            hasher.update(&chunk[..n]);
+        }
+        if read > kind.limit() {
+            return Err(VaultError::TooLarge(kind));
+        }
+        let after = Fingerprint::from_metadata(&file.metadata()?);
+        if !before.matches(after) {
+            return Err(VaultError::Changed);
+        }
+        Ok(Stamp {
+            fingerprint: before,
+            digest: hasher.finalize().into(),
+        })
+    }
+}
+
 /// Whether the file at `path` is still the one `expected` was taken from.
-/// A file that can no longer be stat'd counts as changed.
-pub fn is_unchanged(path: &Path, expected: &Fingerprint) -> bool {
-    Fingerprint::from_file(path).is_ok_and(|now| now.matches(*expected))
+///
+/// The `stat` comes first and costs no read: a file that was replaced,
+/// resized or touched is found changed from it alone. A file that passes is
+/// read again and its digest compared too, which catches a write that moves
+/// no timestamp (a store through a shared writable mapping to a page
+/// already dirty). A file that can no longer be read counts as changed.
+pub fn is_unchanged(path: &Path, expected: &Stamp) -> bool {
+    Fingerprint::from_file(path).is_ok_and(|now| now.matches(expected.fingerprint))
+        && Stamp::from_file(path).is_ok_and(|now| now == *expected)
 }
 
 impl From<DatabaseOpenError> for VaultError {
@@ -213,10 +270,11 @@ impl From<DatabaseOpenError> for VaultError {
 
 /// Open a `.kdbx` file with a password and/or a keyfile.
 ///
-/// Also returns the file's `Fingerprint`, taken by `fstat` on the fd that
-/// was read, before and after the read. If the two differ, the file changed
-/// under the read and this fails with `VaultError::Changed`. Keep the
-/// returned fingerprint and compare it later with `is_unchanged`.
+/// Also returns the file's `Stamp`: its `Fingerprint`, taken by `fstat` on
+/// the fd that was read, before and after the read, and the SHA-256 of the
+/// bytes read. If the two fingerprints differ, the file changed under the
+/// read and this fails with `VaultError::Changed`. Keep the returned stamp
+/// and compare it later with `is_unchanged`.
 ///
 /// At least one of `password`/`keyfile` must be `Some` or `keepass` itself
 /// rejects the key as empty (`DatabaseKeyError::EmptyKey`, surfaced here as
@@ -271,7 +329,7 @@ pub fn open(
     path: &Path,
     password: Option<&Zeroizing<String>>,
     keyfile: Option<&Path>,
-) -> Result<(Decrypted, Fingerprint), VaultError> {
+) -> Result<(Decrypted, Stamp), VaultError> {
     let mut file = open_regular(path, VaultFile::Database, VaultError::NotFound)?;
     // The whole file is read here, not inside `keepass`, so the fstat calls
     // can bracket the read. The fd is closed before key derivation.
@@ -282,6 +340,10 @@ pub fn open(
     if !before.matches(after) {
         return Err(VaultError::Changed);
     }
+    let stamp = Stamp {
+        fingerprint: before,
+        digest: Sha256::digest(&data[..]).into(),
+    };
 
     // A fresh key per use: `DatabaseKey` is consumed by each parse, and the
     // KDBX3 check below parses the same file a second time.
@@ -349,7 +411,7 @@ pub fn open(
         Database::open(&mut Cursor::new(&data), key)
     }))
     .map_err(|_| VaultError::Corrupt("keepass panicked while parsing".to_string()))?
-    .map(|db| (Decrypted::new(db), before))
+    .map(|db| (Decrypted::new(db), stamp))
     .map_err(VaultError::from)
 }
 
@@ -488,7 +550,7 @@ mod fingerprint_tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
-    use super::{Fingerprint, is_unchanged};
+    use super::{Fingerprint, Stamp, is_unchanged};
 
     const BYTES: &[u8] = b"0123456789";
 
@@ -507,11 +569,11 @@ mod fingerprint_tests {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    fn baseline() -> (tempfile::TempDir, PathBuf, Fingerprint, SystemTime) {
+    fn baseline() -> (tempfile::TempDir, PathBuf, Stamp, SystemTime) {
         let dir = tempfile::tempdir().expect("failed to create tempdir");
         let path = dir.path().join("vault.kdbx");
         fs::write(&path, BYTES).expect("failed to write file");
-        let fp = Fingerprint::from_file(&path).expect("failed to stat file");
+        let fp = Stamp::from_file(&path).expect("failed to read file");
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
         assert!(
             is_unchanged(&path, &fp),
@@ -526,7 +588,7 @@ mod fingerprint_tests {
         fs::write(&path, b"0123456789abc").unwrap();
 
         let now = Fingerprint::from_file(&path).unwrap();
-        assert_ne!(now.size, fp.size);
+        assert_ne!(now.size, fp.fingerprint.size);
         assert!(!is_unchanged(&path, &fp));
     }
 
@@ -538,7 +600,7 @@ mod fingerprint_tests {
         let now = Fingerprint::from_file(&path).unwrap();
         assert_ne!(
             (now.mtime_sec, now.mtime_nsec),
-            (fp.mtime_sec, fp.mtime_nsec)
+            (fp.fingerprint.mtime_sec, fp.fingerprint.mtime_nsec)
         );
         assert!(!is_unchanged(&path, &fp));
     }
@@ -557,16 +619,16 @@ mod fingerprint_tests {
         set_mtime(&path, mtime);
 
         let now = Fingerprint::from_file(&path).unwrap();
-        assert_eq!(now.dev, fp.dev);
-        assert_eq!(now.ino, fp.ino);
-        assert_eq!(now.size, fp.size);
+        assert_eq!(now.dev, fp.fingerprint.dev);
+        assert_eq!(now.ino, fp.fingerprint.ino);
+        assert_eq!(now.size, fp.fingerprint.size);
         assert_eq!(
             (now.mtime_sec, now.mtime_nsec),
-            (fp.mtime_sec, fp.mtime_nsec)
+            (fp.fingerprint.mtime_sec, fp.fingerprint.mtime_nsec)
         );
         assert_ne!(
             (now.ctime_sec, now.ctime_nsec),
-            (fp.ctime_sec, fp.ctime_nsec),
+            (fp.fingerprint.ctime_sec, fp.fingerprint.ctime_nsec),
             "ctime must move even when mtime is restored"
         );
         assert!(!is_unchanged(&path, &fp));
@@ -586,7 +648,22 @@ mod fingerprint_tests {
         fs::rename(&replacement, &path).unwrap();
 
         let now = Fingerprint::from_file(&path).unwrap();
-        assert_ne!(now.ino, fp.ino);
+        assert_ne!(now.ino, fp.fingerprint.ino);
+        assert!(!is_unchanged(&path, &fp));
+    }
+
+    /// The digest alone makes a file changed: the stat tuple is the
+    /// recorded one, the bytes are not. (A write that leaves the tuple as it
+    /// was, through a shared writable mapping, is `tests/control.rs`'s.)
+    #[test]
+    fn a_different_digest_is_detected_though_the_stat_matches() {
+        let (_dir, path, mut fp, _) = baseline();
+        fp.digest[0] ^= 1;
+        assert!(
+            Fingerprint::from_file(&path)
+                .unwrap()
+                .matches(fp.fingerprint)
+        );
         assert!(!is_unchanged(&path, &fp));
     }
 

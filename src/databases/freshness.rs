@@ -2,30 +2,38 @@
 //! read from is locked before anything reads it (`docs/threat-model.md`
 //! T-12).
 //!
-//! The `stat` runs without the core's lock. A `stat` can stall for good on a
-//! network or FUSE mount whose server is gone, and with the core's one mutex
-//! held that would stall every lock behind it. So a check copies what it
-//! needs under the lock, releases it, `stat`s on helper threads under a
-//! deadline, takes the lock again and applies the verdict only if no lock has
-//! come in meanwhile: the slot's token is the one it copied.
+//! A file is checked by its `stat` first and then by a second read of its
+//! bytes, compared with the digest taken at unlock (`vault::is_unchanged`):
+//! a store through a shared writable mapping moves no timestamp.
+//!
+//! The check runs without the core's lock. A `stat` or a read can stall for
+//! good on a network or FUSE mount whose server is gone, and with the core's
+//! one mutex held that would stall every lock behind it. So a check copies
+//! what it needs under the lock, releases it, checks the file on helper
+//! threads under a deadline, takes the lock again and applies the verdict
+//! only if no lock has come in meanwhile: the slot's token is the one it
+//! copied.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
-use super::vault::{self, Fingerprint};
+use super::vault::{self, Stamp};
 use super::{Covered, Databases, Slot};
 use crate::cancel::CancelToken;
 use crate::config::DatabaseConfig;
 use crate::log;
 
-/// How long a check waits for its `stat`s. A file that hasn't answered by
-/// then counts as changed, which locks its database: the fail-safe answer.
+/// How long a check waits for its files: the `stat` and, for a file whose
+/// `stat` matches, the read of its bytes (at most 128 MiB, from the page
+/// cache when it is warm). A file that hasn't answered by then counts as
+/// changed, which locks its database: the fail-safe answer.
 ///
-/// A healthy mount answers in milliseconds, so this only bounds how long the
-/// caller of `open`, `begin_unlock` or `drop_stale` waits; the locks don't
-/// wait behind a `stat` at all. A thread per file, rather than one worker
+/// A healthy mount answers a `stat` in milliseconds and a vault's read in
+/// a few more, so this only bounds how long the caller of `open`,
+/// `begin_unlock` or `drop_stale` waits; the locks don't wait behind a check
+/// at all. A thread per file, rather than one worker
 /// for all, keeps a hung mount from reading as a change on every other
 /// mount. And threads don't pile up behind a hung one: the timeout locks the
 /// database, and a locked database is not `stat`ed again until it is unlocked
@@ -36,8 +44,8 @@ const STAT_DEADLINE: Duration = Duration::from_secs(2);
 /// What a check copies under the core's lock.
 struct Check {
     path: PathBuf,
-    /// The fingerprint the file had when it was read.
-    stamp: Fingerprint,
+    /// The stamp the file had when it was read.
+    stamp: Stamp,
     /// The unlock the stamp belongs to: a lock replaces the slot's source, so
     /// this token is still the slot's only while no lock has come in.
     token: CancelToken,
@@ -99,7 +107,7 @@ impl Databases {
     ///
     /// The check is made before the lock is handed back and nothing can lock
     /// or unlock the database in between, so a caller that goes on under the
-    /// lock goes on with a database that was checked. The `stat` itself is
+    /// lock goes on with a database that was checked. The check itself is
     /// still before its use: a file can change after it (`docs/threat-model.md`
     /// T-12).
     pub(super) fn checked_slots(&self, index: usize) -> (MutexGuard<'_, Vec<Slot>>, Option<Ended>) {
@@ -115,7 +123,7 @@ impl Databases {
         deadline: Duration,
     ) -> (MutexGuard<'_, Vec<Slot>>, Option<Ended>)
     where
-        S: Fn(&Path, &Fingerprint) -> bool + Send + Sync + 'static,
+        S: Fn(&Path, &Stamp) -> bool + Send + Sync + 'static,
     {
         let stat = Arc::new(stat);
         // Looks again when a lock came in during the `stat`. That can't spin:
@@ -157,7 +165,7 @@ impl Databases {
         stat: S,
         deadline: Duration,
     ) where
-        S: Fn(&Path, &Fingerprint) -> bool + Send + Sync + 'static,
+        S: Fn(&Path, &Stamp) -> bool + Send + Sync + 'static,
     {
         let mut indices = Vec::new();
         for name in names {
@@ -229,12 +237,12 @@ impl Databases {
 /// by then, and one whose thread could not be started, have no answer, which
 /// the guard reads as changed.
 fn unchanged_within<S>(
-    files: impl IntoIterator<Item = (PathBuf, Fingerprint)>,
+    files: impl IntoIterator<Item = (PathBuf, Stamp)>,
     deadline: Duration,
     stat: &Arc<S>,
 ) -> Vec<Option<bool>>
 where
-    S: Fn(&Path, &Fingerprint) -> bool + Send + Sync + 'static,
+    S: Fn(&Path, &Stamp) -> bool + Send + Sync + 'static,
 {
     let files: Vec<_> = files.into_iter().collect();
     let (answers, answered) = mpsc::channel();
