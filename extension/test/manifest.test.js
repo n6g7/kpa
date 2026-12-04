@@ -11,7 +11,9 @@ function manifest(name) {
 test('the shared manifest grants no host at install, and the badge waits for the user\'s say', () => {
   const shared = manifest('manifest.json');
   assert.equal(shared.manifest_version, 3);
-  assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging', 'scripting']);
+  // `storage` is for the session storage, in memory, where the background keeps
+  // which entry was picked on a tab's previous page.
+  assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging', 'scripting', 'storage']);
   // No host is granted at install and no content script is declared: the
   // badge's content script is registered by the background only once the user
   // has allowed these hosts in the settings page.

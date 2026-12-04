@@ -247,6 +247,37 @@ const scenarios = {
     });
   },
 
+  // The same on a site with two logins: what the first page's pick wrote is
+  // offered on the second page of the same tab, and a pick of it fills that
+  // login's password, not the other's. The popup puts it first; here the
+  // answer that says so is read, and the pick is the one the popup's Enter
+  // makes.
+  async 'a username page, then a password page, with two logins'({ browser, server, url, withTab }) {
+    await withTab(url('inn', 'username-step'), async (tab, pageUrl) => {
+      const first = await listed(browser, server, pageUrl);
+      assert.deepEqual(titles(first).sort(), ['Inn guest', 'Inn staff']);
+      assert.equal('previous' in first, false, 'nothing is picked yet');
+      const staff = first.logins.find((login) => login.title === 'Inn staff');
+      const filled = await pick(browser, server, pageUrl, first, staff, ['username']);
+      assert.deepEqual([filled.ok, filled.written], [true, ['username']]);
+      assert.deepEqual(await inputsOf(tab), { mail: 'gina' });
+
+      const next = url('inn', 'password-step');
+      await tab.evaluate(`void (location.href = ${JSON.stringify(next)})`);
+      for (let i = 0; i < 100 && (await tab.evaluate("location.pathname + ' ' + document.readyState")) !== '/page/password-step.html complete'; i++) {
+        await sleep(100);
+      }
+      const second = await listed(browser, server, next);
+      assert.deepEqual(second.previous, { db: staff.db, uuid: staff.uuid });
+      const again = await pick(browser, server, next, second, staff, ['password']);
+      assert.deepEqual([again.ok, again.written], [true, ['password']]);
+      assert.deepEqual(await inputsOf(tab), { pass: 'pw-inn-staff' });
+
+      // The sign-in is done: nothing is offered after a password.
+      assert.equal('previous' in await listed(browser, server, next), false);
+    });
+  },
+
   // A code page with one field.
   async 'a code page with one field'({ browser, server, url, withTab }) {
     await withTab(url('shop', 'code'), async (tab, pageUrl) => {
@@ -506,7 +537,9 @@ async function runBrowser(browser, server, hosts) {
 async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-e2e-'));
   const server = await startServer();
-  const hosts = { shop: 'shop.localhost', secure: 'secure.localhost', work: 'work.localhost' };
+  const hosts = {
+    shop: 'shop.localhost', secure: 'secure.localhost', work: 'work.localhost', inn: 'inn.localhost',
+  };
   const pageBase = `http://${hosts.shop}:${server.port}`;
   const starts = [
     ['chromium', () => startChromium({

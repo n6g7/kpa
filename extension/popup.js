@@ -12,6 +12,10 @@
 // are the text's, Enter picks the selected result, and the down arrow, Tab or
 // Esc (not in Firefox, where Esc closes the popup) goes back to the list, with
 // the query and its results as they were.
+//
+// A login the user picked on the tab's previous page, when it filled a username
+// and kpa lists it for this page, comes first and is selected, so that Enter
+// picks it, with a note saying why it is there.
 
 const statusLine = document.getElementById('status');
 const loginList = document.getElementById('logins');
@@ -63,6 +67,11 @@ function element(tag, className, text) {
   node.textContent = text;
   return node;
 }
+
+// Whether `login` is the entry the background says was picked on the previous
+// page, if it says any.
+const isPrevious = (login, previous) => previous !== undefined
+  && login.db === previous.db && login.uuid === previous.uuid;
 
 const isUnlock = (row) => row.unlockDb !== undefined;
 const isPickable = (row) => isUnlock(row) || row.kinds.length > 0;
@@ -134,6 +143,9 @@ function loginLine(row, index, showDb) {
   }
   if (login.username) {
     who.append(element('span', 'username', login.username));
+  }
+  if (row.previous) {
+    who.append(element('span', 'again', 'picked on the previous page'));
   }
   if (row.fromSearch) {
     who.append(resultUrl(login));
@@ -253,8 +265,15 @@ function showLogins(answer) {
   kindColors = Object.fromEntries((page ? page.fields : []).map((field) => [field.kind, field.color]));
   searchBar.hidden = false;
   showOrigin(answer.origin);
+  const logins = answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) }));
+  // The login picked on the previous page goes first, if this page can take it.
+  const again = logins.findIndex((row) => isPickable(row) && isPrevious(row.login, answer.previous));
+  if (again >= 0) {
+    logins[again].previous = true;
+    logins.unshift(...logins.splice(again, 1));
+  }
   rows = [
-    ...answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) })),
+    ...logins,
     ...answer.locked.map((unlockDb) => ({ unlockDb })),
   ];
   // A database's name is only worth a tag where the lines come from several.

@@ -102,6 +102,10 @@ function fakeBackgroundChrome(tabs) {
     contentScripts: {},
     // The messages sent to the tabs' content scripts, as `[tabId, message]`.
     toTabs: [],
+    // The session storage's items, by key, and the time in milliseconds the
+    // script's clock tells.
+    stored: {},
+    now: 1_700_000_000_000,
     runtime: {
       id: EXTENSION_ID,
       lastError: undefined,
@@ -113,6 +117,17 @@ function fakeBackgroundChrome(tabs) {
         const port = new FakePort(chrome, name);
         chrome.ports.push(port);
         return port;
+      },
+    },
+    storage: {
+      session: {
+        // Like the browser's: a key, or `null` for every item.
+        get: async (key) => (key === null
+          ? plain(chrome.stored)
+          : (key in chrome.stored ? { [key]: plain(chrome.stored[key]) } : {})),
+        set: async (items) => { Object.assign(chrome.stored, plain(items)); },
+        // A key or a list of them.
+        remove: async (keys) => { [].concat(keys).forEach((key) => { delete chrome.stored[key]; }); },
       },
     },
     permissions: {
@@ -207,7 +222,7 @@ function contentScriptSender(tabId, url) {
 // resolving to what the background answers it.
 function loadBackground(tabs) {
   const chrome = fakeBackgroundChrome(tabs);
-  run('background.js', { chrome });
+  run('background.js', { chrome, Date: { now: () => chrome.now } });
   const [listener] = chrome.messageListeners;
   const refused = (message, sender) => {
     let answered = false;
