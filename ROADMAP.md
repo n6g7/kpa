@@ -5,9 +5,9 @@ the current one. Each gets its design written in `docs/` before its
 implementation starts, and its tasks are listed in [`TODO.md`](./TODO.md)
 under the same name.
 
-Each milestone is one minor release. The numbers are tentative: a patch
-release can come between two milestones, and a change of order or scope
-moves them.
+Each milestone before 1.0.0 is one minor release. The numbers are
+tentative: a patch release can come between two milestones, and a change
+of order or scope moves them.
 
 Every milestone keeps kpa read-only (`docs/design.md` § Scope). Creating a
 passkey, saving a new login or editing an entry happens in a KeePass client
@@ -104,3 +104,18 @@ through Credential Manager. Design: `docs/android.md`, in review on
   unscheduled ([`TODO.md`](./TODO.md)).
 - **Its design settles:** how the app reads a database file another app
   syncs, how it unlocks and locks, and which parts of the core it shares.
+
+## 1.0.0
+
+1.0.0 follows the milestones above and waits for two things. It has no
+design of its own, and its tasks are in [`TODO.md`](./TODO.md) under the
+same name.
+
+- **Released dependencies only.** Every dependency is on a released
+  version, with no pre-release pin. kpa pins `ssh-key` at `=0.7.0-rc.12`, in
+  `Cargo.toml` and `fuzz/Cargo.toml`, and no other dependency is a
+  pre-release.
+- **The browser extension in the stores.** The extension is published on
+  the Chrome Web Store and addons.mozilla.org, so it installs and updates
+  from there, in place of the unpacked Chromium build and the unlisted
+  signed Firefox package that each release attaches.
