@@ -2,10 +2,18 @@
 // find script into the tab showing a test page, as the background does once
 // kpa has matched a login, and reports what it did to the test. The outlines
 // are left on the page: the test takes the focus back to the page, as closing
-// the popup does, and checks they go. The tab's access comes from the test manifest's host
-// permission, standing in for the toolbar click.
+// the popup does, and checks they go. The tab's access comes from the test
+// manifest's host permission, standing in for the toolbar click, and for the
+// user allowing the extension to look at every page in its settings.
 //
-// The test page's URL is the `url` parameter.
+// The test page's URL is the `url` parameter. With `mode=watch` the page asks
+// the content script of the tab showing it whether it has a login form, which
+// the browser injected on its own, and reports the answer: the first it gives,
+// or, with `until=true` or `until=false`, the first that is that one, or, with
+// `until=gone`, that there is no content script to answer any more (the tab is
+// then named by `tab`, its id, which every answer carries). With
+// `mode=registered` it waits for the background to have registered the content
+// script, for `wait` seconds (10 by default), and reports that.
 
 const OUTLINE = ['outline-width', 'outline-style', 'outline-color', 'outline-offset'];
 
@@ -122,19 +130,80 @@ async function fillPage(tabId, pageUrl, documentId, { values, origin, between })
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What the content script of the tab's top frame says, once it is there: its
+// first answer, or the first that is `until`. A page it never runs in gets an
+// error after a while.
+async function watched(tabId, until) {
+  let answer = null;
+  for (let i = 0; i < 100; i++) {
+    try {
+      answer = await chrome.tabs.sendMessage(tabId, { type: 'has-login-form' }, { frameId: 0 });
+    } catch (e) {
+      answer = null;
+    }
+    if (answer && (until === null || answer.present === until)) {
+      return answer;
+    }
+    await sleep(100);
+  }
+  throw new Error(`the content script said ${JSON.stringify(answer)}`);
+}
+
+// Waits until the tab's top frame has no content script to answer.
+async function gone(tabId) {
+  for (let i = 0; i < 50; i++) {
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: 'has-login-form' }, { frameId: 0 });
+    } catch (e) {
+      return { gone: true };
+    }
+    await sleep(100);
+  }
+  throw new Error('the content script is still answering');
+}
+
+// Waits for the background to have registered the content script, for up to
+// `seconds`.
+async function registered(seconds) {
+  for (let i = 0; i < seconds * 10; i++) {
+    const scripts = await chrome.scripting.getRegisteredContentScripts();
+    if (scripts.length > 0) {
+      return scripts.map((script) => script.id);
+    }
+    await sleep(100);
+  }
+  throw new Error('the background registered no content script');
+}
+
 async function run() {
   const params = new URLSearchParams(location.search);
   const pageUrl = params.get('url');
-  const tabId = (await tabShowing(pageUrl)).id;
+  if (params.get('mode') === 'registered') {
+    return { registered: await registered(Number(params.get('wait') || 10)) };
+  }
+  // The tab is named by its id where the extension can no longer see tabs'
+  // URLs, as after the user took the hosts back.
+  const tabId = params.has('tab') ? Number(params.get('tab')) : (await tabShowing(pageUrl)).id;
+  if (params.get('mode') === 'watch' && params.get('until') === 'gone') {
+    return gone(tabId);
+  }
+  if (params.get('mode') === 'watch') {
+    const until = params.has('until') ? params.get('until') === 'true' : null;
+    return { watched: await watched(tabId, until), tabId };
+  }
   const before = await inject(tabId, { func: inlineStyles });
   if (params.get('reducedMotion')) {
     await inject(tabId, { func: preferReducedMotion });
   }
+  // As the background injects it: the finder, then the find script, whose
+  // value is the injection's.
   const [{ result: found, documentId }] = await chrome.scripting.executeScript({
     target: { tabId },
-    files: ['find.js'],
+    files: ['finder.js', 'find.js'],
   });
-  const foundAgain = await inject(tabId, { files: ['find.js'] });
+  const foundAgain = await inject(tabId, { files: ['finder.js', 'find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });
   const fill = params.get('fill');
   const filled = fill ? await fillPage(tabId, pageUrl, documentId, JSON.parse(fill)) : null;

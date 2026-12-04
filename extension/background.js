@@ -2,6 +2,11 @@
 // it reads the tab's origin from the browser, asks kpa through the native
 // messaging host and relays the answer.
 //
+// It also owns the toolbar icon's badge, for the user who has allowed the
+// extension to look at every page in its settings: the content script
+// (watch.js) tells it when a page's login form comes or goes, and it shows how
+// many logins kpa has for the tab's origin.
+//
 // A `logins` answer says which `origin` it is for, and with a match carries
 // `page`: what the find script found in the tab's page (`{signup, fields}`), or
 // null if it couldn't run there, and the `documentId` of that page's document
@@ -100,7 +105,7 @@ async function askKpaAbout(origin, request) {
 // run there. `documentId` names the document it ran in, when the browser says.
 async function lookAtPage(tabId) {
   try {
-    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['find.js'] });
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['finder.js', 'find.js'] });
     return { page: injection.result || null, documentId: injection.documentId };
   } catch (e) {
     return { page: null };
@@ -209,12 +214,160 @@ function fillLogin(message) {
   });
 }
 
+// An unlock. Once the database is open the tab's badge may count more logins,
+// which is looked at without the popup waiting for it.
+function unlock(tabId, db) {
+  return onTabOrigin(tabId, async (origin) => {
+    const answer = await askKpaAbout(origin, { op: 'unlock', db });
+    if (answer.ok) {
+      refreshBadge(tabId);
+    }
+    return answer;
+  });
+}
+
+// The badge.
+//
+// The settings page asks the user for the optional host permissions below, and
+// that is what turns the badge on: with them, the content script is registered
+// for every http and https page; without them it isn't, and none of this runs.
+// Nothing is kept here between runs: the content script holds whether its page
+// has a login form, the browser the badge, kpa the logins.
+
+// What the settings page asks for, as in the manifest's
+// `optional_host_permissions`.
+const SITES = { origins: ['http://*/*', 'https://*/*'] };
+
+// The content script, which needs finder.js loaded before it.
+const WATCH = { id: 'kpa-watch', files: ['finder.js', 'watch.js'] };
+
+const BADGE_COLOR = '#667085';
+const BADGE_TEXT_COLOR = '#ffffff';
+
+// Resolves whether the promise worked, never rejecting: a tab can close, or
+// have no content script, under any call below.
+async function worked(promise) {
+  try {
+    await promise;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Whether the user has let the extension look at every page.
+async function mayWatch() {
+  try {
+    return await chrome.permissions.contains(SITES);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function isRegistered() {
+  const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [WATCH.id] });
+  return scripts.length > 0;
+}
+
+// Registers the content script for the pages to come, and runs it in the
+// pages already open, which would show no badge until reloaded otherwise.
+async function startWatching() {
+  if (await isRegistered()) {
+    await chrome.scripting.unregisterContentScripts({ ids: [WATCH.id] });
+  }
+  await chrome.scripting.registerContentScripts([{
+    id: WATCH.id,
+    matches: SITES.origins,
+    js: WATCH.files,
+    runAt: 'document_idle',
+  }]);
+  for (const tab of await chrome.tabs.query({ url: SITES.origins })) {
+    worked(chrome.scripting.executeScript({ target: { tabId: tab.id }, files: WATCH.files }));
+  }
+}
+
+// Unregisters the content script, stops the copies running in open pages and
+// clears every badge. A user who never allowed it has nothing registered, and
+// the tabs are left alone.
+async function stopWatching() {
+  if (!(await isRegistered())) {
+    return;
+  }
+  await chrome.scripting.unregisterContentScripts({ ids: [WATCH.id] });
+  for (const tab of await chrome.tabs.query({})) {
+    worked(chrome.tabs.sendMessage(tab.id, { type: 'stop' }));
+    worked(chrome.action.setBadgeText({ tabId: tab.id, text: '' }));
+  }
+}
+
+// Brings the content script in line with the permission, one change at a
+// time, so a grant and a revocation close together end as the last of them.
+let syncing = Promise.resolve();
+function syncContentScript() {
+  syncing = syncing.then(async () => {
+    try {
+      await ((await mayWatch()) ? startWatching() : stopWatching());
+    } catch (e) {
+      // Nothing to show for a failure here: no content script, no badge.
+    }
+  });
+  return syncing;
+}
+
+// Whether the content script of the tab's page, in its top frame, says the
+// page has a login form. A tab with no content script says no.
+async function hasLoginForm(tabId) {
+  try {
+    const reply = await chrome.tabs.sendMessage(tabId, { type: 'has-login-form' }, { frameId: 0 });
+    return Boolean(reply && reply.present);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Shows the count as the tab's badge, and no badge for none.
+function showBadge(tabId, count) {
+  if (count === 0) {
+    worked(chrome.action.setBadgeText({ tabId, text: '' }));
+    return;
+  }
+  worked(chrome.action.setBadgeText({ tabId, text: count > 99 ? '99+' : String(count) }));
+  worked(chrome.action.setBadgeBackgroundColor({ tabId, color: BADGE_COLOR }));
+  worked(chrome.action.setBadgeTextColor({ tabId, color: BADGE_TEXT_COLOR }));
+}
+
+// Counts the logins kpa has for the tab's origin, from the unlocked databases,
+// if the tab's page has a login form: kpa is asked only then. Anything else is
+// no badge, kpa's errors included: a locked database adds nothing, and a
+// screen that is locked (`no_display`) shows nothing. The page can have moved
+// on while kpa answered, so the origin and the form are looked at again, and a
+// badge for a page that is gone isn't set.
+async function refreshBadge(tabId) {
+  try {
+    if (!(await mayWatch())) {
+      return;
+    }
+    const origin = await originOf(tabId);
+    if (origin === null || !(await hasLoginForm(tabId))) {
+      showBadge(tabId, 0);
+      return;
+    }
+    const answer = await askKpaAbout(origin, { op: 'logins' });
+    const count = answer.ok && Array.isArray(answer.logins) ? answer.logins.length : 0;
+    if ((await originOf(tabId)) === origin && (await hasLoginForm(tabId))) {
+      showBadge(tabId, count);
+    }
+  } catch (e) {
+    // The badge is a courtesy: whatever went wrong, it is left as it was.
+  }
+}
+
 function handle(message) {
   switch (message.type) {
     case 'logins':
       return listLogins(message.tabId);
     case 'unlock':
-      return onTabOrigin(message.tabId, (origin) => askKpaAbout(origin, { op: 'unlock', db: message.db }));
+      return unlock(message.tabId, message.db);
     case 'search':
       return searchEntries(message);
     case 'fill':
@@ -231,7 +384,23 @@ function isPopup(sender) {
   return !sender.tab && sender.url === chrome.runtime.getURL('popup.html');
 }
 
+// The content script, in the top frame of a tab showing an http or https page.
+// It has nothing to ask: it only says its answer may have changed, and the
+// badge is worked out from what the browser and kpa say.
+function isContentScript(sender) {
+  return sender.id === chrome.runtime.id
+    && Boolean(sender.tab)
+    && sender.frameId === 0
+    && /^https?:\/\//.test(sender.url || '');
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (isContentScript(sender)) {
+    if (message && message.type === 'refresh-badge') {
+      refreshBadge(sender.tab.id);
+    }
+    return false;
+  }
   if (!isPopup(sender)) {
     return false;
   }
@@ -240,3 +409,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // it, and the request has run to its end all the same.
   return true;
 });
+
+chrome.runtime.onStartup.addListener(syncContentScript);
+chrome.runtime.onInstalled.addListener(syncContentScript);
+chrome.permissions.onAdded.addListener(syncContentScript);
+chrome.permissions.onRemoved.addListener(syncContentScript);

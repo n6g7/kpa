@@ -8,15 +8,40 @@ function manifest(name) {
   return JSON.parse(fs.readFileSync(path.join(__dirname, '..', name), 'utf8'));
 }
 
-test('the shared manifest asks for no more than the popup uses', () => {
+test('the shared manifest grants no host at install, and the badge waits for the user\'s say', () => {
   const shared = manifest('manifest.json');
   assert.equal(shared.manifest_version, 3);
   assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging', 'scripting']);
+  // No host is granted at install and no content script is declared: the
+  // badge's content script is registered by the background only once the user
+  // has allowed these hosts in the settings page.
   assert.equal(shared.host_permissions, undefined);
+  assert.deepEqual(shared.optional_host_permissions, ['http://*/*', 'https://*/*']);
   assert.equal(shared.optional_permissions, undefined);
   assert.equal(shared.content_scripts, undefined);
   assert.equal(shared.action.default_popup, 'popup.html');
+  assert.deepEqual(shared.options_ui, { page: 'options.html', open_in_tab: true });
+  assert.equal(shared.web_accessible_resources, undefined);
+  assert.equal(shared.externally_connectable, undefined);
   assert.equal(shared.commands._execute_action.suggested_key.default, 'Alt+K');
+});
+
+test('the settings page is the one the manifest names, and loads its script', () => {
+  const shared = manifest('manifest.json');
+  const html = fs.readFileSync(path.join(__dirname, '..', shared.options_ui.page), 'utf8');
+  assert.match(html, /<script src="options\.js"><\/script>/);
+  assert.doesNotMatch(html, /<script(?![^>]* src=)/, 'no inline script');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'options.js')));
+});
+
+test('the hosts the background and the settings page ask for are the manifest\'s optional ones', () => {
+  const { optional_host_permissions: hosts } = manifest('manifest.json');
+  const sites = (file) => {
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    return JSON.parse(/const SITES = \{ origins: (\[.*?\]) \};/.exec(source)[1].replace(/'/g, '"'));
+  };
+  assert.deepEqual(sites('background.js'), hosts);
+  assert.deepEqual(sites('options.js'), hosts);
 });
 
 test('every icon the manifest names is a PNG of its size', () => {

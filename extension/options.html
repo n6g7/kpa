@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>kpa settings</title>
+  <style>
+    /* The popup's hairline look: square corners, thin lines, the same colours. */
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff; --fg: #1b1b1f; --dim: #6a6a74; --line: #d6d6dc;
+      --accent: #1f5fd6; --err: #b3261e; --err-bg: #fdeceb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17171b; --fg: #ececf1; --dim: #9a9aa6; --line: #34343c;
+        --accent: #7aa7ff; --err: #ff8c84; --err-bg: #34191a;
+      }
+    }
+    * { border-radius: 0; box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+    main { max-width: 560px; margin: 32px auto; border: 1px solid var(--line); }
+
+    #head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    #head img { width: 20px; height: 20px; }
+    #head .name { font-size: 13px; font-weight: 600; }
+    #head .page { margin-left: auto; font-size: 12px; color: var(--dim); }
+
+    .setting { display: flex; align-items: baseline; gap: 10px; padding: 14px; cursor: pointer; }
+    .setting input { accent-color: var(--accent); margin: 0; }
+    .note { margin: 0; padding: 0 14px 14px 38px; color: var(--dim); font-size: 13px; }
+    #status { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); border-left: 3px solid var(--err); background: var(--err-bg); }
+    #status:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header id="head"><img src="icons/kpa-48.png" alt=""><span class="name">kpa</span><span class="page">Settings</span></header>
+    <label class="setting">
+      <input type="checkbox" id="badge">
+      <span>Show the number of matching logins on the toolbar icon</span>
+    </label>
+    <p class="note">This lets the extension look at every page you open for a login form, and ask kpa for the logins of the sites that have one. Your browser asks you to allow it. A page isn't changed, and only its address goes to kpa. Turn it off to take the permission back.</p>
+    <p id="status" role="status"></p>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

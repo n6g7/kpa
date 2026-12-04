@@ -49,37 +49,51 @@ function listFiles(dir, prefix = '') {
   )).sort();
 }
 
-// What the extension ships: its scripts, popup, manifest and icons.
+// What the extension ships: its scripts, popup, settings page, manifest and
+// icons.
 const SHIPPED_FILES = [
   'background.js',
   'fill.js',
   'find.js',
+  'finder.js',
   'icons/kpa-128.png',
   'icons/kpa-16.png',
   'icons/kpa-32.png',
   'icons/kpa-48.png',
   'manifest.json',
+  'options.html',
+  'options.js',
   'popup.html',
   'popup.js',
+  'watch.js',
 ];
 
-// What the test adds to a shipped tree stays out of it: no host permission,
-// no page of the extension that a web page may open, no script that isn't
-// the extension's own.
+// The hosts the extension asks for only if the user allows them in its
+// settings page, which the badge needs.
+const OPTIONAL_HOSTS = ['http://*/*', 'https://*/*'];
+
+// What the test adds to a shipped tree stays out of it: no host permission
+// granted at install and no content script declared (the extension registers
+// its own once the user has allowed the optional hosts), no page of the
+// extension that a web page may open, no script that isn't the extension's own.
 function assertShipped(tree) {
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'manifest.json'), 'utf8'));
   assert.equal(manifest.host_permissions, undefined, `${tree} asks for host permissions`);
-  assert.equal(manifest.optional_host_permissions, undefined, `${tree} asks for optional host permissions`);
+  assert.deepEqual(manifest.optional_host_permissions, OPTIONAL_HOSTS, `${tree} asks for other optional host permissions`);
+  assert.equal(manifest.content_scripts, undefined, `${tree} declares a content script`);
+  assert.deepEqual(manifest.options_ui, { page: 'options.html', open_in_tab: true }, `${tree} has no settings page`);
   assert.equal(manifest.web_accessible_resources, undefined, `${tree} has web-accessible resources`);
   assert.equal(manifest.externally_connectable, undefined, `${tree} is externally connectable`);
   assert.deepEqual(listFiles(tree), SHIPPED_FILES, `${tree} carries something that isn't the extension's`);
 }
 
-// The shipped tree with the test's additions, in a directory of its own: a
-// host permission for the test hosts, which stands in for the toolbar click
-// that grants a tab's access, the hook that answers the driver page, and the
-// driver page, which is web-accessible for the browser that can only reach it
-// from a web page.
+// The shipped tree with the test's additions, in a directory of its own: the
+// optional hosts, granted, which stands in for the toolbar click that grants a
+// tab's access and for the user allowing the extension to look at every page
+// in its settings (a browser's prompt for that can't be answered here, so the
+// grant itself is tested with fakes, in extension/test/badge.test.js); the
+// hook that answers the driver page; and the driver page, which is
+// web-accessible for the browser that can only reach it from a web page.
 function testTree(shipped, scratch, browser) {
   assertShipped(shipped);
   const tree = fs.mkdtempSync(path.join(scratch, `tree-${browser}-`));
@@ -89,7 +103,8 @@ function testTree(shipped, scratch, browser) {
     fs.writeFileSync(path.join(tree, file), fs.readFileSync(path.join(shipped, file)));
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['http://*.localhost/*'];
+  manifest.host_permissions = manifest.optional_host_permissions;
+  delete manifest.optional_host_permissions;
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://*.localhost/*'] }];
   manifest.background = browser === 'chromium'
     ? { service_worker: 'test-background.js' }
@@ -125,8 +140,14 @@ let messages = 0;
 // about the tab showing `pageUrl`: the driver page, opened in a tab of its
 // own, sends it and the test's server takes the answer.
 async function ask(browser, server, pageUrl, message) {
+  return drive(browser, server, pageUrl, { msg: JSON.stringify(message) });
+}
+
+// What the driver page reports for `params` (what it is to do), about the tab
+// showing `pageUrl`.
+async function drive(browser, server, pageUrl, params) {
   const id = String(++messages);
-  const query = new URLSearchParams({ url: pageUrl, id, msg: JSON.stringify(message) });
+  const query = new URLSearchParams({ url: pageUrl, id, ...params });
   const driver = await browser.visitExtensionPage(`${browser.extensionUrl}/driver.html?${query}`);
   try {
     return await server.result(id);
@@ -134,6 +155,18 @@ async function ask(browser, server, pageUrl, message) {
     await driver.close();
   }
 }
+
+// The badge on the toolbar icon of the tab showing `pageUrl`: as soon as it
+// shows something (`wait`), or, if it shows nothing after a quiet while,
+// that (`quiet`).
+function badge(browser, server, pageUrl, when) {
+  return drive(browser, server, pageUrl, { badge: when });
+}
+
+// The badge the extension draws: white on slate, as the browsers report the
+// colours.
+const BADGE_COLOR = [0x66, 0x70, 0x85, 255];
+const BADGE_TEXT_COLOR = [255, 255, 255, 255];
 
 // The values the page's fields hold, by id, those of frames of the page's own
 // origin included.
@@ -364,10 +397,79 @@ const scenarios = {
     // Back as it was, for the next browser.
     kpa('lock', 'work');
   },
+
+  // The badge. With the optional hosts allowed (the test tree grants them) the
+  // content script runs in every page the browser loads, and the toolbar icon
+  // shows how many logins kpa has for a page that has a login form.
+  async 'the badge counts the logins of a page with a login form'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'login'), async (tab, pageUrl) => {
+      const shown = await badge(browser, server, pageUrl, 'wait');
+      assert.deepEqual(shown, { text: '1', color: BADGE_COLOR, textColor: BADGE_TEXT_COLOR });
+    });
+  },
+
+  // kpa has logins for the site, but the page has no login form: kpa isn't
+  // asked, and nothing is shown.
+  async 'no badge for a page without a login form'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'no-form'), async (tab, pageUrl) => {
+      assert.equal((await badge(browser, server, pageUrl, 'quiet')).text, '');
+    });
+  },
+
+  // The page has a login form, but kpa has no login for the site (an http page
+  // for an https entry): nothing is shown.
+  async 'no badge for a site kpa has no login for'({ browser, server, url, withTab }) {
+    await withTab(url('secure', 'login'), async (tab, pageUrl) => {
+      assert.equal((await badge(browser, server, pageUrl, 'quiet')).text, '');
+    });
+  },
+
+  // A form that arrives after the page has loaded is found.
+  async 'a login form that arrives late'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'login-late'), async (tab, pageUrl) => {
+      assert.equal((await badge(browser, server, pageUrl, 'quiet')).text, '');
+      await tab.evaluate('void document.body.click()');
+      assert.equal((await badge(browser, server, pageUrl, 'wait')).text, '1');
+    });
+  },
+
+  // A tab that moves to a page without a login form loses its badge.
+  async 'the badge goes when the tab moves to a page without a login form'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'login'), async (tab, pageUrl) => {
+      assert.equal((await badge(browser, server, pageUrl, 'wait')).text, '1');
+      const next = url('shop', 'no-form');
+      await tab.evaluate(`void (location.href = ${JSON.stringify(next)})`);
+      for (let i = 0; i < 100 && (await tab.evaluate("location.pathname + ' ' + document.readyState")) !== '/page/no-form.html complete'; i++) {
+        await sleep(100);
+      }
+      assert.equal((await badge(browser, server, next, 'quiet')).text, '');
+    });
+  },
+
+  // A locked database adds nothing to the count and prompts for nothing;
+  // unlocking it from the popup adds its logins.
+  async 'a locked database adds nothing until it is unlocked'({ browser, server, url, withTab }) {
+    await withTab(url('work', 'login'), async (tab, pageUrl) => {
+      const asked = () => (fs.existsSync(required('KPA_E2E_ASKED')) ? fs.readFileSync(required('KPA_E2E_ASKED'), 'utf8') : '');
+      const askedBefore = asked();
+      assert.equal((await badge(browser, server, pageUrl, 'quiet')).text, '');
+      assert.equal(asked(), askedBefore, 'a prompt was raised');
+
+      const unlocked = await ask(browser, server, pageUrl, { type: 'unlock', db: 'work' });
+      assert.deepEqual(unlocked, { v: 2, ok: true });
+      assert.equal((await badge(browser, server, pageUrl, 'wait')).text, '1');
+    });
+    // Back as it was, for the next browser.
+    kpa('lock', 'work');
+  },
 };
 
 async function runBrowser(browser, server, hosts) {
   const failures = [];
+  // The background registers the content script as the extension starts; the
+  // pages opened from here on get it.
+  const started = `http://${hosts.shop}:${server.port}/page/login.html`;
+  assert.deepEqual(await drive(browser, server, started, { registered: '1' }), ['kpa-watch']);
   const url = (host, page) => `http://${hosts[host]}:${server.port}/page/${page}.html`;
   const withTab = async (pageUrl, use) => {
     const tab = await browser.visit(pageUrl);

@@ -1,15 +1,24 @@
 // Runs find.js, as the background injects it, on every test page in headless
-// Chromium and Firefox, and checks the fields each outlines.
+// Chromium and Firefox, and checks the fields each outlines. It also checks
+// what the content script says of each page: whether it has a login form.
 //
 // The browsers and the extension's trees come from the environment:
 //   KPA_TEST_CHROMIUM, KPA_TEST_FIREFOX: the browsers' executables;
 //   KPA_TREE_CHROMIUM, KPA_TREE_FIREFOX: each browser's extension tree.
 //
-// A tree is loaded as it ships, plus two things for the test: a host
-// permission for the test pages, which stands in for the toolbar click that
-// grants a tab's access, and the driver page that injects the scripts. The
-// driver page is web-accessible, for the browser that can only reach it
+// A tree is loaded as it ships, plus two things for the test: the host
+// permissions the shipped manifest lists as optional, granted, which stands in
+// for the toolbar click that grants a tab's access and for the user allowing
+// the extension to look at every page in its settings (a browser's prompt for
+// that can't be answered here), and the driver page that injects the scripts.
+// The driver page is web-accessible, for the browser that can only reach it
 // from a web page.
+//
+// With the hosts granted the background registers the content script, which
+// the browser then runs in every test page on its own. The check asks it, for
+// each page, whether it has found a login form, and checks that it changed
+// nothing in the page: the server's pages record every change made to them
+// once they are parsed.
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
@@ -50,7 +59,8 @@ function testTree(shipped, scratch) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
   copyTree(shipped, tree);
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['http://localhost/*', 'http://127.0.0.1/*'];
+  manifest.host_permissions = manifest.optional_host_permissions;
+  delete manifest.optional_host_permissions;
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://localhost/*'] }];
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
   for (const file of ['driver.html', 'driver.js']) {
@@ -73,6 +83,77 @@ async function withDriver(browser, server, pageUrl, page, use) {
   } finally {
     await driver.close();
   }
+}
+
+// What the driver page reports for `params` (what it is to do), about the tab
+// showing `pageUrl`.
+async function drive(browser, server, pageUrl, params) {
+  const query = new URLSearchParams({ url: pageUrl, ...params });
+  const driver = await browser.visitExtensionPage(`${browser.extensionUrl}/driver.html?${query}`);
+  try {
+    return await server.result(pageUrl);
+  } finally {
+    await driver.close();
+  }
+}
+
+// What the driver page reports of the content script's answer in the tab
+// showing the test page, with the tab's id: the first answer, or the first
+// that is `until`.
+async function watchedAnswer(browser, server, pageUrl, until) {
+  const output = await drive(browser, server, pageUrl, {
+    mode: 'watch',
+    ...(until !== undefined && { until: String(until) }),
+  });
+  assert.equal(output.error, undefined, output.error);
+  return { present: output.watched.present, tabId: output.tabId };
+}
+
+// The ids of the content scripts the background has registered, once it has,
+// or null if it hasn't after `seconds`.
+async function registeredScripts(browser, server, pageBase, seconds = 10) {
+  const output = await drive(browser, server, `${pageBase}/page/registered`, {
+    mode: 'registered',
+    wait: String(seconds),
+  });
+  return output.error === undefined ? output.registered : null;
+}
+
+// Waits until the background has registered the content script, so that the
+// pages opened next get it.
+async function waitForRegistration(browser, server, pageBase) {
+  assert.deepEqual(await registeredScripts(browser, server, pageBase), ['kpa-watch']);
+}
+
+// What the content script is to say of a page: whether it has a login form,
+// which is any form with a field a pick fills, whichever field the user has
+// focused. A page says otherwise in `watch.before` when that differs from what
+// is outlined, and in `watch.after` what it is to say once the test has made
+// the page change.
+function watchExpectation(page) {
+  const fills = ['username', 'password', 'totp'].some((kind) => page.expect[kind]);
+  const watch = page.watch || {};
+  return { before: watch.before === undefined ? fills : watch.before, after: watch.after };
+}
+
+// The changes a page recorded in itself since it was parsed (the server's
+// pages observe themselves).
+const PAGE_CHANGES = 'JSON.stringify((window.wrappedJSObject || window).__changes)';
+
+async function checkWatch(browser, server, page, pageUrl, tab) {
+  const { before, after } = watchExpectation(page);
+  assert.equal((await watchedAnswer(browser, server, pageUrl)).present, before, 'the content script\'s answer');
+  // The page that changes when told to is the only one that records changes,
+  // its own; the content script writes nothing.
+  let ownChanges = 0;
+  if (after !== undefined) {
+    await tab.evaluate('void document.body.click()');
+    const followed = await watchedAnswer(browser, server, pageUrl, after);
+    assert.equal(followed.present, after, 'the content script\'s answer after the page changed');
+    ownChanges = page.watch.ownChanges;
+  }
+  const changes = JSON.parse(await tab.evaluate(PAGE_CHANGES));
+  assert.equal(changes.length, ownChanges, `the page recorded changes: ${changes}`);
 }
 
 // The ids of the fields outlined, by kind.
@@ -180,6 +261,7 @@ async function runBrowser(browser, server) {
     const pageUrl = `${browser.pageBase}/page/${name}.html${page.focus ? '#focus' : ''}`;
     const tab = await browser.visit(pageUrl);
     try {
+      await checkWatch(browser, server, page, pageUrl, tab);
       await withDriver(browser, server, pageUrl, page, async (output) => {
         check(page, output);
         if (page.fill) {
@@ -197,6 +279,74 @@ async function runBrowser(browser, server) {
     }
   }
   return failures;
+}
+
+// The shipped tree as a user installs it, which grants no host, with the test's
+// additions that let a test page reach the settings page and the driver page.
+function optInTree(shipped, scratch) {
+  const tree = fs.mkdtempSync(path.join(scratch, 'optin-tree-'));
+  copyTree(shipped, tree);
+  const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
+  manifest.web_accessible_resources = [{
+    resources: ['options.html', 'options.js', 'driver.html', 'driver.js'],
+    matches: ['http://localhost/*'],
+  }];
+  fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
+  for (const file of ['driver.html', 'driver.js']) {
+    fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
+  }
+  return tree;
+}
+
+// WebDriver's key codes.
+const TAB_KEY = '';
+const SPACE_KEY = ' ';
+
+// The opt-in, from the settings page, in Firefox. Firefox shows its prompt for
+// an optional permission unless a preference turns it off, so there the user's
+// own keystrokes on the settings page's switch can ask for the hosts, and the
+// check sees the background register the content script when they are granted,
+// run it in the pages already open, and take it back and stop it when they
+// are given back. Chromium shows its prompt as a window of its own, which a
+// headless test can't answer: it only ever gets the hosts from the test tree.
+async function checkOptIn(pageBase, scratch, server) {
+  const browser = await startFirefox({
+    binary: required('KPA_TEST_FIREFOX'),
+    tree: optInTree(required('KPA_TREE_FIREFOX'), scratch),
+    profile: path.join(scratch, 'optin-profile'),
+    pageBase,
+    prefs: ['user_pref("extensions.webextOptionalPermissionPrompts", false);'],
+  });
+  try {
+    assert.equal(await registeredScripts(browser, server, pageBase, 1), null, 'registered before the user said so');
+
+    const open = `${pageBase}/page/login.html`;
+    const openTab = await browser.visit(open);
+    const settings = await browser.visitExtensionPage(`${browser.extensionUrl}/options.html`);
+    await sleep(1500);
+
+    // The first Tab moves the focus to the switch, and Space presses it.
+    await settings.press(TAB_KEY, SPACE_KEY);
+    assert.deepEqual(await registeredScripts(browser, server, pageBase), ['kpa-watch'], 'registered once granted');
+    const opened = await watchedAnswer(browser, server, open);
+    assert.equal(opened.present, true, 'the script runs in the page that was open');
+    const later = await browser.visit(`${pageBase}/page/login-with-a-code.html`);
+    assert.equal((await watchedAnswer(browser, server, `${pageBase}/page/login-with-a-code.html`)).present, true, 'and in the next');
+    await later.close();
+
+    await settings.press(SPACE_KEY);
+    let registered = ['kpa-watch'];
+    for (let i = 0; i < 20 && registered !== null; i++) {
+      registered = await registeredScripts(browser, server, pageBase, 1);
+    }
+    assert.equal(registered, null, 'unregistered once given back');
+    const stopped = await drive(browser, server, open, { mode: 'watch', until: 'gone', tab: String(opened.tabId) });
+    assert.deepEqual(stopped, { gone: true }, 'and stopped in the page that was open');
+    await settings.close();
+    await openTab.close();
+  } finally {
+    await browser.stop();
+  }
 }
 
 async function main() {
@@ -224,6 +374,7 @@ async function main() {
     try {
       browser = await start();
       browser.pageBase = pageBase;
+      await waitForRegistration(browser, { result }, pageBase);
       failures.push(...await runBrowser(browser, { result }));
     } catch (error) {
       failures.push(`${name}: ${error.message}`);
@@ -235,13 +386,20 @@ async function main() {
     }
     console.log(`${name}: ${Math.round((Date.now() - began) / 1000)}s`);
   }
+  try {
+    await checkOptIn(pageBase, scratch, { result });
+    console.log('ok     firefox: the opt-in from the settings page');
+  } catch (error) {
+    failures.push(`firefox: the opt-in from the settings page: ${error.message}`);
+    console.log(`FAILED firefox: the opt-in from the settings page: ${error.message}`);
+  }
   server.close();
   fs.rmSync(scratch, { recursive: true, force: true });
   if (failures.length > 0) {
     console.log(`\n${failures.length} failed:\n${failures.join('\n')}`);
     process.exit(1);
   }
-  console.log(`\nall ${Object.keys(pages).length} pages pass in both browsers`);
+  console.log(`\nall ${Object.keys(pages).length} pages pass in both browsers, and the opt-in works in Firefox`);
 }
 
 main().catch((error) => {

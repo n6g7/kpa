@@ -15,7 +15,17 @@ const layout = (body) => `<!doctype html>
   input { display: block; width: 200px; height: 24px; margin: 4px 0; box-sizing: border-box; }
   button { display: block; height: 24px; }
 </style>
-${body}`;
+${body}
+<script>
+  // Every change made to the page once it is parsed, whoever makes it: the
+  // test reads it to see that the content script changes nothing.
+  window.__changes = [];
+  new MutationObserver((records) => {
+    for (const record of records) {
+      window.__changes.push(record.type + ':' + (record.attributeName || '') + ':' + record.target.nodeName);
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+</script>`;
 
 // Also takes the driver page's result for a test page: `POST /result?page=`.
 function startServer() {

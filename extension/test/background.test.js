@@ -122,7 +122,7 @@ function loadBackgroundWithFind(tabs) {
 test('a match: the find script runs in the tab, and the popup gets what it found', async () => {
   const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
   const { reply } = await exchange(background, { type: 'logins', tabId: 3 }, LOGINS_ANSWER);
-  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['finder.js', 'find.js'] }]);
   assert.deepEqual(reply, { ...LOGINS_ANSWER, origin: 'https://example.com', page: FOUND });
 });
 
@@ -523,7 +523,7 @@ test('search: a page kpa had no login for is looked at once something is found, 
   const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
   background.chrome.documentId = DOCUMENT;
   const { reply } = await exchange(background, { type: 'search', tabId: 3, query: 'a', lookAtPage: true }, SEARCH_ANSWER);
-  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['finder.js', 'find.js'] }]);
   assert.deepEqual(reply, { ...SEARCH_ANSWER, page: FOUND, documentId: DOCUMENT });
 });
 
