@@ -93,7 +93,7 @@ impl Unlocking<'_> {
     pub(super) fn install(
         mut self,
         db: Decrypted,
-        stamp: vault::Fingerprint,
+        stamp: vault::Stamp,
     ) -> Result<(), UnlockFailure> {
         let installed = {
             let mut slots = self.databases.slots();
