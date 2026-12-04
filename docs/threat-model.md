@@ -182,8 +182,10 @@ kpa (see §9).
   only its current major version, so tracking it is part of keeping these
   claims. The agent's key parsing and signatures are RustCrypto's
   (`ssh-key` and the crates behind it): kpa implements no cryptographic
-  primitive, and releases the agent only on a stable `ssh-key`
-  (`docs/ssh-agent.md` § 6.5). A dependency or toolchain that is itself
+  primitive, and until `ssh-key` 0.7.0 is released pins its latest release
+  candidate exactly (`=0.7.0-rc.N`), moving the pin deliberately; 1.0.0
+  waits for the stable release (`ROADMAP.md`, `docs/ssh-agent.md` § 6.5). A
+  dependency or toolchain that is itself
   malicious is out of scope.
 - **ASM-6** — Host hardening is the user's: swap, hibernation, zram
   writeback, `kernel.yama.ptrace_scope`, `fs.suid_dumpable`, full-disk
@@ -219,6 +221,11 @@ kpa (see §9).
   running as the user (NG-1, T-18). A compromised extension gets what the
   browser socket serves (G-16.1): through `search` and `fill`, the logins
   of the unlocked databases that serve them.
+- **ASM-10** — The release pipeline is trusted for what it publishes:
+  GitHub Actions, the actions the workflows name, and the signing
+  credentials. kpa does not verify the packages a user installs from a
+  release; the Firefox package is signed by Mozilla for kpa's id, and the
+  Chromium package is unsigned, its id fixed by its public key.
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
@@ -342,8 +349,13 @@ for a channel and G-4 for anything persistent:
   cannot reach the decrypted XML to check the attribute itself, and no
   in-repo change can make `list` honour the marker without reimplementing
   the KDBX decryption. The full fix is upstream: `StringValue` must
-  deserialize `@ProtectInMemory` into `Value::protected`. Until then, a
-  `list` that returns such a field violates G-3 and T-4 as written.
+  deserialize `@ProtectInMemory` into `Value::protected`. Until then, every
+  answer that leaves out a protected title,
+  username or URL shows such a value instead: `list`, the browser socket's
+  `logins` and `search` and the popup that shows them, `kpa pick`'s lines,
+  an SSH key's name (identity comments, prompts, `ssh_keys`), and a copied
+  or filled entry's title in the log. Each violates G-3 and T-4 as
+  written.
 - **G-4 No secret persisted.** kpa itself — the daemon, every CLI process
   and the browser host — never writes A-1 or A-2 to disk or to its own
   stdout/stderr, and prevents its own core dumps. The host's stdout is the
@@ -372,8 +384,11 @@ for a channel and G-4 for anything persistent:
      and no setting of its own, since the badge's switch is the browser's
      record of the permissions. The one thing it keeps, for five minutes
      and in the browser's session memory, is the database name and uuid of
-     an entry picked for a username, none of A-1–A-3 (§ 2). The host keeps no file, and the buffer it reads an answer into
-     is zeroized after each frame (G-6).
+     an entry picked for a username, none of A-1–A-3 (§ 2). The host keeps
+     no file, and the buffer it reads an answer into is zeroized after each
+     frame (G-6). While the badge is on, the browser keeps the content
+     script's registration in the profile; it names the extension's own
+     files and the pages it runs on, none of A-1–A-3.
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
@@ -393,8 +408,10 @@ for a channel and G-4 for anything persistent:
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
      approvals and pending requests, the agent's private keys.
-  6. A prompt ends after `prompt_timeout` (a confirm prompt, after
-     `ssh_agent.confirm_prompt_timeout` if that is set), and a terminal
+  6. A prompt ends `prompt_timeout` after it takes the screen (a prompt
+     waiting for the screen waits first for those ahead of it, each bounded
+     the same way; a confirm prompt, `ssh_agent.confirm_prompt_timeout` if
+     that is set), and a terminal
      prompt ends when its requester leaves or the terminal hangs up.
   7. A copied secret expires after `clipboard_timeout`, and sooner if a
      lock ends the unlock it was read from, even a lock that lands while
@@ -475,14 +492,17 @@ for a channel and G-4 for anything persistent:
      and unlocked; anything else is `no_display`, and no prompt is raised.
      The gate is read once the unlock has its token, so a screen lock
      between the two either refuses the unlock or cancels its prompt. An
-     unknown database, one that opts out of serving logins and one whose
-     unlock is under way are answered before the gate, as `kpa unlock`'s
+     unknown database, one that opts out of serving logins, one that is
+     unlocked already and one whose unlock is under way are answered before
+     the gate, as `kpa unlock`'s
      are.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
   prompt the user answers. Vault content cannot change a key's policy.
   1. Only keys in a database with `serve_ssh_keys = true` sign, and never
-     one that `serve = false` names. RSA keys sign with SHA-2 only.
+     one that `serve = false` names in the database that would serve it: the
+     same key in another database that opts in is that database's to serve.
+     RSA keys sign with SHA-2 only.
   2. Nothing signs while its database is locked, and answering the unlock
      prompt approves nothing.
   3. An approval is the user's `Allow` to the confirm prompt, or an
@@ -581,7 +601,9 @@ who answers on the agent socket's path, so there the directory's
 permissions are the whole defence (ASM-2).
 
 **T-2 · Network exposure** (I, E) — ACT-2 · TB-8 · all → G-2, G-14  
-Response: no listening network socket, no outbound connections. Agent
+Response: no listening network socket, and no outbound connection but to the
+D-Bus bus addresses in the daemon's environment, which may name a `tcp:`
+address. Agent
 forwarding is the one path from the network: it is reached only through
 the user's own `ssh` client, and G-14 confines it (T-20). The servers that
 `ssh` talks to reach kpa the same way, in what a session-bind carries
@@ -608,8 +630,10 @@ omitted, `logins` and `search` indexes of the same kind, and `fill` answers only
 fields its request names (G-3.7); the agent returns signatures, never a key; errors carry codes,
 not vault content; a prompt's message and data are made of config, entry
 metadata, what the request says and the names of its hosts; the prompt
-gets its own stderr, never the daemon's; requests are never logged, and
-decode errors carry no request content. No request or response carries
+gets its own stderr, never the daemon's; requests are never logged, except
+that a database name config doesn't know is logged, escaped, with its
+failure; decode errors carry no request content. No request or response
+carries
 the master password, and the CLI never holds it: the daemon reads it from
 the terminal with echo off, into a zeroizing buffer capped at
 `MAX_ANSWER_LEN` that never grows. In scope: a protected field, a TOTP
@@ -681,7 +705,13 @@ until the next trigger; the locked desk gets nothing from it, neither a
 `copy` nor a prompt (`docs/headless.md` § 7). A local signature is
 activity, so automation that keeps signing keeps its database unlocked:
 the idle timer catches walking away, not a machine left working
-(`docs/ssh-agent.md` § 6.9). In scope: a missed or dropped signal
+(`docs/ssh-agent.md` § 6.9). A suspend locks what is unlocked when
+`PrepareForSleep(true)` arrives. An unlock that completes after it and
+before the sleep (within logind's inhibitor delay) is not locked by that
+suspend, and the inhibitor is not taken again until
+`PrepareForSleep(false)`: such a database stays unlocked through the
+sleep, until its idle timer or the next trigger, as one unlocked on a
+terminal while the screen is locked does. In scope: a missed or dropped signal
 subscription (including after a D-Bus reconnect), and a database unlocked
 while there is none that the screen lock still misses once there is one;
 subscribing to a session other than the user's graphical one; suspending
@@ -974,7 +1004,12 @@ must arrive within 5 s, a connection cap of its own with a smaller one
 for forwarded connections, at most 16 bindings per connection, at most
 4 KiB of a host certificate kept, and fuzzing like `decode_request`. What
 requests leave behind is bounded too: 16 pending requests, and 64
-forwarded approvals per unlock, the oldest going first. Parsing and
+forwarded approvals per unlock, the oldest going first. A connection on
+the agent socket has no idle or write deadline, by design: a client that
+holds a connection, or never reads its answers, keeps a slot until it
+leaves (one of the 16 forwarded slots, if it is forwarded). The
+connection caps on every socket are global, which NG-7 accepts for
+same-uid clients. Parsing and
 signature verification are `ssh-key`'s (ASM-5). A session-bind carries
 what an SSH server chose (ACT-12), or on a forwarded connection whatever
 the forwarding host sends (ACT-11): verifying it runs public-key code on
@@ -1170,7 +1205,9 @@ content script's `refresh-badge`, from the top frame of a tab showing an
 `http` or `https` page and while the permissions are held, which carries
 nothing the background trusts: the origin comes from the browser. Residual: any process of the user can
 speak the socket directly (NG-1, T-18); one that edits the host manifest or
-the extension's files is ACT-8 (NG-1). In scope: a request the extension
+the extension's files is ACT-8 (NG-1). A release package that carried other
+code would run with the extension's permissions and reach what the browser
+socket serves; that is ASM-10's. In scope: a request the extension
 can send, through the host or the background, that reaches `list`, `copy`,
 `ssh_approve` or a database that opts out, or a search that answers more
 than 20 results, a protected title or username, or the host of a protected
@@ -1255,6 +1292,12 @@ Classify each finding into exactly one bucket, citing IDs:
 | **Hardening** | No goal broken, but cheaper/safer to change | "kpa clones a value that `keepass` also leaks" (NG-4) |
 | **Model gap** | Doesn't fit any entry, or shows an entry is wrong | Propose the new or corrected entry |
 
+A goal can be broken with no attacker, by the user's own use (two prompts
+on one terminal). That is a Vulnerability when a threat's In-scope list
+names the symptom, triaged by the channel's reader (ACT-5). A finding that
+both breaks a goal and shows a model sentence wrong goes in the goal's
+bucket, not Model gap: the model correction rides with the fix.
+
 Severity follows the asset and the actor's reach, not CVSS:
 
 - **Critical** — A-1/A-2 to ACT-1/ACT-2, or A-2 to a page the user made no
@@ -1276,6 +1319,9 @@ Severity follows the asset and the actor's reach, not CVSS:
   a prompt raised where G-12 forbids one; anything reachable only by ACT-6
   that can neither read data nor sign; anything a page (ACT-13) can do to
   the extension that gets it neither data nor a fill (G-16.2, G-16.3).
+
+Request content that is no asset (a page's origin, a typed search query, a
+uuid) gives a finding no severity above Low.
 
 How likely the conditions are does not move the level: a finding that
 needs rare ones says so and keeps its severity.

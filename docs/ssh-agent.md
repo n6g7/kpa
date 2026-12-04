@@ -414,7 +414,8 @@ can produce: `ssh` then offers only that agent key.
   private-key operations (RUSTSEC-2023-0071, the Marvin attack, is patched
   there), and on `sha2` 0.11, the version kpa already uses. 0.7 is still in
   release candidates: kpa pins the current one exactly (`=0.7.0-rc.N`) and
-  bumps it deliberately. The SSH release waits for 0.7.0 itself.
+  bumps it deliberately. Releases before 1.0.0 don't wait for 0.7.0
+  (`ROADMAP.md`).
 - **Known limitation of 0.7.0-rc.12**: it can't read an
   `ecdsa-sha2-nistp256` private key whose scalar OpenSSH encoded in 31
   bytes, which about 1 generated key in 512 is

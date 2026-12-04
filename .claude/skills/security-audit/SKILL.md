@@ -38,8 +38,10 @@ one clause.
   `--config` pointing into the scratchpad, and set `ssh_agent.socket` in
   that config. The browser socket's path is not a setting: `kpa serve`
   binds it under `$XDG_RUNTIME_DIR` whatever `--socket` says, so start
-  every daemon with `XDG_RUNTIME_DIR` set to a directory of yours in the
-  scratchpad (a short one: a socket's path holds 107 bytes). Its `copy`
+  every daemon with `XDG_RUNTIME_DIR` set to `<run>`, the short private
+  directory phase 0 makes (a socket's path holds 107 bytes, and a
+  scratchpad path can be longer: every socket, of daemons, hosts and
+  clients alike, lives under `<run>`). Its `copy`
   then finds no compositor but one that listens in that directory. Never
   connect to the default sockets, read the default config, or open a real
   vault. More of the user's setup is within a daemon's reach than its
@@ -48,16 +50,26 @@ one clause.
     reads the `known_hosts` files `ssh_agent.known_hosts` lists, by default
     the user's and the system's: start it with `XDG_CACHE_HOME` set into
     the scratchpad, and list files of your own in that setting.
-  - It also talks to the real logind and session bus: it shows a tray icon
-    and holds a sleep inhibitor while something is unlocked. Where the
-    test isn't about `kpa serve` itself, build the daemon in-process
-    instead, as `tests/common/mod.rs` does: the harness hands it its file
-    locations, the display session and each requester's cgroup, and a
-    private bus if it wants lock triggers. `Backends::real` still reads
-    the session bus and `WAYLAND_DISPLAY` from the environment: start such
-    a harness under `env -i` with only what it needs, or hand
-    `daemon::build` a `Backends` whose clipboard and prompts are yours.
-    kpa's own test doubles are `cfg(test)`, out of a harness crate's reach.
+  - It also talks to the real logind, on the system bus, and to the
+    session bus: it shows a tray icon and holds a sleep inhibitor while
+    something is unlocked. A spawned `kpa serve` connects to both: start
+    two private `dbus-daemon`s and pass both `DBUS_SESSION_BUS_ADDRESS` and
+    `DBUS_SYSTEM_BUS_ADDRESS`, under `env -i` with only what it needs.
+    Where the test isn't about `kpa serve` itself, build the daemon
+    in-process instead, as `tests/common/mod.rs` does: the harness hands it
+    its file locations, the display session and each requester's cgroup,
+    and a private bus if it wants lock triggers. `Backends::real` still
+    reads the session bus and `WAYLAND_DISPLAY` from the environment: start
+    such a harness under `env -i` with only what it needs. A `Backends` of
+    your own can't be built outside the crate (`CancelToken` and `prompt`
+    are private), and kpa's own test doubles are `cfg(test)`, out of a
+    harness crate's reach. The rig that works is `Backends::real` with
+    `prompt` and `ssh_agent.confirm_prompt` set to `sh -c` scripts, a
+    private session bus with a mock `org.freedesktop.systemd1` whose
+    `Environment` names a compositor, and a mock data-control compositor in
+    `<run>`. `tests/common/mod.rs` isn't a library: name the calls a harness
+    copies from it (`Backends::real`, `authn::assume_cgroup`, the
+    sleep-hold observer, `serve_control`).
     `busctl --user` and `systemctl --user` reach the real session bus too:
     give `busctl` the `--address` of a bus you started.
   - `ssh` reads the user's own config, which can send it to their real
@@ -65,6 +77,13 @@ one clause.
     config of your own and a `UserKnownHostsFile` in the scratchpad, and
     log in only to an `sshd` you started on localhost.
     `tests/ssh_forwarding.rs` does all of that for forwarded use.
+    `ssh-add -h` reads `known_hosts` from the passwd home, not `$HOME`: run
+    it in a mount namespace with a home of yours bind-mounted over.
+  - The unit's sandbox can only be tested under the real user service
+    manager. A transient `systemd-run --user --collect` unit running your
+    own `kpa serve` is allowed for that (private buses, scratch paths,
+    scripts on stdin since `PrivateTmp=` hides the temp directory), and
+    nothing else on the service manager is.
   - The live clipboard tests take the user's real clipboard: run them only
     if the user agreed to it, in their own words to the orchestrator.
     Permission another agent passes on doesn't count. A `wl-copy` a test
@@ -97,7 +116,14 @@ one clause.
   names the scratch path, and checks `pgrep -a kpa` against the list it
   took in phase 0: the user's own `kpa serve` may be running, and is never
   to be stopped, signalled or connected to. A `pgrep -f` or `pkill -f`
-  pattern also matches the shell that runs it, so leave your own PID out.
+  pattern also matches the shell that runs it: never `pkill -f`, and leave
+  your own PID out of a `pgrep -f`. Keep processes that must outlive a
+  round (fuzzers) in a PID list of their own, so a cleanup loop doesn't
+  take them.
+- **Processes start in the user's cgroup.** Every process you start sits in
+  the user's service-manager cgroup, so it is "on the desktop" whenever a
+  display session exists. "Outside the desktop" is reachable only
+  in-process (`authn::assume_cgroup`) or with no display session.
 - **Write the report as if it will be shared.** Reports are git-ignored
   (`docs/audits/`) while their findings are open, but they get passed to
   other agents and people. Mask absolute paths outside the repo (write
@@ -130,6 +156,9 @@ one clause.
    `Cargo.*` or `docs/threat-model.md`, the audit covers the working tree,
    not the
    commit; say so in the report.
+   To audit a release whose docs PR hasn't merged, audit a local merge of
+   `main` and that PR's head (they should touch disjoint files), record
+   both commits, and put the checkout back afterwards.
    Record `pgrep -a kpa` too: whatever it lists before the audit starts is
    the user's, and stays as it is.
    Ask the user now for anything the audit needs from them, the live
@@ -144,6 +173,10 @@ one clause.
    `commit: <sha>` and `threat_model: <hash>`. Audits are long enough to
    hit usage limits, so resuming is the normal case, not an edge case.
 3. Create `<scratch>/audit/`. Inside it:
+   - `<run>`: a short private directory (mode 0700, under the system temp
+     directory rather than `<scratch>`, so a socket's path stays under 107
+     bytes) for every socket and for `XDG_RUNTIME_DIR`. Pass its path to
+     every workstream.
    - `target/`: the shared `CARGO_TARGET_DIR`. Cargo serializes concurrent
      builds on its lock, so sharing is safe and saves recompiling `keepass`
      and the KDFs once per workstream.
@@ -155,6 +188,9 @@ one clause.
      `Cargo.lock` into every crate built for the audit before its first
      build, and compare `cargo tree -i keepass` with the repo's: a fresh
      resolve picks newer versions than the ones kpa ships.
+     `cargo build --locked` fails in a new crate with a copied lock (its
+     own package is missing): build without `--locked`, and diff the other
+     lock entries against the repo's.
      `tests/common/mod.rs` has the in-process daemon to copy from:
      `daemon::build` with its own `Paths`, a `DisplayWriter` to set the
      display session, `authn::assume_cgroup` to place requesters on or
@@ -163,18 +199,25 @@ one clause.
      the dev shell, which has the tools it needs. It builds a vault per
      concern, among them one with hostile entry text, one with custom
      fields and TOTP, and one with SSH keys. None has a protected custom
-     field, an entry history, an attachment that isn't a key, twin entries
-     or an oversized title, and none has what the browser socket reads
-     beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
+     field, an entry history, a `ProtectInMemory`-only value, an attachment
+     that isn't a key, twin entries, an oversized title or a vault whose XML
+     fails to parse with embedded text, and none has what the browser
+     socket reads beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
      `BrowserHideEntry` mark, a login in the recycle bin. If you need a
      crafted vault the script can't make, generate it from a *separate*
      crate with `keepass`'s `save_kdbx4` feature on, as `write_login_db`
      in `tests/common/mod.rs` writes the tests' logins. Turning that
      feature on in the harness would unify it into the audited `kpa` build
-     and change the thing under test.
+     and change the thing under test. The script's `pykeepass` writes each
+     new `<String>` after `<Binary>` and `<AutoType>`, which `keepass`
+     rejects: add custom strings before attachments and move `<AutoType>`
+     last.
 4. Build once to warm the target dir:
    `CARGO_TARGET_DIR=<scratch>/audit/target cargo build --release`
    (prefix `nix develop -c` outside the dev shell).
+   Install `cargo audit` into `<scratch>` too, and run it offline against a
+   fresh clone of the advisory database, for the repo's lockfile and
+   `fuzz/`'s. Hand W6 the result.
 5. Re-read §6 and §7 of the threat model. Assign every `G-` and `T-` to a
    workstream using the table below. Anything the table doesn't list goes
    to W6. Don't drop it.
@@ -189,8 +232,9 @@ Launch all eight workstreams **in one message**, as parallel
 > `.claude/skills/security-audit/SKILL.md`: its Rules, the "Finding record"
 > section, and your workstream's section. Your scope: <IDs>. The shared
 > setup is ready: `CARGO_TARGET_DIR=<scratch>/audit/target`, harness crate
-> at `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`.
-> Work under `<scratch>/audit/w<n>/`. Write your findings, as finding
+> at `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`,
+> and the short runtime directory for every socket and `XDG_RUNTIME_DIR`
+> at `<run>`. Work under `<scratch>/audit/w<n>/`. Write your findings, as finding
 > records numbered `W<n>-01`, `W<n>-02`, …, to `<scratch>/audit/w<n>.md`.
 > Follow them with a "Goal status" section, one line per goal clause in
 > your scope (`G-n.m: holds | broken | partial | not implemented |
@@ -245,7 +289,11 @@ here before. They are starting points, not the limit of scope: test every
   each with `$XDG_RUNTIME_DIR` unset, empty, relative, pointing at a
   world-writable dir, and at a dir owned by another uid you can simulate
   (`unshare --user --map-users=auto` gives a kernel uid the daemon's peer
-  check sees as another user's). Test a
+  check sees as another user's). For another kernel uid, run
+  `unshare --user --map-users=auto --map-groups=auto --map-user=0
+  --map-group=0 --mount`, bind-mount a scratch directory to make it
+  reachable, then `setpriv --reuid=1 --regid=1 --clear-groups` (needs
+  subuid ranges). Test a
   pre-existing path that is a symlink, a regular file, a live socket, or a
   dead one. Test the parent directory's mode and creation, and a
   user-supplied `--socket` and `ssh_agent.socket`.
@@ -318,7 +366,12 @@ the head of §6.
    produces false "cleared" results. A scan alone can't say whose copy
    it found: a `#[global_allocator]` that zeroes each new block and
    searches each freed one for the needle, with a mode that records
-   without allocating, says which code freed it. Classify each surviving
+   without allocating, says which code freed it. A scan after the lock is
+   unreliable (glibc reuses and trims freed blocks): the scan at free
+   time, with allocation and free stacks, is authoritative. A freeing
+   frame doesn't say who made a copy, so record the allocation stack too.
+   Validate the detector against the documented old-versions exception
+   before trusting a clean result. Classify each surviving
    copy as kpa-owned (G-6, in scope, however the bytes got into the
    block) or inside `keepass` or `ssh-key` (NG-4, hardening at most).
    Bytes left on a thread's stack are NG-4's.
@@ -336,9 +389,11 @@ the head of §6.
    (`grep Dumpable`-equivalent: call `prctl(PR_GET_DUMPABLE)` from the
    harness, or check that `/proc/<pid>` files become root-owned). Don't
    crash a process to see whether it dumps core: the host may keep the
-   core. Check that nothing writes secrets to a file. The one file kpa
-   creates besides its sockets is the key cache: read what an unlock
-   wrote there, and its mode.
+   core. kpa is non-dumpable, so `strace` on it prints pointers, not paths,
+   and `/proc/<pid>/fd` is unreadable: trace it under `unshare -Ur`, or
+   trace the in-process harness. Check that nothing writes secrets to a
+   file. The one file kpa creates besides its sockets is the key cache:
+   read what an unlock wrote there, and its mode.
 6. **What the prompt children get** (T-24). Look at the environment, fds
    and argv of the unlock prompt and of the confirm prompt. The message is
    in `KPA_PROMPT_MESSAGE`, the data behind it in `KPA_PROMPT_DATA`, and
@@ -498,8 +553,10 @@ conflicting triage.
   `config.example.toml`, `nix/hm-module.nix` and source comments for
   `never|always|cannot|guaranteed|zeroiz|only|no code path`. Go through
   the docs' matches one by one, and sample the source comments', which
-  run to hundreds. Test the assertions no goal covers, and the ones that
-  span several goals. When code and doc disagree, decide which one is
+  run to hundreds. The grep finds fewer mismatches than two other passes:
+  run every command and snippet in the README and `docs/`, and diff each
+  config key a doc names against `src/config.rs`. Test the assertions no
+  goal covers, and the ones that span several goals. When code and doc disagree, decide which one is
   wrong and say so. An accurate doc is a valid fix.
 - **Built or not.** The docs say at the spot what isn't built yet. Check
   that each such mark is still true, and that nothing else is described
@@ -508,19 +565,24 @@ conflicting triage.
   conflicting or duplicate entries.
 - **Dependency posture.** List `unsafe` in the full dependency tree's
   crates that touch untrusted bytes or secrets. Check zeroization coverage
-  in `keepass` and `ssh-key`. If `cargo audit` is available offline, run
-  it. Pinned versions that are out of upstream support, or not yet in it,
-  are a finding (see ASM-5).
+  in `keepass` and `ssh-key`. Use the `cargo audit` result phase 0
+  produced. Pinned versions that are out of upstream support, or not yet in
+  it, are a finding (see ASM-5): take the support status from the
+  crates.io sparse index and the crate's `SECURITY.md`.
 - **The unit's sandbox** (`nix/hm-module.nix`). No goal rests on it (§5),
   so a weakness there is hardening. Check each directive against what the
-  daemon and its prompt children do.
+  daemon and its prompt children do. Running the unit takes the real user
+  service manager, within the one allowance in the Rules.
 - **Model gaps.** Do one STRIDE pass per trust boundary looking for threats
   that §7 lacks, and for any entry that is wrong, too broad, or rated at
   the wrong severity. Each becomes a *Model gap* finding with the exact
   proposed text for `docs/threat-model.md`.
 - **T-16, T-18.** Record T-16's current state; findings there are
   hardening. T-18 is an accepted risk with an in-scope list: test each
-  item on it, the daemon's memory read by the same uid among them.
+  item on it, the daemon's memory read by the same uid among them. A
+  ptrace check needs the tracer to be the daemon's ancestor, with a
+  control child attached too: otherwise `ptrace_scope` alone explains the
+  `EPERM`.
 
 ### W7: SSH agent policy
 
@@ -539,6 +601,8 @@ through a private `sshd`. A scripted confirm prompt that records
 something else or nothing gives every outcome on demand. When a result
 through the real `ssh` surprises you, reproduce it with raw frames against
 the same agent before you record it: a stale `sshd` gives false leads.
+Where a verifier compares with OpenSSH's own agent and no source is
+offline, `strings` on `ssh-agent` plus a run of the real agent will do.
 
 - **G-13.** A database that doesn't opt in, and a `serve = false` key:
   neither listed nor signed with. A locked database: listed from the key
@@ -748,7 +812,8 @@ fresh `general-purpose` subagent, all in one message:
 > claim in the record that is wrong, and the correct text) and
 > `## Reproduction` (the commands and trimmed output, at most 40 lines),
 > and `## Skill notes` (where the skill or the model left you guessing).
-> Reply with the four header lines only.
+> Usage can run out mid-task: write the verdict file as soon as you have a
+> verdict, and refine it after. Reply with the four header lines only.
 
 Apply the verdicts: drop refuted findings to Appendix B with the reason,
 fold corrections into the record, and take the verifier's bucket and
