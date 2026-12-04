@@ -101,6 +101,28 @@ SMALL = {
     ),
 }
 
+# The extension's toolbar icon is the locked variant alone, so its grids leave
+# no room above the shackle for the raised one, and widen the body to the
+# square's edges: it is taller than it is wide, and the transparent border the
+# tray's grids keep around it would only make it smaller in the toolbar. Each
+# has its caps, points, legs and split on whole pixels, like the small grids.
+EXTENSION = {
+    16: Grid(
+        size=16, cap=6, drop=2, stroke=2, pitch=3, top=7,
+        radius=3, width=2, shackle_top=0, lift=0, gap=1,
+        badge_radius=3.5, badge_centre=12.5, ring=1, dot_radius=2.5, dot_centre=13.5,
+    ),
+    32: Grid(
+        size=32, cap=12, drop=4, stroke=4, pitch=6, top=14,
+        radius=7, width=3, shackle_top=0, lift=0, gap=3,
+        badge_radius=7, badge_centre=25, ring=1,
+    ),
+}
+
+# The master cropped to the locked icon's box, for the extension's 48 px and
+# 128 px: the x and y of its corner, and its side.
+EXTENSION_CROP = (16, 32, 224)
+
 # Below this size the badge is a plain dot: a digit can't be read in it.
 DIGITS_FROM = 32
 
@@ -229,8 +251,11 @@ def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
     return defs, shapes
 
 
-def document(g, defs, shapes):
-    head = f'<svg xmlns="http://www.w3.org/2000/svg" width="{g.size}" height="{g.size}" viewBox="0 0 {g.size} {g.size}">'
+def document(g, defs, shapes, crop=None):
+    """The SVG of one variant; `crop`, the x, y and side of a square of the
+    grid, shows only that."""
+    x, y, side = crop or (0, 0, g.size)
+    head = f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="{x} {y} {side} {side}">'
     body = ([f"<defs>{''.join(defs)}</defs>"] if defs else []) + shapes
     return "\n".join([head, *body, "</svg>", ""])
 
@@ -309,11 +334,14 @@ def main():
             render(icon / "colour" / f"{state}-{size}.svg", root / "assets" / "tray" / f"{state}-{size}.png", size)
             render(icon / "mono" / f"{state}-{size}.svg", icon / "mono" / f"{state}-{size}.png", size)
 
-    # The extension: the locked icon, its toolbar sizes from their own grids.
+    # The extension: the locked icon on grids of its own, and the master cropped.
+    for size, g in EXTENSION.items():
+        write(icon / "colour" / f"extension-{size}.svg", document(g, *draw(g, "locked")))
+    write(icon / "colour" / "extension.svg", document(MASTER, *draw(MASTER, "locked"), crop=EXTENSION_CROP))
     for size in (16, 32):
-        render(icon / "colour" / f"locked-{size}.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
+        render(icon / "colour" / f"extension-{size}.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
     for size in (48, 128):
-        render(icon / "colour" / "locked.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
+        render(icon / "colour" / "extension.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
 
 
 if __name__ == "__main__":

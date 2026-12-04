@@ -62,8 +62,12 @@ The background is transparent.
 - The tray embeds `assets/tray/<state>-22.png`, `-32` and `-44`, from the
   colour grids at those sizes.
 - The extension ships `extension/icons/kpa-16.png` and `kpa-32.png` (its
-  button) from their grids, and `kpa-48.png` and `kpa-128.png` (the browser's
-  extensions page) from the master.
+  button) and `kpa-48.png` and `kpa-128.png` (the browser's extensions page).
+  They are the locked icon cropped tighter than the tray's: `colour/extension-16.svg`
+  and `-32` are grids of their own with the body as wide as the square and
+  no room above the shackle for the raised one, and `colour/extension.svg` is
+  the master cropped to the icon's box. The icon is taller than it is wide, so
+  the 16 px one fills the square's height and 14 px of its width.
 - `mono/<state>-22.png`, `-32` and `-44` are the monochrome set at the
   tray's sizes.
 
