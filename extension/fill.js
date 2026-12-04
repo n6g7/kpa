@@ -8,11 +8,13 @@
 // origin kpa matched. It writes a kind's field only if the field is still in
 // the page, still passes find.js's gate, and its document's origin is still
 // `origin`; and never a value longer than the field's `maxlength`. It never
-// submits a form and keeps nothing. Its value is `{written, left}`: the kinds
-// written, and each kind left alone with the reason: `gone` (the field isn't
-// there any more, isn't usable, or its frame moved to another origin),
-// `too_short` (its `maxlength` is shorter than the value) or `code_length`
-// (a row of fields isn't as long as the code).
+// submits a form and keeps nothing. The field written last is left focused,
+// not blurred: when the popup closes and the page's window gets the focus
+// back, the caret is in that field, and Enter submits the form. Its value is
+// `{written, left}`: the kinds written, and each kind left alone with the
+// reason: `gone` (the field isn't there any more, isn't usable, or its frame
+// moved to another origin), `too_short` (its `maxlength` is shorter than the
+// value) or `code_length` (a row of fields isn't as long as the code).
 (() => {
   const KINDS = ['username', 'password', 'totp'];
 
@@ -48,18 +50,38 @@
     }
   }
 
-  // The events a page's own code listens for, in the order typing raises them.
-  function type(element, text) {
-    moveFocus(element, () => element.focus(), ['focus', 'focusin']);
-    element.value = text;
-    element.dispatchEvent(new InputEvent('input', {
-      bubbles: true,
-      composed: true,
-      inputType: 'insertText',
-      data: text,
-    }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-    moveFocus(element, () => element.blur(), ['blur', 'focusout']);
+  // Types into fields one after the other, raising the events a page's own
+  // code listens for, in the order typing raises them. A field's blur waits
+  // for the next field to be typed in: the one typed in last is never blurred,
+  // and is the page's active element when the fill is done.
+  function typist() {
+    let focused = null;
+
+    // Blurs the field typed in last. Whether there was one.
+    function release() {
+      const element = focused;
+      focused = null;
+      if (element) {
+        moveFocus(element, () => element.blur(), ['blur', 'focusout']);
+      }
+      return element !== null;
+    }
+
+    function type(element, text) {
+      release();
+      moveFocus(element, () => element.focus(), ['focus', 'focusin']);
+      element.value = text;
+      element.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        composed: true,
+        inputType: 'insertText',
+        data: text,
+      }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      focused = element;
+    }
+
+    return { release, type };
   }
 
   // The reason a kind's fields can't take the value, or null if they can: one
@@ -78,15 +100,20 @@
   globalThis.kpaFill = ({ origin, values }) => {
     const written = [];
     const left = [];
+    const typing = typist();
     // In a fixed order: the browser may reorder what it passes in.
     for (const kind of KINDS.filter((each) => each in values)) {
       const text = values[kind];
       const elements = fieldsOfKind(kind);
-      const reason = refusal(elements, text, origin);
+      let reason = refusal(elements, text, origin);
+      if (!reason && typing.release()) {
+        // The blur of the field typed in before may have changed the page.
+        reason = refusal(elements, text, origin);
+      }
       if (reason) {
         left.push({ kind, reason });
       } else {
-        elements.forEach((element, i) => type(element, elements.length > 1 ? text[i] : text));
+        elements.forEach((element, i) => typing.type(element, elements.length > 1 ? text[i] : text));
         written.push(kind);
       }
     }
