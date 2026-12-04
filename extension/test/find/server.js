@@ -49,7 +49,12 @@ function startServer() {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
+    // A frame named `slow-…` is served a second late, after the page that
+    // embeds it has loaded.
+    const delay = kind === 'frame' && name.startsWith('slow-') ? 1000 : 0;
+    setTimeout(() => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
+    }, delay);
   });
   // The result the driver page posted for `page`, which is then forgotten, so
   // the same page can be run again in another browser.

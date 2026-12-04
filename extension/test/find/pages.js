@@ -184,6 +184,12 @@ const pages = {
     body: '<iframe src="/frame/login" width="400" height="200"></iframe>',
     expect: { username: 'user', password: 'pass' },
   },
+  // The frame answers a second after the page has loaded, so the content
+  // script first looks at an empty frame and finds the form once it has loaded.
+  'login-in-a-slow-frame': {
+    body: '<iframe src="/frame/slow-login" width="400" height="200"></iframe>',
+    expect: { username: 'user', password: 'pass' },
+  },
   'other-origin-frame': {
     body: `<iframe id="f" width="400" height="200"></iframe><script>
       document.getElementById('f').src = 'http://127.0.0.1:' + location.port + '/frame/login';
@@ -426,6 +432,8 @@ const pages = {
 // Pages the server serves for the test pages to embed, at `/frame/<name>`.
 const frames = {
   'login': form('', LOGIN),
+  // Served a second late (`slow-` frames are).
+  'slow-login': form('', LOGIN),
   // Focuses its username when the page embedding it was loaded focused.
   // The page a browser starts from to reach a page of the extension.
   'blank': '',

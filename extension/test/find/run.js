@@ -142,7 +142,10 @@ const PAGE_CHANGES = 'JSON.stringify((window.wrappedJSObject || window).__change
 
 async function checkWatch(browser, server, page, pageUrl, tab) {
   const { before, after } = watchExpectation(page);
-  assert.equal((await watchedAnswer(browser, server, pageUrl)).present, before, 'the content script\'s answer');
+  // A page the content script is to find a form in is waited for: a frame
+  // loads after the script has first looked, and the script looks again.
+  const first = await watchedAnswer(browser, server, pageUrl, before ? true : undefined);
+  assert.equal(first.present, before, 'the content script\'s answer');
   // The page that changes when told to is the only one that records changes,
   // its own; the content script writes nothing.
   let ownChanges = 0;
