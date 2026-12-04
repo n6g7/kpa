@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.0](https://github.com/n6g7/kpa/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **browser:** fill the fields of a login the extension picks ([#173](https://github.com/n6g7/kpa/issues/173)) ([4ddb9ee](https://github.com/n6g7/kpa/commit/4ddb9eec326dcab524d884056acfccee2dc5f15b))
+* **browser:** relay the extension's requests through kpa-browser-host ([#172](https://github.com/n6g7/kpa/issues/172)) ([2c16b5b](https://github.com/n6g7/kpa/commit/2c16b5b0898cb327c9c997279f5f18ce635d2b56))
+* **browser:** search every login by what the user types, and fill what it finds ([#187](https://github.com/n6g7/kpa/issues/187)) ([f489843](https://github.com/n6g7/kpa/commit/f48984354fc1cefb4b23dec15c3f8e29a50e3ddd))
+* **browser:** serve logins to the browser extension on a socket of its own ([#170](https://github.com/n6g7/kpa/issues/170)) ([194224b](https://github.com/n6g7/kpa/commit/194224ba17dd86025b24dd4acdce0f326c36e7bb))
+* **browser:** unlock a database from the popup ([#178](https://github.com/n6g7/kpa/issues/178)) ([e4bfdc4](https://github.com/n6g7/kpa/commit/e4bfdc4aaf75cfd670b44cf37e30d14d94e4a287))
+* **browser:** write the host manifests of the installed browsers with kpa browser register ([#180](https://github.com/n6g7/kpa/issues/180)) ([61008eb](https://github.com/n6g7/kpa/commit/61008eb3b253113e44604a4c4b39d2794ff536c3))
+* draw kpa's icon and use it in the tray, the extension and the README ([#186](https://github.com/n6g7/kpa/issues/186)) ([7b2929a](https://github.com/n6g7/kpa/commit/7b2929a222a2f2d9262791cfb2d9c2d9d1969db9))
+* **extension:** fill the fields of the login the popup picks ([#184](https://github.com/n6g7/kpa/issues/184)) ([ae76d62](https://github.com/n6g7/kpa/commit/ae76d625c8a666ab88328a8b9473798c2f47dfd0))
+* **extension:** find and outline the fields a login would fill ([#175](https://github.com/n6g7/kpa/issues/175)) ([0c7f8ed](https://github.com/n6g7/kpa/commit/0c7f8ed1b73036d4ae0e45e3dd6d655b08b3fd02))
+* **extension:** give the popup a hairline look, numbered Unlock lines and Esc ([#188](https://github.com/n6g7/kpa/issues/188)) ([8a64134](https://github.com/n6g7/kpa/commit/8a641348fc5b85188d6be45ef2d3a75f9a5b1765))
+* **extension:** leave the field filled last focused, so Enter submits once the popup closes ([#193](https://github.com/n6g7/kpa/issues/193)) ([656bd18](https://github.com/n6g7/kpa/commit/656bd1865620d7bd7095d90ca8b875b724b1eb6e))
+* **extension:** list a page's logins and unlock databases from a browser popup ([#174](https://github.com/n6g7/kpa/issues/174)) ([955d8f3](https://github.com/n6g7/kpa/commit/955d8f362a3b459557a0db182ca10a3f1f44975a))
+* **extension:** search every entry from the popup ([#189](https://github.com/n6g7/kpa/issues/189)) ([d0f2756](https://github.com/n6g7/kpa/commit/d0f275699514385425d1b6df3945ca539a4bf431))
+* **extension:** show the number of matching logins on the toolbar icon, once the user allows it ([#191](https://github.com/n6g7/kpa/issues/191)) ([e6b49c0](https://github.com/n6g7/kpa/commit/e6b49c0ec87e08920b5b1e701b8777ac608b6634))
+* **extension:** suggest the login picked on the previous page first, for a sign-in over two pages ([#194](https://github.com/n6g7/kpa/issues/194)) ([f6a520f](https://github.com/n6g7/kpa/commit/f6a520f807530f45e8e7ed100ad237baaba59e33))
+* **nix:** link the host manifests and the extension through services.kpa.browsers ([#183](https://github.com/n6g7/kpa/issues/183)) ([0a61950](https://github.com/n6g7/kpa/commit/0a619507a21d187d48df5c06a91d0a8a276ac9c6))
+
+
+### Bug Fixes
+
+* **extension:** find the fields of a page with SVG elements in Chromium, and log when the find script fails ([#195](https://github.com/n6g7/kpa/issues/195)) ([5db808c](https://github.com/n6g7/kpa/commit/5db808cebbfb22785606e83aeb8b4c00414b35b2))
+* **extension:** give Firefox for Android a minimum of 142, where data_collection_permissions begins ([#196](https://github.com/n6g7/kpa/issues/196)) ([61e59c4](https://github.com/n6g7/kpa/commit/61e59c4f5bef3b4099a61a84c9522f60acdb6346))
+
 ## [0.4.0](https://github.com/n6g7/kpa/compare/v0.3.0...v0.4.0) (2026-11-29)
 
 
