@@ -27,22 +27,26 @@ Windows is out of scope ([`docs/portability.md`](./docs/portability.md)).
 ## 0.5.0: Login autofill in browsers
 
 A browser extension for Chromium and Firefox, and the native messaging host
-it starts, which talks to kpa's socket. The extension fills usernames,
-passwords and TOTP codes into a site's login form, from the entries whose
-URL matches the page.
+it starts, which relays to kpa's browser socket. The extension fills
+usernames, passwords and TOTP codes into a site's login form, from the
+entries whose URL matches the page. Design: [`docs/browser.md`](./docs/browser.md).
+The code is done.
 
+- **Gate:** a security audit of the browser surface against
+  [`docs/threat-model.md`](./docs/threat-model.md), with its high and medium
+  findings fixed.
 - **Why an extension:** desktop browsers on Linux take no outside password
   provider. Their own password managers keep their own stores, and the
   routes below the browser (the emulated key, `credentialsd`) carry
   passkeys, never passwords.
 - **Passwords only.** Passkeys come with the emulated key (0.6.0).
-- **Scope:** `docs/design.md` § Scope lists a browser backend under *Is
-  not*. This milestone's design changes that.
-- **Its design settles:** how a page matches entries, what a fill asks of
-  the user, how the extension is distributed (the Chrome Web Store, and
-  addons.mozilla.org signing for Firefox), how the home-manager module
-  installs the host for each browser, and sandboxed (Flatpak, Snap)
-  browsers.
+- **Scope:** `docs/design.md` § Scope covers the extension's logins. Saving
+  a login stays out: kpa stays read-only.
+- **No store listings.** Chromium-based browsers load the extension
+  unpacked, and Firefox installs an unlisted package Mozilla has signed,
+  attached to each release. Listings on the Chrome Web Store and
+  addons.mozilla.org wait for 1.0.0.
+- **Unsandboxed browsers only.** Flatpak and Snap browsers are unscheduled.
 - The extension and host follow [`docs/portability.md`](./docs/portability.md),
   so they carry over to macOS.
 
