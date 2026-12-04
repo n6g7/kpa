@@ -4,18 +4,6 @@
 
 Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milestone gets its design written before its implementation.
 
-### 0.4.0: SSH agent
-
-Per `docs/ssh-agent.md`.
-
-- [x] Local agent: discovery, key cache, on-screen approvals, `kpa ssh keys`, session wiring
-- [x] Unlock on demand, and `kpa ssh approve` for requests from outside the desktop
-- [x] Forwarding with per-session approvals
-- [x] Final security audit of all of kpa, the core rewrite included
-- [x] Threat model: cover the agent's prompt data, host naming through `known_hosts` and certificates, and the forwarding chain
-- [x] Fix the high and medium findings of the final security audit
-- [ ] Triage the low and informational findings of the final security audit
-
 ### 0.5.0: Login autofill in browsers
 
 - [ ] Design: the browser extension and its native messaging host
@@ -40,6 +28,7 @@ Per `docs/ssh-agent.md`.
 
 ### Unscheduled
 
+- [ ] Triage the low and informational findings of the final security audit
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] A desktop notification on each `copy` and SSH signature, so a read you didn't make gets noticed (`docs/threat-model.md` T-16)
 - [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
@@ -70,3 +59,10 @@ Per `docs/ssh-agent.md`.
   - [x] `status` reports `can_copy`, whether a `copy` from the requester would land
   - [x] The `pick` subcommand
   - [x] home-manager module: kpa on `PATH`, and an optional shell key binding for `kpa pick`
+- [x] SSH agent, per `docs/ssh-agent.md`
+  - [x] Local agent: discovery, key cache, on-screen approvals, `kpa ssh keys`, session wiring
+  - [x] Unlock on demand, and `kpa ssh approve` for requests from outside the desktop
+  - [x] Forwarding with per-session approvals
+  - [x] Final security audit of all of kpa, the core rewrite included
+  - [x] Threat model: cover the agent's prompt data, host naming through `known_hosts` and certificates, and the forwarding chain
+  - [x] Fix the high and medium findings of the final security audit
