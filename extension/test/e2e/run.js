@@ -305,6 +305,41 @@ const scenarios = {
     });
   },
 
+  // A search finds an entry that has no URL, which no page's logins list, and
+  // a pick of it fills the page: kpa is told it comes from a search, which
+  // skips the URL rule and nothing else. Without that, the fill is refused.
+  async 'a search finds an entry with no URL and fills it'({ browser, server, url, withTab }) {
+    await withTab(url('shop', 'login'), async (tab, pageUrl) => {
+      const origin = new URL(pageUrl).origin;
+      const searched = await ask(browser, server, pageUrl, { type: 'search', query: 'bare', lookAtPage: true });
+      assert.equal(searched.ok, true, JSON.stringify(searched));
+      assert.deepEqual(searched.results.map((result) => result.title), ['Bare account']);
+      const [bare] = searched.results;
+      assert.equal(bare.matches_origin, false);
+      assert.equal(bare.host, undefined, 'an entry with no URL has no host');
+      assert.deepEqual([bare.username, bare.has], ['dana', ['username', 'password']]);
+      // The search looked at the page, as it was asked to.
+      assert.deepEqual(kindsOf(searched), ['username', 'password']);
+
+      const fill = (extra) => ask(browser, server, pageUrl, {
+        type: 'fill',
+        origin,
+        documentId: searched.documentId,
+        db: bare.db,
+        uuid: bare.uuid,
+        fields: ['username', 'password'],
+        ...extra,
+      });
+      const refused = await fill({});
+      assert.deepEqual([refused.ok, refused.error], [false, 'not_found'], 'a fill that isn\'t from a search');
+      assert.deepEqual(await inputsOf(tab), { user: '', pass: '' });
+
+      const filled = await fill({ fromSearch: true });
+      assert.deepEqual([filled.ok, filled.written, filled.left], [true, ['username', 'password'], []]);
+      assert.deepEqual(await inputsOf(tab), { user: 'dana', pass: 'pw-bare' });
+    });
+  },
+
   // A locked database is unlocked from the popup, on screen: the prompt says
   // which database and which site, and the page's logins are listed after.
   async 'a locked database unlocked from the popup'({ browser, server, url, withTab }) {

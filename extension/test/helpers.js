@@ -152,6 +152,8 @@ class FakeElement {
     this.attributes = {};
     this.dataset = {};
     this.title = '';
+    this.value = '';
+    this.hidden = false;
     // `style.setProperty` stores into the style under the property's name.
     this.style = { setProperty: (name, value) => { this.style[name] = value; } };
   }
@@ -206,21 +208,30 @@ class FakeElement {
 
 function fakeDocument() {
   const listeners = {};
+  const body = new FakeElement('body');
+  let active = body;
   const elements = {
     status: new FakeElement('p'),
     logins: new FakeElement('ul'),
     locked: new FakeElement('ul'),
     key: new FakeElement('ul'),
     origin: new FakeElement('span'),
+    searchbar: new FakeElement('div'),
+    search: new FakeElement('input'),
   };
+  elements.search.focus = () => { active = elements.search; };
+  elements.search.blur = () => { active = body; };
   return {
     elements,
+    get activeElement() {
+      return active;
+    },
     getElementById: (id) => elements[id],
     createElement: (tag) => new FakeElement(tag),
     addEventListener: (type, fn) => { listeners[type] = fn; },
-    // A key pressed with `target` focused; whether the browser's own action
-    // for it was prevented.
-    press: (key, target = new FakeElement('body')) => {
+    // A key pressed, with `target` focused (the focused element by default);
+    // whether the browser's own action for it was prevented.
+    press: (key, target = active) => {
       let prevented = false;
       listeners.keydown({ key, target, preventDefault: () => { prevented = true; } });
       return { prevented };
@@ -245,7 +256,7 @@ async function loadPopup({ tabId = 7, ask }) {
   };
   run('popup.js', { chrome, document, window: { close: () => { closed = true; } } });
   await settle();
-  const { status, logins, locked, key, origin } = document.elements;
+  const { status, logins, locked, key, origin, searchbar, search } = document.elements;
   const lines = () => [...logins.children, ...locked.children];
   const fillsOf = (line) => line.child('fills');
   return {
@@ -260,6 +271,26 @@ async function loadPopup({ tabId = 7, ask }) {
     originScheme: () => origin.dataset.scheme,
     // Each colour key line as its kind's name and its colour.
     key: () => key.children.map((line) => [line.children[1].textContent, line.style['--c']]),
+    // The search field: whether it is there, what it holds and whether it has
+    // the focus; and typing a query into it, as the browser raises it.
+    searchShown: () => !searchbar.hidden,
+    searchValue: () => search.value,
+    searchFocused: () => document.activeElement === search,
+    type: (text) => {
+      search.value = text;
+      search.listeners.input();
+    },
+    // A search result's line: where it belongs as the line shows it, whether it
+    // says it isn't for this page, and how it says so in words.
+    url: (index) => {
+      const url = logins.children[index].child('who').child('url');
+      return url && {
+        text: url.textContent,
+        other: url.hasClass('other'),
+        title: url.title,
+        name: url.attributes['aria-label'],
+      };
+    },
     // Every line, logins then Unlock lines, by its number.
     numbers: () => lines().map((line) => line.child('number').textContent),
     // Each login line's title, username and database, as many as it has, and

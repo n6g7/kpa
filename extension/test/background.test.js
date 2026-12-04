@@ -460,3 +460,111 @@ test('without document ids the page\'s origin is checked before the values are s
   assert.deepEqual(reply, { v: 2, ok: false, error: 'origin_changed' });
   assert.equal(background.chrome.injections.some((injection) => injection.args || injection.files), false);
 });
+
+// Search: kpa answers a typed query with the entries that match it.
+
+const SEARCH_ANSWER = {
+  v: 2,
+  ok: true,
+  results: [
+    { db: 'personal', uuid: 'u1', title: 'Example', username: 'alice', has: ['username', 'password'], host: 'example.com', matches_origin: true },
+    { db: 'work', uuid: 'u9', title: 'Bare', has: ['password'], matches_origin: false },
+  ],
+};
+
+test('search: the typed query goes to kpa with the tab\'s origin', async () => {
+  const background = loadBackground({ 3: 'https://example.com/login' });
+  const { port, reply } = await exchange(background, { type: 'search', tabId: 3, query: 'hub ex' }, SEARCH_ANSWER);
+  assert.deepEqual(port.posted, [{ v: 2, origin: 'https://example.com', op: 'search', query: 'hub ex' }]);
+  assert.deepEqual(reply, SEARCH_ANSWER);
+  assert.deepEqual(background.chrome.injections, []);
+});
+
+test('search: a query that isn\'t text is refused before kpa is asked', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  for (const query of [undefined, 7, null, ['a'], {}]) {
+    const reply = await background.send({ type: 'search', tabId: 3, query });
+    assert.equal(reply.error, 'malformed_request', JSON.stringify(query));
+  }
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('search: a page that isn\'t http or https goes nowhere', async () => {
+  const background = loadBackground({ 3: 'chrome://settings/' });
+  const reply = await background.send({ type: 'search', tabId: 3, query: 'a' });
+  assert.equal(reply.error, 'unsupported_page');
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('search: an error from kpa is passed on', async () => {
+  for (const error of ['no_display', 'malformed_request', 'daemon_unreachable']) {
+    const background = loadBackground({ 3: 'https://example.com/' });
+    const { reply } = await exchange(background, { type: 'search', tabId: 3, query: 'a' }, { v: 2, ok: false, error });
+    assert.equal(reply.error, error);
+  }
+});
+
+test('search: a version mismatch says which side is behind', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  const { reply } = await exchange(background, { type: 'search', tabId: 3, query: 'a' }, { v: 3, ok: false, error: 'version_mismatch' });
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'version_mismatch', extension_v: 2 });
+});
+
+test('search: only the popup may ask', async () => {
+  const background = loadBackground({ 3: 'https://example.com/' });
+  const refused = background.refused({ type: 'search', tabId: 3, query: 'a' }, { ...POPUP_SENDER, tab: { id: 3 } });
+  await settle();
+  assert.equal(refused.kept, false);
+  assert.equal(refused.answered, false);
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('search: a page kpa had no login for is looked at once something is found, if asked', async () => {
+  const background = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
+  const { reply } = await exchange(background, { type: 'search', tabId: 3, query: 'a', lookAtPage: true }, SEARCH_ANSWER);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['find.js'] }]);
+  assert.deepEqual(reply, { ...SEARCH_ANSWER, page: FOUND, documentId: DOCUMENT });
+});
+
+test('search: the page is left alone when nothing is found, or nothing is asked', async () => {
+  const empty = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  await exchange(empty, { type: 'search', tabId: 3, query: 'a', lookAtPage: true }, { v: 2, ok: true, results: [] });
+  const notAsked = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  await exchange(notAsked, { type: 'search', tabId: 3, query: 'a' }, SEARCH_ANSWER);
+  const failed = loadBackgroundWithFind({ 3: 'https://example.com/' });
+  await exchange(failed, { type: 'search', tabId: 3, query: 'a', lookAtPage: true }, { v: 2, ok: false, error: 'no_display' });
+  for (const background of [empty, notAsked, failed]) {
+    assert.deepEqual(background.chrome.injections, []);
+  }
+});
+
+test('fill from a search: kpa is told, and skips only the URL rule', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { port, reply } = await exchange(background, { ...PICK, fromSearch: true }, FILL_ANSWER);
+  assert.deepEqual(port.posted, [{
+    v: 2,
+    origin: 'https://example.com',
+    op: 'fill',
+    db: 'personal',
+    uuid: 'u1',
+    fields: ['username', 'password'],
+    from_search: true,
+  }]);
+  assert.deepEqual(reply, { v: 2, ok: true, ...WRITTEN });
+});
+
+test('a fill that isn\'t from a search never says it is', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { port } = await exchange(background, { ...PICK, fromSearch: false }, FILL_ANSWER);
+  assert.equal('from_search' in port.posted[0], false);
+});
+
+test('a fromSearch that isn\'t true or false is refused before kpa is asked', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  for (const fromSearch of ['yes', 1, null, {}]) {
+    const reply = await background.send({ ...PICK, fromSearch });
+    assert.equal(reply.error, 'malformed_request', JSON.stringify(fromSearch));
+  }
+  assert.equal(background.chrome.ports.length, 0);
+});

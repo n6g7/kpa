@@ -5,9 +5,11 @@
 // A `logins` answer says which `origin` it is for, and with a match carries
 // `page`: what the find script found in the tab's page (`{signup, fields}`), or
 // null if it couldn't run there, and the `documentId` of that page's document
-// if the browser names it. A `fill` answer is `{written, left}`: the
-// kinds written into the page and those left alone with the reason, or an
-// error; the values themselves go no further than the page.
+// if the browser names it. A `search` answer is kpa's, and with `lookAtPage`
+// asked for and a result found it carries the same `page` and `documentId`, for
+// a page kpa had no login for, where the script hadn't run. A `fill` answer is
+// `{written, left}`: the kinds written into the page and those left alone with
+// the reason, or an error; the values themselves go no further than the page.
 //
 // Every answer, kpa's or ours, has kpa's shape: `{v, ok: true, ...}` or
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
@@ -124,6 +126,24 @@ function listLogins(tabId) {
   });
 }
 
+// A search: kpa answers a typed query with the entries that match it, from every
+// unlocked database, whether or not they are for the page. When the popup has
+// no look at the page yet (kpa had no login for it, so the script hadn't run),
+// `lookAtPage` asks for one once there is something to pick.
+function searchEntries(message) {
+  const { tabId, query, lookAtPage: asksForPage } = message;
+  if (typeof query !== 'string') {
+    return Promise.resolve(failure('malformed_request'));
+  }
+  return onTabOrigin(tabId, async (origin) => {
+    const answer = await askKpaAbout(origin, { op: 'search', query });
+    if (!answer.ok || !asksForPage || answer.results.length === 0) {
+      return answer;
+    }
+    return { ...answer, ...(await lookAtPage(tabId)) };
+  });
+}
+
 // The kinds of field a fill can ask kpa for.
 const FILL_KINDS = ['username', 'password', 'totp'];
 
@@ -168,17 +188,23 @@ async function writeValues(tabId, origin, documentId, values) {
 // A pick: the origin is read again, and if it isn't the one the popup listed
 // the logins for, the popup lists again instead of filling.
 function fillLogin(message) {
-  const { tabId, origin: listedOrigin, documentId, db, uuid, fields } = message;
+  const { tabId, origin: listedOrigin, documentId, db, uuid, fields, fromSearch } = message;
   const asksForFields = Array.isArray(fields) && fields.length > 0
     && fields.every((kind) => FILL_KINDS.includes(kind));
-  if (!asksForFields || !(documentId === undefined || typeof documentId === 'string')) {
+  const wellFormed = asksForFields
+    && (documentId === undefined || typeof documentId === 'string')
+    && (fromSearch === undefined || typeof fromSearch === 'boolean');
+  if (!wellFormed) {
     return Promise.resolve(failure('malformed_request'));
   }
   return onTabOrigin(tabId, async (origin) => {
     if (origin !== listedOrigin) {
       return failure('origin_changed');
     }
-    const answer = await askKpaAbout(origin, { op: 'fill', db, uuid, fields });
+    // A login found by a search needn't be for the page's URL: kpa skips that
+    // rule for it, and only that.
+    const request = { op: 'fill', db, uuid, fields, ...(fromSearch && { from_search: true }) };
+    const answer = await askKpaAbout(origin, request);
     return answer.ok ? writeValues(tabId, origin, documentId, answer.values) : answer;
   });
 }
@@ -189,6 +215,8 @@ function handle(message) {
       return listLogins(message.tabId);
     case 'unlock':
       return onTabOrigin(message.tabId, (origin) => askKpaAbout(origin, { op: 'unlock', db: message.db }));
+    case 'search':
+      return searchEntries(message);
     case 'fill':
       return fillLogin(message);
     default:

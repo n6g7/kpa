@@ -695,3 +695,415 @@ test('Esc closes the popup with nothing listed, too', async () => {
   popup.press('Escape');
   assert.equal(popup.closed(), true);
 });
+
+// Search: what is typed is looked for in every entry.
+
+const RESULTS = [
+  { db: 'personal', uuid: 's1', title: 'Hub', username: 'alice', has: ['username', 'password', 'totp'], host: 'hub.example', matches_origin: true },
+  { db: 'personal', uuid: 's2', title: 'Lab', username: 'alice', has: ['username', 'password'], host: 'lab.example', matches_origin: false },
+  { db: 'archive', uuid: 's3', title: 'Old notes', has: ['password'], matches_origin: false },
+];
+const FOUND_BY_SEARCH = pageWith('username', 'password');
+
+// A popup whose page kpa has `logins` for (and `page`, as the find script saw
+// it), whose searches are answered by `searching` and picks by `fill`.
+function searchingPopup({ logins = [ONE], page = pageWith('username', 'password', 'totp'), searching, fill = () => WRITTEN }) {
+  return loadPopup({
+    ask: (message) => {
+      if (message.type === 'logins') {
+        return loginsAnswer(logins, [], page);
+      }
+      return message.type === 'search' ? searching(message) : fill(message);
+    },
+  });
+}
+
+const found = (results = RESULTS, extra = {}) => ({ v: 2, ok: true, results, ...extra });
+
+// What kpa lists for a page it has no login for: nothing, and so no look at the
+// page, which the find script makes only for a site with a login.
+const LISTING_WITHOUT_PAGE = { v: 2, ok: true, logins: [], locked: [], origin: 'https://example.com' };
+
+test('the search field is there once kpa has answered, and not when it can\'t', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  assert.equal(popup.searchShown(), true);
+  const failed = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  assert.equal(failed.searchShown(), false);
+});
+
+test('/ goes to the search field, and the key is not typed into it', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  assert.equal(popup.searchFocused(), false);
+  assert.equal(popup.press('/').prevented, true);
+  assert.equal(popup.searchFocused(), true);
+  // In the field, / is a character like another.
+  assert.equal(popup.press('/').prevented, false);
+});
+
+test('/ does nothing where there is no search field', async () => {
+  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  assert.equal(popup.press('/').prevented, false);
+  assert.equal(popup.searchFocused(), false);
+});
+
+test('what is typed goes to kpa, and the results take the place of the logins', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('hub');
+  await settle();
+  assert.deepEqual(popup.sent.at(-1), { type: 'search', tabId: 7, query: 'hub', lookAtPage: false });
+  assert.deepEqual(popup.logins().map((line) => line[0]), ['Hub', 'Lab', 'Old notes']);
+  assert.equal(popup.status(), '3 entries match “hub”.');
+  assert.deepEqual(popup.locked(), []);
+});
+
+test('the query is trimmed, and what is left is looked for as it is', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('  two words ');
+  await settle();
+  assert.equal(popup.sent.at(-1).query, 'two words');
+});
+
+test('a result shows its host, or that it has no URL, and a result for another site says so', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('a');
+  await settle();
+  assert.deepEqual(popup.url(0), { text: 'hub.example', other: false, title: '', name: undefined });
+  const other = popup.url(1);
+  assert.equal(other.other, true);
+  assert.match(other.text, /^⚠︎ lab\.example$/);
+  assert.equal(other.title, 'not this site');
+  assert.equal(other.name, 'not this site: lab.example');
+  const none = popup.url(2);
+  assert.equal(none.other, true);
+  assert.match(none.text, /^⚠︎ no URL$/);
+  assert.equal(none.name, 'not this site: no URL');
+});
+
+test('a result\'s squares are for the page\'s fields, as a login\'s are', async () => {
+  const popup = await searchingPopup({ searching: () => found(), page: pageWith('username', 'password') });
+  popup.type('a');
+  await settle();
+  const { username, password } = COLORS;
+  assert.deepEqual(popup.squares(0), [username, password, null]);
+  assert.deepEqual(popup.squares(2), [null, password, null]);
+});
+
+test('a database\'s name is shown on the results when they come from more than one', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('a');
+  await settle();
+  assert.deepEqual(popup.logins().map((line) => line.at(-2)), ['personal', 'personal', 'archive']);
+  const same = await searchingPopup({ searching: () => found(RESULTS.slice(0, 2)) });
+  same.type('a');
+  await settle();
+  assert.deepEqual(same.logins().map((line) => line.length), [4, 4]);
+  assert.equal(same.logins()[0].includes('personal'), false);
+});
+
+test('the number of a result picks it, and the first one a pick can fill is selected', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('a');
+  await settle();
+  assert.deepEqual(popup.selected(), [true, false, false]);
+  assert.deepEqual(popup.numbers(), ['1', '2', '3']);
+});
+
+test('no entry matches', async () => {
+  const popup = await searchingPopup({ searching: () => found([]) });
+  popup.type('zzzq');
+  await settle();
+  assert.equal(popup.status(), 'No entry matches “zzzq”.');
+  assert.deepEqual(popup.logins(), []);
+});
+
+test('the cap: kpa answers with twenty, and the status says to narrow the query', async () => {
+  const many = Array.from({ length: 20 }, (_, i) => ({ ...RESULTS[0], uuid: `m${i}`, title: `Entry ${i}` }));
+  const popup = await searchingPopup({ searching: () => found(many) });
+  popup.type('entry');
+  await settle();
+  assert.equal(popup.logins().length, 20);
+  assert.match(popup.status(), /^The first 20 entries matching “entry”: type more to narrow them\.$/);
+});
+
+test('one result is counted in the singular', async () => {
+  const popup = await searchingPopup({ searching: () => found(RESULTS.slice(0, 1)) });
+  popup.type('hub');
+  await settle();
+  assert.equal(popup.status(), '1 entry matches “hub”.');
+});
+
+test('an error from kpa is shown, and the search field stays', async () => {
+  const popup = await searchingPopup({ searching: () => ({ v: 2, ok: false, error: 'no_display' }) });
+  popup.type('hub');
+  await settle();
+  assert.match(popup.status(), /can't fill here/);
+  assert.equal(popup.statusTone(), 'error');
+  assert.equal(popup.searchShown(), true);
+});
+
+test('an empty field goes back to the page\'s logins, and asks kpa nothing', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('hub');
+  await settle();
+  const asked = popup.sent.length;
+  popup.type('   ');
+  await settle();
+  assert.equal(popup.sent.length, asked);
+  assert.deepEqual(popup.logins(), [['One', 'alice', 'fills username, password']]);
+});
+
+test('a late answer to an earlier query is dropped', async () => {
+  const answers = [];
+  const popup = await searchingPopup({ searching: () => new Promise((resolve) => { answers.push(resolve); }) });
+  popup.type('h');
+  popup.type('hu');
+  await settle();
+  // The second is answered first, then the first.
+  answers[1](found(RESULTS.slice(0, 1)));
+  await settle();
+  answers[0](found(RESULTS));
+  await settle();
+  assert.equal(popup.logins().length, 1);
+  assert.equal(popup.status(), '1 entry matches “hu”.');
+});
+
+test('a query cleared while its answer is on the way is not answered with results', async () => {
+  let answer;
+  const popup = await searchingPopup({ searching: () => new Promise((resolve) => { answer = resolve; }) });
+  popup.type('hub');
+  await settle();
+  popup.type('');
+  answer(found());
+  await settle();
+  assert.deepEqual(popup.logins(), [['One', 'alice', 'fills username, password']]);
+});
+
+// Which page the results are for.
+
+test('a page kpa listed a login for has been looked at, and the search doesn\'t ask again', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('hub');
+  await settle();
+  assert.equal(popup.sent.at(-1).lookAtPage, false);
+});
+
+test('a page kpa had no login for is looked at with the first search, and not again', async () => {
+  let page;
+  const popup = await loadPopup({
+    ask: (message) => {
+      if (message.type === 'logins') {
+        return LISTING_WITHOUT_PAGE;
+      }
+      page = message.lookAtPage ? { page: FOUND_BY_SEARCH, documentId: 'D1' } : {};
+      return found(RESULTS, page);
+    },
+  });
+  popup.type('hub');
+  await settle();
+  assert.equal(popup.sent.at(-1).lookAtPage, true);
+  assert.deepEqual(popup.key().map(([name]) => name), ['username', 'password']);
+  assert.deepEqual(popup.squares(0), [COLORS.username, COLORS.password, null]);
+  popup.type('hubs');
+  await settle();
+  assert.equal(popup.sent.at(-1).lookAtPage, false);
+  assert.deepEqual(popup.squares(0), [COLORS.username, COLORS.password, null]);
+});
+
+test('a page looked at for a search is the one a pick of a result is for', async () => {
+  const popup = await loadPopup({
+    ask: (message) => {
+      if (message.type === 'logins') {
+        return LISTING_WITHOUT_PAGE;
+      }
+      return message.type === 'search' ? found(RESULTS, { page: FOUND_BY_SEARCH, documentId: 'D1' }) : WRITTEN;
+    },
+  });
+  popup.type('hub');
+  await settle();
+  popup.press('Enter');
+  await settle();
+  assert.equal(popup.sent.at(-1).documentId, 'D1');
+});
+
+test('what a search saw of the page is kept when the field is cleared, and for the next search', async () => {
+  let asked = [];
+  const popup = await loadPopup({
+    ask: (message) => {
+      asked.push(message);
+      if (message.type === 'logins') {
+        return LISTING_WITHOUT_PAGE;
+      }
+      return found(RESULTS, message.lookAtPage ? { page: FOUND_BY_SEARCH, documentId: 'D1' } : {});
+    },
+  });
+  popup.type('hub');
+  await settle();
+  popup.type('');
+  popup.type('lab');
+  await settle();
+  assert.deepEqual(asked.filter((m) => m.type === 'search').map((m) => m.lookAtPage), [true, false]);
+});
+
+test('results on a page with nothing to fill say so, and can\'t be picked', async () => {
+  const popup = await searchingPopup({ searching: () => found(), page: { signup: true, fields: [] } });
+  popup.type('hub');
+  await settle();
+  assert.match(popup.status(), /looks like a sign-up form/);
+  assert.deepEqual(popup.pickable(), [false, false, false]);
+});
+
+// Picking a result.
+
+test('Enter in the field picks the selected result, and kpa is told it comes from a search', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('/');
+  popup.type('hub');
+  await settle();
+  popup.press('Enter');
+  await settle();
+  assert.deepEqual(popup.sent.at(-1), {
+    type: 'fill',
+    tabId: 7,
+    origin: 'https://example.com',
+    db: 'personal',
+    uuid: 's1',
+    fields: ['username', 'password', 'totp'],
+    fromSearch: true,
+  });
+  assert.equal(popup.closed(), true);
+});
+
+test('a login of the page\'s own is not marked as from a search', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('Enter');
+  await settle();
+  assert.equal('fromSearch' in popup.sent.at(-1), false);
+});
+
+test('the arrow keys move through the results while the field has the focus', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('/');
+  popup.type('a');
+  await settle();
+  assert.equal(popup.press('ArrowDown').prevented, true);
+  assert.deepEqual(popup.selected(), [false, true, false]);
+  popup.press('Enter');
+  await settle();
+  assert.equal(popup.sent.at(-1).uuid, 's2');
+});
+
+test('digits are text in the field, and pick the line of that number out of it', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('/');
+  popup.press('2');
+  popup.press('1');
+  await settle();
+  assert.deepEqual(popup.sent.map((message) => message.type), ['logins']);
+  popup.press('Escape');
+  popup.type('a');
+  await settle();
+  popup.press('2');
+  await settle();
+  assert.equal(popup.sent.at(-1).uuid, 's2');
+});
+
+test('a result that\'s gone is searched for again, with the page looked at again', async () => {
+  let first = true;
+  const popup = await searchingPopup({
+    searching: () => found(),
+    fill: () => {
+      if (first) {
+        first = false;
+        return { v: 2, ok: false, error: 'not_found' };
+      }
+      return WRITTEN;
+    },
+  });
+  popup.press('/');
+  popup.type('hub');
+  await settle();
+  popup.press('Enter');
+  await settle();
+  assert.deepEqual(popup.sent.map((message) => message.type), ['logins', 'search', 'fill', 'search']);
+  assert.equal(popup.sent.at(-1).lookAtPage, true);
+  assert.match(popup.status(), /no longer offers that login/);
+  assert.equal(popup.logins().length, 3);
+});
+
+test('a page that moved on is searched again, not listed', async () => {
+  let first = true;
+  const popup = await searchingPopup({
+    searching: () => found(),
+    fill: () => {
+      if (first) {
+        first = false;
+        return { v: 2, ok: false, error: 'origin_changed' };
+      }
+      return WRITTEN;
+    },
+  });
+  popup.type('hub');
+  await settle();
+  popup.press('Enter');
+  await settle();
+  assert.deepEqual(popup.sent.map((message) => message.type), ['logins', 'search', 'fill', 'search']);
+});
+
+// Esc.
+
+test('Esc in the search field clears it and goes back to the logins, without closing the popup', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('/');
+  popup.type('hub');
+  await settle();
+  popup.press('Escape');
+  await settle();
+  assert.equal(popup.searchValue(), '');
+  assert.equal(popup.searchFocused(), false);
+  assert.equal(popup.closed(), false);
+  assert.deepEqual(popup.logins(), [['One', 'alice', 'fills username, password']]);
+});
+
+test('Esc out of the field closes the popup, whatever the field holds', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.type('hub');
+  await settle();
+  popup.press('Escape');
+  assert.equal(popup.closed(), true);
+});
+
+test('Esc in the field with nothing typed leaves the field and keeps the popup', async () => {
+  const popup = await searchingPopup({ searching: () => found() });
+  popup.press('/');
+  popup.press('Escape');
+  await settle();
+  assert.equal(popup.searchFocused(), false);
+  assert.equal(popup.closed(), false);
+  popup.press('Escape');
+  assert.equal(popup.closed(), true);
+});
+
+test('the Unlock lines come back with the logins when the field is cleared', async () => {
+  const popup = await loadPopup({
+    ask: (message) => (message.type === 'logins'
+      ? loginsAnswer([ONE], ['work'], pageWith('username', 'password'))
+      : found()),
+  });
+  popup.type('hub');
+  await settle();
+  assert.deepEqual(popup.locked(), []);
+  popup.type('');
+  await settle();
+  assert.deepEqual(popup.locked(), ['Unlock work']);
+});
+
+test('what kpa sends in a result is shown as text, never as markup', async () => {
+  const hostile = '<img src=x onerror=alert(1)>';
+  const popup = await searchingPopup({
+    searching: () => found([{ db: hostile, uuid: 's1', title: hostile, username: hostile, host: hostile, has: ['password'], matches_origin: false }]),
+  });
+  popup.type('x');
+  await settle();
+  assert.equal(popup.logins()[0][0], hostile);
+  assert.match(popup.url(0).text, new RegExp(hostile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
