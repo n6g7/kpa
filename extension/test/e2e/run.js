@@ -180,6 +180,10 @@ const INPUTS = `JSON.stringify((() => {
 
 const inputsOf = async (tab) => JSON.parse(await tab.evaluate(INPUTS));
 
+// The id of the field the page has focused: after a fill, the one written last,
+// where the caret is when the popup closes.
+const activeOf = (tab) => tab.evaluate('document.activeElement.id');
+
 // The logins kpa lists for the tab's page, which must be a success.
 async function listed(browser, server, url) {
   const answer = await ask(browser, server, url, { type: 'logins' });
@@ -219,6 +223,7 @@ const scenarios = {
       const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username', 'password']);
       assert.deepEqual([filled.ok, filled.written, filled.left], [true, ['username', 'password'], []]);
       assert.deepEqual(await inputsOf(tab), { user: 'alice', pass: 'hunter2' });
+      assert.equal(await activeOf(tab), 'pass', 'the password has the focus');
     });
   },
 
@@ -230,6 +235,7 @@ const scenarios = {
       const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['username']);
       assert.deepEqual([filled.ok, filled.written], [true, ['username']]);
       assert.deepEqual(await inputsOf(tab), { mail: 'alice' });
+      assert.equal(await activeOf(tab), 'mail', 'the username has the focus');
     });
     await withTab(url('shop', 'password-step'), async (tab, pageUrl) => {
       const answer = await listed(browser, server, pageUrl);
@@ -237,6 +243,7 @@ const scenarios = {
       const filled = await pick(browser, server, pageUrl, answer, answer.logins[0], ['password']);
       assert.deepEqual([filled.ok, filled.written], [true, ['password']]);
       assert.deepEqual(await inputsOf(tab), { pass: 'hunter2' });
+      assert.equal(await activeOf(tab), 'pass', 'the password has the focus');
     });
   },
 
@@ -249,6 +256,7 @@ const scenarios = {
       assert.deepEqual([filled.ok, filled.written], [true, ['totp']]);
       const { code } = await inputsOf(tab);
       assert.ok(currentCodes(SEED, DIGITS).includes(code), `${code} is not the code of the seed`);
+      assert.equal(await activeOf(tab), 'code', 'the code has the focus');
     });
   },
 
@@ -262,6 +270,7 @@ const scenarios = {
       const inputs = await inputsOf(tab);
       const code = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) => inputs[id]).join('');
       assert.ok(currentCodes(SEED, DIGITS).includes(code), `${code} is not the code of the seed`);
+      assert.equal(await activeOf(tab), 'c6', 'the last digit has the focus');
     });
   },
 

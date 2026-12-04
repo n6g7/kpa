@@ -197,6 +197,7 @@ const PAGE_STATE = `JSON.stringify((() => {
     inputs: Object.fromEntries(inputs.map((input) => [input.id, input.value])),
     model: page.__model,
     log: page.__log,
+    active: document.activeElement.id || document.activeElement.tagName,
   };
 })())`;
 
@@ -219,13 +220,20 @@ async function checkFill(expect, filled, tab) {
   if (expect.model) {
     assert.deepEqual(state.model, expect.model, 'the changes a framework sees');
     const events = (state.log || []);
+    // The field written last keeps the focus: it isn't blurred. Once the page's
+    // window has the focus back, which the browser may give it before the page
+    // is read, it is focused again for real, and says so.
+    const last = expect.typed.at(-1);
     for (const id of expect.typed) {
-      assert.deepEqual(
-        events.filter((event) => event.startsWith(`${id}:`)),
-        TYPING.map((type) => `${id}:${type}`),
-        `${id} gets the events of typing, in order`,
-      );
+      const own = events.filter((event) => event.startsWith(`${id}:`));
+      if (id === last) {
+        assert.deepEqual(own.slice(0, 3), TYPING.slice(0, 3).map((type) => `${id}:${type}`), `${id} gets the events of typing, but the blur`);
+        assert.ok(own.slice(3).every((event) => event === `${id}:focus`), `${id} is not blurred: ${own}`);
+      } else {
+        assert.deepEqual(own, TYPING.map((type) => `${id}:${type}`), `${id} gets the events of typing, in order`);
+      }
     }
+    assert.equal(state.active, last || 'BODY', 'the field written last is the active element');
     const typed = new Set(events.map((event) => event.split(':')[0]));
     assert.deepEqual([...typed].sort(), [...expect.typed].sort(), 'only the fields filled got events');
   }
