@@ -1100,28 +1100,45 @@ Each release builds two packages:
   which fixes its id, so the host manifest can name it. The release
   attaches the directory as a zip.
 - **Firefox** keeps only extensions Mozilla has signed. The release
-  workflow has each version signed through addons.mozilla.org's unlisted
-  channel, which signs without listing or review, and attaches the
-  signed `.xpi`. Its manifest carries a fixed `gecko.id`. A build between
-  releases is unsigned: Firefox loads it as a temporary add-on, or keeps
-  it in the Developer Edition, Nightly and ESR builds with signature
-  checks turned off.
+  workflow has each version signed through addons.mozilla.org's (AMO's)
+  unlisted channel and attaches the signed `.xpi`. That signing is usually
+  automatic, but AMO may hold a version for review before it signs it. The
+  manifest carries a fixed `gecko.id`. A build between releases is
+  unsigned: Firefox loads it as a temporary add-on, or keeps it in the
+  Developer Edition, Nightly and ESR builds with signature checks turned
+  off.
 
 `.github/workflows/extension-release.yml` runs when a release is published,
 and by hand. It builds both trees and checks that the version in each is
 the release's tag, so a tag on a commit that wasn't bumped fails before
-anything is signed or attached. It packs the Chromium zip, lints and builds
-the Firefox package with `web-ext`, signs it (`web-ext sign
---channel=unlisted`), checks that each package is a zip whose manifest has
-the right version (Firefox's the right id, Chromium's its `key`), and
-attaches them to the release. The signing credentials are repository
-secrets that reach the signing step's environment alone, and the job has
-no permission beyond writing the release's assets. Without the
+anything is attached or signed. It packs the Chromium zip, checks that it
+is a zip whose manifest has the right version and its `key`, and attaches
+it to the release, all before it touches the Firefox package, so that
+whatever happens to the signing, the release has the zip. It then lints
+and builds the Firefox package with `web-ext`, signs it (`web-ext sign
+--channel=unlisted`), checks that it is a zip whose manifest has the
+right version and id, and attaches it.
+
+The signing step waits up to 45 minutes for AMO to sign the package
+(`--approval-timeout`), and the job's own limit is an hour. When the wait
+runs out the step fails, so that the failure gets noticed, and its error
+says what to do by hand: once the version is approved, download the signed
+`.xpi` from AMO's developer hub, save it as
+`kpa-extension-firefox-<version>.xpi` and upload it with
+`gh release upload <tag>` and that file. The signing credentials are
+repository secrets that reach the signing step's environment alone, and
+the job has no permission beyond writing the release's assets. Without the
 credentials, as in a fork, the signing is skipped and the release carries
 the Chromium zip alone: an unsigned Firefox package is never attached.
-Run by hand, the workflow builds and checks both packages and signs and
-uploads nothing. It is a workflow of its own, apart from release-please's,
-so that the dry run doesn't run release-please.
+
+Run by hand without a tag, the workflow builds and checks both packages
+and signs and uploads nothing. Run with the `tag` input, which names an
+existing release, it checks out that tag, builds and checks both packages
+(the version must be the tag's) and attaches the Chromium zip to that
+release, replacing one already there. It signs nothing, since AMO refuses
+a version it has already been sent: that release's Firefox package is
+attached by hand, as above. It is a workflow of its own, apart from
+release-please's, so that a run by hand doesn't run release-please.
 
 The extension doesn't update itself: a new kpa release comes with new
 packages to install, and until then the popup reports a version mismatch
