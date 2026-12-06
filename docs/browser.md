@@ -919,6 +919,14 @@ JSON:
   socket's peer is its own uid, as the CLI does for the control socket, and
   answers `daemon_unreachable` where it is another uid or the kernel can't
   say, so a listener of another user at that path is sent no request;
+- while it waits for kpa's answer, which for an `unlock` or a passkey
+  sign-in lasts as long as the user takes, it watches its stdin for the
+  browser closing it, as the browser does when the extension closes the
+  native messaging connection. It then closes its connection to the browser
+  socket, writes nothing and exits, which is how kpa learns that the
+  requester left (§ 7.3). Nothing is read from stdin for this: only its
+  hang-up ends the wait, so a frame sent ahead is still read, in its turn,
+  once the answer is back;
 - an answer over 1 MiB, the most a browser takes from a host, is replaced
   by `too_large`;
 - an answer is read into one buffer that never grows, so no reallocation
