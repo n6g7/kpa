@@ -885,8 +885,13 @@ An approval is worth what the user was shown: which key, for what, going
 where, and for forwarded use through which host. That is the confirm
 prompt's message and data, or, for a request kept pending, what
 `kpa ssh pending` lists. Response:
-- The destination is the host key the connection is bound to, which that
-  host proved by signing the session. The forwarding host is the first
+- The destination is the host key the connection is bound to. A bind
+  proves that its sender holds that key and signed the session identifier,
+  not that the session is with that key's holder, so on a forwarded
+  connection a login is signed only as a
+  `publickey-hostbound-v00@openssh.com` request whose host key is the
+  destination: a server accepts it only if that is its own host key. The
+  forwarding host is the first
   bind's, sent by the local `ssh`. Neither is taken from what the request
   says.
 - A host is shown by a name only where the `known_hosts` files vouch for

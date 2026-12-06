@@ -12,6 +12,7 @@ use super::classify::Purpose;
 use crate::config::SshKeyConfirm;
 use crate::ssh::approvals::{Scope, SignatureApproval};
 use crate::ssh::keys::ServedKey;
+use ssh_key::public::KeyData;
 
 /// Why a request is never signed, whatever the database's state, as a log
 /// line says it.
@@ -32,6 +33,15 @@ pub enum Refusal {
     /// bound one (`docs/ssh-agent.md` § 6.3).
     #[error("session mismatch")]
     SessionMismatch,
+    /// A forwarded connection's login must be a
+    /// `publickey-hostbound-v00@openssh.com` request
+    /// (`docs/ssh-agent.md` § 6.3).
+    #[error("forwarded login is not hostbound")]
+    ForwardedNotHostbound,
+    /// A forwarded login's own host key isn't the connection's destination
+    /// (`docs/ssh-agent.md` § 6.3).
+    #[error("login host key is not the destination")]
+    HostKeyMismatch,
 }
 
 /// What a request to sign with `key` needs (`docs/ssh-agent.md` § 5 and
@@ -67,6 +77,16 @@ pub fn authorize_sign(
             if Some(login.session_id.as_slice()) != login_session_id {
                 return Err(Refusal::SessionMismatch);
             }
+            // A bind proves its sender holds the host key, not that the
+            // session is with that key's holder; a server accepts a
+            // hostbound login only if the host key in it is its own.
+            let hostkey = login
+                .hostbound_hostkey
+                .as_ref()
+                .ok_or(Refusal::ForwardedNotHostbound)?;
+            if plain_key(hostkey) != dest.key() {
+                return Err(Refusal::HostKeyMismatch);
+            }
             // Whatever `confirm` says, a forwarded login needs an approval.
             return Ok(Some(SignatureApproval {
                 scope: Scope::forwarded(key, session, host.key(), dest.key()),
@@ -90,6 +110,15 @@ pub fn authorize_sign(
         SshKeyConfirm::Always => false,
     };
     Ok(Some(SignatureApproval { scope, remember }))
+}
+
+/// The key a host key blob names: the certified key of a certificate, else
+/// the key itself, as a binding keeps a host.
+fn plain_key(hostkey: &KeyData) -> &KeyData {
+    match hostkey {
+        KeyData::Certificate(certificate) => certificate.public_key(),
+        plain => plain,
+    }
 }
 
 /// Whether a key with `forwarded` may be listed to a connection of `class`
@@ -136,6 +165,15 @@ mod tests {
             session_id: session_id.to_vec(),
             user: "alice".to_string(),
             hostbound_hostkey: None,
+        })
+    }
+
+    /// A hostbound login naming the host key of seed `host`.
+    fn hostbound(session_id: &[u8], host: u64) -> Purpose {
+        Purpose::Login(LoginRequest {
+            session_id: session_id.to_vec(),
+            user: "alice".to_string(),
+            hostbound_hostkey: Some(host_key(host)),
         })
     }
 
@@ -238,7 +276,12 @@ mod tests {
         ] {
             let key = key(confirm);
             assert_eq!(
-                authorize_sign(&key, &forwarded(Some(8)), &login(b"sid"), Some(b"sid")),
+                authorize_sign(
+                    &key,
+                    &forwarded(Some(8)),
+                    &hostbound(b"sid", 8),
+                    Some(b"sid")
+                ),
                 Ok(forwarded_approval(&key, remember))
             );
         }
@@ -247,13 +290,13 @@ mod tests {
     #[test]
     fn s3_a_forwarded_approval_is_for_its_forwarding_session_and_host_only() {
         let key = key(SshKeyConfirm::Once);
-        let asked = |class: &ConnectionClass| {
-            authorize_sign(&key, class, &login(b"sid"), Some(b"sid"))
+        let asked = |class: &ConnectionClass, dest: u64| {
+            authorize_sign(&key, class, &hostbound(b"sid", dest), Some(b"sid"))
                 .unwrap()
                 .unwrap()
                 .scope
         };
-        let first = asked(&forwarded(Some(8)));
+        let first = asked(&forwarded(Some(8)), 8);
         let other_session = ConnectionClass::Forwarded {
             host: host_key(9).into(),
             session: vec![2],
@@ -266,10 +309,10 @@ mod tests {
             onward: Vec::new(),
             dest: Some(host_key(8).into()),
         };
-        assert_ne!(first, asked(&other_session));
-        assert_ne!(first, asked(&other_host));
-        assert_ne!(first, asked(&forwarded(Some(6))));
-        assert_ne!(first, asked(&bound_to(8)));
+        assert_ne!(first, asked(&other_session, 8));
+        assert_ne!(first, asked(&other_host, 8));
+        assert_ne!(first, asked(&forwarded(Some(6)), 6));
+        assert_ne!(first, asked(&bound_to(8), 8));
     }
 
     #[test]
@@ -280,7 +323,7 @@ mod tests {
             authorize_sign(
                 &local_only,
                 &forwarded(Some(8)),
-                &login(b"sid"),
+                &hostbound(b"sid", 8),
                 Some(b"sid")
             ),
             Err(Refusal::NotForwardable)
@@ -293,12 +336,79 @@ mod tests {
             );
         }
         assert_eq!(
-            authorize_sign(&key, &forwarded(None), &login(b"sid"), Some(b"sid")),
+            authorize_sign(&key, &forwarded(None), &hostbound(b"sid", 8), Some(b"sid")),
             Err(Refusal::NoDestination)
         );
         assert_eq!(
-            authorize_sign(&key, &forwarded(Some(8)), &login(b"other"), Some(b"sid")),
+            authorize_sign(
+                &key,
+                &forwarded(Some(8)),
+                &hostbound(b"other", 8),
+                Some(b"sid")
+            ),
             Err(Refusal::SessionMismatch)
+        );
+    }
+
+    /// A bind proves only that its sender holds the bound host key, so
+    /// a forwarded login is signed only if the host key it names is the
+    /// destination.
+    #[test]
+    fn s3_a_forwarded_login_must_name_the_destination() {
+        let key = key(SshKeyConfirm::Once);
+        let forwarded = forwarded(Some(8));
+        assert_eq!(
+            authorize_sign(&key, &forwarded, &hostbound(b"sid", 7), Some(b"sid")),
+            Err(Refusal::HostKeyMismatch)
+        );
+        assert_eq!(
+            authorize_sign(&key, &forwarded, &hostbound(b"sid", 8), Some(b"sid")),
+            Ok(forwarded_approval(&key, true))
+        );
+    }
+
+    #[test]
+    fn s3_a_forwarded_plain_login_is_refused() {
+        let key = key(SshKeyConfirm::Never);
+        assert_eq!(
+            authorize_sign(&key, &forwarded(Some(8)), &login(b"sid"), Some(b"sid")),
+            Err(Refusal::ForwardedNotHostbound)
+        );
+    }
+
+    /// A host that presented a certificate is the key it certifies, and a
+    /// hostbound login may carry the certificate.
+    #[test]
+    fn s3_a_forwarded_login_may_name_the_destination_by_its_certificate() {
+        use ssh_key::certificate::{Builder, CertType};
+        let host = test_key(8);
+        let ca = test_key(5);
+        let mut builder = Builder::new(
+            vec![0; 16],
+            host.public_key().key_data().clone(),
+            0,
+            u64::MAX,
+        )
+        .expect("a valid window");
+        builder
+            .cert_type(CertType::Host)
+            .expect("a host certificate")
+            .valid_principal("t.example")
+            .expect("a principal");
+        let certificate = builder.sign(&ca).expect("the CA signs");
+        let purpose = Purpose::Login(LoginRequest {
+            session_id: b"sid".to_vec(),
+            user: "alice".to_string(),
+            hostbound_hostkey: Some(KeyData::Certificate(Box::new(certificate))),
+        });
+        let key = key(SshKeyConfirm::Once);
+        assert_eq!(
+            authorize_sign(&key, &forwarded(Some(8)), &purpose, Some(b"sid")),
+            Ok(forwarded_approval(&key, true))
+        );
+        assert_eq!(
+            authorize_sign(&key, &forwarded(Some(7)), &purpose, Some(b"sid")),
+            Err(Refusal::HostKeyMismatch)
         );
     }
 

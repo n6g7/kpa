@@ -639,6 +639,30 @@ mod raw {
         data
     }
 
+    /// A `publickey-hostbound-v00@openssh.com` login signing request naming
+    /// `host`'s key, which a forwarded connection's login must be
+    /// (`docs/ssh-agent.md` § 6.3).
+    pub fn hostbound_login_data(
+        session_id: &[u8],
+        user: &str,
+        pkalg: &str,
+        key_blob: &[u8],
+        host: &PrivateKey,
+    ) -> Vec<u8> {
+        let mut data = string(session_id);
+        data.push(50); // SSH2_MSG_USERAUTH_REQUEST
+        data.extend(string(user.as_bytes()));
+        data.extend(string(b"ssh-connection"));
+        data.extend(string(b"publickey-hostbound-v00@openssh.com"));
+        data.push(1); // sig-follows
+        data.extend(string(pkalg.as_bytes()));
+        data.extend(string(key_blob));
+        data.extend(string(
+            &host.public_key().to_bytes().expect("encode hostkey"),
+        ));
+        data
+    }
+
     /// A connection to the agent socket, for sending frames built above and
     /// reading back just the response's type byte — all these tests need.
     pub struct Connection(UnixStream);
@@ -789,7 +813,7 @@ fn the_confirm_prompt_gets_the_chain_of_forwarding_hosts() {
         conn.send(&raw::session_bind(&destination, b"login", false)),
         6
     );
-    let data = raw::login_data(b"login", "alice", "ssh-ed25519", &key_blob);
+    let data = raw::hostbound_login_data(b"login", "alice", "ssh-ed25519", &key_blob, &destination);
     assert_eq!(conn.send(&raw::sign_request(&key_blob, &data)), 14);
 
     let confirm: serde_json::Value =

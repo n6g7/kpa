@@ -80,6 +80,25 @@ pub(super) fn certified_bind(
 /// a `SSH2_MSG_USERAUTH_REQUEST`, as the `ssh` client asks the agent to sign
 /// it.
 pub(super) fn login_data(key: &PrivateKey, session_id: &[u8], user: &str) -> Vec<u8> {
+    userauth_request(key, session_id, user, None)
+}
+
+/// [`login_data`] for `publickey-hostbound-v00@openssh.com`, naming `hostkey`.
+pub(super) fn hostbound_login_data(
+    key: &PrivateKey,
+    session_id: &[u8],
+    user: &str,
+    hostkey: &ssh_key::public::KeyData,
+) -> Vec<u8> {
+    userauth_request(key, session_id, user, Some(hostkey))
+}
+
+fn userauth_request(
+    key: &PrivateKey,
+    session_id: &[u8],
+    user: &str,
+    hostbound: Option<&ssh_key::public::KeyData>,
+) -> Vec<u8> {
     fn string(out: &mut Vec<u8>, bytes: &[u8]) {
         out.extend((bytes.len() as u32).to_be_bytes());
         out.extend(bytes);
@@ -89,13 +108,22 @@ pub(super) fn login_data(key: &PrivateKey, session_id: &[u8], user: &str) -> Vec
     data.push(50);
     string(&mut data, user.as_bytes());
     string(&mut data, b"ssh-connection");
-    string(&mut data, b"publickey");
+    string(
+        &mut data,
+        match hostbound {
+            Some(_) => b"publickey-hostbound-v00@openssh.com".as_slice(),
+            None => b"publickey",
+        },
+    );
     data.push(1);
     string(&mut data, key.algorithm().as_str().as_bytes());
     string(
         &mut data,
         &key.public_key().to_bytes().expect("key encodes"),
     );
+    if let Some(hostkey) = hostbound {
+        string(&mut data, &hostkey.encode_vec().expect("host key encodes"));
+    }
     data
 }
 

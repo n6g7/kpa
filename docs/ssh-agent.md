@@ -311,10 +311,17 @@ kpa parses the data to be signed the way `ssh-agent`'s
 Rules:
 
 - **Forwarded**: SSH logins only. The session identifier must equal the
-  last binding's, and that binding must name a destination, so the
-  confirm prompt can say truthfully where the signature will be accepted.
-  A remote `ssh` older than 8.9 therefore cannot use a forwarded key.
-  Current distributions ship newer, so this rarely bites.
+  last binding's, and that binding must name a destination, and the login
+  must be a hostbound one naming that destination's host key, so the
+  signature is accepted only by the host the confirm prompt names. A bind
+  proves its sender holds the host key it names, not that the session is
+  with that key's holder; a server accepts a hostbound login only if the
+  host key in it is its own. A plain `publickey` login is refused, so a
+  forwarded hop to a server without hostbound support (OpenSSH before 8.5,
+  other implementations) is refused, as `ssh-agent` refuses it for a
+  destination-constrained key. A remote `ssh` older than 8.9 cannot use a
+  forwarded key either. Current distributions ship newer, so this rarely
+  bites.
 - **Local, bound**: an SSH login must match the last binding's session
   identifier.
 - **Local, unbound**: any purpose. Git signing lives here.
