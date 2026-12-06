@@ -66,9 +66,12 @@ impl Api {
     ///   `another_authenticator` if they asked for another, and `refused` for
     ///   any other end.
     ///
-    /// `requester_left` is cancelled when the requester leaves, which ends the
-    /// prompt, and nothing is signed for a requester that has: its page ended
-    /// the request, and nobody is left to take the answer.
+    /// `requester_left` makes the token that is cancelled when the requester
+    /// leaves, which ends the prompt, and nothing is signed for a requester
+    /// that has: nobody is left to take the answer. It is called once, just
+    /// before the prompt is raised, and not at all for a request answered
+    /// without one: watching a requester costs a thread, and most requests a
+    /// client sends are for sites that have no passkey here.
     ///
     /// A sign-in the user approved counts as activity for its database. A
     /// refusal doesn't. One sign-in that was signed, and one refused after the
@@ -80,7 +83,7 @@ impl Api {
     pub(in crate::frontends::browser) fn passkey_sign_in(
         &self,
         request: &SignInRequest,
-        requester_left: &CancelToken,
+        requester_left: impl FnOnce() -> CancelToken,
     ) -> Result<SignedIn, Error> {
         let SignInRequest {
             origin,
@@ -123,14 +126,15 @@ impl Api {
         &self,
         site: &str,
         candidates: &'a [Candidate],
-        requester_left: &CancelToken,
+        requester_left: impl FnOnce() -> CancelToken,
     ) -> Result<&'a Candidate, NotSigned> {
         let menu = menu(site, candidates);
-        let mut ends = unlocks_of(candidates);
-        ends.push(requester_left.clone());
+        let requester_left = requester_left();
+        let mut cancels_prompt = unlocks_of(candidates);
+        cancels_prompt.push(requester_left.clone());
         let asked = self
             .passkey_prompt
-            .ask(&menu.question, &CancelToken::any(&ends));
+            .ask(&menu.question, &CancelToken::any(&cancels_prompt));
         if requester_left.is_cancelled() {
             return Err(NotSigned::RequesterLeft);
         }
@@ -305,7 +309,7 @@ mod tests {
     /// `request` signed in for a requester that stays: its token is made of
     /// none, so it is never cancelled.
     fn sign_in(fx: &Fixture, request: &SignInRequest) -> Result<SignedIn, Error> {
-        fx.api.passkey_sign_in(request, &CancelToken::any(&[]))
+        fx.api.passkey_sign_in(request, || CancelToken::any(&[]))
     }
 
     /// How long `personal` has left before it is locked for being idle, as of
@@ -797,7 +801,7 @@ mod tests {
         let before = idle_left(&fx, at);
         std::thread::sleep(Duration::from_millis(5));
 
-        let outcome = fx.api.passkey_sign_in(&request(), &left);
+        let outcome = fx.api.passkey_sign_in(&request(), || left);
 
         assert_eq!(outcome.err(), Some(Error::Refused));
         assert_eq!(idle_left(&fx, at), before);
@@ -816,10 +820,40 @@ mod tests {
         let before = idle_left(&fx, at);
         std::thread::sleep(Duration::from_millis(5));
 
-        let outcome = fx.api.passkey_sign_in(&request(), &left);
+        let outcome = fx.api.passkey_sign_in(&request(), || left);
 
         assert_eq!(outcome.err(), Some(Error::Refused));
         assert_eq!(idle_left(&fx, at), before);
+    }
+
+    /// A requester is watched only once there is a prompt to end: a request
+    /// answered without one, because kpa doesn't serve it or has no passkey
+    /// for it, never asks for the token, and one that is asked does, once.
+    #[test]
+    fn a_requester_is_watched_only_when_there_is_a_prompt_to_end() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let not_served = request_at("http://github.com", "http://github.com", "github.com", &[]);
+        let no_passkey = request_at(
+            "https://example.com",
+            "https://example.com",
+            "example.com",
+            &[],
+        );
+        let asked_for = std::cell::Cell::new(0);
+        let watch = || {
+            asked_for.set(asked_for.get() + 1);
+            CancelToken::any(&[])
+        };
+
+        for answered_without_a_prompt in [not_served, no_passkey] {
+            let outcome = fx.api.passkey_sign_in(&answered_without_a_prompt, watch);
+            assert!(outcome.is_err());
+        }
+        assert_eq!(asked_for.get(), 0);
+
+        fx.passkey_prompts.push(picked(0));
+        assert!(fx.api.passkey_sign_in(&request(), watch).is_ok());
+        assert_eq!(asked_for.get(), 1);
     }
 
     /// A requester that left before its turn comes never gets a prompt on
@@ -831,7 +865,7 @@ mod tests {
         let left = requester.token();
         drop(requester);
 
-        let outcome = fx.api.passkey_sign_in(&request(), &left);
+        let outcome = fx.api.passkey_sign_in(&request(), || left);
 
         assert_eq!(outcome.err(), Some(Error::Refused));
         assert!(fx.passkey_prompts.shown().is_empty());

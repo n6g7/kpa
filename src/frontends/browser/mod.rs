@@ -106,7 +106,7 @@ impl Api {
             Request::PasskeySignIn(sign_in) => {
                 match self
                     .gate(requester)
-                    .and_then(|()| self.passkey_sign_in(sign_in, &departure.token()))
+                    .and_then(|()| self.passkey_sign_in(sign_in, || departure.token()))
                 {
                     Ok(signed) => Response::PasskeySignIn(signed),
                     Err(err) => Response::Error(err),
