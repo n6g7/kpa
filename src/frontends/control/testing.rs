@@ -36,7 +36,13 @@ pub(super) fn fixture_with(names: &[&str], extra: &str) -> Fixture {
         .iter()
         .map(|name| format!("[[database]]\nname = \"{name}\"\npath = \"{name}.kdbx\"\n"))
         .collect();
-    let config = Config::parse(&format!("{extra}\n{databases}")).expect("valid config");
+    fixture_of(&format!("{extra}\n{databases}"))
+}
+
+/// The databases `config` configures, all locked, as [`fixture_with`] has
+/// them, for a test that sets what a database serves.
+pub(super) fn fixture_of(config: &str) -> Fixture {
+    let config = Config::parse(config).expect("valid config");
     let (backend, offered, offers) = RecordingBackend::new_tracking();
     let prompts = Scripted::new();
     let (display, handle) = display_session::channel();

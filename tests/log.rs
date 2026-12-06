@@ -248,13 +248,13 @@ fn a_fill_is_logged_by_its_fields_title_and_database_and_nothing_else() {
         kpa::log::set_level(Level::Debug);
         let listed = common::ask_line(
             &browser.path,
-            r#"{"v":2,"op":"logins","origin":"https://bank.example"}"#,
+            r#"{"v":3,"op":"logins","origin":"https://bank.example"}"#,
         );
         let uuid = listed["logins"][0]["uuid"].clone();
         answer = common::ask_line(
             &browser.path,
             &serde_json::json!({
-                "v": 2, "op": "fill", "origin": "https://bank.example", "db": "personal",
+                "v": 3, "op": "fill", "origin": "https://bank.example", "db": "personal",
                 "uuid": uuid, "fields": ["username", "password", "totp"],
             })
             .to_string(),
@@ -309,13 +309,13 @@ fn a_searched_fill_is_logged_as_one_and_still_without_the_site() {
         kpa::log::set_level(Level::Debug);
         let found = common::ask_line(
             &browser.path,
-            r#"{"v":2,"op":"search","origin":"https://elsewhere.example","query":"bank"}"#,
+            r#"{"v":3,"op":"search","origin":"https://elsewhere.example","query":"bank"}"#,
         );
         let uuid = found["results"][0]["uuid"].clone();
         answer = common::ask_line(
             &browser.path,
             &serde_json::json!({
-                "v": 2, "op": "fill", "origin": "https://elsewhere.example", "db": "personal",
+                "v": 3, "op": "fill", "origin": "https://elsewhere.example", "db": "personal",
                 "uuid": uuid, "fields": ["password"], "from_search": true,
             })
             .to_string(),
@@ -336,6 +336,93 @@ fn a_searched_fill_is_logged_as_one_and_still_without_the_site() {
         "elsewhere.example",
         "alice-the-customer",
         "Hunter2Secret",
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
+/// A passkey sign-in is logged with its site and database when it was
+/// signed, and when it was refused after the prompt; a request handed back to
+/// the browser is logged without the site. Never the account, the entry's
+/// title, a credential id, a user handle or a key.
+#[test]
+fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_id() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+
+    let setup = Setup::locked(
+        &[Passkey {
+            account: "ACCOUNT-OF-A-PASSKEY",
+            site: "github.com",
+            id: "ID-OF-A-PASSKEY",
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }],
+        &[],
+        &[],
+        "",
+        true,
+    );
+    let origin = |site: &str| format!("https://{site}");
+    // The unlocks are under the capture too: their lines are logged when
+    // they happen, and another test's capture must not take them.
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        kpa::log::set_level(Level::Debug);
+        setup.answer("Allow");
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["ok"],
+            true
+        );
+        setup.answer("Deny");
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["error"],
+            "refused"
+        );
+        setup.answer("Use another authenticator");
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["error"],
+            "another_authenticator"
+        );
+        assert_eq!(
+            setup.sign_in(&origin("example.org"), "example.org", &[])["error"],
+            "not_found"
+        );
+        assert_eq!(
+            setup.sign_in("http://github.com", "github.com", &[])["error"],
+            "site_mismatch"
+        );
+        kpa::log::set_level(Level::Info);
+    });
+
+    assert!(
+        log.contains(
+            " INFO  passkey sign-in signed: github.com in \"personal\", approved on screen"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains(" WARN  passkey sign-in refused: github.com in \"personal\", approval denied"),
+        "{log}"
+    );
+    let handed_back: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in handed back"))
+        .collect();
+    assert_eq!(handed_back.len(), 3, "{log}");
+    for line in &handed_back {
+        assert!(line.contains(" DEBUG "), "{line}");
+        assert!(
+            !line.contains("github.com") && !line.contains("example.org"),
+            "{line}"
+        );
+    }
+    for secret in [
+        "ACCOUNT-OF-A-PASSKEY",
+        "Entry of",
+        "ID-OF-A-PASSKEY",
+        "user-handle",
+        "PRIVATE KEY",
+        "example.org",
     ] {
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
     }

@@ -16,7 +16,7 @@ const SITES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.js
 const LOGIN_PAGE = 'https://shop.example/login';
 
 const login = (title) => ({ db: 'personal', uuid: `u-${title}`, title, username: 'alice', has: ['username', 'password'] });
-const answerWith = (...titles) => ({ v: 2, ok: true, logins: titles.map(login), locked: [] });
+const answerWith = (...titles) => ({ v: 3, ok: true, logins: titles.map(login), locked: [] });
 
 // A background whose user has allowed the extension to look at every page, with
 // no setting stored for the badge, and whose tab 3 shows a login page with a
@@ -303,7 +303,7 @@ test('with the setting off an unlock from the popup refreshes nothing', async ()
   background.chrome.settings.badge = false;
   const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
   await settle();
-  background.chrome.ports[0].answer({ v: 2, ok: true });
+  background.chrome.ports[0].answer({ v: 3, ok: true });
   await answered;
   await settle();
   assert.equal(background.chrome.ports.length, 1);
@@ -315,8 +315,8 @@ test('the popup\'s messages are answered as before, with the setting off', async
   background.chrome.settings.badge = false;
   const answered = background.send({ type: 'logins', tabId: 3 }, POPUP_SENDER);
   await settle();
-  background.chrome.ports[0].answer({ v: 2, ok: true, logins: [], locked: [] });
-  assert.deepEqual(await answered, { v: 2, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
+  background.chrome.ports[0].answer({ v: 3, ok: true, logins: [], locked: [] });
+  assert.deepEqual(await answered, { v: 3, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
 });
 
 test('only a change of the badge\'s setting in the local storage brings the content script in line', async () => {
@@ -391,7 +391,7 @@ test('after a revocation a refresh never reaches kpa', async () => {
 test('the count is the badge, in the password halo\'s orange with dark text, from one request for the tab\'s origin', async () => {
   const background = watching();
   const requests = await refreshAnswered(background, answerWith('Shop', 'Shop (old)'));
-  assert.deepEqual(requests, [[{ v: 2, origin: 'https://shop.example', op: 'logins' }]]);
+  assert.deepEqual(requests, [[{ v: 3, origin: 'https://shop.example', op: 'logins' }]]);
   assert.deepEqual(background.chrome.badges[3], { text: '2', color: '#f29d04', textColor: '#1b1b1f' });
   assert.equal(background.chrome.ports[0].name, 'kpa');
   assert.equal(background.chrome.ports[0].disconnected, true);
@@ -437,18 +437,18 @@ test('a count over 99 shows as 99+', async () => {
 test('no login, or only locked databases, is no badge', async () => {
   const background = watching();
   background.chrome.badges[3] = { text: '2' };
-  await refreshAnswered(background, { v: 2, ok: true, logins: [], locked: ['work'] });
+  await refreshAnswered(background, { v: 3, ok: true, logins: [], locked: ['work'] });
   assert.equal(background.chrome.badges[3].text, '');
 });
 
 test('every error of kpa\'s or the extension\'s is no badge', async () => {
   for (const answer of [
-    { v: 2, ok: false, error: 'no_display' },
-    { v: 2, ok: false, error: 'daemon_unreachable' },
-    { v: 2, ok: false, error: 'malformed_request' },
+    { v: 3, ok: false, error: 'no_display' },
+    { v: 3, ok: false, error: 'daemon_unreachable' },
+    { v: 3, ok: false, error: 'malformed_request' },
     { v: 3, ok: false, error: 'version_mismatch' },
-    { v: 2, ok: false, error: 'unknown_db', db: 'personal' },
-    { v: 2, ok: true },
+    { v: 3, ok: false, error: 'unknown_db', db: 'personal' },
+    { v: 3, ok: true },
   ]) {
     const background = watching();
     background.chrome.badges[3] = { text: '2' };
@@ -551,7 +551,7 @@ test('a refresh asks for the logins of the tab\'s own origin, whatever the messa
   );
   await settle();
   assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
-    [{ v: 2, origin: 'https://shop.example:8443', op: 'logins' }],
+    [{ v: 3, origin: 'https://shop.example:8443', op: 'logins' }],
   ]);
 });
 
@@ -602,8 +602,8 @@ test('the popup\'s messages are answered as before, with the permission granted'
   const background = watching();
   const answered = background.send({ type: 'logins', tabId: 3 }, POPUP_SENDER);
   await settle();
-  background.chrome.ports[0].answer({ v: 2, ok: true, logins: [], locked: [] });
-  assert.deepEqual(await answered, { v: 2, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
+  background.chrome.ports[0].answer({ v: 3, ok: true, logins: [], locked: [] });
+  assert.deepEqual(await answered, { v: 3, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
 });
 
 test('an unlock from the popup refreshes the tab\'s badge once the database is open', async () => {
@@ -611,13 +611,13 @@ test('an unlock from the popup refreshes the tab\'s badge once the database is o
   const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
   await settle();
   assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
-    [{ v: 2, origin: 'https://shop.example', op: 'unlock', db: 'work' }],
+    [{ v: 3, origin: 'https://shop.example', op: 'unlock', db: 'work' }],
   ]);
   assert.deepEqual(background.chrome.toTabs, []);
 
-  background.chrome.ports[0].answer({ v: 2, ok: true });
+  background.chrome.ports[0].answer({ v: 3, ok: true });
   // The popup has its answer without waiting for the badge.
-  assert.deepEqual(await answered, { v: 2, ok: true });
+  assert.deepEqual(await answered, { v: 3, ok: true });
   await settle();
   assert.deepEqual(background.chrome.ports.map((port) => port.posted[0].op), ['unlock', 'logins']);
   background.chrome.ports[1].answer(answerWith('Shop', 'Work shop'));
@@ -629,7 +629,7 @@ test('an unlock that fails refreshes nothing', async () => {
   const background = watching();
   const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
   await settle();
-  background.chrome.ports[0].answer({ v: 2, ok: false, error: 'prompt_cancelled', db: 'work' });
+  background.chrome.ports[0].answer({ v: 3, ok: false, error: 'prompt_cancelled', db: 'work' });
   assert.equal((await answered).error, 'prompt_cancelled');
   await settle();
   assert.equal(background.chrome.ports.length, 1);
@@ -640,7 +640,7 @@ test('an unlock without the permission refreshes nothing', async () => {
   background.chrome.contentScripts[3] = () => ({ present: true });
   const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
   await settle();
-  background.chrome.ports[0].answer({ v: 2, ok: true });
+  background.chrome.ports[0].answer({ v: 3, ok: true });
   await answered;
   await settle();
   assert.equal(background.chrome.ports.length, 1);
@@ -682,14 +682,14 @@ test('20 refreshes in 100 ms ask kpa once, and once more for the last of them', 
     await background.advance(5);
   }
   assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
-    [{ v: 2, origin: 'https://shop.example', op: 'logins' }],
+    [{ v: 3, origin: 'https://shop.example', op: 'logins' }],
   ]);
 
   background.chrome.ports[0].answer(answerWith('Shop'));
   await background.advance(1000);
   assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
-    [{ v: 2, origin: 'https://shop.example', op: 'logins' }],
-    [{ v: 2, origin: 'https://other.example', op: 'logins' }],
+    [{ v: 3, origin: 'https://shop.example', op: 'logins' }],
+    [{ v: 3, origin: 'https://other.example', op: 'logins' }],
   ]);
   assert.equal(background.chrome.badges[3], undefined, 'the answer for the page that was is not shown');
   background.chrome.ports[1].answer(answerWith('Other', 'Other too'));
@@ -800,7 +800,7 @@ test('an unlock\'s refresh is coalesced with the others of its tab, and still ru
 
   const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
   await background.advance(0);
-  background.chrome.ports[1].answer({ v: 2, ok: true });
+  background.chrome.ports[1].answer({ v: 3, ok: true });
   await answered;
   await background.advance(0);
   assert.equal(background.chrome.ports.length, 2, 'the refresh for the unlock waits for the gap');

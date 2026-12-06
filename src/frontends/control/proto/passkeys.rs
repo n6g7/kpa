@@ -25,6 +25,11 @@ pub struct PasskeysReport {
     /// In config order of the databases, then entry order.
     pub passkeys: Vec<WirePasskey>,
     pub skipped: Vec<WireSkippedPasskey>,
+    /// The databases whose passkeys are in the report but are not served to the
+    /// browser, because they don't set `serve_passkeys`: what turning it on
+    /// would serve. In config order. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_served: Vec<String>,
     /// Configured databases a request for all of them could not scan.
     /// Omitted when empty, and always for a request that named one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

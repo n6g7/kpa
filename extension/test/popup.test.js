@@ -111,13 +111,13 @@ test('a host that isn\'t installed shows the browser\'s reason', async () => {
 });
 
 test('a kpa on a newer protocol: update the extension', async () => {
-  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'version_mismatch', extension_v: 1 }));
-  assert.match(popup.status(), /version 2.*this extension version 1: update the extension\.$/);
+  const popup = await loadPopup(answering({ v: 4, ok: false, error: 'version_mismatch', extension_v: 3 }));
+  assert.match(popup.status(), /version 4.*this extension version 3: update the extension\.$/);
 });
 
 test('a kpa on an older protocol: update kpa', async () => {
-  const popup = await loadPopup(answering({ v: 1, ok: false, error: 'version_mismatch', extension_v: 2 }));
-  assert.match(popup.status(), /version 1.*this extension version 2: update kpa\.$/);
+  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'version_mismatch', extension_v: 3 }));
+  assert.match(popup.status(), /version 2.*this extension version 3: update kpa\.$/);
 });
 
 test('a background that fails is shown, not left blank', async () => {
@@ -453,7 +453,7 @@ for (const [answer, text] of [
   [{ v: 1, ok: false, error: 'no_display' }, /can't fill here/],
   [{ v: 1, ok: false, error: 'daemon_unreachable' }, /not reachable/],
   [{ v: 1, ok: false, error: 'fill_failed', detail: 'Cannot access contents of the page.' }, /couldn't write into this page.*Cannot access/],
-  [{ v: 2, ok: false, error: 'version_mismatch', extension_v: 1 }, /update the extension/],
+  [{ v: 4, ok: false, error: 'version_mismatch', extension_v: 3 }, /update the extension/],
 ]) {
   test(`${answer.error} on a pick says so and keeps the popup open`, async () => {
     const popup = await pickingPopup(TWO, ['username', 'password'], () => answer);
@@ -716,16 +716,16 @@ function searchingPopup({ logins = [ONE], page = pageWith('username', 'password'
   });
 }
 
-const found = (results = RESULTS, extra = {}) => ({ v: 2, ok: true, results, ...extra });
+const found = (results = RESULTS, extra = {}) => ({ v: 3, ok: true, results, ...extra });
 
 // What kpa lists for a page it has no login for: nothing, and so no look at the
 // page, which the find script makes only for a site with a login.
-const LISTING_WITHOUT_PAGE = { v: 2, ok: true, logins: [], locked: [], origin: 'https://example.com' };
+const LISTING_WITHOUT_PAGE = { v: 3, ok: true, logins: [], locked: [], origin: 'https://example.com' };
 
 test('the search field is there once kpa has answered, and not when it can\'t', async () => {
   const popup = await searchingPopup({ searching: () => found() });
   assert.equal(popup.searchShown(), true);
-  const failed = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  const failed = await loadPopup(answering({ v: 3, ok: false, error: 'no_display' }));
   assert.equal(failed.searchShown(), false);
 });
 
@@ -739,7 +739,7 @@ test('/ goes to the search field, and the key is not typed into it', async () =>
 });
 
 test('/ does nothing where there is no search field', async () => {
-  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  const popup = await loadPopup(answering({ v: 3, ok: false, error: 'no_display' }));
   assert.equal(popup.press('/').prevented, false);
   assert.equal(popup.searchFocused(), false);
 });
@@ -831,7 +831,7 @@ test('one result is counted in the singular', async () => {
 });
 
 test('an error from kpa is shown, and the search field stays', async () => {
-  const popup = await searchingPopup({ searching: () => ({ v: 2, ok: false, error: 'no_display' }) });
+  const popup = await searchingPopup({ searching: () => ({ v: 3, ok: false, error: 'no_display' }) });
   popup.type('hub');
   await settle();
   assert.match(popup.status(), /can't fill here/);
@@ -1012,7 +1012,7 @@ test('a result that\'s gone is searched for again, with the page looked at again
     fill: () => {
       if (first) {
         first = false;
-        return { v: 2, ok: false, error: 'not_found' };
+        return { v: 3, ok: false, error: 'not_found' };
       }
       return WRITTEN;
     },
@@ -1035,7 +1035,7 @@ test('a page that moved on is searched again, not listed', async () => {
     fill: () => {
       if (first) {
         first = false;
-        return { v: 2, ok: false, error: 'origin_changed' };
+        return { v: 3, ok: false, error: 'origin_changed' };
       }
       return WRITTEN;
     },
@@ -1156,7 +1156,7 @@ test('the up arrow on the first line goes to the field even when no result can b
 });
 
 test('where there is no field the up arrow on the first line just stays', async () => {
-  const popup = await loadPopup(answering({ v: 2, ok: false, error: 'no_display' }));
+  const popup = await loadPopup(answering({ v: 3, ok: false, error: 'no_display' }));
   const up = popup.press('ArrowUp');
   assert.equal(popup.searchFocused(), false);
   assert.equal(up.prevented, true);
@@ -1278,7 +1278,7 @@ test('without a previous pick the order is kpa\'s, with no note', async () => {
 test('a search cleared brings the page\'s logins back with it first', async () => {
   const popup = await loadPopup({
     ask: (message) => (message.type === 'search'
-      ? { v: 2, ok: true, results: [{ db: 'personal', uuid: 'r1', title: 'Result', has: ['password'], matches_origin: false }] }
+      ? { v: 3, ok: true, results: [{ db: 'personal', uuid: 'r1', title: 'Result', has: ['password'], matches_origin: false }] }
       : withPrevious(TWO, { db: 'work', uuid: 'u2' }, ['password'])),
   });
   popup.type('res');
@@ -1293,7 +1293,7 @@ test('a search cleared brings the page\'s logins back with it first', async () =
 test('a search result is not marked, even when it is that entry', async () => {
   const popup = await loadPopup({
     ask: (message) => (message.type === 'search'
-      ? { v: 2, ok: true, results: [{ db: 'work', uuid: 'u2', title: 'Second', has: ['password'], matches_origin: true }] }
+      ? { v: 3, ok: true, results: [{ db: 'work', uuid: 'u2', title: 'Second', has: ['password'], matches_origin: true }] }
       : withPrevious(TWO, { db: 'work', uuid: 'u2' }, ['password'])),
   });
   popup.type('sec');

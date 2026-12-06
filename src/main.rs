@@ -348,13 +348,16 @@ fn run_serve(
     };
 
     // The browser socket (`docs/browser.md` § 7.3), at a path of its own that
-    // the native messaging host finds without a config, bound unless every
-    // database opts out of serving logins. Without a runtime directory there
-    // is nowhere for the host to look, so there is no socket (a headless
-    // setup runs that way), and the intro says so.
-    let serves_logins = config.databases.iter().any(|cfg| cfg.serve_logins);
+    // the native messaging host finds without a config, bound when a database
+    // serves logins or passkeys. Without a runtime directory there is nowhere
+    // for the host to look, so there is no socket (a headless setup runs that
+    // way), and the intro says so.
+    let serves_browser = config
+        .databases
+        .iter()
+        .any(|cfg| cfg.serve_logins || cfg.serve_passkeys);
     let browser = match paths.runtime_dir.as_deref() {
-        Some(runtime_dir) if serves_logins => {
+        Some(runtime_dir) if serves_browser => {
             let path = browser::socket_path(runtime_dir);
             match socket::bind_socket(&path) {
                 Ok(listener) => Some((path, listener)),
@@ -385,8 +388,9 @@ fn run_serve(
     };
     let (browser_row, browser_status) = match &browser {
         Some((path, _)) => served(path),
-        None if !serves_logins => (
-            "off: every database sets serve_logins = false".to_string(),
+        None if !serves_browser => (
+            "off: every database sets serve_logins = false and none sets serve_passkeys = true"
+                .to_string(),
             Status::Off,
         ),
         None => (

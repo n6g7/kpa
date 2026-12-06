@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Once};
 
+pub mod passkeys;
+
 static FIXTURES_INIT: Once = Once::new();
 
 fn fixtures_dir() -> PathBuf {
