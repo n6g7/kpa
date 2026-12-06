@@ -16,6 +16,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "alloc", "std"] }
+uuid = "1"
 
 [dependencies.kpa]
 path = ".."
@@ -44,6 +45,13 @@ bench = false
 [[bin]]
 name = "browser_host_frames"
 path = "fuzz_targets/browser_host_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_entry"
+path = "fuzz_targets/passkey_entry.rs"
 test = false
 doc = false
 bench = false

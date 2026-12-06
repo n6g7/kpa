@@ -18,6 +18,7 @@ pub mod hardening;
 pub mod log;
 pub mod otp;
 pub mod output;
+pub mod passkeys;
 pub mod paths;
 mod prompt;
 pub mod socket;
