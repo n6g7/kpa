@@ -14,7 +14,18 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.6.0: Passkey sign-in on Linux
 
-- [ ] Design: an emulated security key, per `docs/passkeys.md` (in review)
+- [ ] Design: passkeys through the browser extension, per `docs/passkeys.md` (in review)
+- [ ] `kpa passkeys`: find the passkeys in a database and list them, and keep the private key out of `copy` and `list`
+- [ ] Sign-in on the browser socket from an unlocked database: `serve_passkeys`, `passkey_sign_in`, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+- [ ] A requester that leaves ends its prompt: the browser socket's connection, and the host's stdin
+- [ ] The extension's settings: store the badge's switch, so that passkeys can share its site access
+- [ ] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
+- [ ] Unlock on demand, with the cache of hashes
+- [ ] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
+- [ ] Autofill in kpa: `passkey_accounts`, a sign-in for the passkey picked, and an unlock that names the site
+- [ ] Autofill in the extension: a pending request's passkeys in the popup, above the logins
+- [ ] The other docs and the threat model: `threat-model.md`, `design.md`, `browser.md`, `protocol.md`, `module-structure.md`, `config.example.toml`, the README
+- [ ] Security audit of the passkey surface, against `docs/threat-model.md`
 
 ### 0.7.0: macOS
 
@@ -43,6 +54,8 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Refactor the other existing commands to use the new output/reply system
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
+- [ ] Consider creating passkeys, which needs a way to write a database (`docs/passkeys.md` § 9)
+- [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
 
 ## Done
