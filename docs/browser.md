@@ -926,7 +926,9 @@ JSON:
   socket, writes nothing and exits, which is how kpa learns that the
   requester left (§ 7.3). Nothing is read from stdin for this: only its
   hang-up ends the wait, so a frame sent ahead is still read, in its turn,
-  once the answer is back;
+  once the answer is back. A host driven by hand whose stdin closes right
+  after its frame (`printf frame | kpa-browser-host`) exits without an
+  answer, since it is the browser having hung up;
 - an answer over 1 MiB, the most a browser takes from a host, is replaced
   by `too_large`;
 - an answer is read into one buffer that never grows, so no reallocation
@@ -950,7 +952,13 @@ closing the connection, or its end for writing: a connection carries one
 request, so nothing more is expected from it. Only a `passkey_sign_in`
 asks, and it ends its approval prompt then (§ 7.5). The others don't, so a
 requester that closes its connection ends none of them: an `unlock`'s
-prompt outlives the popup that asked, as the extension relies on (§ 5.6).
+prompt outlives its requester, and an answer still unlocks the database. A
+requester kpa can't watch, for want of a descriptor or a thread, counts as
+having left: its `passkey_sign_in` is refused with no prompt, and a `warn`
+says why. So a `passkey_sign_in` driven by hand through a tool that closes
+its end for writing at the end of its input (`socat` reading from a pipe)
+is refused at once: the tool has to keep its input open until it has the
+answer.
 
 Its path is fixed (`frontends::browser::socket_path`), so the host finds it
 with no config. It exists when a database serves logins or passkeys, so
@@ -1053,7 +1061,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
 | `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
 | `another_authenticator` | the user chose `Use another authenticator` in the approval prompt (§ 7.5) |
-| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, the requester left, or a lock came in before the signature (§ 7.5) |
+| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
 
@@ -1564,9 +1572,11 @@ nix/
   any of them locks, or when the requester leaves.
 - **`passkeys`** finds the passkeys that answer a request, reading a private
   key only for those, and signs: it knows nothing of browsers.
-- **Portability.** The socket, the host and the extension are OS-neutral.
-  Who is asking goes through the request-origin seam
-  ([`portability.md`](./portability.md)); the socket's path is
+- **Portability.** The socket, the host and the extension have no Linux type
+  in an interface they share. Who is asking goes through the request-origin
+  seam, and a requester leaving, which the sign-in and the host's watch of
+  its stdin depend on, through the seam of that name, which isn't checked on
+  macOS yet ([`portability.md`](./portability.md)); the socket's path is
   `frontends::browser::socket_path(runtime_dir)`, under the runtime
   directory `paths` resolves; `register.rs` is the host-manifest seam. On
   macOS, host manifests have other directories and the same code serves
@@ -1592,7 +1602,8 @@ nix/
   URLs don't name; refused for the recycle bin, the hide mark, nothing to
   fill, an opted-out or a locked database). The races are tests: a lock
   while the unlock prompt is up, the display session locking between the
-  unlock's token and its gate, and a screen that locks while a fill waits.
+  unlock's token and its gate, a screen that locks while a fill waits, and a
+  requester that leaves while the unlock prompt is up, which doesn't end it.
   Through `kpa serve`: the socket is bound, there is none when every
   database opts out or without a runtime directory, and a bind that fails
   stops the daemon. A test pins the fill's log line.
@@ -1600,10 +1611,14 @@ nix/
   trip, several frames, an oversized frame and the frame after it, a frame
   of exactly the cap, no daemon, a daemon that closes without answering, an
   answer of exactly 1 MiB and one byte over, stdin closed between frames
-  and at every cut point inside one, the buffer all zero after a wipe); and
-  the real binary, started with Chromium's arguments, Firefox's, none and
-  hostile ones, checking several frames, a clean exit when stdin closes,
-  no `XDG_RUNTIME_DIR`, and that its `/proc/<pid>/mem` can't be opened.
+  and at every cut point inside one, stdin closed while it waits for kpa
+  (the connection is closed and nothing is written), frames sent ahead
+  not read while it waits, the buffer all zero after a wipe); and the real
+  binary, started with Chromium's arguments, Firefox's, none and hostile
+  ones, checking several frames, a clean exit when stdin closes, the
+  connection closed and the exit when stdin closes while kpa takes its
+  time, no `XDG_RUNTIME_DIR`, and that its `/proc/<pid>/mem` can't be
+  opened.
 - **Registering**: the real `kpa` against a scratch home and `PATH`
   (`tests/browser_register.rs`): only the browsers present get manifests,
   each in its own directory, a configuration home of its own moves the
@@ -1619,8 +1634,18 @@ nix/
   and several, an allow list, the cap of 20 accounts, a deny, a timeout,
   another authenticator, a program that prints a line kpa didn't offer or
   fails to run, the gate, a lock while the prompt is up, a lock between the
-  approval and the signature, and the log lines
+  approval and the signature, a requester that leaves while the prompt is
+  up (the program is killed, nothing is signed, the idle timer is not reset
+  and the next prompt is asked afresh), one whose approval comes as it
+  leaves, one that waits for the user and is answered, a requester watched
+  only when there is a prompt to end, and the log lines
   (`src/frontends/browser/passkeys/`, `tests/browser.rs`, `tests/log.rs`).
+- **A requester leaving** (`src/transport/`, `tests/departure.rs`): a
+  handler is told when its requester closes the connection, or its end for
+  writing, and not before; bytes sent after the request are not a departure
+  and don't hide one; the connection closes with the request, not after; a
+  handler that never asks starts no watcher; and a requester that can't be
+  watched, with the descriptor table full, counts as gone and is logged.
 - **Fuzzing**: `browser_request` drives the socket's decoder, and
   `browser_host_frames` the relay with arbitrary stdin bytes.
 - **The extension**: `node --test "extension/test/*.test.js"`, with Node's
