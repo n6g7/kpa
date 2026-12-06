@@ -1,7 +1,7 @@
 //! Passkeys for the tests that sign in through the browser socket: throwaway
-//! PKCS#8 keys of each algorithm, written into a database the way a KeePass
-//! client writes a passkey, and the check a site makes of what comes back.
-//! The keys were made for these tests and protect nothing.
+//! PKCS#8 keys of each algorithm, made by `tests/fixture.sh` for each run and
+//! written into a database the way a KeePass client writes a passkey, and the
+//! check a site makes of what comes back.
 
 use std::path::{Path, PathBuf};
 
@@ -21,58 +21,28 @@ pub enum Algorithm {
     Rs256,
 }
 
-const ES256_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgpEE4RtC8uz+sg2A+
-SlAajvP87p7YwEXV91U1UKnat6uhRANCAASmyx7baigLW1I66739I6SH3cpV8Y9Y
-PVOd3Ai8KTghesQFLjDuwvl1uyXY447dzyh0kFGNfHeWpS8u2CLx4XCg
------END PRIVATE KEY-----";
-
-const EDDSA_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MC4CAQAwBQYDK2VwBCIEIO0iizOhlSKqABwa8gY0aJ4fLAzkLmIkFerInFkbj8d7
------END PRIVATE KEY-----";
-
-const RS256_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MIIEugIBADANBgkqhkiG9w0BAQEFAASCBKQwggSgAgEAAoIBAQCa2R/cepNGfDlP
-uMpFI5vWZz87WexC0h9JHtlImF0zQKpfzJL0qpcTmldJ9rNFCR5wA/vLWwwvzLN5
-tJR9/AM+0LbZTzAJCk6viWRL9hpcZRlRGXnOX2lR/Lit8TvenGq7cieiRQ6qnYRU
-pGzgUYE8spgicVk5I9xoohY47h2wcnkyTrqGEAcwLE2wIIrlEC0H93mIlcWeFCVi
-/zg2y+owyzPi4K2sed9Ohh3WxV8oftJ/a316ACnZqvWZLKxg10617NDoUDQcNioV
-verQC+NXm5M1I1b9dL4+scmmKOIuBpLp4fRqj0s7YlzOkCsic5FarHuxeVJ0DkS2
-/l03Xuc5AgMBAAECgf9OofOMArLHGE4CLdSJR4vbVJLHkOJpDErW1tOACd9KJ4xd
-GYWGuRn+2mF5Lc3bQMY0G9HBcnq9yzVYmFrPnyoGu/YeZBgAfzt16E8GQ/Me+Dfi
-9wzjv4+8Epm1usqsQMHybgWyYV8RROvuD5E6WClIqWiYFPc6DPvgJm8ieciZ0L2C
-qPrUYNvE7iY5y50ezZaiOSQrDbArl7ehtQzGRcX+RkcDgLtPUqLDexQDh08g1z9w
-3/2+1niBJqkRbX61zcwhVLljznPhPIBF/vpXTV0HVdTe7O+5MR0uL6vMghuXoCUF
-dF8UCmOljNk5FcQedVXGEyVWzlBReRQaH5skfAECgYEAyNUdxGBo3y/MccTv/9s4
-D9svgmxQTF+/PRLhjwP9B6Eex12qGnZfLZIL5nP4SWVjdH054YVwmBT3onczS/Zm
-1mXk22s4ARQSh70QMIHsmZMijdqXlXnqukKvQVOiE5kp0trrFqsjFsnllZYFp4v0
-EyFNuc8QYFE2SjesXOYR4EECgYEAxWJPgP+IQ0euyeNr76KflHAbHbltJCA9f4CC
-uADxQI+UQplWlYykpcAvsnk8sgHTu/oTOEWi1gR19C2drunZzxarsR2GyU+k2nNE
-3RZuo7NX0b90gTh0rJrtKdQkh33BsvgfclwmXHGbT4thLoJdHz54hAXzecS9mN9q
-NPaJyPkCgYB/MEEe2jPwjRP8RU39ircxi43GGpSsGcNCiY+iBFOeHlMgzdfp1Geo
-s6Knu3BWA0j+QESE5/6LwlOmZ7lr9UvhojxTHc8lF7I4lusG3XGbPUyX7AUuHD0k
-4xCc3bt6j/il2hEilRWu3ARzPMSt/HuCFghkkZd8eFJapHGbj/VoQQKBgG/yzEjL
-pUsTcu0KUYN+ZqfX1WlMa7xblMWl633U+v+070++jD8Rn6hqkiLVZDlJk/8/XHtD
-85ESwpuU66Py+hfcMdCogHPY+hTz35DNUj8CTsKlpbxMetASpoRcz8MQ7jVFSQCh
-hxhTTtUUpi+svIgl9FBc17SugyIbRK95TLhxAoGAMRq2i+O40Xe1UNhGxkX7QuB/
-mGOK7gCxohKx1vPO9jkm2hddHjh0TFhZVDFo4A7MGXQ7fvR2jdIjji3QNEvk8CAf
-bpoMtCeUPGhXb2XeWW5Hm6cgP7rhb4B1O55v+dYQVKxmzUHJVGwZocdJHUQZD/BK
-3yZj/A+I4BDGqlUqTso=
------END PRIVATE KEY-----";
-
 impl Algorithm {
-    /// The key's PKCS#8, as the PEM text a client stores.
-    pub fn pem(self) -> &'static str {
+    fn file(self) -> &'static str {
         match self {
-            Algorithm::Es256 => ES256_KEY,
-            Algorithm::EdDsa => EDDSA_KEY,
-            Algorithm::Rs256 => RS256_KEY,
+            Algorithm::Es256 => "es256",
+            Algorithm::EdDsa => "eddsa",
+            Algorithm::Rs256 => "rs256",
         }
     }
 
+    /// The key's PKCS#8, as the PEM text a client stores: one `tests/fixture.sh`
+    /// made for this run.
+    pub fn pem(self) -> String {
+        let path = super::ensure_fixtures()
+            .join("passkey-keys")
+            .join(self.file());
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("reading {}: {err}", path.display()))
+    }
+
     fn der(self) -> Vec<u8> {
-        let body: String = self
-            .pem()
+        let pem = self.pem();
+        let body: String = pem
             .lines()
             .filter(|line| !line.starts_with("-----"))
             .collect();
@@ -120,10 +90,7 @@ pub fn write_passkeys_db(path: &Path, passkeys: &[Passkey<'_>]) {
                     URL_SAFE_NO_PAD.encode(passkey.user_handle()),
                 ),
                 ("KPEX_PASSKEY_USERNAME", passkey.account.to_string()),
-                (
-                    "KPEX_PASSKEY_PRIVATE_KEY_PEM",
-                    passkey.algorithm.pem().to_string(),
-                ),
+                ("KPEX_PASSKEY_PRIVATE_KEY_PEM", passkey.algorithm.pem()),
             ];
             if let Some((eligible, backed_up)) = passkey.flags {
                 fields.push(("KPEX_PASSKEY_FLAG_BE", eligible.to_string()));
