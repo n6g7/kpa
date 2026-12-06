@@ -4,8 +4,10 @@
 //! One module per op, since an op's payload type and its error type belong
 //! together and nothing outside that op needs either: [`status`],
 //! [`unlock`], [`lock`], [`list`], [`copy`], [`ssh_keys`], [`ssh_pending`],
-//! [`ssh_approve`], [`ssh_grants`], [`passkeys`]. [`request`] holds the request half plus the failures that precede dispatch, and [`error`] the wire
-//! vocabulary all of them share.
+//! [`ssh_approve`], [`ssh_grants`], [`passkeys`]. The ops that only read what
+//! the unlocked databases hold share one error, [`read_error`]. [`request`]
+//! holds the request half plus the failures that precede dispatch, and
+//! [`error`] the wire vocabulary all of them share.
 //!
 //! [`Response`] itself stays here rather than being split up: it's the one
 //! place the whole wire shape is visible as a single match, which is worth
@@ -16,6 +18,7 @@ mod error;
 mod list;
 mod lock;
 mod passkeys;
+mod read_error;
 mod request;
 mod ssh_approve;
 mod ssh_grants;
@@ -26,15 +29,16 @@ mod unlock;
 
 pub use copy::{CopyError, CopyOutcome, CopyRequest, TOTP};
 pub use error::ErrorCode;
-pub use list::{ListError, ListRequest, ListResponse, WireEntry};
+pub use list::{ListRequest, ListResponse, WireEntry};
 pub use lock::{LockError, LockRequest};
 pub use passkeys::{
     PasskeysError, PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey,
 };
+pub use read_error::ReadError;
 pub use request::{DecodeError, Op, ProtocolError, Request, decode_request, encode_request};
 pub use ssh_approve::{SshApproveError, SshApproveRequest};
 pub use ssh_grants::WireGrant;
-pub use ssh_keys::{SshKeysError, SshKeysReport, SshKeysRequest, WireSkippedKey, WireSshKey};
+pub use ssh_keys::{SshKeysReport, SshKeysRequest, WireSkippedKey, WireSshKey};
 pub use ssh_pending::{WireHost, WirePending, WireRequestDetails, WireScope};
 pub use status::{DatabaseStatus, StatusResponse};
 pub use unlock::{UnlockError, UnlockRequest};
@@ -80,12 +84,12 @@ pub enum Response {
     /// `Ok` names the database that was locked; `None` means "all of them".
     Lock(Result<Option<String>, LockError>),
     /// `Ok` carries the entries of every database the request covered.
-    List(Result<ListResponse, ListError>),
+    List(Result<ListResponse, ReadError>),
     /// `Ok` names which field was copied and for how long it will stay on
     /// the clipboard — never the value itself (see `copy`'s module doc).
     Copy(Result<CopyOutcome, CopyError>),
     /// `Ok` carries what the scan of the database found.
-    SshKeys(Result<SshKeysReport, SshKeysError>),
+    SshKeys(Result<SshKeysReport, ReadError>),
     /// The SSH requests refused for want of an approval. Like `Status` it
     /// carries no `Result`.
     SshPending(Vec<WirePending>),
@@ -565,7 +569,7 @@ mod tests {
                 Some("database changed on disk"),
             ),
             (
-                Response::List(Err(ListError::Stale { db: owned() })),
+                Response::List(Err(ReadError::Stale { db: owned() })),
                 "stale",
                 Some(db),
                 Some("database changed on disk"),
@@ -642,13 +646,13 @@ mod tests {
                 None,
             ),
             (
-                Response::List(Err(ListError::UnknownDb { db: owned() })),
+                Response::List(Err(ReadError::UnknownDb { db: owned() })),
                 "unknown_db",
                 Some(db),
                 None,
             ),
             (
-                Response::List(Err(ListError::Locked { db: owned() })),
+                Response::List(Err(ReadError::Locked { db: owned() })),
                 "locked",
                 Some(db),
                 None,
@@ -660,19 +664,19 @@ mod tests {
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::UnknownDb { db: owned() })),
+                Response::SshKeys(Err(ReadError::UnknownDb { db: owned() })),
                 "unknown_db",
                 Some(db),
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::Locked { db: owned() })),
+                Response::SshKeys(Err(ReadError::Locked { db: owned() })),
                 "locked",
                 Some(db),
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::Stale { db: owned() })),
+                Response::SshKeys(Err(ReadError::Stale { db: owned() })),
                 "stale",
                 Some(db),
                 Some("database changed on disk"),

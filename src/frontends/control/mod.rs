@@ -11,6 +11,7 @@ mod copy;
 mod handler;
 mod offer;
 mod passkeys;
+mod read;
 #[cfg(test)]
 mod testing;
 mod unlock;
@@ -21,10 +22,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use self::proto::{
-    DatabaseStatus, ListError, ListRequest, ListResponse, LockError, LockRequest, Op, Request,
-    Response, SshApproveError, SshApproveRequest, SshKeysError, SshKeysReport, SshKeysRequest,
-    StatusResponse, WireEntry, WireGrant, WireHost, WirePending, WireRequestDetails, WireScope,
-    WireSkippedKey, WireSshKey,
+    DatabaseStatus, ListRequest, ListResponse, LockError, LockRequest, Op, ReadError, Request,
+    Response, SshApproveError, SshApproveRequest, SshKeysReport, SshKeysRequest, StatusResponse,
+    WireEntry, WireGrant, WireHost, WirePending, WireRequestDetails, WireScope, WireSkippedKey,
+    WireSshKey,
 };
 use crate::authn::Requester;
 use crate::clock::Moment;
@@ -170,85 +171,49 @@ impl Api {
     }
 
     /// Each database a successful list reads gets its own idle timer reset.
-    fn list(&self, request: &ListRequest) -> Result<Vec<WireEntry>, ListError> {
+    fn list(&self, request: &ListRequest) -> Result<Vec<WireEntry>, ReadError> {
         let mut entries = Vec::new();
-        if let Some(name) = request.db.as_deref() {
-            let db = || name.to_string();
-            let mut open = self.databases.open(name).map_err(|err| match err {
-                OpenError::UnknownDb => ListError::UnknownDb { db: db() },
-                OpenError::Locked => ListError::Locked { db: db() },
-                OpenError::Stale => ListError::Stale { db: db() },
-            })?;
-            open.touch();
-            return Ok(wire_entries(name, &open));
-        }
-        self.each_open(
-            &self.names(),
-            |name, mut open| {
-                open.touch();
-                entries.extend(wire_entries(name, &open));
-            },
-            |_| {},
-        )
-        .map_err(|db| ListError::Stale { db })?;
+        self.read_covered(request.db.as_deref(), |name, open| {
+            entries.extend(wire_entries(name, open));
+        })?;
         Ok(entries)
     }
 
     /// Scans the unlocked databases for SSH keys, as `list` reads them. A
     /// request for every database lists the locked ones in the report; one
     /// that names a database fails on it if it is locked.
-    fn ssh_keys(&self, request: &SshKeysRequest) -> Result<SshKeysReport, SshKeysError> {
-        let names = match &request.db {
-            Some(name) => {
-                if !self.names().contains(&name.as_str()) {
-                    return Err(SshKeysError::UnknownDb { db: name.clone() });
-                }
-                vec![name.as_str()]
-            }
-            None => self.names(),
-        };
+    fn ssh_keys(&self, request: &SshKeysRequest) -> Result<SshKeysReport, ReadError> {
         let mut report = SshKeysReport::default();
-        let mut locked = Vec::new();
-        self.each_open(
-            &names,
-            |name, mut open| {
-                let config = self.databases.configs().iter().find(|c| c.name == name);
-                let scan = keys::scan(&open);
-                open.touch();
-                report.keys.extend(scan.found.into_iter().map(|key| {
-                    WireSshKey {
-                        db: name.to_string(),
-                        key_type: key.public_key.algorithm().to_string(),
-                        fingerprint: key.fingerprint.to_string(),
-                        name: keys::key_name(
-                            name,
-                            key.fingerprint,
-                            config
-                                .and_then(|config| config.ssh_key_settings(key.fingerprint).name)
-                                .as_deref(),
-                            key.entry_title.as_deref(),
-                        ),
-                        entry: key.entry_uuid,
-                        title: key.entry_title,
-                        attachment: key.attachment_name,
-                    }
+        report.locked = self.read_covered(request.db.as_deref(), |name, open| {
+            let config = self.databases.configs().iter().find(|c| c.name == name);
+            let scan = keys::scan(open);
+            report.keys.extend(scan.found.into_iter().map(|key| {
+                WireSshKey {
+                    db: name.to_string(),
+                    key_type: key.public_key.algorithm().to_string(),
+                    fingerprint: key.fingerprint.to_string(),
+                    name: keys::key_name(
+                        name,
+                        key.fingerprint,
+                        config
+                            .and_then(|config| config.ssh_key_settings(key.fingerprint).name)
+                            .as_deref(),
+                        key.entry_title.as_deref(),
+                    ),
+                    entry: key.entry_uuid,
+                    title: key.entry_title,
+                    attachment: key.attachment_name,
+                }
+            }));
+            report
+                .skipped
+                .extend(scan.skipped.into_iter().map(|skipped| WireSkippedKey {
+                    db: name.to_string(),
+                    title: skipped.entry_title,
+                    attachment: skipped.attachment_name,
+                    reason: skipped.reason.to_string(),
                 }));
-                report
-                    .skipped
-                    .extend(scan.skipped.into_iter().map(|skipped| WireSkippedKey {
-                        db: name.to_string(),
-                        title: skipped.entry_title,
-                        attachment: skipped.attachment_name,
-                        reason: skipped.reason.to_string(),
-                    }));
-            },
-            |name| locked.push(name.to_string()),
-        )
-        .map_err(|db| SshKeysError::Stale { db })?;
-        if let (Some(db), [_]) = (&request.db, locked.as_slice()) {
-            return Err(SshKeysError::Locked { db: db.clone() });
-        }
-        report.locked = locked;
+        })?;
         Ok(report)
     }
 
@@ -532,13 +497,13 @@ mod tests {
         assert_eq!(named[0].db, "personal");
         assert_eq!(
             fx.api.list(&list(Some("work"))),
-            Err(ListError::Locked {
+            Err(ReadError::Locked {
                 db: "work".to_string()
             })
         );
         assert_eq!(
             fx.api.list(&list(Some("nope"))),
-            Err(ListError::UnknownDb {
+            Err(ReadError::UnknownDb {
                 db: "nope".to_string()
             })
         );
@@ -556,14 +521,14 @@ mod tests {
 
         assert_eq!(
             fx.api.list(&list(None)),
-            Err(ListError::Stale {
+            Err(ReadError::Stale {
                 db: "personal".to_string()
             })
         );
         assert!(!fx.databases.any_unlocked(), "work was locked too");
         assert_eq!(
             fx.api.list(&list(Some("personal"))),
-            Err(ListError::Locked {
+            Err(ReadError::Locked {
                 db: "personal".to_string()
             })
         );
@@ -621,7 +586,7 @@ mod tests {
             fx.api.ssh_keys(&SshKeysRequest {
                 db: Some("work".to_string())
             }),
-            Err(SshKeysError::Locked {
+            Err(ReadError::Locked {
                 db: "work".to_string()
             })
         );
@@ -629,7 +594,7 @@ mod tests {
             fx.api.ssh_keys(&SshKeysRequest {
                 db: Some("nope".to_string())
             }),
-            Err(SshKeysError::UnknownDb {
+            Err(ReadError::UnknownDb {
                 db: "nope".to_string()
             })
         );
