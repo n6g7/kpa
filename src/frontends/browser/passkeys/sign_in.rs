@@ -114,13 +114,9 @@ impl Api {
         candidates: &'a [Candidate],
     ) -> Result<&'a Candidate, NotSigned> {
         let menu = menu(site, candidates);
-        let unlocks: Vec<CancelToken> = candidates
-            .iter()
-            .map(|candidate| candidate.unlock.clone())
-            .collect();
         let line = self
             .passkey_prompt
-            .ask(&menu.question, &CancelToken::any(&unlocks))
+            .ask(&menu.question, &CancelToken::any(&unlocks_of(candidates)))
             .map_err(NotSigned::PromptFailed)?
             .answered()
             .map_err(NotSigned::Declined)?;
@@ -144,14 +140,36 @@ impl Api {
         if chosen.unlock.is_cancelled() {
             return Err(NotSigned::Locked);
         }
-        let assertion = Assertion::sign(&open, &chosen.passkey, &client_data.hash)
+        let Assertion {
+            credential_id,
+            authenticator_data,
+            signature,
+            user_handle,
+        } = Assertion::sign(&open, &chosen.passkey, &client_data.hash)
             .ok_or(NotSigned::SigningFailed)?;
         open.touch();
         Ok(SignedIn {
-            assertion,
+            credential_id,
             client_data: client_data.json,
+            authenticator_data,
+            signature,
+            user_handle,
         })
     }
+}
+
+/// The unlocks `candidates` were found in, one token for each database, in the
+/// order they first appear: a lock of any of them ends the approval, and the
+/// token that ends it links once to each, however many passkeys a database
+/// has among the candidates.
+fn unlocks_of(candidates: &[Candidate]) -> Vec<CancelToken> {
+    let mut unlocks: Vec<CancelToken> = Vec::new();
+    for candidate in candidates {
+        if !unlocks.contains(&candidate.unlock) {
+            unlocks.push(candidate.unlock.clone());
+        }
+    }
+    unlocks
 }
 
 /// The databases `candidates` are in, each once, in the order they first
@@ -206,7 +224,11 @@ mod tests {
     use super::*;
     use crate::clock::Moment;
     use crate::databases::testing::TestEntry;
-    use crate::frontends::browser::testing::{Fixture, origin, passkey_entry, passkey_fixture};
+    use crate::display_session::DisplaySession;
+    use crate::frontends::browser::proto::{Request, Response};
+    use crate::frontends::browser::testing::{
+        Fixture, SESSION, origin, passkey_entry, passkey_fixture, requester_in,
+    };
     use crate::passkeys::Algorithm;
     use crate::passkeys::testing::verifies;
     use crate::prompt::{PromptOutcome, Step};
@@ -263,7 +285,7 @@ mod tests {
 
     /// What is signed: the authenticator data and the hash of the client data.
     fn signed_bytes(signed: &SignedIn) -> Vec<u8> {
-        let mut bytes = signed.assertion.authenticator_data.clone();
+        let mut bytes = signed.authenticator_data.clone();
         bytes.extend_from_slice(&Sha256::digest(&signed.client_data));
         bytes
     }
@@ -299,7 +321,7 @@ mod tests {
                 })
             );
             assert_eq!(signed.client_data, CLIENT_DATA.as_bytes());
-            let assertion = &signed.assertion;
+            let assertion = &signed;
             assert_eq!(assertion.credential_id, b"the-id");
             assert_eq!(assertion.user_handle, b"user-handle");
             assert_eq!(
@@ -335,7 +357,7 @@ mod tests {
             "{client_data}"
         );
         assert_eq!(
-            signed.assertion.authenticator_data[..32],
+            signed.authenticator_data[..32],
             Sha256::digest(b"github.com")[..]
         );
         assert_eq!(
@@ -477,7 +499,7 @@ mod tests {
 
             let signed = fx.api.passkey_sign_in(&request()).expect("signed");
 
-            assert_eq!(signed.assertion.credential_id, id.as_bytes());
+            assert_eq!(signed.credential_id, id.as_bytes());
             assert_eq!(
                 fx.passkey_prompts.shown(),
                 ["Sign in to github.com with which account?"]
@@ -546,7 +568,7 @@ mod tests {
 
         let signed = fx.api.passkey_sign_in(&request()).expect("signed");
 
-        assert_eq!(signed.assertion.credential_id, b"second");
+        assert_eq!(signed.credential_id, b"second");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.choices,
@@ -582,7 +604,7 @@ mod tests {
 
         let signed = fx.api.passkey_sign_in(&asked).expect("signed");
 
-        assert_eq!(signed.assertion.credential_id, b"alice-ci-id");
+        assert_eq!(signed.credential_id, b"alice-ci-id");
         assert_eq!(
             fx.passkey_prompts.shown(),
             [r#"Approve sign-in to github.com as "alice-ci"?"#]
@@ -634,7 +656,7 @@ mod tests {
         assert_eq!(question.choices[19], "w04 [work]");
         assert_eq!(question.choices[20], "Use another authenticator");
         assert_eq!(question.choices[21], "Deny");
-        assert_eq!(signed.assertion.credential_id, b"w04");
+        assert_eq!(signed.credential_id, b"w04");
         let data = serde_json::Value::Object(question.data.clone());
         assert_eq!(data["accounts"].as_array().map(Vec::len), Some(20));
     }
@@ -668,6 +690,65 @@ mod tests {
                 "{locked}"
             );
         }
+    }
+
+    /// The display session locking while the approval is up, as the lock
+    /// trigger does it (the session is written, then every database is locked),
+    /// ends it, and the next request is turned away at the gate before the
+    /// database is read.
+    #[test]
+    fn the_screen_locking_while_the_approval_is_up_ends_it() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let databases = Arc::clone(&fx.databases);
+        let display = Arc::clone(&fx.display);
+        fx.passkey_prompts.push(picked(0).while_up(move || {
+            display.set(DisplaySession::Locked {
+                id: SESSION.to_string(),
+                active: true,
+            });
+            databases.lock_all();
+        }));
+
+        assert_eq!(
+            fx.api.passkey_sign_in(&request()).err(),
+            Some(Error::Refused)
+        );
+
+        // The gate, with the session still locked, and then the database
+        // after an unlock behind a locked screen: nothing is asked either way.
+        let next = fx
+            .api
+            .handle(&Request::PasskeySignIn(request()), &requester_in(true));
+        assert_eq!(next, Response::Error(Error::NoDisplay));
+        fx.databases
+            .install_for_test("personal", vec![github("alice", "id")]);
+        let behind_the_lock = fx
+            .api
+            .handle(&Request::PasskeySignIn(request()), &requester_in(true));
+        assert_eq!(behind_the_lock, Response::Error(Error::NoDisplay));
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+    }
+
+    /// One token for each database goes to the prompt, however many of the
+    /// candidates a database holds.
+    #[test]
+    fn the_prompt_ends_with_one_token_for_each_database() {
+        let fx = fixture_with(
+            vec![github("a", "1"), github("b", "2"), github("c", "3")],
+            vec![github("d", "4"), github("e", "5")],
+            vec![],
+        );
+        let candidates = fx.api.candidates("github.com", &[]);
+
+        let unlocks = unlocks_of(&candidates);
+
+        assert_eq!(candidates.len(), 5);
+        assert_eq!(
+            unlocks,
+            [candidates[0].unlock.clone(), candidates[3].unlock.clone()]
+        );
+        assert_ne!(unlocks[0], unlocks[1]);
+        assert_eq!(unlocks_of(&[]), []);
     }
 
     /// A lock of a database the prompt isn't about leaves it be.

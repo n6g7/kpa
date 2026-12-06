@@ -12,7 +12,6 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::origin::Origin;
-use crate::passkeys::Assertion;
 
 /// The version of the browser protocol this build speaks. Every answer
 /// carries it, whatever version the request claimed.
@@ -231,21 +230,27 @@ impl fmt::Debug for Values {
     }
 }
 
-/// The answer to `passkey_sign_in`: an assertion and the client data it was
-/// made for, which the page hands to the site. Its `Debug` shows how long each
+/// The answer to `passkey_sign_in`: what the page hands to the site, each part
+/// as bytes that go on the wire in base64url. Its `Debug` shows how long each
 /// part is, never what it holds.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SignedIn {
-    pub assertion: Assertion,
-    /// The client data kpa wrote and signed (`passkeys::client_data`).
+    pub credential_id: Vec<u8>,
+    /// The client data kpa wrote and signed.
     pub client_data: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub user_handle: Vec<u8>,
 }
 
 impl fmt::Debug for SignedIn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SignedIn")
-            .field("assertion", &self.assertion)
+            .field("credential_id", &self.credential_id.len())
             .field("client_data", &self.client_data.len())
+            .field("authenticator_data", &self.authenticator_data.len())
+            .field("signature", &self.signature.len())
+            .field("user_handle", &self.user_handle.len())
             .finish()
     }
 }
@@ -419,22 +424,18 @@ impl Serialize for Response {
             }
             Response::Unlocked => map.serialize_entry("ok", &true)?,
             Response::PasskeySignIn(signed) => {
-                let assertion = &signed.assertion;
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry(
                     "credential_id",
-                    &URL_SAFE_NO_PAD.encode(&assertion.credential_id),
+                    &URL_SAFE_NO_PAD.encode(&signed.credential_id),
                 )?;
                 map.serialize_entry("client_data", &URL_SAFE_NO_PAD.encode(&signed.client_data))?;
                 map.serialize_entry(
                     "authenticator_data",
-                    &URL_SAFE_NO_PAD.encode(&assertion.authenticator_data),
+                    &URL_SAFE_NO_PAD.encode(&signed.authenticator_data),
                 )?;
-                map.serialize_entry("signature", &URL_SAFE_NO_PAD.encode(&assertion.signature))?;
-                map.serialize_entry(
-                    "user_handle",
-                    &URL_SAFE_NO_PAD.encode(&assertion.user_handle),
-                )?;
+                map.serialize_entry("signature", &URL_SAFE_NO_PAD.encode(&signed.signature))?;
+                map.serialize_entry("user_handle", &URL_SAFE_NO_PAD.encode(&signed.user_handle))?;
             }
             Response::Fill(values) => {
                 map.serialize_entry("ok", &true)?;
@@ -1016,13 +1017,11 @@ mod tests {
     #[test]
     fn a_sign_in_answers_with_its_five_parts_in_base64url() {
         let answer = Response::PasskeySignIn(SignedIn {
-            assertion: Assertion {
-                credential_id: vec![0xfb, 0xff, 0xbf],
-                authenticator_data: vec![1, 2, 3, 4],
-                signature: vec![5, 6],
-                user_handle: vec![7],
-            },
+            credential_id: vec![0xfb, 0xff, 0xbf],
             client_data: b"{}".to_vec(),
+            authenticator_data: vec![1, 2, 3, 4],
+            signature: vec![5, 6],
+            user_handle: vec![7],
         });
 
         assert_eq!(
@@ -1035,13 +1034,11 @@ mod tests {
     #[test]
     fn a_signed_in_is_never_shown_by_debug() {
         let signed = SignedIn {
-            assertion: Assertion {
-                credential_id: b"CREDENTIAL-ID".to_vec(),
-                authenticator_data: vec![0; 37],
-                signature: b"SIGNATURE".to_vec(),
-                user_handle: b"USER-HANDLE".to_vec(),
-            },
+            credential_id: b"CREDENTIAL-ID".to_vec(),
             client_data: b"CLIENT-DATA".to_vec(),
+            authenticator_data: vec![0; 37],
+            signature: b"SIGNATURE".to_vec(),
+            user_handle: b"USER-HANDLE".to_vec(),
         };
 
         let shown = format!("{:?}", Response::PasskeySignIn(signed));

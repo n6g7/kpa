@@ -19,7 +19,6 @@ const BACKUP_ELIGIBLE: u8 = 1 << 3;
 const BACKED_UP: u8 = 1 << 4;
 
 /// What a passkey answers a sign-in with.
-#[derive(Clone, PartialEq, Eq)]
 pub struct Assertion {
     /// The passkey's credential id.
     pub credential_id: Vec<u8>,
