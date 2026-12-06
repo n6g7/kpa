@@ -72,19 +72,16 @@ fn best_match(entry: &Entry<'_>, page: &Origin) -> Option<(Closeness, Host)> {
 /// The text of the fields of the entry that hold a URL: `URL` and every
 /// `KP2A_URL*`, protected ones too if `protected`. `URL` comes first and the
 /// others by key, since an entry's fields come in no order of their own and
-/// which URL is first decides which host a search shows.
-fn url_texts(entry: &Entry<'_>, protected: bool) -> Vec<String> {
-    let mut urls: Vec<(bool, String, String)> = entry
+/// which URL is first decides which host a search shows. Borrowed from the
+/// entry: a protected value is never copied into a plain `String`.
+fn url_texts<'e>(entry: &'e Entry<'_>, protected: bool) -> Vec<&'e str> {
+    let mut urls: Vec<(bool, &str, &str)> = entry
         .fields()
         .filter(|field| protected || !field.protected)
         .filter(|field| field.key == fields::URL || field.key.starts_with(EXTRA_URL_PREFIX))
         .filter_map(|field| {
             let text = field.value.shareable()?;
-            Some((
-                field.key != fields::URL,
-                field.key.to_string(),
-                text.to_owned(),
-            ))
+            Some((field.key != fields::URL, field.key, text))
         })
         .collect();
     urls.sort();
@@ -94,7 +91,7 @@ fn url_texts(entry: &Entry<'_>, protected: bool) -> Vec<String> {
 fn urls(entry: &Entry<'_>, protected: bool) -> impl Iterator<Item = EntryUrl> {
     url_texts(entry, protected)
         .into_iter()
-        .filter_map(|text| EntryUrl::parse(&text))
+        .filter_map(EntryUrl::parse)
 }
 
 /// How closely `url` matches `page`, `None` if it doesn't (§ 4.3): the page's
@@ -422,6 +419,31 @@ mod tests {
             .field("Password", "x");
         assert!(offered_for(entry.clone(), "https://example.com").is_some());
         assert!(offered_for(entry, "https://other.example").is_some());
+    }
+
+    /// A protected URL is read where the entry holds it: the texts are
+    /// slices of the entry's own fields, not copies.
+    #[test]
+    fn the_url_texts_are_borrowed_from_the_entry() {
+        let entry = TestEntry::new("site")
+            .protected_field("URL", "https://example.com/?token=abc")
+            .protected_field("KP2A_URL", "example.org");
+        let databases = Databases::with_entries_for_test(vec![entry]);
+        let open = databases.open("personal").expect("unlocked");
+        let entry = open.entries().next().expect("the entry");
+
+        let texts = url_texts(&entry, true);
+
+        assert_eq!(texts, ["https://example.com/?token=abc", "example.org"]);
+        for (text, key) in texts.into_iter().zip([fields::URL, "KP2A_URL"]) {
+            let own = entry
+                .fields()
+                .find(|field| field.key == key)
+                .and_then(|field| field.value.shareable())
+                .expect("the field");
+            assert!(std::ptr::eq(text, own), "{key}");
+        }
+        assert!(url_texts(&entry, false).is_empty());
     }
 
     #[test]
