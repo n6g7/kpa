@@ -446,3 +446,66 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
         }
     }
 }
+
+/// What the capture holds so far: stderr is the capture's file while a body
+/// runs, and reading it again from `/proc` shows what has been written to it.
+fn logged_so_far() -> String {
+    std::fs::read_to_string("/proc/self/fd/2").unwrap_or_default()
+}
+
+/// A passkey sign-in whose requester left while the approval was up was
+/// neither signed nor refused by anyone, and the site, which the request was
+/// about, is not in the log: a page that ends its request is routine.
+#[test]
+fn a_passkey_sign_in_whose_requester_left_is_logged_without_the_site() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+
+    let setup = Setup::locked(
+        &[Passkey {
+            account: "ACCOUNT-OF-A-PASSKEY",
+            site: "github.com",
+            id: "ID-OF-A-PASSKEY",
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }],
+        &[],
+        &[],
+        "",
+        true,
+    );
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        kpa::log::set_level(Level::Debug);
+        setup.hold();
+        setup.answer("Allow");
+        let requester = setup.start_sign_in("https://github.com", "github.com");
+        setup.wait_until_asked();
+
+        drop(requester);
+
+        setup.wait_until_approval_program_gone();
+        // The line follows the prompt's end, on the request's own thread.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !logged_so_far().contains("passkey sign-in ended") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the sign-in was never logged"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        kpa::log::set_level(Level::Info);
+    });
+
+    let ended: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in"))
+        .collect();
+    assert_eq!(ended.len(), 1, "{log}");
+    assert!(
+        ended[0].ends_with(" DEBUG passkey sign-in ended: its requester left"),
+        "{log}"
+    );
+    for secret in ["github.com", "ACCOUNT-OF-A-PASSKEY", "ID-OF-A-PASSKEY"] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}

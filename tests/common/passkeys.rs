@@ -3,6 +3,8 @@
 //! written into a database the way a KeePass client writes a passkey, and the
 //! check a site makes of what comes back.
 
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -181,9 +183,10 @@ impl Answer {
 }
 
 /// What the approval program does: it writes what it was asked (the lines on
-/// its stdin, the message and the data) to files in `$D`, says it is up, waits
-/// for as long as `$D/wait` exists, and prints what `$D/answer` holds.
-const APPROVAL_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; cat "$D/answer""#;
+/// its stdin, the message and the data) and its process id to files in `$D`,
+/// says it is up, waits for as long as `$D/wait` exists, and prints what
+/// `$D/answer` holds.
+const APPROVAL_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; cat "$D/answer""#;
 
 /// An in-process daemon with the browser socket, and databases written to a
 /// temp directory: `personal` and `work`, which serve passkeys, and `private`,
@@ -312,6 +315,23 @@ impl Setup {
         let _ = std::fs::remove_file(self.file("up"));
     }
 
+    /// Waits for the approval program that was up to be gone: killed, or
+    /// ended. Panics instead of hanging.
+    pub fn wait_until_approval_program_gone(&self) {
+        use rustix::process::{Pid, test_kill_process};
+
+        let pid = std::fs::read_to_string(self.file("pid")).expect("the program wrote its pid");
+        let pid = Pid::from_raw(pid.trim().parse().expect("a pid")).expect("a pid");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while test_kill_process(pid).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the approval program was never ended"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// The question the approval program was asked last: its message, the
     /// lines on its stdin, and the JSON data.
     pub fn question(&self) -> (String, Vec<String>, Value) {
@@ -335,19 +355,33 @@ impl Setup {
         site: &str,
         allow: &[&[u8]],
     ) -> Value {
-        let allow: Vec<String> = allow.iter().map(|id| URL_SAFE_NO_PAD.encode(id)).collect();
         ask_line(
             &self.socket.path,
-            &serde_json::json!({
-                "v": 3,
-                "op": "passkey_sign_in",
-                "origin": origin,
-                "top_origin": top_origin,
-                "site": site,
-                "allow": allow,
-                "challenge": "AQID",
-            })
-            .to_string(),
+            &sign_in_line(origin, top_origin, site, allow),
         )
     }
+
+    /// Sends a `passkey_sign_in` like [`Setup::sign_in`]'s and doesn't wait
+    /// for the answer: the connection it went on, which closing is leaving.
+    pub fn start_sign_in(&self, origin: &str, site: &str) -> UnixStream {
+        let mut connection = UnixStream::connect(&self.socket.path).expect("connect");
+        connection
+            .write_all(format!("{}\n", sign_in_line(origin, origin, site, &[])).as_bytes())
+            .expect("send");
+        connection
+    }
+}
+
+fn sign_in_line(origin: &str, top_origin: &str, site: &str, allow: &[&[u8]]) -> String {
+    let allow: Vec<String> = allow.iter().map(|id| URL_SAFE_NO_PAD.encode(id)).collect();
+    serde_json::json!({
+        "v": 3,
+        "op": "passkey_sign_in",
+        "origin": origin,
+        "top_origin": top_origin,
+        "site": site,
+        "allow": allow,
+        "challenge": "AQID",
+    })
+    .to_string()
 }

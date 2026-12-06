@@ -36,7 +36,7 @@ use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::prompt::Prompt;
-use crate::transport::{Handler, PassedDescriptor};
+use crate::transport::{Departure, Handler, PassedDescriptor};
 
 /// Where the browser socket is, under the user's runtime directory. The path
 /// is fixed so that the native messaging host finds it without a config.
@@ -76,7 +76,15 @@ impl Api {
     /// before anything is listed. The gate is read when the request arrives,
     /// as `copy`'s is; an `unlock` reads it once it has its token, which is
     /// its own business.
-    fn handle(&self, request: &Request, requester: &Requester) -> Response {
+    ///
+    /// A `passkey_sign_in` ends when its requester leaves. An `unlock` doesn't:
+    /// it outlives the popup that asked.
+    fn handle(
+        &self,
+        request: &Request,
+        requester: &Requester,
+        departure: &Departure<'_>,
+    ) -> Response {
         match request {
             Request::Logins(logins) => match self.gate(requester) {
                 Ok(()) => Response::Logins(self.logins(&logins.origin)),
@@ -98,7 +106,7 @@ impl Api {
             Request::PasskeySignIn(sign_in) => {
                 match self
                     .gate(requester)
-                    .and_then(|()| self.passkey_sign_in(sign_in))
+                    .and_then(|()| self.passkey_sign_in(sign_in, &departure.token()))
                 {
                     Ok(signed) => Response::PasskeySignIn(signed),
                     Err(err) => Response::Error(err),
@@ -167,9 +175,10 @@ impl Handler for Api {
         line: &[u8],
         requester: &Requester,
         descriptor: Option<PassedDescriptor<'_>>,
+        departure: &Departure<'_>,
     ) -> Response {
         let response = match (std::str::from_utf8(line).map(decode_request), descriptor) {
-            (Ok(Ok(request)), None) => self.handle(&request, requester),
+            (Ok(Ok(request)), None) => self.handle(&request, requester, departure),
             (Ok(Err(err)), None) => Response::Error(err),
             (Ok(_) | Err(_), _) => Response::Error(Error::MalformedRequest),
         };
@@ -183,6 +192,8 @@ impl Handler for Api {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::net::UnixStream;
+
     use uuid::Uuid;
 
     use super::proto::{Field, FillRequest, LoginsRequest, SearchRequest, SignInRequest};
@@ -259,10 +270,12 @@ mod tests {
     fn only_a_desktop_requester_on_an_active_unlocked_display_session_is_answered() {
         let (fx, uuid) = unlocked();
         let (desktop, outside) = (requester_in(true), requester_in(false));
+        let (_requester, connection) = UnixStream::pair().expect("a pair");
+        let departure = Departure::new(&connection);
         for request in [logins(), search(), fill(uuid), sign_in()] {
             assert!(
                 !matches!(
-                    fx.api.handle(&request, &desktop),
+                    fx.api.handle(&request, &desktop, &departure),
                     Response::Error(Error::NoDisplay)
                 ),
                 "{request:?}"
@@ -293,7 +306,7 @@ mod tests {
             ] {
                 fx.display.set(display_session.clone());
 
-                let response = fx.api.handle(&request, requester);
+                let response = fx.api.handle(&request, requester, &departure);
 
                 assert_eq!(
                     response,
@@ -313,8 +326,13 @@ mod tests {
     #[test]
     fn a_refused_fill_says_nothing_of_the_database_it_names() {
         let fx = fixture(&[("personal", true)]);
+        let (_requester, connection) = UnixStream::pair().expect("a pair");
 
-        let response = fx.api.handle(&fill(Uuid::nil()), &requester_in(false));
+        let response = fx.api.handle(
+            &fill(Uuid::nil()),
+            &requester_in(false),
+            &Departure::new(&connection),
+        );
 
         assert_eq!(response, Response::Error(Error::NoDisplay));
     }
@@ -322,7 +340,8 @@ mod tests {
     #[test]
     fn a_request_with_a_descriptor_is_malformed_whatever_it_asks() {
         let (fx, _) = unlocked();
-        let (spare, connection) = std::os::unix::net::UnixStream::pair().expect("a pair");
+        let (spare, connection) = UnixStream::pair().expect("a pair");
+        let departure = Departure::new(&connection);
         let descriptor = || {
             Some(PassedDescriptor {
                 descriptor: std::os::fd::OwnedFd::from(spare.try_clone().expect("clone")),
@@ -331,8 +350,10 @@ mod tests {
         };
         let line = br#"{"v":3,"op":"logins","origin":"https://example.com"}"#;
 
-        let with = fx.api.answer(line, &requester_in(true), descriptor());
-        let without = fx.api.answer(line, &requester_in(true), None);
+        let with = fx
+            .api
+            .answer(line, &requester_in(true), descriptor(), &departure);
+        let without = fx.api.answer(line, &requester_in(true), None, &departure);
 
         assert_eq!(with, Response::Error(Error::MalformedRequest));
         assert!(matches!(without, Response::Logins(_)), "{without:?}");
@@ -341,8 +362,14 @@ mod tests {
     #[test]
     fn what_is_not_utf8_is_malformed() {
         let (fx, _) = unlocked();
+        let (_requester, connection) = UnixStream::pair().expect("a pair");
 
-        let response = fx.api.answer(b"\xff\xfe", &requester_in(true), None);
+        let response = fx.api.answer(
+            b"\xff\xfe",
+            &requester_in(true),
+            None,
+            &Departure::new(&connection),
+        );
 
         assert_eq!(response, Response::Error(Error::MalformedRequest));
     }

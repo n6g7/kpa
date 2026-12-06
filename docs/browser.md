@@ -598,7 +598,10 @@ scheme, port or path, escaped as every string of the prompt data is. A
 database that is unlocked already answers at once.
 
 The prompt ends as any unlock prompt does: answered, after
-`prompt_timeout`, or by a lock. `unlock_in_progress` comes before the gate,
+`prompt_timeout`, or by a lock. It doesn't end when its requester leaves:
+kpa doesn't watch the connection of an `unlock` (§ 7.3), so the popup
+closing, or the host's connection with it, leaves the prompt up, and an
+answer still unlocks the database. `unlock_in_progress` comes before the gate,
 as for `control`'s `unlock`. A prompt that nobody answered in time and one
 a lock ended are `prompt_cancelled`, as one the user dismissed is. A
 database that can't be opened for a reason other than its password (its
@@ -634,7 +637,9 @@ database, so such a file has no `detail`.
   that is logged: it is the host the user asked to sign in to, the request's
   and not the entry's, and a request kpa hands back to the browser is logged
   at `debug` only and without it: a client is expected to send kpa the
-  passkey requests of every site, and the log is no record of them. Never
+  passkey requests of every site, and the log is no record of them. So is a
+  request whose requester left (`passkey sign-in ended: its requester
+  left`): no one refused it, and a requester leaving is routine. Never
   the account's name, the entry's title or a credential id.
 - A fill or an unlock that fails is a `warn` with its error and database,
   never the site, as a failed copy is. A request rejected as malformed or
@@ -932,6 +937,13 @@ and to take the answer, and a cap on concurrent connections. The
 `transport` subsystem serves both sockets. A request that comes with a
 file descriptor is `malformed_request`: the host passes none.
 
+A handler can ask whether its requester has left, which is the requester
+closing the connection, or its end for writing: a connection carries one
+request, so nothing more is expected from it. Only a `passkey_sign_in`
+asks, and it ends its approval prompt then (§ 7.5). The others don't, so a
+requester that closes its connection ends none of them: an `unlock`'s
+prompt outlives the popup that asked, as the extension relies on (§ 5.6).
+
 Its path is fixed (`frontends::browser::socket_path`), so the host finds it
 with no config. It exists when a database serves logins or passkeys, so
 unless every database sets `serve_logins = false` and none sets
@@ -1033,7 +1045,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
 | `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
 | `another_authenticator` | the user chose `Use another authenticator` in the approval prompt (§ 7.5) |
-| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, or a lock came in before the signature (§ 7.5) |
+| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, the requester left, or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
 
@@ -1132,7 +1144,9 @@ this order:
    a client to leave the request to the browser, as if kpa had no passkey for
    the site. The prompt shares the queue of every other
    prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
-   of any database a candidate is in.
+   of any database a candidate is in, and when the requester leaves (§ 7.3):
+   no one is left to take an answer. An approval that comes as the requester
+   leaves isn't taken.
 5. **The signature**, in the unlock the passkey was found in: if the
    database was locked since, or locked and unlocked again, the answer is
    `refused` and nothing is signed. The assertion is the credential id, the
@@ -1151,8 +1165,9 @@ this order:
    assertion relayed from a page of another origin.
 
 `refused` is a deny, a prompt that was cancelled, timed out, or couldn't be
-run, and a lock before the signature. The answer carries no database and no
-detail. A refusal never signs, and the private key is parsed for each
+run, and a lock before the signature. A requester that left is answered
+`refused` too, to a connection nobody reads. The answer carries no database
+and no detail. A refusal never signs, and the private key is parsed for each
 signature and zeroized when it is dropped.
 
 ## 8. Configuration
@@ -1525,8 +1540,10 @@ nix/
   and expands `~/`, through `paths`, whose `home_dir` and `config_dir` the
   browser directories use too.
 - **`transport`** serves the control and the browser sockets: a front end
-  gives it a `Handler`. `authz::may_receive_secret`, the gate `copy` and a
-  fill share, is `authz`'s.
+  gives it a `Handler`, and a handler that works long, as a sign-in does while
+  the user is asked, can ask a `Departure` for a token that is cancelled once
+  its requester closes the connection. `authz::may_receive_secret`, the gate
+  `copy` and a fill share, is `authz`'s.
 - **`hardening`** holds the call that forbids core dumps, which both
   binaries make first.
 - **`prompt`**'s data needs no change: a question's data fields are its
@@ -1536,7 +1553,7 @@ nix/
   prints.
 - **`cancel`** has a token that is cancelled once any of several is, so an
   approval prompt that lists the passkeys of several databases ends when
-  any of them locks.
+  any of them locks, or when the requester leaves.
 - **`passkeys`** finds the passkeys that answer a request, reading a private
   key only for those, and signs: it knows nothing of browsers.
 - **Portability.** The socket, the host and the extension are OS-neutral.

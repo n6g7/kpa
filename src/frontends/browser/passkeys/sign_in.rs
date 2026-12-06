@@ -33,6 +33,8 @@ enum NotSigned {
     Declined(Declined),
     #[error("the approval prompt failed: {0}")]
     PromptFailed(io::Error),
+    #[error("the requester left")]
+    RequesterLeft,
     #[error("the database was locked or changed, or unlocked again, after the approval")]
     Locked,
     #[error("the passkey's entry could not sign")]
@@ -45,6 +47,7 @@ impl From<NotSigned> for Error {
             NotSigned::AnotherAuthenticator => Error::AnotherAuthenticator,
             NotSigned::Declined(_)
             | NotSigned::PromptFailed(_)
+            | NotSigned::RequesterLeft
             | NotSigned::Locked
             | NotSigned::SigningFailed => Error::Refused,
         }
@@ -63,15 +66,21 @@ impl Api {
     ///   `another_authenticator` if they asked for another, and `refused` for
     ///   any other end.
     ///
+    /// `requester_left` is cancelled when the requester leaves, which ends the
+    /// prompt, and nothing is signed for a requester that has: its page ended
+    /// the request, and nobody is left to take the answer.
+    ///
     /// A sign-in the user approved counts as activity for its database. A
     /// refusal doesn't. One sign-in that was signed, and one refused after the
     /// prompt was up, are logged with the site's id and the database; a
-    /// request handed back to the browser is logged at `debug` and without the
-    /// site: a client is expected to send kpa the passkey requests of every
-    /// site, and the log is no record of them.
+    /// request handed back to the browser, and one whose requester left, are
+    /// logged at `debug` and without the site: a client is expected to send
+    /// kpa the passkey requests of every site, and the log is no record of
+    /// them.
     pub(in crate::frontends::browser) fn passkey_sign_in(
         &self,
         request: &SignInRequest,
+        requester_left: &CancelToken,
     ) -> Result<SignedIn, Error> {
         let SignInRequest {
             origin,
@@ -94,7 +103,7 @@ impl Api {
             return Err(Error::NoPasskey);
         }
 
-        let (outcome, databases) = match self.approved(site, &candidates) {
+        let (outcome, databases) = match self.approved(site, &candidates, requester_left) {
             Ok(chosen) => (
                 self.signed(chosen, ClientData::new(challenge, origin)),
                 vec![chosen.db.as_str()],
@@ -107,16 +116,25 @@ impl Api {
 
     /// Asks the user which of `candidates` signs in to `site`, and brings back
     /// the one they approved, or why none was. The prompt ends with a lock of
-    /// any database a candidate is in.
+    /// any database a candidate is in, and when the requester leaves. A
+    /// requester that has left is never given an approval, whatever the prompt
+    /// came to: an answer that came as it left is not taken.
     fn approved<'a>(
         &self,
         site: &str,
         candidates: &'a [Candidate],
+        requester_left: &CancelToken,
     ) -> Result<&'a Candidate, NotSigned> {
         let menu = menu(site, candidates);
-        let line = self
+        let mut ends = unlocks_of(candidates);
+        ends.push(requester_left.clone());
+        let asked = self
             .passkey_prompt
-            .ask(&menu.question, &CancelToken::any(&unlocks_of(candidates)))
+            .ask(&menu.question, &CancelToken::any(&ends));
+        if requester_left.is_cancelled() {
+            return Err(NotSigned::RequesterLeft);
+        }
+        let line = asked
             .map_err(NotSigned::PromptFailed)?
             .answered()
             .map_err(NotSigned::Declined)?;
@@ -187,7 +205,8 @@ fn databases_of(candidates: &[Candidate]) -> Vec<&str> {
 /// The line for a request that had passkeys to answer it: `info` for a
 /// sign-in, `warn` for one that was refused, and `debug`, without the site, for
 /// the user's choice of another authenticator, which hands the request back to
-/// the browser. Never the account, the entry's title or the credential id.
+/// the browser, and for a requester that left, which nobody decided. Never the
+/// account, the entry's title or the credential id.
 /// `databases` are the ones the request was about: the chosen passkey's, or all
 /// of the candidates' when none was chosen.
 fn log_outcome(site: &str, databases: &[&str], outcome: &Result<SignedIn, NotSigned>) {
@@ -206,6 +225,9 @@ fn log_outcome(site: &str, databases: &[&str], outcome: &Result<SignedIn, NotSig
         Err(NotSigned::AnotherAuthenticator) => log::debug(format_args!(
             "passkey sign-in handed back: the user chose another authenticator"
         )),
+        Err(NotSigned::RequesterLeft) => {
+            log::debug(format_args!("passkey sign-in ended: its requester left"))
+        }
         Err(refused) => log::warn(format_args!(
             "passkey sign-in refused: {site} in {}, {refused}",
             named()
@@ -215,6 +237,7 @@ fn log_outcome(site: &str, databases: &[&str], outcome: &Result<SignedIn, NotSig
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -222,6 +245,7 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::*;
+    use crate::cancel::CancelSource;
     use crate::clock::Moment;
     use crate::databases::testing::TestEntry;
     use crate::display_session::DisplaySession;
@@ -232,6 +256,7 @@ mod tests {
     use crate::passkeys::Algorithm;
     use crate::passkeys::testing::verifies;
     use crate::prompt::{PromptOutcome, Step};
+    use crate::transport::Departure;
 
     const CLIENT_DATA: &str = r#"{"type":"webauthn.get","challenge":"AQID","origin":"https://github.com","crossOrigin":false}"#;
 
@@ -277,6 +302,12 @@ mod tests {
         Step::new(PromptOutcome::Answer(line))
     }
 
+    /// `request` signed in for a requester that stays: its token is made of
+    /// none, so it is never cancelled.
+    fn sign_in(fx: &Fixture, request: &SignInRequest) -> Result<SignedIn, Error> {
+        fx.api.passkey_sign_in(request, &CancelToken::any(&[]))
+    }
+
     /// How long `personal` has left before it is locked for being idle, as of
     /// `at`.
     fn idle_left(fx: &Fixture, at: Moment) -> Duration {
@@ -302,7 +333,7 @@ mod tests {
             );
             fx.passkey_prompts.push(picked(0));
 
-            let signed = fx.api.passkey_sign_in(&request()).expect("signed");
+            let signed = sign_in(&fx, &request()).expect("signed");
 
             assert_eq!(
                 fx.passkey_prompts.shown(),
@@ -349,7 +380,7 @@ mod tests {
             &[],
         );
 
-        let signed = fx.api.passkey_sign_in(&asked).expect("signed");
+        let signed = sign_in(&fx, &asked).expect("signed");
 
         let client_data = String::from_utf8(signed.client_data).expect("UTF-8");
         assert!(
@@ -400,7 +431,7 @@ mod tests {
             request_at("https://127.0.0.1", "https://127.0.0.1", "127.0.0.1", &[]),
         ] {
             assert_eq!(
-                fx.api.passkey_sign_in(&asked).err(),
+                sign_in(&fx, &asked).err(),
                 Some(Error::SiteMismatch),
                 "{asked:?}"
             );
@@ -436,14 +467,11 @@ mod tests {
             &[b"another"],
         );
         for asked in [elsewhere, off_the_list] {
-            assert_eq!(fx.api.passkey_sign_in(&asked).err(), Some(Error::NoPasskey));
+            assert_eq!(sign_in(&fx, &asked).err(), Some(Error::NoPasskey));
         }
 
         fx.databases.lock("personal").expect("configured");
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::NoPasskey)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::NoPasskey));
         assert!(fx.passkey_prompts.shown().is_empty());
     }
 
@@ -464,10 +492,7 @@ mod tests {
             let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
             fx.passkey_prompts.push(step);
 
-            assert_eq!(
-                fx.api.passkey_sign_in(&request()).err(),
-                Some(Error::Refused)
-            );
+            assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
         }
     }
 
@@ -477,7 +502,7 @@ mod tests {
         fx.passkey_prompts.push(picked(1));
 
         assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
+            sign_in(&fx, &request()).err(),
             Some(Error::AnotherAuthenticator)
         );
     }
@@ -497,7 +522,7 @@ mod tests {
             );
             fx.passkey_prompts.push(picked(line));
 
-            let signed = fx.api.passkey_sign_in(&request()).expect("signed");
+            let signed = sign_in(&fx, &request()).expect("signed");
 
             assert_eq!(signed.credential_id, id.as_bytes());
             assert_eq!(
@@ -543,11 +568,7 @@ mod tests {
             (4, Error::Refused),
         ] {
             fx.passkey_prompts.push(picked(line));
-            assert_eq!(
-                fx.api.passkey_sign_in(&request()).err(),
-                Some(expected),
-                "{line}"
-            );
+            assert_eq!(sign_in(&fx, &request()).err(), Some(expected), "{line}");
         }
     }
 
@@ -566,7 +587,7 @@ mod tests {
         );
         fx.passkey_prompts.push(picked(1));
 
-        let signed = fx.api.passkey_sign_in(&request()).expect("signed");
+        let signed = sign_in(&fx, &request()).expect("signed");
 
         assert_eq!(signed.credential_id, b"second");
         let question = &fx.passkey_prompts.shown_questions()[0];
@@ -602,7 +623,7 @@ mod tests {
             &[b"nobody", b"alice-ci-id"],
         );
 
-        let signed = fx.api.passkey_sign_in(&asked).expect("signed");
+        let signed = sign_in(&fx, &asked).expect("signed");
 
         assert_eq!(signed.credential_id, b"alice-ci-id");
         assert_eq!(
@@ -621,7 +642,7 @@ mod tests {
         );
         fx.passkey_prompts.push(picked(0));
 
-        fx.api.passkey_sign_in(&request()).expect("signed");
+        sign_in(&fx, &request()).expect("signed");
 
         assert_eq!(
             fx.passkey_prompts.shown(),
@@ -646,7 +667,7 @@ mod tests {
         let fx = fixture_with(accounts("p"), accounts("w"), vec![]);
         fx.passkey_prompts.push(picked(19));
 
-        let signed = fx.api.passkey_sign_in(&request()).expect("signed");
+        let signed = sign_in(&fx, &request()).expect("signed");
 
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(question.choices.len(), 22);
@@ -669,10 +690,7 @@ mod tests {
         fx.passkey_prompts
             .push(picked(0).while_up(move || databases.lock("personal").expect("configured")));
 
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::Refused)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
     }
 
     /// A prompt over several databases ends when any one of them locks.
@@ -685,7 +703,7 @@ mod tests {
                 .push(picked(0).while_up(move || databases.lock(locked).expect("configured")));
 
             assert_eq!(
-                fx.api.passkey_sign_in(&request()).err(),
+                sign_in(&fx, &request()).err(),
                 Some(Error::Refused),
                 "{locked}"
             );
@@ -709,22 +727,25 @@ mod tests {
             databases.lock_all();
         }));
 
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::Refused)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         // The gate, with the session still locked, and then the database
         // after an unlock behind a locked screen: nothing is asked either way.
-        let next = fx
-            .api
-            .handle(&Request::PasskeySignIn(request()), &requester_in(true));
+        let (_requester, connection) = UnixStream::pair().expect("a pair");
+        let departure = Departure::new(&connection);
+        let next = fx.api.handle(
+            &Request::PasskeySignIn(request()),
+            &requester_in(true),
+            &departure,
+        );
         assert_eq!(next, Response::Error(Error::NoDisplay));
         fx.databases
             .install_for_test("personal", vec![github("alice", "id")]);
-        let behind_the_lock = fx
-            .api
-            .handle(&Request::PasskeySignIn(request()), &requester_in(true));
+        let behind_the_lock = fx.api.handle(
+            &Request::PasskeySignIn(request()),
+            &requester_in(true),
+            &departure,
+        );
         assert_eq!(behind_the_lock, Response::Error(Error::NoDisplay));
         assert_eq!(fx.passkey_prompts.shown().len(), 1);
     }
@@ -759,7 +780,61 @@ mod tests {
         fx.passkey_prompts
             .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
 
-        assert!(fx.api.passkey_sign_in(&request()).is_ok());
+        assert!(sign_in(&fx, &request()).is_ok());
+    }
+
+    /// A requester that leaves while the approval is up ends the prompt, and
+    /// nothing is signed. It is no refusal anyone made, so the log says so at
+    /// `debug`, without the site.
+    #[test]
+    fn a_requester_that_leaves_while_the_approval_is_up_ends_it() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        fx.passkey_prompts
+            .push(picked(0).while_up(move || drop(requester)));
+        let at = Moment::now() + Duration::from_secs(60);
+        let before = idle_left(&fx, at);
+        std::thread::sleep(Duration::from_millis(5));
+
+        let outcome = fx.api.passkey_sign_in(&request(), &left);
+
+        assert_eq!(outcome.err(), Some(Error::Refused));
+        assert_eq!(idle_left(&fx, at), before);
+    }
+
+    /// An approval that comes as the requester leaves is not taken: the
+    /// answer has nowhere to go, and a passkey signs only for one that does.
+    #[test]
+    fn an_approval_that_comes_as_the_requester_leaves_signs_nothing() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        fx.passkey_prompts
+            .push(picked(0).then(move || drop(requester)));
+        let at = Moment::now() + Duration::from_secs(60);
+        let before = idle_left(&fx, at);
+        std::thread::sleep(Duration::from_millis(5));
+
+        let outcome = fx.api.passkey_sign_in(&request(), &left);
+
+        assert_eq!(outcome.err(), Some(Error::Refused));
+        assert_eq!(idle_left(&fx, at), before);
+    }
+
+    /// A requester that left before its turn comes never gets a prompt on
+    /// screen.
+    #[test]
+    fn a_requester_that_has_left_is_asked_nothing() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        drop(requester);
+
+        let outcome = fx.api.passkey_sign_in(&request(), &left);
+
+        assert_eq!(outcome.err(), Some(Error::Refused));
+        assert!(fx.passkey_prompts.shown().is_empty());
     }
 
     /// A lock after the approval and before the signature refuses it, and so
@@ -771,10 +846,7 @@ mod tests {
         let databases = Arc::clone(&fx.databases);
         fx.passkey_prompts
             .push(picked(0).then(move || databases.lock("personal").expect("configured")));
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::Refused)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
         let databases = Arc::clone(&fx.databases);
@@ -782,13 +854,10 @@ mod tests {
             databases.lock_all();
             databases.install_for_test("personal", vec![github("alice", "id")]);
         }));
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::Refused)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
         // The database is unlocked, and the next sign-in is asked afresh.
         fx.passkey_prompts.push(picked(0));
-        assert!(fx.api.passkey_sign_in(&request()).is_ok());
+        assert!(sign_in(&fx, &request()).is_ok());
     }
 
     /// A database whose file changed after the approval is locked by the read
@@ -800,10 +869,7 @@ mod tests {
         fx.passkey_prompts
             .push(picked(0).then(move || databases.change_file_for_test("personal")));
 
-        assert_eq!(
-            fx.api.passkey_sign_in(&request()).err(),
-            Some(Error::Refused)
-        );
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
         assert!(fx.databases.open("personal").is_err());
     }
 
@@ -822,21 +888,21 @@ mod tests {
             Step::fails(),
         ] {
             fx.passkey_prompts.push(step);
-            assert!(fx.api.passkey_sign_in(&request()).is_err());
+            assert!(sign_in(&fx, &request()).is_err());
         }
         let not_served = request_at("http://github.com", "http://github.com", "github.com", &[]);
-        assert!(fx.api.passkey_sign_in(&not_served).is_err());
+        assert!(sign_in(&fx, &not_served).is_err());
         let no_passkey = request_at(
             "https://example.com",
             "https://example.com",
             "example.com",
             &[],
         );
-        assert!(fx.api.passkey_sign_in(&no_passkey).is_err());
+        assert!(sign_in(&fx, &no_passkey).is_err());
         assert_eq!(idle_left(&fx, at), before);
 
         fx.passkey_prompts.push(picked(0));
-        assert!(fx.api.passkey_sign_in(&request()).is_ok());
+        assert!(sign_in(&fx, &request()).is_ok());
         assert!(idle_left(&fx, at) > before);
     }
 
@@ -847,7 +913,7 @@ mod tests {
         let fx = fixture_with(vec![github("a\"lice\nApprove? Deny", "id")], vec![], vec![]);
         fx.passkey_prompts.push(picked(0));
 
-        fx.api.passkey_sign_in(&request()).expect("signed");
+        sign_in(&fx, &request()).expect("signed");
 
         assert_eq!(
             fx.passkey_prompts.shown(),
@@ -871,6 +937,7 @@ mod tests {
             NotSigned::Declined(Declined::Interrupted).to_string(),
             "approval interrupted by a lock"
         );
+        assert_eq!(NotSigned::RequesterLeft.to_string(), "the requester left");
         assert_eq!(
             Error::from(NotSigned::AnotherAuthenticator),
             Error::AnotherAuthenticator
@@ -878,6 +945,7 @@ mod tests {
         for refused in [
             NotSigned::Declined(Declined::Denied),
             NotSigned::PromptFailed(io::Error::other("it failed")),
+            NotSigned::RequesterLeft,
             NotSigned::Locked,
             NotSigned::SigningFailed,
         ] {
