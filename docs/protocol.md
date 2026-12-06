@@ -303,10 +303,10 @@ none in the recycle bin or in history. Each passkey has:
 
 An entry that holds a passkey kpa can't use is a skipped entry, with its `entry`,
 its `title` (as above) and a `reason` in words: a site id that isn't a host name
-or is an IP address, a credential id or user handle that isn't base64, a private
-key that isn't PKCS#8 that parses, an algorithm other than those three, or an RSA
-key of under 2048 bits. The answer never holds a credential id, a user handle or
-a key.
+(in lower case, with no dot at the end) or is an IP address, a credential id or user handle that isn't base64 or is over
+WebAuthn's 1023 and 64 bytes, a private key that isn't PKCS#8 that parses or is
+too large to read, an algorithm other than those three, or an RSA key of under
+2048 bits. The answer never holds a credential id, a user handle or a key.
 
 ## CLI output
 

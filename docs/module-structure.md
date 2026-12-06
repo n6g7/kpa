@@ -33,7 +33,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `clipboard` | the clipboard, with its Wayland backend inside | `authn`, `authz`, `display_session` |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
-| `passkeys` | what `control` shares about passkeys: finding them in an open database, and what their private keys sign with | `databases` (reads only), `host_name` |
+| `passkeys` | the passkeys of an open database: finding them, why an entry is skipped, and what their private keys sign with | `databases` (reads only), `host_name` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
 | `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`), `host_name`, `paths` |
@@ -57,8 +57,8 @@ are the dependency graph; there is no arrow between two front ends.
 - **Only front ends drive the core.** Only a front end unlocks or locks a
   `databases` database. `ssh/` may read it through a guard a front end hands
   it and hear of a lock, `passkeys` reads through a guard too, `otp` reads an
-  entry a front end hands it, and the daemon's wiring builds it. `authz`, `clipboard`, `prompt` and the rest never
-  see it.
+  entry a front end hands it, and the daemon's wiring builds it. `authz`,
+  `clipboard`, `prompt` and the rest never see it.
 - **A type's behaviour stays in its subsystem.** No `impl` blocks for
   another subsystem's types. No blanket impl whose only real implementor
   is one concrete type from another subsystem; wrap that type in one of
@@ -156,10 +156,13 @@ src/
       mod.rs            react, watch_idle, SleepHold (OS-neutral)
       logind.rs         the logind watcher and the sleep inhibitor
   otp.rs                the code of the moment from an entry's seed
-  passkeys/             what control shares about passkeys
-    find.rs             finding passkeys in an open database: an entry's attributes, then its key; why an entry is skipped
+  passkeys/             the passkeys of an open database
+    mod.rs              Passkey, and what the subsystem exports
+    find.rs             finding passkeys in an open database: an entry's attributes, then its key
+    reason.rs           SkipReason: why an entry that holds a passkey isn't served
     key.rs              the private key: PKCS#8 in, what it signs with out
     decode.rs           reading the base64 the ids and the key are stored in
+    testing.rs          throwaway keys and entries that hold passkeys, for other tests
   ssh/                  what control and ssh_agent share about SSH
     keys.rs             finding keys, their config, the public-key cache
     approvals/          approvals and pending requests, and their state per unlock

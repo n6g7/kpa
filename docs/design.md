@@ -140,11 +140,11 @@ signature names a `keepass` type and no other subsystem imports the crate.
 Each value comes out as `Shareable`, which may leave the process as it is, or
 `DeriveOnly`, which may only be used to derive something new from it. The core
 decides that by KeePass's convention alone: the fields keyed `otp` and
-`TimeOtp-Secret*` (the TOTP seeds), the field keyed `KPEX_PASSKEY_PRIVATE_KEY_PEM`
-(a passkey's private key) and every attachment are `DeriveOnly`, and the rest
-are `Shareable`. A
-`DeriveOnly` value is a `Secret`, which is not a reference to its contents and
-has no `Debug`, `Display`, `Serialize` or `Clone`: the contents come out through
+`TimeOtp-Secret*` (the TOTP seeds), the field keyed
+`KPEX_PASSKEY_PRIVATE_KEY_PEM` (a passkey's private key) and every attachment
+are `DeriveOnly`, and the rest are `Shareable`. A `DeriveOnly` value is a
+`Secret`, which is not a reference to its contents and has no `Debug`,
+`Display`, `Serialize` or `Clone`: the contents come out through
 `Secret::reveal`, which `clippy.toml` disallows. Outside tests, three places
 derive and carry an `#[allow]` with their reason: `otp` (making a code),
 `ssh::keys` (parsing a key and signing, through one private helper that every
@@ -152,10 +152,10 @@ read of an attachment goes through) and `passkeys` (parsing a key, through one
 private helper that every read of the private key goes through). Any other
 reader fails `clippy -D warnings` in CI, so the audit of what reads a seed or a
 key is those three allows and the callers of the helpers in `ssh::keys` and
-`passkeys`. The core makes no
-code and applies no rule about what a front end may show: which entries and
-fields `list` names, what `copy` offers, and that a protected title is not
-shown are the control front end's, and the SSH agent's title rule is `ssh`'s.
+`passkeys`. The core makes no code and applies no rule about what a front end
+may show: which entries and fields `list` names, what `copy` offers, and that a
+protected title is not shown are the control front end's, and the SSH agent's
+title rule is `ssh`'s.
 
 Per database it owns the `Database` while unlocked, the file's fingerprint
 taken when it was read, the idle timer, an unlock-in-progress flag, and a
@@ -336,7 +336,8 @@ protected is omitted, not de-protected, and `fields` names what `copy` can be
 asked for, never a value.
 
 A `list`, `ssh keys` or `passkeys` for every database reads each one under its
-own guard of the core, one after another, so a lock can land between two of them.
+own guard of the core, one after another, so a lock can land between two of
+them.
 
 Requests, responses, errors, the names `copy` takes and version skew are in
 [`protocol.md`](./protocol.md). The browser socket speaks `logins`, `search`, `fill`
