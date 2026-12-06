@@ -27,11 +27,19 @@ ${body}
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 </script>`;
 
-// Also takes the driver page's result for a test page: `POST /result?page=`.
+// Also takes the driver page's result for a test page: `POST /result?page=`,
+// and counts the requests the test extension's background says it made to kpa:
+// `GET /asked`.
 function startServer() {
   const results = new Map();
   const waiting = new Map();
+  let asked = 0;
   const server = http.createServer((request, response) => {
+    if (request.url === '/asked') {
+      asked += 1;
+      response.writeHead(204).end();
+      return;
+    }
     if (request.method === 'POST' && request.url.startsWith('/result?page=')) {
       const page = decodeURIComponent(request.url.slice('/result?page='.length));
       let body = '';
@@ -73,7 +81,7 @@ function startServer() {
     }
   });
   return new Promise((resolve) => {
-    server.listen(0, () => resolve({ server, port: server.address().port, result }));
+    server.listen(0, () => resolve({ server, port: server.address().port, result, asked: () => asked }));
   });
 }
 

@@ -6,6 +6,11 @@
 // its `#focus` hash, which a page's own script reads to focus a field the
 // way a user would have, before the popup opens. `watch` is what the content
 // script says of the page where that isn't whether `expect` has a field.
+// `burst` marks a page that makes the extension's background ask kpa as fast as
+// it can once the test clicks in it, for the test to count what is asked.
+
+// How long a page that dispatches events as fast as it can does so.
+const BURST_MS = 3000;
 
 const form = (attributes, inner) => `<form ${attributes}>${inner}</form>`;
 const text = (id, attributes = '') => `<input type="text" id="${id}" ${attributes}>`;
@@ -298,6 +303,29 @@ const pages = {
     watch: { before: true, after: false, ownChanges: 1 },
   },
 
+  // A page that dispatches the events the content script listens to for the
+  // tab being shown, the window being focused and the page being restored from
+  // the cache, as fast as it can for `BURST_MS` once clicked in. They are the
+  // page's own, not the browser's, so the extension is to ask kpa about none of
+  // them. `__dispatched` is how many were dispatched.
+  'synthetic-events': {
+    body: `${form('', LOGIN)}<script>
+      window.__dispatched = 0;
+      document.addEventListener('click', () => {
+        const began = performance.now();
+        (function tick() {
+          window.dispatchEvent(new Event('focus'));
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+          window.__dispatched += 3;
+          if (performance.now() - began < ${BURST_MS}) setTimeout(tick, 10);
+        })();
+      }, { once: true });
+    </script>`,
+    expect: { username: 'user', password: 'pass' },
+    burst: true,
+  },
+
   // The outlines go as they came.
   'inline-styles': {
     body: form('', `${text('user', 'style="outline:1px dotted red !important;color:blue"')}${password('pass', 'style="outline-offset:3px"')}`),
@@ -471,4 +499,4 @@ const frames = {
   </script>`,
 };
 
-module.exports = { pages, frames };
+module.exports = { pages, frames, BURST_MS };

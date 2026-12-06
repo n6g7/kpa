@@ -19,6 +19,11 @@
 // each page, whether it has found a login form, and checks that it changed
 // nothing in the page: the server's pages record every change made to them
 // once they are parsed.
+//
+// The test tree's background also tells the server each time it opens a
+// connection to the native messaging host, which is each time it asks kpa. A
+// page that dispatches the events the content script listens to as fast as it
+// can must make it ask no more than about twice a second.
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
@@ -27,7 +32,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { startChromium } = require('./chromium');
 const { startFirefox } = require('./firefox');
-const { pages } = require('./pages');
+const { pages, BURST_MS } = require('./pages');
 const { startServer } = require('./server');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,10 +59,25 @@ function copyTree(from, to) {
   }
 }
 
+// The code put before the test tree's background: it tells the server at
+// `base` each time the background opens a native messaging connection. No host
+// is installed, so the connection ends at once, and what is counted is what
+// the extension would have asked kpa.
+const countAsks = (base) => `(() => {
+  const connect = chrome.runtime.connectNative.bind(chrome.runtime);
+  chrome.runtime.connectNative = (name) => {
+    fetch(${JSON.stringify(`${base}/asked`)}, { mode: 'no-cors' }).catch(() => {});
+    return connect(name);
+  };
+})();
+`;
+
 // The shipped tree with the test's additions, in a directory of its own.
-function testTree(shipped, scratch) {
+function testTree(shipped, scratch, pageBase) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
   copyTree(shipped, tree);
+  const background = path.join(tree, 'background.js');
+  fs.writeFileSync(background, countAsks(pageBase) + fs.readFileSync(background, 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
   manifest.host_permissions = manifest.optional_host_permissions;
   delete manifest.optional_host_permissions;
@@ -157,6 +177,31 @@ async function checkWatch(browser, server, page, pageUrl, tab) {
   }
   const changes = JSON.parse(await tab.evaluate(PAGE_CHANGES));
   assert.equal(changes.length, ownChanges, `the page recorded changes: ${changes}`);
+}
+
+// How many events the page dispatched itself.
+const DISPATCHED = 'JSON.stringify((window.wrappedJSObject || window).__dispatched)';
+
+// How long the check lets the extension go on after the page's last event.
+const BURST_TAIL_MS = 1500;
+
+// A page that dispatches the events the content script listens to, itself, as
+// fast as it can for `BURST_MS` can't make the extension ask kpa more than about
+// twice a second. Only the asks after the click count. The page's own load, and
+// the tabs the test opened and closed before, have made theirs by the time it
+// starts, and the test brings no tab to the front meanwhile, which would make
+// a real one.
+async function checkBurst(server, tab) {
+  await sleep(BURST_TAIL_MS);
+  const before = server.asked();
+  assert.ok(before >= 1, 'the test\'s count works: the page\'s login form made the extension ask kpa');
+  await tab.evaluate('void document.body.click()');
+  await sleep(BURST_MS + BURST_TAIL_MS);
+  const asked = server.asked() - before;
+  const dispatched = JSON.parse(await tab.evaluate(DISPATCHED));
+  assert.ok(dispatched >= 90, `the page dispatched ${dispatched} events, which is too few to test with`);
+  const seconds = (BURST_MS + BURST_TAIL_MS) / 1000;
+  assert.ok(asked <= 2 * seconds + 1, `${dispatched} events made the extension ask kpa ${asked} times in ${seconds} s`);
 }
 
 // The ids of the fields outlined, by kind.
@@ -272,6 +317,9 @@ async function checkPage(browser, server, name, page) {
   const tab = await browser.visit(pageUrl);
   try {
     await checkWatch(browser, server, page, pageUrl, tab);
+    if (page.burst) {
+      await checkBurst(server, tab);
+    }
     await withDriver(browser, server, pageUrl, page, async (output) => {
       check(page, output);
       if (page.fill) {
@@ -382,7 +430,7 @@ async function checkOptIn(pageBase, scratch, server) {
 
 async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-find-'));
-  const { server, port, result } = await startServer();
+  const { server, port, result, asked } = await startServer();
   const pageBase = `http://localhost:${port}`;
   // Each browser is started for this many pages at a time. Firefox's memory
   // grows by about 10 MB a page over a run (a page opens tabs and has scripts
@@ -390,12 +438,12 @@ async function main() {
   const starts = [
     ['chromium', Object.keys(pages).length, (run) => startChromium({
       binary: required('KPA_TEST_CHROMIUM'),
-      tree: testTree(required('KPA_TREE_CHROMIUM'), scratch),
+      tree: testTree(required('KPA_TREE_CHROMIUM'), scratch, pageBase),
       profile: path.join(scratch, `chromium-profile-${run}`),
     })],
     ['firefox', 20, (run) => startFirefox({
       binary: required('KPA_TEST_FIREFOX'),
-      tree: testTree(required('KPA_TREE_FIREFOX'), scratch),
+      tree: testTree(required('KPA_TREE_FIREFOX'), scratch, pageBase),
       profile: path.join(scratch, `firefox-profile-${run}`),
       pageBase,
     })],
@@ -411,7 +459,7 @@ async function main() {
         browser = await start(run);
         browser.pageBase = pageBase;
         await waitForRegistration(browser, { result }, pageBase);
-        failures.push(...await runBrowser(browser, { result }, names.slice(run * perRun, (run + 1) * perRun)));
+        failures.push(...await runBrowser(browser, { result, asked }, names.slice(run * perRun, (run + 1) * perRun)));
       } catch (error) {
         failures.push(`${name}: ${error.message}`);
         console.log(`FAILED ${name}: ${error.message}`);
