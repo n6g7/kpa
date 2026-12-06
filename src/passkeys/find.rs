@@ -178,6 +178,10 @@ fn read(
     attributes: &[Attribute<'_>],
     has_private_key: bool,
 ) -> Option<Result<Passkey, Skipped>> {
+    // An entry with no private key is no passkey, and costs nothing more.
+    if !has_private_key {
+        return None;
+    }
     let get = |key: &str| {
         attributes
             .iter()
@@ -187,9 +191,6 @@ fn read(
     let credential_id =
         get(fields::OLDER_PASSKEY_CREDENTIAL_ID).or_else(|| get(fields::PASSKEY_CREDENTIAL_ID))?;
     let user_handle = get(fields::PASSKEY_USER_HANDLE)?;
-    if !has_private_key {
-        return None;
-    }
 
     let title = shown(get(fields::TITLE)).map(str::to_owned);
     let skipped = |reason| Skipped {
