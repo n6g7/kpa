@@ -45,7 +45,8 @@ pub use secret::{Secret, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can
-/// have, and the one-time-password seeds and settings.
+/// have, the one-time-password seeds and settings, and the field a KeePass
+/// client keeps a passkey's private key in.
 pub mod fields {
     pub use keepass::db::fields::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
 
@@ -71,6 +72,9 @@ pub mod fields {
     pub const TIME_OTP_PERIOD: &str = "TimeOtp-Period";
     /// The hash of a code made from a `TimeOtp-Secret*` seed.
     pub const TIME_OTP_ALGORITHM: &str = "TimeOtp-Algorithm";
+
+    /// A passkey's private key, as PKCS#8 text.
+    pub const PASSKEY_PRIVATE_KEY_PEM: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
 }
 pub use kdf::KdfCeiling;
 pub use vault::{VaultError, VaultFile};
