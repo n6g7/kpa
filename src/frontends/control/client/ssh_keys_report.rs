@@ -11,11 +11,9 @@
 
 use std::fmt::Write as _;
 
+use super::lock_report;
 use crate::frontends::control::proto::{SshKeysReport, WireSshKey};
-use crate::output::{Table, escape_one_line};
-
-/// Longest escaped title, attachment name or database name in a comment.
-const MAX_TEXT_LEN: usize = 128;
+use crate::output::{MAX_CELL_LEN, Table, escape_one_line, render_columns};
 
 /// An entry without a title.
 const UNTITLED: &str = "(untitled)";
@@ -54,15 +52,7 @@ pub fn render(report: &SshKeysReport, toml: bool, full: bool) -> String {
                 key.fingerprint.as_str(),
             ]
         });
-        sections.push(if full {
-            let mut table = Table::new(HEADER);
-            rows.for_each(|row| table.row(row));
-            table.render()
-        } else {
-            let mut table = Table::new(BRIEF.map(|column| HEADER[column]));
-            rows.for_each(|row| table.row(BRIEF.map(|column| row[column])));
-            table.render()
-        });
+        sections.push(render_columns(HEADER, BRIEF, full, rows));
     }
 
     if !report.skipped.is_empty() {
@@ -79,11 +69,7 @@ pub fn render(report: &SshKeysReport, toml: bool, full: bool) -> String {
     }
 
     if !report.locked.is_empty() {
-        let names: Vec<String> = report.locked.iter().map(|db| one_line(db)).collect();
-        sections.push(format!(
-            "Locked, not scanned: {} (`kpa unlock <database>` first)\n",
-            names.join(", ")
-        ));
+        sections.push(lock_report::not_scanned(&report.locked));
     }
     sections.join("\n")
 }
@@ -126,7 +112,7 @@ fn block(key: &WireSshKey) -> String {
 }
 
 fn one_line(text: &str) -> String {
-    escape_one_line(text, MAX_TEXT_LEN)
+    escape_one_line(text, MAX_CELL_LEN)
 }
 
 #[cfg(test)]

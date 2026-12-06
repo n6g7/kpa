@@ -12,7 +12,7 @@ mod table;
 
 pub use escape::{escape_for_terminal, escape_one_line, quoted, shown_host, shown_user};
 pub use paint::Paint;
-pub use table::Table;
+pub use table::{MAX_CELL_LEN, Table, render_columns};
 
 /// Prints `text` to stdout with no trailing newline added, escaped.
 pub fn print_escaped(text: &str) {
