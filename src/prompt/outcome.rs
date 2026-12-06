@@ -58,11 +58,20 @@ impl<T> PromptOutcome<T> {
 
     /// Interprets an answer, leaving the other outcomes as they are.
     pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> PromptOutcome<U> {
+        self.and_then(|answer| Some(f(answer)))
+    }
+
+    /// Interprets an answer that may mean nothing, leaving the other outcomes
+    /// as they are. An answer `f` finds no meaning in is
+    /// [`Cancelled`](PromptOutcome::Cancelled): the user picked nothing.
+    pub(super) fn and_then<U>(self, f: impl FnOnce(T) -> Option<U>) -> PromptOutcome<U> {
         match self {
             PromptOutcome::Cancelled => PromptOutcome::Cancelled,
             PromptOutcome::TimedOut => PromptOutcome::TimedOut,
             PromptOutcome::Interrupted => PromptOutcome::Interrupted,
-            PromptOutcome::Answer(answer) => PromptOutcome::Answer(f(answer)),
+            PromptOutcome::Answer(answer) => {
+                f(answer).map_or(PromptOutcome::Cancelled, PromptOutcome::Answer)
+            }
         }
     }
 }
@@ -130,6 +139,29 @@ mod tests {
         assert!(matches!(
             PromptOutcome::<&str>::Cancelled.map(|a| a == "Allow"),
             PromptOutcome::Cancelled
+        ));
+    }
+
+    /// An answer with no meaning is the user picking nothing; the other
+    /// outcomes pass as they are.
+    #[test]
+    fn and_then_turns_an_answer_without_a_meaning_into_a_cancellation() {
+        let index = |text: &&str| ["Allow", "Deny"].iter().position(|line| line == text);
+        assert!(matches!(
+            PromptOutcome::Answer("Deny").and_then(|text| index(&text)),
+            PromptOutcome::Answer(1)
+        ));
+        assert!(matches!(
+            PromptOutcome::Answer("deny").and_then(|text| index(&text)),
+            PromptOutcome::Cancelled
+        ));
+        assert!(matches!(
+            PromptOutcome::<&str>::TimedOut.and_then(|text| index(&text)),
+            PromptOutcome::TimedOut
+        ));
+        assert!(matches!(
+            PromptOutcome::<&str>::Interrupted.and_then(|text| index(&text)),
+            PromptOutcome::Interrupted
         ));
     }
 
