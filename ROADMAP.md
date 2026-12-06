@@ -65,8 +65,8 @@ review on [#45](https://github.com/n6g7/kpa/pull/45).
 - Off until the user turns passkeys on in the extension's settings, which
   asks the browser for access to every site, the access the badge uses.
   Filling logins needs none.
-- A page that waits for a passkey to be picked gets one from the popup,
-  where the site's passkeys are listed above its logins.
+- A login page that waits for a passkey is answered for the sites the
+  config says, by the same prompt. The popup stays about logins.
 - Hardware keys, phones and the browser's own passkeys keep working
   through the browser's own dialog.
 - Nothing from the system: no device, group or kernel module.

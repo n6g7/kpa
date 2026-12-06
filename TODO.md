@@ -22,8 +22,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
 - [ ] Unlock on demand, with the cache of hashes
 - [ ] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
-- [ ] Autofill in kpa: `passkey_accounts`, a sign-in for the passkey picked, and an unlock that names the site
-- [ ] Autofill in the extension: a pending request's passkeys in the popup, above the logins
+- [ ] `autofill` per site: a page that waits for a passkey, answered as the site's button is
 - [ ] The other docs and the threat model: `threat-model.md`, `design.md`, `browser.md`, `protocol.md`, `module-structure.md`, `config.example.toml`, the README
 - [ ] Security audit of the passkey surface, against `docs/threat-model.md`
 
