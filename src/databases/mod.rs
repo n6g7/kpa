@@ -37,7 +37,7 @@ use crate::clock::Moment;
 use crate::config::DatabaseConfig;
 use crate::log;
 use decrypted::Decrypted;
-use vault::Fingerprint;
+use vault::Stamp;
 
 pub use entry::{Attachment, Entry, Field};
 pub use observer::Observer;
@@ -102,8 +102,8 @@ struct Slot {
 /// What an unlocked database holds.
 struct Loaded {
     db: Decrypted,
-    /// The file's fingerprint when `db` was read.
-    stamp: Fingerprint,
+    /// The file's stamp when `db` was read.
+    stamp: Stamp,
     /// Where this database's idle timer runs from, on a clock that counts
     /// the machine's sleep.
     last_activity: Moment,
@@ -122,7 +122,7 @@ impl Slot {
     }
 
     /// Installs `db` unless a lock has ended the unlock `token` belongs to.
-    fn install(&mut self, token: &CancelToken, db: Decrypted, stamp: Fingerprint) -> bool {
+    fn install(&mut self, token: &CancelToken, db: Decrypted, stamp: Stamp) -> bool {
         if token.is_cancelled() {
             return false;
         }

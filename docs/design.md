@@ -338,15 +338,17 @@ through a temp file and a rename, and there is no per-database lock file. So:
    holds.
 2. **Never write.** Guaranteed by the shape of `Op` and the agent's wire layer.
 3. **Freshness guard** (threat model T-12, G-8). The core records the file's
-   `(dev, ino, size, mtime, ctime)` when it reads it, and before each use of an
-   unlocked database `stat`s the path again: any difference locks the database
-   and answers `stale`. Another client saving, or a sync tool landing a new copy,
-   both cause this, and serving stale entries silently is the worse failure. The
-   check happens at the next request that reads the database (`status`
-   included), not when the file changes. The `stat` runs without the core's lock,
-   on a thread per file, under a 2 s deadline, and a file that hasn't answered
-   counts as changed: a mount that stops answering must not hold up a lock. What
-   the guard misses is T-12's and T-17's.
+   `(dev, ino, size, mtime, ctime)` and a SHA-256 of the bytes when it reads it.
+   Before each use of an unlocked database it `stat`s the path again and, if the
+   tuple matches, reads the file again and compares the digest (a store through
+   a shared writable mapping moves no timestamp): any difference locks the
+   database and answers `stale`. Another client saving, or a sync tool landing a
+   new copy, both cause this, and serving stale entries silently is the worse
+   failure. The check happens at the next request that reads the database
+   (`status` included), not when the file changes. It runs without the core's
+   lock, on a thread per file, under a 2 s deadline, and a file that hasn't
+   answered counts as changed: a mount that stops answering must not hold up a
+   lock. What the guard misses is T-12's and T-17's.
 4. **Concurrency.** `unlock` is the slow request, waiting on a human and the
    KDF, and releases the core's mutex for that part: the unlock's token guards it.
 

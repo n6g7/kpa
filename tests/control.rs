@@ -782,11 +782,21 @@ fn a_successful_unlock_resets_the_timer() {
     assert!(!is_locked(&daemon), "unlock did not reset the idle timer");
 }
 
-/// A daemon serving a temp copy of the fixture, already unlocked. The copy
-/// is what each freshness test changes.
-fn unlocked_copy(dir: &tempfile::TempDir) -> (InProcessDaemon, PathBuf) {
+/// A temp copy of the fixture, which each freshness test changes.
+fn fixture_copy(dir: &tempfile::TempDir) -> PathBuf {
     let copy = dir.path().join("vault.kdbx");
     std::fs::copy(common::password_db(), &copy).expect("copy fixture");
+    copy
+}
+
+/// A daemon serving a temp copy of the fixture, already unlocked.
+fn unlocked_copy(dir: &tempfile::TempDir) -> (InProcessDaemon, PathBuf) {
+    let copy = fixture_copy(dir);
+    (unlocked(&copy), copy)
+}
+
+/// A daemon serving the database at `copy`, already unlocked.
+fn unlocked(copy: &Path) -> InProcessDaemon {
     let config = config_toml(
         &format!("printf %s '{}'", common::PASSWORD),
         &copy.display().to_string(),
@@ -794,7 +804,7 @@ fn unlocked_copy(dir: &tempfile::TempDir) -> (InProcessDaemon, PathBuf) {
     let daemon = InProcessDaemon::start(&config);
     let unlocked = daemon.run(&["unlock", "personal"]);
     assert_eq!(unlocked["ok"], true, "{unlocked}");
-    (daemon, copy)
+    daemon
 }
 
 /// After a change, `list` answers `stale` and drops the database, so
@@ -871,6 +881,69 @@ fn a_restored_mtime_makes_the_database_stale_through_ctime() {
         .expect("restore mtime");
 
     assert_stale(&daemon, "ctime");
+}
+
+/// A store through a shared writable mapping to a page that is already
+/// dirty moves no timestamp: the kernel stamps the file when the page is
+/// first made writable, not on later stores. Only the bytes show the
+/// change, so the guard compares a digest of them as well.
+#[test]
+fn a_store_through_a_dirty_shared_mapping_makes_the_database_stale() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let copy = fixture_copy(&dir);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&copy)
+        .expect("open copy");
+    let len = file.metadata().unwrap().len() as usize;
+    // SAFETY: a fresh shared mapping of `len` bytes of a file that stays
+    // open and the size it is; it is unmapped before the test ends and
+    // nothing else in the process touches it.
+    let map = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            len,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(map, libc::MAP_FAILED, "mmap of the copy");
+    let byte = unsafe { (map as *mut u8).add(200) };
+    let stamp = |file: &std::fs::File| {
+        let meta = file.metadata().unwrap();
+        (
+            meta.size(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        )
+    };
+
+    // SAFETY (both stores): `byte` is inside the mapping.
+    // The first store dirties the page and stamps the file, before the unlock reads it.
+    unsafe { byte.write_volatile(byte.read_volatile()) };
+    let daemon = unlocked(&copy);
+    let stamped = stamp(&file);
+
+    // The second finds the page dirty and stamps nothing.
+    unsafe { byte.write_volatile(byte.read_volatile() ^ 0x55) };
+    assert_eq!(stamp(&file), stamped, "the store moved a timestamp");
+    assert_eq!(
+        std::fs::read(&copy).unwrap()[200] ^ 0x55,
+        std::fs::read(common::password_db()).unwrap()[200],
+        "the file holds the stored byte"
+    );
+
+    assert_stale(&daemon, "a store to a dirty mapped page");
+    // SAFETY: the mapping made above, no longer used.
+    unsafe { libc::munmap(map, len) };
 }
 
 /// The file is replaced by a copy with the same size and content and the

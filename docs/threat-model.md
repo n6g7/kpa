@@ -606,24 +606,29 @@ them); hangs or panics.
 **T-12 · Stale data after the file changes** (T) — ACT-3 · TB-2 · A-2, A-3, A-6 → G-8  
 Response: `(dev, ino, size, mtime, ctime)`, with nanoseconds, recorded by
 `fstat` on the fd that was read, before and after the read (a difference
-fails the unlock); re-checked by `stat` on the path before serving or
-signing; any difference drops the database and answers `stale`. The `stat`
-runs without the core's lock, on a thread per file, under a 2 s deadline,
-and a file that has not answered by then counts as changed: a mount that
-stops answering cannot hold up a lock. Residual: the check runs when
-something asks after the database, not when the file changes, so a
-database nobody asks after stays unlocked until another trigger locks it
-(G-5). ctime is only as good as the filesystem's; on coarse-timestamp,
-FUSE or network mounts the guard is best effort. A chmod, a link change,
-or a backup tool that hard-links the file also moves ctime and causes a
-spurious `stale`, which fails safe. Not caught: a same-size write that
-leaves mtime and ctime equal to the recorded values. ctime moves on every
-write and every time change, and a tool that sets times cannot set it, so
-the tuple misses such a write only if the kernel's timestamp for that
-write equals the recorded one: a filesystem with coarse timestamps where
-the write lands in the same tick, or a writer that sets the system clock
-back, which needs root. A file replaced while the database is locked is
-T-17.
+fails the unlock), together with the SHA-256 of the bytes read. Before
+serving or signing, the file is checked by `stat` on the path, and if the
+tuple matches, read again, the way unlock reads it, and its digest
+compared: any difference drops the database and answers `stale`. The
+tuple is compared first, so an obvious change costs no read; the digest
+exists because ctime does not move on every write: a store through a
+shared writable mapping to a page that is already dirty moves neither
+mtime nor ctime. The check runs without the core's lock, on a thread per
+file, under a 2 s deadline, and a file that has not answered by then
+counts as changed: a mount that stops answering cannot hold up a lock. A
+check that finds the tuple unchanged costs a read of the whole file
+(a few milliseconds for a vault of a few MiB and tens of milliseconds at
+the 128 MiB limit, from a warm page cache), and a file whose read takes
+longer than the deadline is locked on every check. Residual: the check
+runs when something asks after the database, not when the file changes,
+so a database nobody asks after stays unlocked until another trigger
+locks it (G-5). ctime is only as
+good as the filesystem's; on coarse-timestamp, FUSE or network mounts the
+tuple is best effort, and the digest then carries the check. A chmod, a
+link change, or a backup tool that hard-links the file also moves ctime
+and causes a spurious `stale`, which fails safe. Not caught: a change
+made after the check and before the data is used. A file replaced while
+the database is locked is T-17.
 
 **T-13 · Hostile entry content** (T, S, D) — ACT-4 · TB-2, TB-3 · A-2, A-3, A-6 → G-10  
 Response: line-delimited JSON is serialized, never concatenated; `copy`

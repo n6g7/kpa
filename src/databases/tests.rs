@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::decrypted::Decrypted;
 use super::testing::{PASSWORD, TestEntry, build};
-use super::vault::{self, Fingerprint};
+use super::vault::{self, Stamp};
 use super::{
     Begin, BeginError, Databases, Entry, Observer, OpenError, UnknownDb, UnlockFailure, Unlocking,
     Value, VaultError,
@@ -46,7 +46,7 @@ fn started<'a>(databases: &'a Databases, name: &str) -> Unlocking<'a> {
 }
 
 /// What `finish` would install, for an unlock that skips the file read.
-fn opened(databases: &Databases, name: &str) -> (Decrypted, Fingerprint) {
+fn opened(databases: &Databases, name: &str) -> (Decrypted, Stamp) {
     let path = &databases
         .configs()
         .iter()
@@ -55,7 +55,7 @@ fn opened(databases: &Databases, name: &str) -> (Decrypted, Fingerprint) {
         .path;
     (
         Decrypted::new(build(Vec::new())),
-        Fingerprint::from_file(path).unwrap(),
+        Stamp::from_file(path).unwrap(),
     )
 }
 
@@ -597,7 +597,7 @@ impl Stall {
 }
 
 /// What a check is given to `stat` with, and the handles to it.
-type StallingStat = Box<dyn Fn(&Path, &Fingerprint) -> bool + Send + Sync>;
+type StallingStat = Box<dyn Fn(&Path, &Stamp) -> bool + Send + Sync>;
 
 fn stalling(blocks: impl Fn(&Path) -> bool + Send + Sync + 'static) -> (StallingStat, Stall) {
     let (entered_tx, entered) = mpsc::channel();
@@ -605,7 +605,7 @@ fn stalling(blocks: impl Fn(&Path) -> bool + Send + Sync + 'static) -> (Stalling
     let released = Mutex::new(released);
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let stat = move |path: &Path, stamp: &Fingerprint| {
+    let stat = move |path: &Path, stamp: &Stamp| {
         counted.fetch_add(1, Ordering::SeqCst);
         if blocks(path) {
             let _ = entered_tx.send(());
