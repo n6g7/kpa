@@ -2,21 +2,35 @@ name: extension-release
 
 # The browser extension's packages for a release (docs/browser.md § 9.2): the
 # Chromium tree as a zip, and the Firefox package as an .xpi that Mozilla has
-# signed through addons.mozilla.org's unlisted channel, which signs without
-# listing or review. Both go on the GitHub release.
+# signed through addons.mozilla.org's (AMO's) unlisted channel. Unlisted
+# signing is usually automatic, but AMO may hold a version for review before
+# it signs it, so the signing step waits up to 45 minutes for it. Both
+# packages go on the GitHub release.
+#
+# The Chromium zip is attached before the Firefox package is touched, so a
+# signing that fails, or whose wait runs out, leaves the release with the
+# zip. The signing step's error then says how to attach the .xpi by hand.
 #
 # The extension's version is kpa's, read from Cargo.toml by nix/extension.nix,
 # so release-please's bump of Cargo.toml is the only bump a release needs.
 # A release's workflow run is started by release-please's own release, which
 # its personal access token lets trigger workflows (see release-please.yml).
 #
-# Run by hand ("Run workflow"), it builds and checks both packages and
-# uploads nothing, signs nothing and publishes nothing.
+# Run by hand ("Run workflow") without a tag, it builds and checks both
+# packages and uploads nothing, signs nothing and publishes nothing. Run with
+# the tag of an existing release, it builds that tag and attaches the
+# Chromium zip to that release, replacing one already there. It still signs
+# nothing: AMO refuses a version it has already been sent.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of an existing release to attach the Chromium zip to (empty: build and check only)"
+        required: false
+        type: string
 
 # The job asks for what it needs.
 permissions: {}
@@ -24,15 +38,26 @@ permissions: {}
 jobs:
   packages:
     runs-on: ubuntu-latest
+    # The signing step's wait (45 minutes) and AMO's validation (up to 5)
+    # come on top of the build.
+    timeout-minutes: 60
     permissions:
       # Attaching the packages to the release.
       contents: write
+    env:
+      # The release the packages go to: the published one, or the one a
+      # manual run names. Empty for a manual run without a tag.
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     defaults:
       run:
         # Every script runs in the dev shell that has web-ext, zip and jq.
         shell: nix develop .#release -c bash -euo pipefail {0}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A manual run's tag is checked out as a tag, never as a branch of
+          # the same name. Without one, the event's own ref is built.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: DeterminateSystems/magic-nix-cache-action@v15
@@ -52,9 +77,6 @@ jobs:
       # wasn't bumped would ship packages named for another release.
       - name: The trees carry the release's version
         id: version
-        env:
-          EVENT: ${{ github.event_name }}
-          TAG: ${{ github.event.release.tag_name }}
         run: |
           version=$(jq -r .version dist/tree-chromium/manifest.json)
           firefox=$(jq -r .version dist/tree-firefox/manifest.json)
@@ -62,27 +84,56 @@ jobs:
             echo "::error::the trees' versions differ: $version and $firefox"
             exit 1
           fi
-          if [ "$EVENT" = release ] && [ "v$version" != "$TAG" ]; then
+          if [ -n "$TAG" ] && [ "v$version" != "$TAG" ]; then
             echo "::error::the release is $TAG but the extension is version $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Pack the Chromium zip and the Firefox package
+      - name: Pack the Chromium zip
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           zip_path=$PWD/dist/kpa-extension-chromium-$VERSION.zip
           (cd dist/tree-chromium && zip -X -r "$zip_path" .)
+
+      # The zip's manifest has the right version and the key that fixes the
+      # extension's id.
+      - name: Check the Chromium zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          unzip -p "dist/kpa-extension-chromium-$VERSION.zip" manifest.json \
+            | jq -e --arg v "$VERSION" '.version == $v and (.key | length > 0)' > /dev/null
+          echo "Chromium: dist/kpa-extension-chromium-$VERSION.zip"
+          unzip -l "dist/kpa-extension-chromium-$VERSION.zip"
+
+      # Before anything of Firefox's, so that nothing below can leave the
+      # release without it.
+      - name: Attach the Chromium zip to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release upload "$TAG" "dist/kpa-extension-chromium-$VERSION.zip" --clobber
+
+      - name: Pack the Firefox package
+        run: |
           web-ext lint --source-dir dist/tree-firefox
           web-ext build --source-dir dist/tree-firefox --artifacts-dir dist/unsigned
 
       # Mozilla signs the package its tool uploads, and creates the unlisted
-      # add-on for the manifest's id the first time. Without the repository's
-      # AMO secrets (a fork, or before they are added) the signing is
-      # skipped and the rest goes on. The secrets reach this step's tool
-      # alone, in its environment.
+      # add-on for the manifest's id the first time. AMO may hold the version
+      # for review first: the tool waits up to 45 minutes for the signed
+      # package. When that runs out the step fails, so that it gets noticed,
+      # and its error says how to attach the package by hand. A manual run
+      # signs nothing. Without the repository's AMO secrets (a fork, or
+      # before they are added) the signing is skipped and the rest goes on.
+      # The secrets reach this step's tool alone, in its environment.
       - name: Sign the Firefox package
+        id: sign
         if: github.event_name == 'release'
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -93,39 +144,42 @@ jobs:
             echo "::notice::AMO_JWT_ISSUER or AMO_JWT_SECRET is not set: the Firefox package is not signed, and only the Chromium zip is attached"
             exit 0
           fi
-          web-ext sign --channel=unlisted --source-dir dist/tree-firefox --artifacts-dir dist/signed
+          approval_minutes=45
+          log=$RUNNER_TEMP/web-ext-sign.log
+          if ! web-ext sign --channel=unlisted \
+            --approval-timeout=$((approval_minutes * 60 * 1000)) \
+            --source-dir dist/tree-firefox --artifacts-dir dist/signed 2>&1 | tee "$log"; then
+            if grep -q 'Approval: timeout exceeded' "$log"; then
+              echo "::error::AMO had not signed the package after $approval_minutes minutes. Once it is approved, download the signed .xpi from AMO's developer hub, save it as kpa-extension-firefox-$VERSION.xpi and attach it with: gh release upload $TAG kpa-extension-firefox-$VERSION.xpi"
+            fi
+            exit 1
+          fi
           signed=$(ls dist/signed/*.xpi)
           mv "$signed" "dist/kpa-extension-firefox-$VERSION.xpi"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      # Each package is a zip whose manifest has the right version, and the
-      # Firefox one the id the host manifest allows.
-      - name: Check the packages
+      # The package is a zip whose manifest has the right version and the id
+      # the host manifest allows.
+      - name: Check the Firefox package
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
         run: |
           firefox=dist/unsigned/kpa-$VERSION.zip
-          if [ -e "dist/kpa-extension-firefox-$VERSION.xpi" ]; then
+          if [ "$SIGNED" = true ]; then
             firefox=dist/kpa-extension-firefox-$VERSION.xpi
           fi
           id=$(jq -r .browser_specific_settings.gecko.id extension/manifest.firefox.json)
-          unzip -p "dist/kpa-extension-chromium-$VERSION.zip" manifest.json \
-            | jq -e --arg v "$VERSION" '.version == $v and (.key | length > 0)' > /dev/null
           unzip -p "$firefox" manifest.json \
             | jq -e --arg v "$VERSION" --arg id "$id" '.version == $v and .browser_specific_settings.gecko.id == $id' > /dev/null
-          echo "Chromium: dist/kpa-extension-chromium-$VERSION.zip"
-          unzip -l "dist/kpa-extension-chromium-$VERSION.zip"
           echo "Firefox: $firefox"
           unzip -l "$firefox"
 
-      - name: Attach the packages to the release
-        if: github.event_name == 'release'
+      - name: Attach the Firefox package to the release
+        if: steps.sign.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          files=("dist/kpa-extension-chromium-$VERSION.zip")
-          if [ -e "dist/kpa-extension-firefox-$VERSION.xpi" ]; then
-            files+=("dist/kpa-extension-firefox-$VERSION.xpi")
-          fi
-          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release upload "$TAG" "dist/kpa-extension-firefox-$VERSION.xpi" --clobber
