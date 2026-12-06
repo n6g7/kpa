@@ -14,6 +14,8 @@ use crate::config::DatabaseConfig;
 use crate::databases::Databases;
 use crate::databases::testing::TestEntry;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::passkeys::Algorithm;
+use crate::passkeys::testing::{self as passkey_testing, Armour, id_text};
 use crate::prompt::{Prompt, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
@@ -26,44 +28,78 @@ pub(super) struct Fixture {
     pub display: DisplayWriter,
     /// The unlock prompt: what it was asked, and how it answers.
     pub prompts: Scripted<Zeroizing<String>>,
+    /// The passkey approval prompt: the same, and its answer is the index of
+    /// the line it picked.
+    pub passkey_prompts: Scripted<usize>,
 }
 
-fn config(name: &str, serve_logins: bool) -> DatabaseConfig {
+/// A database named `name` that serves what `serve_logins` and
+/// `serve_passkeys` say.
+fn config(name: &str, serve_logins: bool, serve_passkeys: bool) -> DatabaseConfig {
     DatabaseConfig {
         name: name.to_string(),
         path: PathBuf::new(),
         keyfile: None,
         serve_ssh_keys: false,
-        serve_passkeys: false,
+        serve_passkeys,
         serve_logins,
         ssh_keys: Vec::new(),
     }
 }
 
-/// The databases named, in order, each with its `serve_logins`, all locked,
-/// behind an active, unlocked display session.
+/// The databases named, in order, each with its `serve_logins` and none
+/// serving passkeys, all locked, behind an active, unlocked display session.
 pub(super) fn fixture(databases: &[(&str, bool)]) -> Fixture {
-    let configs = databases
-        .iter()
-        .map(|(name, serve)| config(name, *serve))
-        .collect();
+    fixture_of(
+        databases
+            .iter()
+            .map(|(name, serve)| config(name, *serve, false))
+            .collect(),
+    )
+}
+
+/// The databases named, in order, each with its `serve_passkeys` and all
+/// serving logins, otherwise as [`fixture`].
+pub(super) fn passkey_fixture(databases: &[(&str, bool)]) -> Fixture {
+    fixture_of(
+        databases
+            .iter()
+            .map(|(name, serve)| config(name, true, *serve))
+            .collect(),
+    )
+}
+
+fn fixture_of(configs: Vec<DatabaseConfig>) -> Fixture {
     let databases = Arc::new(Databases::for_test(configs, Duration::from_secs(3600)));
     let (display, handle) = display_session::channel();
     display.set(DisplaySession::Unlocked {
         id: SESSION.to_string(),
         active: true,
     });
+    let queue = Arc::new(PromptQueue::new());
     let prompts = Scripted::new();
     let screen_unlock = Arc::new(Prompt::new(
-        Arc::new(PromptQueue::new()),
+        Arc::clone(&queue),
         prompts.clone(),
         Duration::from_secs(60),
     ));
+    let passkey_prompts = Scripted::new();
+    let passkey_prompt = Arc::new(Prompt::new(
+        queue,
+        passkey_prompts.clone(),
+        Duration::from_secs(60),
+    ));
     Fixture {
-        api: Api::new(Arc::clone(&databases), handle, screen_unlock),
+        api: Api::new(
+            Arc::clone(&databases),
+            handle,
+            screen_unlock,
+            passkey_prompt,
+        ),
         databases,
         display,
         prompts,
+        passkey_prompts,
     }
 }
 
@@ -77,6 +113,30 @@ pub(super) fn site(title: &str, url: &str) -> TestEntry {
 
 pub(super) fn origin(text: &str) -> Origin {
     Origin::parse(text).expect("an origin")
+}
+
+/// An entry that holds a passkey for `site` with the account `account` and
+/// the credential id `id`, whose key is of `algorithm`.
+pub(super) fn passkey_entry(
+    account: &str,
+    site: &str,
+    id: &str,
+    algorithm: Algorithm,
+) -> TestEntry {
+    let der = match algorithm {
+        Algorithm::Es256 => passkey_testing::es256_der(),
+        Algorithm::EdDsa => passkey_testing::eddsa_der(),
+        Algorithm::Rs256 => passkey_testing::rs256_der(),
+    };
+    TestEntry::new("Entry")
+        .field("KPEX_PASSKEY_RELYING_PARTY", site)
+        .field("KPEX_PASSKEY_CREDENTIAL_ID", &id_text(id.as_bytes()))
+        .field("KPEX_PASSKEY_USER_HANDLE", &id_text(b"user-handle"))
+        .field("KPEX_PASSKEY_USERNAME", account)
+        .field(
+            "KPEX_PASSKEY_PRIVATE_KEY_PEM",
+            &passkey_testing::pem(&der, Armour::Lines),
+        )
 }
 
 /// The cgroup of a requester on the desktop of the display session

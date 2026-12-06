@@ -99,6 +99,24 @@ impl Origin {
     }
 }
 
+/// The origin as a browser writes one in a web page's client data: the scheme,
+/// the host and the port, which is left out when it is the scheme's default
+/// (`https://github.com`, `http://localhost:8080`). It is made from what was
+/// checked, never from the text the request carried.
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (scheme, default_port) = match self.scheme {
+            Scheme::Http => ("http", 80),
+            Scheme::Https => ("https", 443),
+        };
+        write!(f, "{scheme}://{}", self.host)?;
+        if self.port != default_port {
+            write!(f, ":{}", self.port)?;
+        }
+        Ok(())
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for Origin {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Origin, D::Error> {
         let text = String::deserialize(deserializer)?;
@@ -182,6 +200,35 @@ mod tests {
             }
         );
         assert_eq!(Origin::parse("http://example.com").unwrap().port, 80);
+    }
+
+    /// An origin is written as a browser writes one: with a port only where it
+    /// isn't the scheme's own, and whatever the text it was read from had
+    /// besides.
+    #[test]
+    fn an_origin_is_written_with_a_port_only_if_it_is_not_the_default() {
+        for (text, written) in [
+            ("https://github.com", "https://github.com"),
+            (
+                "https://github.com:443/login?next=/#top",
+                "https://github.com",
+            ),
+            ("https://GitHub.com./", "https://github.com"),
+            ("https://github.com:8443", "https://github.com:8443"),
+            ("http://localhost", "http://localhost"),
+            ("http://localhost:80", "http://localhost"),
+            ("http://localhost:8080/x", "http://localhost:8080"),
+            ("http://app.localhost:443", "http://app.localhost:443"),
+            ("https://example.com:80", "https://example.com:80"),
+            ("https://user:pw@example.com", "https://example.com"),
+            ("http://[::1]:3000", "http://[::1]:3000"),
+            (
+                "https://xn--bcher-kva.example",
+                "https://xn--bcher-kva.example",
+            ),
+        ] {
+            assert_eq!(Origin::parse(text).unwrap().to_string(), written, "{text}");
+        }
     }
 
     #[test]

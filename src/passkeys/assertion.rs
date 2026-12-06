@@ -19,6 +19,7 @@ const BACKUP_ELIGIBLE: u8 = 1 << 3;
 const BACKED_UP: u8 = 1 << 4;
 
 /// What a passkey answers a sign-in with.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Assertion {
     /// The passkey's credential id.
     pub credential_id: Vec<u8>,
@@ -103,14 +104,12 @@ fn authenticator_data(passkey: &Passkey) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use p256::pkcs8::DecodePrivateKey as _;
-    use signature::Verifier as _;
     use zeroize::Zeroizing;
 
     use super::*;
     use crate::databases::Databases;
     use crate::passkeys::testing::{self, Armour, CREDENTIAL_ID, USER_HANDLE, passkey_entry};
-    use crate::passkeys::{answering, key};
+    use crate::passkeys::{Algorithm, answering, key};
 
     const HASH: [u8; 32] = [0x5a; 32];
 
@@ -166,61 +165,35 @@ mod tests {
         }
     }
 
-    /// The five answers of one sign-in are the passkey's, and the signature
-    /// verifies with the key's public half, for each algorithm.
+    /// The answers of one sign-in are the passkey's, and the signature verifies
+    /// with the key's public half in the form a site reads it, for each
+    /// algorithm.
     #[test]
-    fn an_es256_assertion_verifies_with_the_public_key() {
-        let der = testing::es256_der();
-        let assertion =
-            Assertion::signed(&passkey(true, true), &key_of(&der), &HASH).expect("signs");
+    fn an_assertion_verifies_with_the_public_key_for_each_algorithm() {
+        for (algorithm, der, signature_len) in [
+            (Algorithm::Es256, testing::es256_der(), None),
+            (Algorithm::EdDsa, testing::eddsa_der(), Some(64)),
+            (Algorithm::Rs256, testing::rs256_der(), Some(256)),
+        ] {
+            let assertion =
+                Assertion::signed(&passkey(true, true), &key_of(&der), &HASH).expect("signs");
 
-        assert_eq!(assertion.credential_id, CREDENTIAL_ID);
-        assert_eq!(assertion.user_handle, USER_HANDLE);
-        assert_eq!(assertion.authenticator_data.len(), 37);
-        let public = p256::ecdsa::VerifyingKey::from(
-            p256::ecdsa::SigningKey::from_pkcs8_der(&der).expect("a key"),
-        );
-        let signature = p256::ecdsa::Signature::from_der(&assertion.signature)
-            .expect("the signature is ASN.1 DER");
-        public
-            .verify(&signed_bytes(&assertion), &signature)
-            .expect("verifies");
-    }
-
-    #[test]
-    fn an_eddsa_assertion_verifies_with_the_public_key() {
-        use ed25519_dalek::pkcs8::DecodePrivateKey as _;
-
-        let der = testing::eddsa_der();
-        let assertion =
-            Assertion::signed(&passkey(true, false), &key_of(&der), &HASH).expect("signs");
-
-        assert_eq!(assertion.signature.len(), 64);
-        let public = ed25519_dalek::SigningKey::from_pkcs8_der(&der)
-            .expect("a key")
-            .verifying_key();
-        let signature = ed25519_dalek::Signature::from_slice(&assertion.signature)
-            .expect("the signature is the raw 64 bytes");
-        public
-            .verify(&signed_bytes(&assertion), &signature)
-            .expect("verifies");
-    }
-
-    #[test]
-    fn an_rs256_assertion_verifies_with_the_public_key() {
-        let der = testing::rs256_der();
-        let assertion =
-            Assertion::signed(&passkey(false, false), &key_of(&der), &HASH).expect("signs");
-
-        assert_eq!(assertion.signature.len(), 256);
-        let private =
-            <rsa::PrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(&der).expect("a key");
-        let public = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(private.to_public_key());
-        let signature = rsa::pkcs1v15::Signature::try_from(assertion.signature.as_slice())
-            .expect("a PKCS#1 v1.5 signature");
-        public
-            .verify(&signed_bytes(&assertion), &signature)
-            .expect("verifies");
+            assert_eq!(assertion.credential_id, CREDENTIAL_ID);
+            assert_eq!(assertion.user_handle, USER_HANDLE);
+            assert_eq!(assertion.authenticator_data.len(), 37);
+            if let Some(len) = signature_len {
+                assert_eq!(assertion.signature.len(), len, "{algorithm}");
+            }
+            assert!(
+                testing::verifies(algorithm, &signed_bytes(&assertion), &assertion.signature),
+                "{algorithm}"
+            );
+            // Not for any other bytes.
+            assert!(
+                !testing::verifies(algorithm, b"other bytes", &assertion.signature),
+                "{algorithm}"
+            );
+        }
     }
 
     /// What the signature covers is the hash too: another hash is another
