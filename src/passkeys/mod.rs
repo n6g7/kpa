@@ -1,20 +1,28 @@
-//! Passkeys: the credentials a KeePass client stores in a database, and what
-//! `control` lists of them.
+//! Passkeys: the credentials a KeePass client stores in a database, what
+//! `control` lists of them, and what the browser signs in with.
 //!
 //! [`scan`] finds them in an open database: the current entries, the recycle
 //! bin's left out, each read as clients write it, and each entry that holds one
-//! kpa can't serve reported with why. The rules of what a passkey is, what is
-//! skipped and what is shown are in the module doc of `find.rs`.
+//! kpa can't serve reported with why. [`answering`] finds the ones that answer
+//! a request for one site, reading a private key only for those. The rules of
+//! what a passkey is, what is skipped and what is shown are in the module doc
+//! of `find.rs`.
+//!
+//! [`Assertion::sign`] signs in with one: the authenticator data and the
+//! signature a site checks (`assertion.rs`). It signs what it is asked to,
+//! and leaves whether it may to its caller.
 //!
 //! The private key is the entry's `KPEX_PASSKEY_PRIVATE_KEY_PEM` attribute,
 //! which `databases` hands out only as a derive-only value
 //! (`docs/threat-model.md` G-3). The one place that reads it is a helper in
 //! `find.rs`, under the `#[allow]` that says what it derives: it hands the text
-//! to `key.rs`, which parses a key from it and drops the key.
+//! to `key.rs`, which parses a key from it. A key that is parsed to see whether
+//! it signs is dropped at once, and one that signs is dropped when it has.
 //!
 //! Pure: nothing here touches a mutex or an epoch. Callers scan under their own
 //! guard of the database.
 
+mod assertion;
 mod decode;
 mod find;
 mod key;
@@ -27,7 +35,8 @@ use std::fmt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub use find::{Found, Scan, Skipped, scan};
+pub use assertion::Assertion;
+pub use find::{Found, Scan, Skipped, answering, scan};
 pub use key::Algorithm;
 pub use reason::SkipReason;
 
@@ -44,11 +53,20 @@ pub struct Passkey {
     /// entry's username, else its title, the first the user didn't mark
     /// protected, else the entry's uuid.
     pub account: String,
+    /// The credential id, decoded: what a site's allow list names the passkey
+    /// by, and what tells two copies of it apart from two passkeys.
+    pub credential_id: Zeroizing<Vec<u8>>,
     /// The site's id, as the entry stores it, protected or not: matching reads
     /// it all the same.
     relying_party: Zeroizing<String>,
     /// Whether the user marked the site's id protected in their KeePass client.
     relying_party_protected: bool,
+    /// The user handle the site gave the account, decoded.
+    user_handle: Zeroizing<Vec<u8>>,
+    /// The flags a site sees of the passkey: whether it can be backed up, and
+    /// whether it is. Only ever backed up if it can be.
+    backup_eligible: bool,
+    backed_up: bool,
 }
 
 impl Passkey {
@@ -59,9 +77,9 @@ impl Passkey {
     }
 }
 
-/// Shows which entry it is, and nothing the entry holds: a title, a site id and
-/// an account name are vault content a test failure or a log line must not
-/// carry.
+/// Shows which entry it is, and nothing the entry holds: a title, a site id, an
+/// account name, a credential id and a user handle are vault content a test
+/// failure or a log line must not carry.
 impl fmt::Debug for Passkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Passkey")

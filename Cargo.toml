@@ -30,13 +30,14 @@ png = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "p256", "p384", "rsa", "alloc", "std", "serde"] }
 signature = { version = "3", default-features = false }
-# The keys of passkeys, which KeePass clients store as PKCS#8: the crates
-# `ssh-key` already builds, named for their key decoding. `rsa`'s `encoding` is
-# its PKCS#8 support, and `ed25519-dalek` wipes a key it drops only with
-# `zeroize`.
-p256 = { version = "0.14", default-features = false, features = ["pkcs8"] }
+# The keys of passkeys, which KeePass clients store as PKCS#8, and what signs
+# with them: the crates `ssh-key` already builds, named for their key decoding
+# and their signatures. `p256`'s `ecdsa` is its ECDSA with SHA-256, `rsa`'s
+# `encoding` its PKCS#8 support and `pkcs1v15` its RS256, and `ed25519-dalek`
+# wipes a key it drops only with `zeroize`.
+p256 = { version = "0.14", default-features = false, features = ["pkcs8", "ecdsa"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8", "zeroize"] }
-rsa = { version = "0.10", default-features = false, features = ["encoding"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
 url = "2"
 
 [dev-dependencies]

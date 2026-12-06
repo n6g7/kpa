@@ -87,6 +87,10 @@ pub mod fields {
     pub const OLDER_PASSKEY_USERNAME: &str = "KPXC_PASSKEY_USERNAME";
     /// A passkey's private key, as PKCS#8 text.
     pub const PASSKEY_PRIVATE_KEY_PEM: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
+    /// Whether a passkey is backup-eligible, as a KeePass client writes it.
+    pub const PASSKEY_FLAG_BE: &str = "KPEX_PASSKEY_FLAG_BE";
+    /// Whether a passkey is backed up, as a KeePass client writes it.
+    pub const PASSKEY_FLAG_BS: &str = "KPEX_PASSKEY_FLAG_BS";
 
     /// The keys of the fields that only derive: the TOTP seeds and a passkey's
     /// private key. An entry hands out the text of any other field as it is.
