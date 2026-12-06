@@ -15,6 +15,7 @@ pub mod databases;
 pub mod display_session;
 pub mod frontends;
 pub mod hardening;
+pub mod host_name;
 pub mod log;
 pub mod otp;
 pub mod output;

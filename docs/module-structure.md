@@ -23,6 +23,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `paths` | the per-user base directories (runtime, cache, config, home), read from the environment once | nothing |
 | `config` | the config file's types and parser | `paths` |
 | `hardening` | what every process does about its own memory first: no core dumps | nothing |
+| `host_name` | what a host name is, in the one form two of them are compared in | nothing |
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the prompt queue, backends, outcomes, `PromptOn` | nothing |
 | `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
@@ -35,7 +36,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `passkeys` | what `control` shares about passkeys: finding them in an open database, and what their private keys sign with | `databases` (reads only) |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`), `paths` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`), `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
@@ -107,6 +108,7 @@ src/
   bin/kpa-browser-host.rs  hardening, then the host's relay
   lib.rs
   hardening.rs          forbid_core_dumps, the first call of both binaries
+  host_name.rs          is_canonical: whether text is a host name in the one form hosts are compared in
   daemon.rs             wiring: builds everything, starts the threads
   databases/            the core
     mod.rs              Databases and its slots; Open, the guard with the read methods

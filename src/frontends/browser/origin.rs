@@ -8,6 +8,8 @@ use std::net::IpAddr;
 use url::Url;
 use zeroize::Zeroizing;
 
+use crate::host_name;
+
 /// The schemes kpa serves: pages other than these never match anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scheme {
@@ -25,10 +27,6 @@ impl Scheme {
     }
 }
 
-/// The most bytes a name may have as a host (RFC 1035): a longer one is no
-/// host, and a prompt can show any host whole.
-const MAX_HOST_NAME_LEN: usize = 253;
-
 /// A host in the one form two of them are compared in: a name lowercased,
 /// in its ASCII form (an IDN host as punycode) and without a trailing dot,
 /// or an IP address. A name is zeroized when it drops, since an entry's
@@ -41,27 +39,19 @@ pub(super) enum Host {
 
 impl Host {
     /// The host of `url`, `None` for a URL without one or with a name that
-    /// can't be a host's: anything but letters, digits, `-`, `_` and `.`
-    /// between non-empty labels, so a pattern such as `*.example.com` is no
-    /// host, or one longer than a name may be.
+    /// can't be a host's: once lower-cased and without a trailing dot, it is
+    /// not a canonical host name (`host_name::is_canonical`), as a pattern such
+    /// as `*.example.com` is not.
     fn of(url: &Url) -> Option<Host> {
         match url.host()? {
             url::Host::Ipv4(ip) => Some(Host::Ip(IpAddr::V4(ip))),
             url::Host::Ipv6(ip) => Some(Host::Ip(IpAddr::V6(ip))),
             url::Host::Domain(name) => {
                 let name = name.strip_suffix('.').unwrap_or(name);
-                if name.len() > MAX_HOST_NAME_LEN {
-                    return None;
-                }
-                let label_ok = |label: &str| {
-                    !label.is_empty()
-                        && label
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                };
-                name.split('.')
-                    .all(label_ok)
-                    .then(|| Host::Domain(Zeroizing::new(name.to_ascii_lowercase())))
+                // Made before it is checked, so it is zeroized whatever is
+                // decided: an entry's protected URL can be what it came from.
+                let name = Zeroizing::new(name.to_ascii_lowercase());
+                host_name::is_canonical(&name).then_some(Host::Domain(name))
             }
         }
     }
