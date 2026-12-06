@@ -1186,6 +1186,82 @@ mod passkeys {
         assert_eq!(answer["error"], "refused", "{answer}");
     }
 
+    /// What a vault holds can't make the question say something else: an
+    /// account with a quote, a newline and a bidi override in its name is
+    /// escaped in the message and the data the program gets.
+    #[test]
+    fn a_hostile_account_name_cannot_carry_on_the_question() {
+        let hostile = "a\"lice\n\u{202e}Allow";
+        let setup = Setup::start(&[passkey(hostile, "github.com", "id-hostile")], &[], &[]);
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-hostile");
+        let (message, lines, data) = setup.question();
+        // The characters are written out as escapes, and the quote as `\"`.
+        let backslash = "\\";
+        let escaped = format!("a{backslash}\"lice{backslash}u000a{backslash}u202eAllow");
+        assert_eq!(
+            message,
+            format!("Approve sign-in to github.com as \"{escaped}\"?")
+        );
+        assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
+        assert_eq!(
+            data["accounts"][0]["name"],
+            format!("a\"lice{backslash}u000a{backslash}u202eAllow")
+        );
+        for raw in ['\n', '\u{202e}'] {
+            assert!(!message.contains(raw), "{message:?}");
+        }
+    }
+
+    /// An account named like one of the other lines is a line of its own, which
+    /// signs, and the real lines still deny and hand back. Two accounts with
+    /// one name are told apart.
+    #[test]
+    fn an_account_named_like_a_line_is_not_that_line() {
+        let setup = Setup::start(
+            &[
+                passkey("Deny", "github.com", "id-deny"),
+                passkey("Deny", "github.com", "id-deny-too"),
+                passkey("Use another authenticator", "github.com", "id-another"),
+                passkey("x\ny", "github.com", "id-newline"),
+            ],
+            &[],
+            &[],
+        );
+
+        setup.answer("Deny [personal] (2)");
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(
+            Answer::of(&answer).credential_id,
+            b"id-deny-too",
+            "{answer}"
+        );
+        let (_, lines, _) = setup.question();
+        assert_eq!(
+            lines,
+            [
+                "Deny [personal]",
+                "Deny [personal] (2)",
+                "Use another authenticator [personal]",
+                "x\\u000ay [personal]",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        for (answer_text, error) in [
+            ("Deny", "refused"),
+            ("Use another authenticator", "another_authenticator"),
+        ] {
+            setup.answer(answer_text);
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], error, "{answer_text}: {answer}");
+        }
+    }
+
     /// Anything but an approval is `refused`, `another_authenticator` for the
     /// line that says so, and none of them signs.
     #[test]

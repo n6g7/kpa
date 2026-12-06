@@ -347,21 +347,27 @@ fn a_searched_fill_is_logged_as_one_and_still_without_the_site() {
 /// title, a credential id, a user handle or a key.
 #[test]
 fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_id() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use common::passkeys::{Algorithm, Passkey, Setup};
 
-    let setup = Setup::locked(
-        &[Passkey {
-            account: "ACCOUNT-OF-A-PASSKEY",
-            site: "github.com",
-            id: "ID-OF-A-PASSKEY",
-            algorithm: Algorithm::Es256,
-            flags: None,
-        }],
-        &[],
-        &[],
-        "",
-        true,
-    );
+    let passkeys = [Passkey {
+        account: "ACCOUNT-OF-A-PASSKEY",
+        site: "github.com",
+        id: "ID-OF-A-PASSKEY",
+        algorithm: Algorithm::Es256,
+        flags: None,
+    }];
+    // What the vault stores of the passkey and what the wire carries are the
+    // ids as base64url, and the key as base64.
+    let encoded_id = URL_SAFE_NO_PAD.encode(passkeys[0].id);
+    let encoded_handle = URL_SAFE_NO_PAD.encode(passkeys[0].user_handle());
+    let pem = Algorithm::Es256.pem();
+    let key_body: Vec<&str> = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let setup = Setup::locked(&passkeys, &[], &[], "", true);
     let origin = |site: &str| format!("https://{site}");
     // The unlocks are under the capture too: their lines are logged when
     // they happen, and another test's capture must not take them.
@@ -423,7 +429,20 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
         "user-handle",
         "PRIVATE KEY",
         "example.org",
+        &encoded_id,
+        &encoded_handle,
     ] {
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+    // Neither a line of the key nor a stretch of one, whichever way it is cut.
+    assert!(key_body.len() >= 2, "the key is read");
+    for line in key_body {
+        for slice in [
+            line,
+            &line[..line.len().min(24)],
+            &line[line.len().saturating_sub(24)..],
+        ] {
+            assert!(!log.contains(slice), "{slice:?} reached the log:\n{log}");
+        }
     }
 }

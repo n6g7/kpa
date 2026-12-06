@@ -690,24 +690,26 @@ fn kpa_serve_binds_the_browser_socket_for_a_database_that_serves_only_passkeys()
         "{}serve_logins = false\nserve_passkeys = true\n\n[passkeys]\nconfirm_prompt = [\"exit\"]\n",
         config_toml("exit 1", &common::password_db().display().to_string())
     );
-    let daemon = Daemon::spawn_config(&config, Stdio::null());
+    // With no system bus to watch the display session on, the daemon has none,
+    // wherever the test runs: the gate turns the request away.
+    let no_bus = std::path::PathBuf::from("unix:path=/nonexistent/system_bus_socket");
+    let daemon = Daemon::spawn_config_with_env(
+        &config,
+        Stdio::null(),
+        &[("DBUS_SYSTEM_BUS_ADDRESS", no_bus.as_path())],
+    );
 
     let socket = daemon.browser_socket();
     wait_until_listening(
         &socket,
         "kpa serve did not create the browser socket in time",
     );
-    // Outside a display session the gate turns the request away; inside one
-    // there is nothing unlocked to sign in with. Either way it is answered.
     let answer = common::ask_line(
         &socket,
         r#"{"v":3,"op":"passkey_sign_in","origin":"https://example.com","top_origin":"https://example.com","site":"example.com","allow":[],"challenge":"AQID"}"#,
     );
     assert_eq!(answer["v"], 3, "{answer}");
-    assert!(
-        matches!(answer["error"].as_str(), Some("no_display" | "not_found")),
-        "{answer}"
-    );
+    assert_eq!(answer["error"], "no_display", "{answer}");
 }
 
 /// A database that serves passkeys needs the approval program: without one
