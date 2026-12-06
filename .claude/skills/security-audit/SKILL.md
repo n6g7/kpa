@@ -449,8 +449,12 @@ the head of §6.
 - **G-8.** Change the file between unlock and the next request in every
   way a sync tool might: atomic rename, in-place rewrite at the same size,
   a rewrite followed by `touch -d` to restore the mtime, a same-second
-  write against filesystem mtime granularity, a hardlink swap, and a
-  delete. Follow each with a `list`, a `status` and a signature. Note the
+  write against filesystem mtime granularity, a hardlink swap, a delete,
+  and a store through a writable shared mapping to a page already dirty
+  when kpa read the file (the kernel moves mtime and ctime only on the
+  first write fault after writeback, not on later stores, `msync` or
+  `munmap`, so only the content check sees it). Follow each with a
+  `list`, a `status` and a signature. Note the
   order of `stat` versus read at unlock time: a change that lands between
   the two is a TOCTOU.
 - **T-17.** Nothing addresses it: record its current state.
