@@ -7,7 +7,9 @@ use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, Wire
 impl Api {
     /// Scans the unlocked databases for passkeys, as `ssh_keys` scans them for
     /// SSH keys. A request for every database lists the locked ones in the
-    /// report; one that names a database fails on it if it is locked.
+    /// report; one that names a database fails on it if it is locked. Unlike
+    /// those two it is not activity: a listing doesn't keep a database
+    /// unlocked.
     pub(super) fn passkeys(&self, request: &PasskeysRequest) -> Result<PasskeysReport, ReadError> {
         let mut report = PasskeysReport::default();
         report.locked = self.read_covered(request.db.as_deref(), |name, open| {
@@ -190,10 +192,10 @@ mod tests {
         }
     }
 
-    /// The database a request names, or all it reads, goes on not being idle;
-    /// one it doesn't read keeps its timer.
+    /// Listing passkeys is not activity: no database it reads has its idle
+    /// timer reset.
     #[test]
-    fn reading_passkeys_resets_the_idle_timer_of_what_it_read_only() {
+    fn reading_passkeys_does_not_reset_an_idle_timer() {
         let fx = fixture_with(&["personal", "work"], "idle_timeout = \"1h\"");
         fx.databases.install_for_test("personal", vec![]);
         fx.databases.install_for_test("work", vec![]);
@@ -210,7 +212,7 @@ mod tests {
                 .iter()
                 .any(|snapshot| snapshot.name == name && !snapshot.is_locked())
         };
-        assert!(survives("personal"), "the scan reset it");
+        assert!(!survives("personal"), "the scan did not reset it");
         assert!(!survives("work"), "the other kept running");
     }
 

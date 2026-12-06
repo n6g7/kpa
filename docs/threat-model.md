@@ -395,13 +395,13 @@ for a channel and G-4 for anything persistent:
      sleeps; when the watch on the display session is lost; after
      `idle_timeout` without activity on it; on explicit request, from the
      control socket or the tray; and when its file is found changed (G-8).
-  2. Activity is a successful `list`, `ssh_keys` or `passkeys` of that
-     database, a successful `copy` or `fill` from it, a successful local
-     signature with one of its keys, and the unlock that installed it. Each
-     database has its own idle timer, so using one does not keep another
-     unlocked. `status`, `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`,
-     `logins`, `search`, listing identities, a forwarded signature, and
-     refused or malformed requests are not activity.
+  2. Activity is a successful `list` or `ssh_keys` of that database, a
+     successful `copy` or `fill` from it, a successful local signature with
+     one of its keys, and the unlock that installed it. Each database has its
+     own idle timer, so using one does not keep another unlocked. `status`,
+     `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `passkeys`, `logins`,
+     `search`, listing identities, a forwarded signature, and refused or
+     malformed requests are not activity.
   3. Locked means kpa has dropped that database and serves nothing from it
      but its public keys, which the agent lists from the key cache.
   4. A lock that races an unlock wins.

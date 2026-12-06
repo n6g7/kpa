@@ -79,7 +79,7 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_pending` | the SSH requests refused for want of an approval (§ 6.8) | no |
 | `ssh_approve` | approves one of them by its id | no |
 | `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
-| `passkeys` | the passkeys the unlocked databases hold | yes, for each database read |
+| `passkeys` | the passkeys the unlocked databases hold | no |
 
 A `list`, `ssh_keys` or `passkeys` for every database reads each one under its
 own guard of the core, one after another, so a lock can land between two of
@@ -282,7 +282,9 @@ keeps them out of the daemon's log.
 covers every unlocked database, each passkey and skipped entry says which
 database it is in, `locked` names the databases such a request could not scan,
 and one that names a locked database fails with `locked`. Like `list`, it
-returns titles to the caller and keeps them out of the daemon's log.
+returns titles to the caller and keeps them out of the daemon's log. Unlike
+`list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
+database unlocked.
 
 A passkey is what a KeePass client stores on an entry, which may be a login too:
 a `KPEX_PASSKEY_RELYING_PARTY` (the site's id, such as `github.com`), a

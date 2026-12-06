@@ -150,6 +150,7 @@ impl Api {
         let mut entries = Vec::new();
         self.read_covered(request.db.as_deref(), |name, open| {
             entries.extend(wire_entries(name, open));
+            open.touch();
         })?;
         Ok(entries)
     }
@@ -162,6 +163,7 @@ impl Api {
         report.locked = self.read_covered(request.db.as_deref(), |name, open| {
             let config = self.databases.configs().iter().find(|c| c.name == name);
             let scan = keys::scan(open);
+            open.touch();
             report.keys.extend(scan.found.into_iter().map(|key| {
                 WireSshKey {
                     db: name.to_string(),
@@ -521,6 +523,24 @@ mod tests {
 
         let at = before + HOUR - Duration::from_millis(10);
         assert!(survives_idle_at(&fx, "personal", at), "the list reset it");
+        assert!(!survives_idle_at(&fx, "work", at), "the other kept running");
+    }
+
+    #[test]
+    fn a_successful_ssh_keys_resets_the_idle_timer_of_what_it_read_only() {
+        let fx = fixture_with(&["personal", "work"], "idle_timeout = \"1h\"");
+        fx.databases.install_for_test("personal", vec![]);
+        fx.databases.install_for_test("work", vec![]);
+        std::thread::sleep(Duration::from_millis(20));
+        let before = Moment::now();
+
+        let request = SshKeysRequest {
+            db: Some("personal".to_string()),
+        };
+        fx.api.ssh_keys(&request).expect("scanned");
+
+        let at = before + HOUR - Duration::from_millis(10);
+        assert!(survives_idle_at(&fx, "personal", at), "the scan reset it");
         assert!(!survives_idle_at(&fx, "work", at), "the other kept running");
     }
 

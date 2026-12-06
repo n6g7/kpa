@@ -1,7 +1,7 @@
 //! Reading the unlocked databases a request covers, which `list`, `ssh_keys`
-//! and `passkeys` all do: the names, the locked and the stale, and the idle
-//! timer are decided here, once, and each op says only what it reads of one
-//! database.
+//! and `passkeys` all do: the names, the locked and the stale are decided
+//! here, once, and each op says only what it reads of one database, and
+//! whether that counts as activity.
 
 use super::Api;
 use super::proto::ReadError;
@@ -9,8 +9,9 @@ use crate::databases::{Open, OpenError};
 
 impl Api {
     /// Reads the database `db` names, or every configured one if it is
-    /// `None`: `read` gets each that is unlocked, in config order, and a
-    /// database it was given then counts as activity.
+    /// `None`: `read` gets each that is unlocked, in config order. Reading one
+    /// does not reset its idle timer: `read` does that, with `touch`, for an
+    /// op that counts as activity.
     ///
     /// A request for every database skips the locked ones and returns their
     /// names. One that names a database fails on it if it is locked, as it does
@@ -19,7 +20,7 @@ impl Api {
     pub(super) fn read_covered(
         &self,
         db: Option<&str>,
-        mut read: impl FnMut(&str, &Open<'_>),
+        mut read: impl FnMut(&str, &mut Open<'_>),
     ) -> Result<Vec<String>, ReadError> {
         let names = match db {
             Some(name) => {
@@ -35,10 +36,7 @@ impl Api {
         let mut locked = Vec::new();
         self.each_open(
             &names,
-            |name, mut open| {
-                read(name, &open);
-                open.touch();
-            },
+            |name, mut open| read(name, &mut open),
             |name| locked.push(name.to_string()),
         )
         .map_err(|db| ReadError::Stale { db })?;
