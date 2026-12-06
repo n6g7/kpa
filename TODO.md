@@ -10,7 +10,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [x] The browser socket, the native messaging host and `kpa browser register`
 - [x] The extension: finding a page's fields, filling them, and unlocking a database from its popup
 - [x] The extension's packages on each release, the Nix package and home-manager module that install it, and the end-to-end test in Chromium and Firefox
-- [ ] Security audit of the browser surface, against `docs/threat-model.md`
+- [x] Security audit of the browser surface, against `docs/threat-model.md`
 
 ### 0.6.0: Passkey sign-in on Linux
 

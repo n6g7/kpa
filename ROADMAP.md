@@ -32,9 +32,9 @@ usernames, passwords and TOTP codes into a site's login form, from the
 entries whose URL matches the page. Design: [`docs/browser.md`](./docs/browser.md).
 The code is done.
 
-- **Gate:** a security audit of the browser surface against
-  [`docs/threat-model.md`](./docs/threat-model.md), with its high and medium
-  findings fixed.
+- **Gate:** met. The security audit of the browser surface against
+  [`docs/threat-model.md`](./docs/threat-model.md) has run, and its high and
+  medium findings are fixed.
 - **Why an extension:** desktop browsers on Linux take no outside password
   provider. Their own password managers keep their own stores, and the
   routes below the browser (the emulated key, `credentialsd`) carry
