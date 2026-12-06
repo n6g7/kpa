@@ -129,6 +129,7 @@ src/
       unlock.rs         the unlock handler: begin, choose where to ask, ask, finish
       copy.rs           the copy handler, and CopyState (ends offers on lock)
       passkeys.rs       the passkeys handler: scan the unlocked databases, report what was found
+      read.rs           reading the unlocked databases a request covers: list, ssh keys and passkeys share it
       offer.rs          what `copy` offers of an entry, and under which names: `list` and `copy` both ask it
       authz.rs          authorize_copy, choose_unlock_prompt
       proto/            the wire types

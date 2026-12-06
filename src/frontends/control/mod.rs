@@ -30,7 +30,7 @@ use self::proto::{
 use crate::authn::Requester;
 use crate::clock::Moment;
 use crate::config::Config;
-use crate::databases::{Databases, Entry, Open, OpenError, UnknownDb, fields};
+use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::prompt::{self, PromptQueue};
@@ -143,31 +143,6 @@ impl Api {
                 Ok(None)
             }
         }
-    }
-
-    /// Reads each of `names` in order: `read` gets each one that is
-    /// unlocked, `locked` each that is not. The first stale one fails the
-    /// whole read, naming it, rather than being skipped as if it were
-    /// locked; the stale ones after it are locked too.
-    fn each_open(
-        &self,
-        names: &[&str],
-        mut read: impl FnMut(&str, Open<'_>),
-        mut locked: impl FnMut(&str),
-    ) -> Result<(), String> {
-        for (index, name) in names.iter().enumerate() {
-            match self.databases.open(name) {
-                Ok(open) => read(name, open),
-                Err(OpenError::Stale) => {
-                    self.databases
-                        .drop_stale(names[index + 1..].iter().copied());
-                    return Err(name.to_string());
-                }
-                Err(OpenError::Locked) => locked(name),
-                Err(OpenError::UnknownDb) => {}
-            }
-        }
-        Ok(())
     }
 
     /// Each database a successful list reads gets its own idle timer reset.

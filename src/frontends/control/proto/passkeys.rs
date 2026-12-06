@@ -5,8 +5,6 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::error::{ErrorCode, ErrorFields};
-
 /// What `{"op":"passkeys", ...}` carries; `Op::Passkeys` wraps it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PasskeysRequest {
@@ -64,33 +62,4 @@ pub struct WireSkippedPasskey {
     pub title: Option<String>,
     /// Why, in words.
     pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PasskeysError {
-    UnknownDb {
-        db: String,
-    },
-    /// A locked database has nothing to scan. Only a request that named the
-    /// database fails on it.
-    Locked {
-        db: String,
-    },
-    /// The database's file changed on disk since it was unlocked. The
-    /// database is dropped by the time this is returned.
-    Stale {
-        db: String,
-    },
-}
-
-impl PasskeysError {
-    pub(super) fn fields(&self) -> ErrorFields<'_> {
-        match self {
-            PasskeysError::UnknownDb { db } => ErrorFields::new(ErrorCode::UnknownDb).db(db),
-            PasskeysError::Locked { db } => ErrorFields::new(ErrorCode::Locked).db(db),
-            PasskeysError::Stale { db } => ErrorFields::new(ErrorCode::Stale)
-                .db(db)
-                .detail("database changed on disk"),
-        }
-    }
 }

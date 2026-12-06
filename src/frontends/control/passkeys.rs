@@ -2,61 +2,35 @@
 //! skipped, found as `list` reads the databases.
 
 use super::Api;
-use super::proto::{
-    PasskeysError, PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey,
-};
+use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, WireSkippedPasskey};
 
 impl Api {
     /// Scans the unlocked databases for passkeys, as `ssh_keys` scans them for
     /// SSH keys. A request for every database lists the locked ones in the
-    /// report; one that names a database fails on it if it is locked. Each
-    /// database it reads gets its own idle timer reset.
-    pub(super) fn passkeys(
-        &self,
-        request: &PasskeysRequest,
-    ) -> Result<PasskeysReport, PasskeysError> {
-        let names = match &request.db {
-            Some(name) => {
-                if !self.names().contains(&name.as_str()) {
-                    return Err(PasskeysError::UnknownDb { db: name.clone() });
-                }
-                vec![name.as_str()]
-            }
-            None => self.names(),
-        };
+    /// report; one that names a database fails on it if it is locked.
+    pub(super) fn passkeys(&self, request: &PasskeysRequest) -> Result<PasskeysReport, ReadError> {
         let mut report = PasskeysReport::default();
-        let mut locked = Vec::new();
-        self.each_open(
-            &names,
-            |name, mut open| {
-                let scan = crate::passkeys::scan(&open);
-                open.touch();
-                report
-                    .passkeys
-                    .extend(scan.found.into_iter().map(|found| WirePasskey {
-                        db: name.to_string(),
-                        entry: found.passkey.entry,
-                        site: found.passkey.shown_relying_party().map(str::to_owned),
-                        account: found.passkey.account,
-                        title: found.passkey.title,
-                        algorithm: found.algorithm.to_string(),
-                    }));
-                report
-                    .skipped
-                    .extend(scan.skipped.into_iter().map(|skipped| WireSkippedPasskey {
-                        db: name.to_string(),
-                        entry: skipped.entry,
-                        title: skipped.title,
-                        reason: skipped.reason.to_string(),
-                    }));
-            },
-            |name| locked.push(name.to_string()),
-        )
-        .map_err(|db| PasskeysError::Stale { db })?;
-        if let (Some(db), [_]) = (&request.db, locked.as_slice()) {
-            return Err(PasskeysError::Locked { db: db.clone() });
-        }
-        report.locked = locked;
+        report.locked = self.read_covered(request.db.as_deref(), |name, open| {
+            let scan = crate::passkeys::scan(open);
+            report
+                .passkeys
+                .extend(scan.found.into_iter().map(|found| WirePasskey {
+                    db: name.to_string(),
+                    entry: found.passkey.entry,
+                    site: found.passkey.shown_relying_party().map(str::to_owned),
+                    account: found.passkey.account,
+                    title: found.passkey.title,
+                    algorithm: found.algorithm.to_string(),
+                }));
+            report
+                .skipped
+                .extend(scan.skipped.into_iter().map(|skipped| WireSkippedPasskey {
+                    db: name.to_string(),
+                    entry: skipped.entry,
+                    title: skipped.title,
+                    reason: skipped.reason.to_string(),
+                }));
+        })?;
         Ok(report)
     }
 }
@@ -83,7 +57,7 @@ mod tests {
         }
     }
 
-    fn passkeys_of(fx: &Fixture, db: Option<&str>) -> Result<PasskeysReport, PasskeysError> {
+    fn passkeys_of(fx: &Fixture, db: Option<&str>) -> Result<PasskeysReport, ReadError> {
         fx.api.passkeys(&request(db))
     }
 
@@ -149,13 +123,13 @@ mod tests {
         assert!(named.locked.is_empty());
         assert_eq!(
             passkeys_of(&fx, Some("work")),
-            Err(PasskeysError::Locked {
+            Err(ReadError::Locked {
                 db: "work".to_string()
             })
         );
         assert_eq!(
             passkeys_of(&fx, Some("nope")),
-            Err(PasskeysError::UnknownDb {
+            Err(ReadError::UnknownDb {
                 db: "nope".to_string()
             })
         );
@@ -250,7 +224,7 @@ mod tests {
 
         assert_eq!(
             passkeys_of(&fx, None),
-            Err(PasskeysError::Stale {
+            Err(ReadError::Stale {
                 db: "personal".to_string()
             })
         );

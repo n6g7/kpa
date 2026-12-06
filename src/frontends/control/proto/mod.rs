@@ -31,9 +31,7 @@ pub use copy::{CopyError, CopyOutcome, CopyRequest, TOTP};
 pub use error::ErrorCode;
 pub use list::{ListRequest, ListResponse, WireEntry};
 pub use lock::{LockError, LockRequest};
-pub use passkeys::{
-    PasskeysError, PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey,
-};
+pub use passkeys::{PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey};
 pub use read_error::ReadError;
 pub use request::{DecodeError, Op, ProtocolError, Request, decode_request, encode_request};
 pub use ssh_approve::{SshApproveError, SshApproveRequest};
@@ -98,7 +96,7 @@ pub enum Response {
     /// `Result`.
     SshGrants(Vec<WireGrant>),
     /// `Ok` carries what the scan of the databases found.
-    Passkeys(Result<PasskeysReport, PasskeysError>),
+    Passkeys(Result<PasskeysReport, ReadError>),
     /// Rejected before the daemon knew which op was even being asked for,
     /// so it belongs to no op's `Result`.
     Protocol(ProtocolError),
@@ -682,19 +680,19 @@ mod tests {
                 Some("database changed on disk"),
             ),
             (
-                Response::Passkeys(Err(PasskeysError::UnknownDb { db: owned() })),
+                Response::Passkeys(Err(ReadError::UnknownDb { db: owned() })),
                 "unknown_db",
                 Some(db),
                 None,
             ),
             (
-                Response::Passkeys(Err(PasskeysError::Locked { db: owned() })),
+                Response::Passkeys(Err(ReadError::Locked { db: owned() })),
                 "locked",
                 Some(db),
                 None,
             ),
             (
-                Response::Passkeys(Err(PasskeysError::Stale { db: owned() })),
+                Response::Passkeys(Err(ReadError::Stale { db: owned() })),
                 "stale",
                 Some(db),
                 Some("database changed on disk"),
