@@ -340,8 +340,9 @@ own guard of the core, one after another, so a lock can land between two of
 them.
 
 Requests, responses, errors, the names `copy` takes and version skew are in
-[`protocol.md`](./protocol.md). The browser socket speaks `logins`, `search`, `fill`
-and `unlock` with a protocol version of its own ([`browser.md`](./browser.md) § 7.4).
+[`protocol.md`](./protocol.md). The browser socket speaks `logins`, `search`, `fill`,
+`unlock` and `passkey_sign_in` with a protocol version of its own
+([`browser.md`](./browser.md) § 7.4).
 
 ## Files and freshness
 
@@ -501,7 +502,11 @@ of kpa.
 **What a log line may contain.** The operation, the database name, the error
 kind, and for a copy or a fill the field names and the entry's title (so the log
 says which secret left; never the site a fill was for, whose host is in the
-entry's URL). For a signature: the key's fingerprint and the `name` its
+entry's URL). For a passkey sign-in that was signed, or refused after its
+approval prompt was up: the site's id, which is the host the request asked to
+sign in to and not an entry's URL, the database and the outcome, never the
+account's name, the entry's title or the credential id; a request handed back
+to the browser is logged at `debug` and without the site. For a signature: the key's fingerprint and the `name` its
 `[[database.ssh_key]]` override gives it, never the entry's title; its purpose,
 connection class, destination and, on a forwarded connection, forwarding host
 (each by fingerprint, led by the name the daemon's `known_hosts` gives it, if it
@@ -551,8 +556,8 @@ resolve against the daemon's working directory.
 
 **What a prompt program is given.** Every prompt kpa runs as a program (`prompt`,
 for `kpa unlock`, the tray, an unlock the SSH agent raises and one the browser
-extension's popup raises, and `ssh_agent.confirm_prompt`) runs with two
-environment variables, and never with anything in its argv:
+extension's popup raises, `ssh_agent.confirm_prompt` and
+`passkeys.confirm_prompt`) runs with two environment variables, and never with anything in its argv:
 
 - `KPA_PROMPT_MESSAGE`: the question as one line of text.
 - `KPA_PROMPT_DATA`: the pieces the message is made of, as one line of JSON, for
@@ -567,7 +572,8 @@ prompts are about, each absent when it doesn't apply:
 | --- | --- |
 | `v` | Always `1`. A change a consumer can't ignore bumps it; a new member doesn't. |
 | `database` | The database the prompt is about. |
-| `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. |
+| `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. For a passkey sign-in, the site's id the page asked to sign in to, which is the page's host or one of its parent domains. |
+| `accounts` | The passkeys a sign-in can use, as a list of `{"name", "database"}` in the order of the prompt's lines (one element for a prompt that asks to approve one). |
 | `key` | The key a signature asks to use: `name`, `fingerprint` and `type` (its algorithm, `ssh-ed25519` for one). |
 | `purpose` | What the key is for: `"login"`, `"sshsig"` or `"other"`. |
 | `user` | The remote user of a login. |
@@ -593,7 +599,12 @@ writes each of its characters that isn't an ASCII letter, digit, `.`, `_` or
 
 A program knows how it is asked from the setting it is configured in (`prompt`
 asks for a value it prints, `ssh_agent.confirm_prompt` for one of the lines on
-its stdin), so one program used for both takes an argument to tell them apart.
+its stdin, `passkeys.confirm_prompt` for one of the lines on its stdin too,
+which are the choices of the question: `Allow`, `Use another authenticator` and
+`Deny`, or an account's line and the last two), so one program used for several
+takes an argument to tell them apart. The SSH agent reads any output but
+`Allow` as `Deny`; a passkey sign-in reads any output that isn't one of the
+lines it wrote as a refusal.
 
 Both variables are in the program's environment, readable by processes of the
 same user; a wrapper that puts a piece into its own argv makes it visible to

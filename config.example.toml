@@ -90,9 +90,22 @@ prompt_timeout = "60s"
 # known_hosts = ["~/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts"]
 
 # Every database offers its logins to the browser extension unless it sets
-# `serve_logins = false` (docs/browser.md). When every database does, kpa
-# opens no browser socket. A misspelt key in a `[[database]]` is a config
-# error naming it.
+# `serve_logins = false` (docs/browser.md). A database offers its passkeys
+# only when it sets `serve_passkeys = true`: the extension then signs a page
+# in with one, after the user approves it on screen. When every database sets
+# `serve_logins = false` and none sets `serve_passkeys = true`, kpa opens no
+# browser socket. A misspelt key in a `[[database]]` is a config error naming
+# it.
+#
+# The approval prompt is a dmenu-style program like the SSH agent's, offered
+# the choices on stdin, one per line, and printing the one chosen; any other
+# output, or a failure, refuses the sign-in. It is required once a database
+# serves passkeys, and times out after `prompt_timeout` unless
+# `confirm_prompt_timeout` gives it a timeout of its own.
+#
+# [passkeys]
+# confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAGE\""]
+# confirm_prompt_timeout = "30s"
 
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
@@ -106,3 +119,4 @@ path = "tests/fixtures/fixture.kdbx"
 name = "work"
 path = "tests/fixtures/fixture.kdbx"
 # serve_logins = false
+# serve_passkeys = true
