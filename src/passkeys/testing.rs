@@ -202,10 +202,10 @@ pub(crate) fn id_text(id: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id)
 }
 
-/// An entry that holds a passkey the way a KeePass client writes one: the relying
-/// party, credential id, user handle and username as ordinary attributes and
-/// the credential id and user handle protected, and the private key protected.
-/// `key` is the key's text.
+/// An entry that holds a passkey the way a KeePass client writes one: the
+/// relying party as an ordinary attribute, and the credential id, the user
+/// handle and the private key, whose text is `key`, as protected ones. A test
+/// adds the username, the flags and the rest of the entry.
 pub(crate) fn passkey_entry(title: &str, relying_party: &str, key: &str) -> TestEntry {
     TestEntry::new(title)
         .field("KPEX_PASSKEY_RELYING_PARTY", relying_party)
