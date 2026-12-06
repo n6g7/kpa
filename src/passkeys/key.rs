@@ -2,9 +2,11 @@
 //! or as the bare base64 of it, in any line breaking. Which algorithm it signs
 //! with is read from the key itself.
 //!
-//! The key text comes out of `databases` only as a derive-only value, so
-//! this reads text a caller has revealed for it and keeps none of it: the
-//! copies made here are wiped when dropped, and so is the parsed key.
+//! The key text comes out of `databases` only as a derive-only value, so this
+//! reads text a caller has revealed for it and keeps none of it: the copies of
+//! it made here are wiped when dropped. The parsed key is dropped too, and
+//! wiped as far as the crate it came from wipes it: `rsa` leaves copies of the
+//! primes it precomputes with (`docs/threat-model.md` NG-4).
 
 use std::fmt;
 
@@ -12,6 +14,7 @@ use p256::pkcs8::{AssociatedOid, PrivateKeyInfoRef};
 use rsa::traits::PublicKeyParts;
 use zeroize::Zeroizing;
 
+use super::SkipReason;
 use super::decode;
 
 /// RSA keys under this many bits are refused.
@@ -50,60 +53,54 @@ impl fmt::Display for Algorithm {
     }
 }
 
-/// Why a key text wasn't read as a key kpa signs with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyError {
-    /// Not PKCS#8 of a key that parses: not base64, not DER, a key that fails
-    /// its algorithm's own checks, or longer than is read.
-    Unreadable,
-    /// PKCS#8 of a key for an algorithm other than the three above, ECDSA over
-    /// another curve, say.
-    UnsupportedAlgorithm,
-    /// An RSA key of this many bits, under 2048.
-    RsaTooSmall(usize),
-}
-
 /// What the key in `text` signs with, after parsing it the way a signature
-/// would: a key that doesn't parse as its algorithm's own is `Unreadable`,
-/// not a key of that algorithm.
-pub fn algorithm(text: &str) -> Result<Algorithm, KeyError> {
-    let der = pkcs8(text).ok_or(KeyError::Unreadable)?;
-    let info = PrivateKeyInfoRef::try_from(der.as_slice()).map_err(|_| KeyError::Unreadable)?;
+/// would: a key that doesn't parse as its algorithm's own is unreadable, not a
+/// key of that algorithm. Or why it isn't one kpa signs with, one of the
+/// reasons that are about a key.
+pub(super) fn algorithm(text: &str) -> Result<Algorithm, SkipReason> {
+    let der = pkcs8(text)?;
+    let info =
+        PrivateKeyInfoRef::try_from(der.as_slice()).map_err(|_| SkipReason::KeyUnreadable)?;
     let oid = info.algorithm.oid;
 
     if oid == p256::elliptic_curve::ALGORITHM_OID {
         if info.algorithm.parameters_oid().ok() != Some(p256::NistP256::OID) {
-            return Err(KeyError::UnsupportedAlgorithm);
+            return Err(SkipReason::UnsupportedAlgorithm);
         }
-        p256::SecretKey::try_from(info).map_err(|_| KeyError::Unreadable)?;
+        p256::SecretKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
         Ok(Algorithm::Es256)
     } else if oid == ed25519_dalek::pkcs8::ALGORITHM_OID {
-        ed25519_dalek::SigningKey::try_from(info).map_err(|_| KeyError::Unreadable)?;
+        ed25519_dalek::SigningKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
         Ok(Algorithm::EdDsa)
     } else if oid == rsa::pkcs1::ALGORITHM_OID {
-        let key = rsa::PrivateKey::try_from(info).map_err(|_| KeyError::Unreadable)?;
+        let key = rsa::PrivateKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
         let bits = key.n().bit_width() as usize;
         if bits < MIN_RSA_BITS {
-            return Err(KeyError::RsaTooSmall(bits));
+            return Err(SkipReason::RsaTooSmall(bits));
         }
         Ok(Algorithm::Rs256)
     } else {
-        Err(KeyError::UnsupportedAlgorithm)
+        Err(SkipReason::UnsupportedAlgorithm)
     }
 }
 
 /// The PKCS#8 DER in `text`, with or without the `BEGIN PRIVATE KEY` and
 /// `END PRIVATE KEY` lines and with any line breaking. Any other armour (an
 /// `RSA PRIVATE KEY`, an `EC PRIVATE KEY` or an `ENCRYPTED PRIVATE KEY`) isn't
-/// PKCS#8 as it stands, and is left in the text, where it isn't base64.
-fn pkcs8(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+/// PKCS#8 as it stands, and is left in the text, where it isn't base64. Text
+/// or DER over the limits is too large to read.
+fn pkcs8(text: &str) -> Result<Zeroizing<Vec<u8>>, SkipReason> {
     if text.len() > MAX_KEY_TEXT_LEN {
-        return None;
+        return Err(SkipReason::KeyTooLarge);
     }
     let text = text.trim();
     let body = text.strip_prefix(ARMOUR_BEGIN).unwrap_or(text);
     let body = body.strip_suffix(ARMOUR_END).unwrap_or(body);
-    decode::bytes(body).filter(|der| der.len() <= MAX_KEY_LEN)
+    let der = decode::bytes(body).ok_or(SkipReason::KeyUnreadable)?;
+    if der.len() > MAX_KEY_LEN {
+        return Err(SkipReason::KeyTooLarge);
+    }
+    Ok(der)
 }
 
 #[cfg(test)]
@@ -151,7 +148,7 @@ mod tests {
             let text = testing::pem(&der, Armour::Lines);
             assert_eq!(
                 algorithm(&text),
-                Err(KeyError::UnsupportedAlgorithm),
+                Err(SkipReason::UnsupportedAlgorithm),
                 "{text}"
             );
         }
@@ -160,7 +157,7 @@ mod tests {
     #[test]
     fn an_rsa_key_under_2048_bits_is_too_small() {
         let text = testing::pem(&testing::rsa_der(1024), Armour::Lines);
-        assert_eq!(algorithm(&text), Err(KeyError::RsaTooSmall(1024)));
+        assert_eq!(algorithm(&text), Err(SkipReason::RsaTooSmall(1024)));
     }
 
     /// The text is a key, or it is not read: other PEM labels, other PKCS
@@ -201,7 +198,7 @@ mod tests {
         for (name, text) in cases {
             assert_eq!(
                 algorithm(&text),
-                Err(KeyError::Unreadable),
+                Err(SkipReason::KeyUnreadable),
                 "{name}: {text}"
             );
         }
@@ -214,7 +211,7 @@ mod tests {
     fn a_key_that_fails_its_algorithms_own_checks_is_unreadable() {
         for der in [testing::es256_zero_scalar_der(), testing::eddsa_short_der()] {
             let text = testing::pem(&der, Armour::Lines);
-            assert_eq!(algorithm(&text), Err(KeyError::Unreadable), "{text}");
+            assert_eq!(algorithm(&text), Err(SkipReason::KeyUnreadable), "{text}");
         }
     }
 
@@ -222,12 +219,12 @@ mod tests {
     #[test]
     fn an_rsa_key_that_does_not_add_up_is_unreadable() {
         let text = testing::pem(&testing::rsa_wrong_modulus_der(), Armour::Lines);
-        assert_eq!(algorithm(&text), Err(KeyError::Unreadable));
+        assert_eq!(algorithm(&text), Err(SkipReason::KeyUnreadable));
     }
 
     /// Text longer than any key is, and a key longer than any kpa reads, are
-    /// not decoded at all; one at the limits is. (What `pkcs8` returns is the
-    /// DER, not a key: these bytes are not one.)
+    /// too large to read; one at the limits is read as far as its DER. (These
+    /// bytes are not a key.)
     #[test]
     fn text_and_keys_over_the_caps_are_not_read() {
         let der_at_the_cap = vec![0u8; MAX_KEY_LEN];
@@ -236,13 +233,16 @@ mod tests {
             text.len() < MAX_KEY_TEXT_LEN,
             "sanity: the DER fits the text"
         );
-        assert_eq!(pkcs8(&text).map(|der| der.len()), Some(MAX_KEY_LEN));
+        assert_eq!(pkcs8(&text).map(|der| der.len()), Ok(MAX_KEY_LEN));
 
         // The same bytes with white space up to the limit of the text, and one
         // past it.
         let padded = |len: usize| format!("{text}{}", " ".repeat(len - text.len()));
-        assert!(pkcs8(&padded(MAX_KEY_TEXT_LEN)).is_some());
-        assert_eq!(pkcs8(&padded(MAX_KEY_TEXT_LEN + 1)), None);
+        assert!(pkcs8(&padded(MAX_KEY_TEXT_LEN)).is_ok());
+        assert_eq!(
+            pkcs8(&padded(MAX_KEY_TEXT_LEN + 1)).err(),
+            Some(SkipReason::KeyTooLarge)
+        );
 
         let der_over_the_cap = vec![0u8; MAX_KEY_LEN + 1];
         let text = testing::pem(&der_over_the_cap, Armour::OneLine);
@@ -250,8 +250,8 @@ mod tests {
             text.len() < MAX_KEY_TEXT_LEN,
             "sanity: the DER is what is over"
         );
-        assert_eq!(pkcs8(&text), None);
-        assert_eq!(algorithm(&text), Err(KeyError::Unreadable));
+        assert_eq!(pkcs8(&text).err(), Some(SkipReason::KeyTooLarge));
+        assert_eq!(algorithm(&text), Err(SkipReason::KeyTooLarge));
     }
 
     #[test]

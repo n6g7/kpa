@@ -1350,10 +1350,11 @@ dependencies = [
 name = "kpa-fuzz"
 version = "0.0.0"
 dependencies = [
+ "keepass",
  "kpa",
  "libfuzzer-sys",
  "ssh-key",
- "uuid",
+ "zeroize",
 ]
 
 [[package]]
