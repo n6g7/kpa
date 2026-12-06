@@ -203,10 +203,13 @@ scans it:
 4. Read the algorithm from the key itself: ES256 (P-256), EdDSA (Ed25519)
    or RS256 (RSA, 2048 bits or more).
 5. Skip what can't be served, each with its reason: an attribute that
-   doesn't decode, another algorithm, a shorter RSA key, a relying party
-   that isn't a host name as [`browser.md`](./browser.md) § 4.1 reads one,
-   or is an IP address. Each is logged at unlock by its entry's uuid, and
-   listed by `kpa passkeys`.
+   doesn't decode, a credential id over 1023 bytes or a user handle over
+   64 (WebAuthn's limits), another algorithm, a shorter RSA key, a key too
+   large to read, a relying party that isn't a host name in the form a
+   browser gives one (lower case, no trailing dot, labels as
+   [`browser.md`](./browser.md) § 4.1 reads them), or is an IP address.
+   Such a relying party could never equal a page's. Each is logged at
+   unlock by its entry's uuid, and listed by `kpa passkeys`.
 
 A credential id found in two opted-in databases is served from the first in
 config order of those unlocked, and a locked database isn't offered for a
@@ -368,7 +371,10 @@ can serve both settings. It is required once a database has
 | A page that waits | The same two messages | The same lines, without `Use another authenticator` |
 
 An account line is the account name and its database, and a locked
-database's line is `Unlock` and its name. Two lines that would be equal are
+database's line is `Unlock` and its name. The prompt lists at most 20
+accounts, the first in config order and then entry order: a longer list
+would be no use to choose from, and every line goes to the program before
+it answers. Two lines that would be equal are
 numbered (`alice [personal] (2)`), so every line is distinct and none can
 equal `Deny`. The answer is matched against the lines kpa wrote, never
 parsed.
@@ -656,8 +662,9 @@ Passkeys add one request to the browser socket
 | `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge`, and `waiting`, false unless given | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle` |
 
 - **The fields.** `origin` is the frame's and `top_origin` the tab's.
-  `site` is the relying party's id the page named, and the origin's host
-  when it named none. `allow` is the allow list, empty when the site sent
+  `site` is the relying party's id the page named, as it named it, and the
+  origin's host when it named none. kpa compares it byte for byte, so the
+  extension never rewrites it. `allow` is the allow list, empty when the site sent
   none. `waiting` says the page waits for a passkey and didn't ask for one
   now (§ 6.5). The allow list, the challenge and the answer's five fields
   are base64url. A request is one line under the socket's cap of 64 KiB,
@@ -675,8 +682,10 @@ on offer, for the site, or none whose `autofill` is on for a waiting
 request. And three of their own:
 
 - `site_mismatch`: the site's id isn't the origin's host or one of its
-  parent domains, the origin isn't one kpa serves, or the frame isn't of
-  the top-level page's origin;
+  parent domains, the origin is `http` on a host other than `localhost` or
+  a name under it, its host is an IP address, or the frame isn't of the
+  top-level page's origin. An origin that isn't `http` or `https` at all
+  is `malformed_request`, as for every request;
 - `another_authenticator`: the user picked `Use another authenticator`;
 - `refused`: kpa won't sign (§ 6.6).
 
@@ -774,9 +783,10 @@ Locked: archive, 3 passkeys at its last unlock
   database, with the `confirm` and `autofill` in force, to paste into the
   config and edit. `--json` prints the daemon's answer.
 
-It sends one request, `passkeys`, which reads like `ssh_keys`: it counts
-as activity for each database it reads, it returns titles to the caller and
-keeps them out of the log, and it never returns a credential id, a user
+It sends one request, `passkeys`, which reads like `ssh_keys` but isn't
+activity: a listing doesn't keep a database unlocked. It returns titles to
+the caller and keeps them out of the log, leaves out a title or a site's id
+the user marked protected, and never returns a credential id, a user
 handle or a key.
 
 ## 8. Setting up
@@ -944,21 +954,26 @@ small additions to others ([`module-structure.md`](./module-structure.md)).
 
 | Part | Is | Uses |
 | --- | --- | --- |
-| `passkeys` | what `control` and the browser front end share about passkeys: finding them in an open database, the cache of hashes, making an assertion | `databases` (reads only), `config`, `paths` |
-| `frontends::browser::passkeys` | the request, the origin check and the client data, the sign-in flow, the `"once"` approvals, the prompts | `databases`, `passkeys`, `authz`, `prompt`, `display_session`, `config` |
+| `passkeys` | what `control` and the browser front end share about passkeys: finding them in an open database, the cache of hashes, making an assertion | `databases` (reads only), `host_name`, `config`, `paths` |
+| `host_name` | whether a string is a host name in the form a browser gives one, for a site's id and for a page's host | nothing |
+| `frontends::browser::passkeys` | the request, the origin check and the client data, the candidates, the sign-in flow, the `"once"` approvals, the prompts | `databases`, `passkeys`, `authz`, `prompt`, `cancel`, `display_session`, `config` |
 
 ```
 src/
   passkeys/
     mod.rs              Passkey, and what the subsystem exports
-    find.rs             finding passkeys in an open database; why an entry is skipped
+    find.rs             finding passkeys in an open database
+    reason.rs           why an entry is skipped
+    decode.rs           base64 and base64url, as clients write them
     key.rs              the private key: PKCS#8 in, a signature out
     assertion.rs        authenticator data and the signed assertion
     cache.rs            the cache of hashes
+  host_name.rs          a host name in a browser's form
   frontends/browser/passkeys/
     mod.rs              the request
     site.rs             the site's id against the page's origin
     client_data.rs      the client data kpa signs
+    candidates.rs       the passkeys that can answer, and where they are
     sign_in.rs          the sign-in flow (§ 5.2)
     approvals.rs        "once" approvals, per database and unlock
     prompts.rs          the questions and their data
@@ -980,6 +995,9 @@ extension/
 - **`prompt`** gains a program that answers with one of several lines kpa
   wrote, for the account prompt. The SSH agent's confirm program answers
   `Allow` or `Deny` only.
+- **`cancel`** gains a token that is cancelled once any of several is: an
+  account prompt listing several databases ends when any of them locks,
+  and a passkey request's prompt when its requester leaves too.
 - **`transport`** tells a handler when its requester has closed the
   connection, and a passkey request ends its prompt then (§ 6.6). The
   host's relay watches its stdin while it waits for an answer.
@@ -993,9 +1011,11 @@ extension/
   the same code. `passkeys` takes a site's id, a hash and an allow list and
   returns an assertion, and knows nothing of browsers, so a front end for
   an OS credential service sits over it without changing it.
-- **Dependencies.** No new crate. `p256`, `ed25519-dalek` and `rsa` are in
-  the tree through `ssh-key`; kpa names them directly, at the same
-  versions, for their PKCS#8 parsing. `rsa` 0.10 is constant-time (T-22).
+- **Dependencies.** One new crate, `pkcs1`, which `rsa`'s PKCS#8 parsing
+  needs. `p256`, `ed25519-dalek` and `rsa` are in the tree through
+  `ssh-key`; kpa names them directly, at the same versions, for their
+  PKCS#8 parsing, with `ed25519-dalek`'s `zeroize` so a dropped key is
+  wiped. `rsa` 0.10 is constant-time (T-22).
   The passkey scripts add no library to the extension.
 
 **Testing**
