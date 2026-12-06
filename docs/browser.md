@@ -629,21 +629,34 @@ The toolbar icon can show how many logins kpa has for the page in the tab,
 when the page has a login form. It is off by default. The extension's
 settings page, opened in a tab from the browser's extensions page, has one
 switch for it, `Show the number of matching logins on the toolbar icon`,
-with a note on what it allows. Turning it on asks the browser for the
-extension's optional host permissions, `http://*/*` and `https://*/*`; the
-browser shows its own prompt, and the request is made in the click's own
-turn, as browsers require. Turning it off gives the permissions back. The
-switch shows what the browser says is granted, so revoking the permissions
-in the browser's own settings shows as off. The page sends the background
-nothing.
+with a note on what it allows. The badge needs two things: the setting,
+a boolean `badge` in the extension's local storage, and the extension's
+optional host permissions, `http://*/*` and `https://*/*`, which the user
+can allow or take back in the browser's own settings as well. The badge
+runs while the setting is on and the permissions are held, and the switch
+shows exactly that. A setting that was never stored counts as on, so an
+install that held the permissions before the setting was stored keeps its
+badge.
+
+A click on the switch stores the setting as the switch then shows it, and
+asks the browser for the permissions when it turns the badge on, or gives
+them back when it turns it off. Both calls are made in the click's own
+turn, as browsers require for the request, and the setting goes first, so
+that the background, which hears of the permissions from the browser,
+finds it stored when they are granted. The browser shows its own prompt,
+and a request the user declines puts the setting back to off. Taking the
+permissions back in the browser's own settings stops the badge, and
+allowing them there starts it if the setting is on or was never stored.
+The page sends the background nothing.
 
 The background owns the content script. It registers `finder.js` and
 `watch.js` for every `http` and `https` page at `document_idle`, and runs
-them in the pages already open, when the permissions are held: as they are
-added, and as the extension starts or is installed. When they aren't held
-(never granted, taken back, or withheld by Firefox), it unregisters the
-script, tells the copies in open pages to stop, and clears every tab's
-badge. Changes are applied one at a time.
+them in the pages already open, while the badge runs: as the setting or
+the permissions change, and as the extension starts or is installed. When
+it doesn't (the setting is off, or the permissions were never granted,
+were taken back, or are withheld by Firefox), it unregisters the script,
+tells the copies in open pages to stop, and clears every tab's badge.
+Changes are applied one at a time.
 
 **The content script** (`watch.js`, run after `finder.js`, which does the
 looking) runs in the page's top frame, in the extension's isolated world.
@@ -686,14 +699,14 @@ every navigation and tab switch of a user who never turned the badge on.
 
 **Who may refresh it.** The background accepts `refresh-badge` only from
 this extension's content script in the top frame of a tab showing an
-`http` or `https` page, and only while the permissions are held. It
-carries nothing the background trusts: the origin comes from the browser.
-A message from a sub-frame, another extension or a page of this extension,
-or one that comes while the permissions aren't held, is ignored and never
-reaches kpa. A hostile page can still make the extension ask kpa about the
-page's own origin, at most about twice a second, by adding and removing a
-login form. The answer goes to the badge, never to the page, and the page
-can't read the badge.
+`http` or `https` page, and only while the badge runs. It carries nothing
+the background trusts: the origin comes from the browser. A message from a
+sub-frame, another extension or a page of this extension, or one that
+comes while the badge doesn't run, is ignored and never reaches kpa. A
+hostile page can still make the extension ask kpa about the page's own
+origin, at most about twice a second, by adding and removing a login form.
+The answer goes to the badge, never to the page, and the page can't read
+the badge.
 
 ## 6. The extension
 
@@ -770,26 +783,27 @@ One fill, from end to end:
    value into its field (§ 5.4). The popup closes once every value is
    written.
 
-The extension stores no cache, no logins and no setting of its own, since
-the badge's switch is the browser's record of the permissions. It keeps one
-thing, for five minutes and in memory: the pick of § 5.4.
+The extension stores no cache and no logins. It stores one setting, the
+badge's (§ 5.8), a boolean in the browser's local storage, which the
+browser keeps on disk in the profile. It keeps one other thing, for five
+minutes and in memory: the pick of § 5.4.
 
 ### 6.2 Permissions
 
 `activeTab`, `scripting`, `nativeMessaging` and `storage` (for § 5.4's
-pick), and no host permission granted. `activeTab` grants the tab the user
-opened the popup on, by the toolbar button or the shortcut: the page it
-shows and that page's frames of the same origin, until the tab moves to
-another page. Frames of another origin would need a host permission for
-each site, which kpa doesn't ask for. Of these, only `nativeMessaging`
-shows a warning when installing.
+pick and § 5.8's setting), and no host permission granted. `activeTab`
+grants the tab the user opened the popup on, by the toolbar button or the
+shortcut: the page it shows and that page's frames of the same origin,
+until the tab moves to another page. Frames of another origin would need
+a host permission for each site, which kpa doesn't ask for. Of these, only
+`nativeMessaging` shows a warning when installing.
 
 The manifest also declares `optional_host_permissions` for `http://*/*`
 and `https://*/*`, which the extension never asks for by itself: only the
 settings page's switch does, as the answer to the user's click, and the
-user can take them back there or in the browser's own settings. With them
-the background registers a content script (§ 5.8); the shipped manifest
-declares none, and has no `host_permissions`.
+user can take them back there or in the browser's own settings. With them,
+and the badge's setting on, the background registers a content script
+(§ 5.8); the shipped manifest declares none, and has no `host_permissions`.
 
 The extension has no declared content script, no web-accessible resource
 and no `externally_connectable` key, so no page can reach it or find it
@@ -1277,10 +1291,11 @@ everything it can do to the fields the extension reads and fills.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
   unlock prompt in flight. The answer's buffers in kpa and in the host are
   zeroized.
-- **Nothing persisted** (G-4). The extension stores nothing on disk and
-  keeps in memory, for five minutes, only the database and uuid of an entry
-  picked for a username (§ 5.4), none of which is an asset; and a fill's
-  log line names the entry and fields, never the site.
+- **Nothing persisted** (G-4). The extension stores on disk only the
+  badge's setting (§ 5.8) and keeps in memory, for five minutes, only the
+  database and uuid of an entry picked for a username (§ 5.4), none of
+  which is an asset; and a fill's log line names the entry and fields,
+  never the site.
 - **The socket's input is only data** (G-11). Requests are bounded, a
   malformed or flooding client is refused without crashing the daemon, and
   the decoder and the host's frame reader are fuzzed.
@@ -1453,11 +1468,13 @@ nix/
   focus (the field written last keeps it and isn't blurred, a kind left
   alone keeps it on the last field written, a field the page removes when
   the one before it is blurred is left alone), the badge (the
-  content script registered with the permissions and unregistered without
-  them, the counts, who may refresh it), the content script, the settings
-  page against fakes, and the manifests (permissions, optional host
-  permissions exactly `http` and `https`, no content script, each icon a
-  PNG of the size it names).
+  content script registered while the setting is on and the permissions
+  are held and unregistered otherwise, the counts, who may refresh it),
+  the content script, the settings page against fakes (the switch, the
+  setting stored before the request, a declined request, the permissions
+  changed in the browser's settings), and the manifests (permissions,
+  optional host permissions exactly `http` and `https`, no content script,
+  each icon a PNG of the size it names).
   CI runs them in its `extension` job, which also builds both trees.
 - **Finding and filling the fields**, in a flake check (`extension-find`)
   that runs `find.js` and `fill.js` in headless Chromium and Firefox,
@@ -1534,10 +1551,11 @@ nix/
     stands in for the tab access a click gives and for the user allowing
     the badge in the settings, a prompt a headless browser can't answer
     (the Node tests cover the grant and its revocation with fakes). The
-    test asserts that the shipped trees have no host permission, exactly
-    the optional hosts `http://*/*` and `https://*/*`, no declared content
-    script, the settings page, no web-accessible resource, no
-    `externally_connectable` key, and only the extension's own files.
+    copy stores no setting, which counts as the badge on. The test asserts
+    that the shipped trees have no host permission, exactly the optional
+    hosts `http://*/*` and `https://*/*`, no declared content script, the
+    settings page, no web-accessible resource, no `externally_connectable`
+    key, and only the extension's own files.
   - The unlock prompt is a script that writes down what it was asked and
     answers with a throwaway password. The pages are plain HTTP on
     `*.localhost` names, which a browser resolves to the machine itself;

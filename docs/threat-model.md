@@ -378,15 +378,16 @@ for a channel and G-4 for anything persistent:
      the read and puts it back.
   5. Keeping memory out of swap is the host's (ASM-6): kpa does not lock
      its memory.
-  6. The browser extension stores nothing on disk: no cache, no logins,
-     and no setting of its own, since the badge's switch is the browser's
-     record of the permissions. The one thing it keeps, for five minutes
-     and in the browser's session memory, is the database name and uuid of
-     an entry picked for a username, none of A-1–A-3 (§ 2). The host keeps
-     no file, and the buffer it reads an answer into is zeroized after each
-     frame (G-6). While the badge is on, the browser keeps the content
-     script's registration in the profile; it names the extension's own
-     files and the pages it runs on, none of A-1–A-3.
+  6. The browser extension stores no cache and no logins. Its one setting,
+     `badge` (whether the user turned the badge on), is a boolean in the
+     browser's local storage, on disk in the profile. The one other thing
+     it keeps, for five minutes and in the browser's session memory, is
+     the database name and uuid of an entry picked for a username, none of
+     A-1–A-3 (§ 2). The host keeps no file, and the buffer it reads an
+     answer into is zeroized after each frame (G-6). While the badge is on,
+     the browser keeps the content script's registration in the profile; it
+     names the extension's own files and the pages it runs on, none of
+     A-1–A-3.
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
