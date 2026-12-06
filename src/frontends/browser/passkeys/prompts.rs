@@ -1,6 +1,6 @@
 //! What the approval prompt asks and what each of its lines means: a pure
 //! decision from the site and the passkeys that can answer (`docs/browser.md`
-//! § 7.4).
+//! § 7.5).
 //!
 //! The question and the meaning of each of its lines are made together, so the
 //! two can't disagree: the answer is the index of a line, and [`Menu::pick`]

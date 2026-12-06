@@ -300,7 +300,7 @@ pub enum Error {
     NoPasskey,
     /// The sign-in isn't one kpa serves: the site isn't the origin's host or a
     /// parent domain of it, the origin isn't secure, its host is an IP address,
-    /// or the frame isn't of the tab's origin (`docs/browser.md` § 7.4).
+    /// or the frame isn't of the tab's origin (`docs/browser.md` § 7.5).
     SiteMismatch,
     /// The user picked "use another authenticator" in the approval prompt.
     AnotherAuthenticator,

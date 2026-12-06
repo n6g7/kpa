@@ -284,8 +284,7 @@ covers every unlocked database, each passkey and skipped entry says which
 database it is in, `locked` names the databases such a request could not scan,
 and one that names a locked database fails with `locked`. `not_served` names the
 databases whose passkeys are in the answer but that don't set `serve_passkeys`,
-which the browser extension can therefore not sign in with; it is left out when
-there are none. Like `list`, it
+which kpa therefore doesn't sign in with; it is left out when there are none. Like `list`, it
 returns titles to the caller and keeps them out of the daemon's log. Unlike
 `list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
 database unlocked.

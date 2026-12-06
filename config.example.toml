@@ -91,8 +91,9 @@ prompt_timeout = "60s"
 
 # Every database offers its logins to the browser extension unless it sets
 # `serve_logins = false` (docs/browser.md). A database offers its passkeys
-# only when it sets `serve_passkeys = true`: the extension then signs a page
-# in with one, after the user approves it on screen. When every database sets
+# only when it sets `serve_passkeys = true`: kpa then signs a page in to a
+# site with one when the browser socket is asked to, after the user approves
+# it on screen. The extension doesn't ask yet. When every database sets
 # `serve_logins = false` and none sets `serve_passkeys = true`, kpa opens no
 # browser socket. A misspelt key in a `[[database]]` is a config error naming
 # it.

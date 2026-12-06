@@ -99,9 +99,9 @@ pub struct DatabaseConfig {
     #[serde(default = "default_serve_logins")]
     pub serve_logins: bool,
 
-    /// Serve this database's passkeys to the browser extension, which signs
-    /// in with them after an approval on screen (`docs/browser.md` § 8).
-    /// Off unless the database opts in.
+    /// Sign pages in to sites with this database's passkeys, over the browser
+    /// socket and after an approval on screen (`docs/browser.md` § 8). Off
+    /// unless the database opts in.
     #[serde(default)]
     pub serve_passkeys: bool,
 

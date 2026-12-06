@@ -299,11 +299,13 @@ asked). They are different protocols with different refusals.
   own four steps with its own refusals. The sign flow, turns, backoff and hints
   are [`ssh-agent.md`](./ssh-agent.md)'s.
 - **`browser`** is the browser socket: what the browser extension's native
-  messaging host relays. It lists the logins that match a page's origin, searches them by
-  what the user types, answers a `fill` with only the fields it names, and unlocks a database from the
-  extension's popup. A protocol of its own, with a version of its own, and its own
-  matching rule and gate: [`browser.md`](./browser.md). It and `control` share
-  `transport`, the one-request socket, and `authz`'s gate for a secret.
+  messaging host relays. It lists the logins that match a page's origin,
+  searches them by what the user types, answers a `fill` with only the fields
+  it names, unlocks a database from the extension's popup, and signs a page in
+  to a site with a passkey after the user approves it on screen. A protocol of
+  its own, with a version of its own, and its own matching rule and gate:
+  [`browser.md`](./browser.md). It and `control` share `transport`, the
+  one-request socket, and `authz`'s gate for a secret.
 - **`tray`** is a StatusNotifierItem over D-Bus (`ksni`): icon, tooltip and a
   per-database Lock / Unlock menu. No tray host, or one that disappears and
   returns, is a normal state. It has no requester, so its one gate is
@@ -500,23 +502,23 @@ key material to disk, and `fs.suid_dumpable`, are properties of the machine, not
 of kpa.
 
 **What a log line may contain.** The operation, the database name, the error
-kind, and for a copy or a fill the field names and the entry's title (so the log
-says which secret left; never the site a fill was for, whose host is in the
+kind, and for a copy or a fill the field names and the entry's title (so the
+log says which secret left; never the site a fill was for, whose host is in the
 entry's URL). For a passkey sign-in that was signed, or refused after its
 approval prompt was up: the site's id, which is the host the request asked to
 sign in to and not an entry's URL, the database and the outcome, never the
 account's name, the entry's title or the credential id; a request handed back
-to the browser is logged at `debug` and without the site. For a signature: the key's fingerprint and the `name` its
-`[[database.ssh_key]]` override gives it, never the entry's title; its purpose,
-connection class, destination and, on a forwarded connection, forwarding host
-(each by fingerprint, led by the name the daemon's `known_hosts` gives it, if it
-gives one); and the outcome. Never passwords,
-protected fields (a protected title is replaced by the entry's uuid), usernames,
-URLs or any other vault content, at any level: a log outlives the unlocked
-session and ends up somewhere far less guarded than the socket (threat model
-TB-7). Reads (`status`, `list`, the browser socket's `logins`, the agent's
-`REQUEST_IDENTITIES`) are not logged, and control characters are escaped, so a
-crafted name can't forge a second line.
+to the browser is logged at `debug` and without the site. For a signature: the
+key's fingerprint and the `name` its `[[database.ssh_key]]` override gives it,
+never the entry's title; its purpose, connection class, destination and, on a
+forwarded connection, forwarding host (each by fingerprint, led by the name the
+daemon's `known_hosts` gives it, if it gives one); and the outcome. Never
+passwords, protected fields (a protected title is replaced by the entry's
+uuid), usernames, URLs or any other vault content, at any level: a log outlives
+the unlocked session and ends up somewhere far less guarded than the socket
+(threat model TB-7). Reads (`status`, `list`, the browser socket's `logins`,
+the agent's `REQUEST_IDENTITIES`) are not logged, and control characters are
+escaped, so a crafted name can't forge a second line.
 Every line goes through `log::log`, the one function to audit.
 
 **Non-goals:** kpa does not defend against an attacker who already has code
@@ -554,10 +556,11 @@ path = "~/vault/work.kdbx"
 or `keyfile` expands to `$HOME`; `~user/` is refused, and other relative paths
 resolve against the daemon's working directory.
 
-**What a prompt program is given.** Every prompt kpa runs as a program (`prompt`,
-for `kpa unlock`, the tray, an unlock the SSH agent raises and one the browser
-extension's popup raises, `ssh_agent.confirm_prompt` and
-`passkeys.confirm_prompt`) runs with two environment variables, and never with anything in its argv:
+**What a prompt program is given.** Every prompt kpa runs as a program
+(`prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises and one
+the browser extension's popup raises, `ssh_agent.confirm_prompt` and
+`passkeys.confirm_prompt`) runs with two environment variables, and never with
+anything in its argv:
 
 - `KPA_PROMPT_MESSAGE`: the question as one line of text.
 - `KPA_PROMPT_DATA`: the pieces the message is made of, as one line of JSON, for

@@ -1,5 +1,5 @@
 //! The client data kpa writes and signs: what a browser writes of a sign-in
-//! for the site to check (`docs/browser.md` § 7.4). The page doesn't write it,
+//! for the site to check (`docs/browser.md` § 7.5). The page doesn't write it,
 //! so what it says is what kpa checked.
 
 use base64::Engine as _;

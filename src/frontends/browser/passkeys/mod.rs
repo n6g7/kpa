@@ -1,4 +1,4 @@
-//! The `passkey_sign_in` op (`docs/browser.md` § 7.4): signs a page in to a
+//! The `passkey_sign_in` op (`docs/browser.md` § 7.5): signs a page in to a
 //! site with a passkey a database holds, after the user approves it on screen.
 //! One file for each thing it decides or does:
 //!

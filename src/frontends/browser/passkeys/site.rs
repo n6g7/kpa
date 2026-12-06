@@ -1,6 +1,6 @@
 //! Whether kpa serves a sign-in request at all: a decision from the page's
 //! origin and the site the page named, before any database is read
-//! (`docs/browser.md` § 7.4).
+//! (`docs/browser.md` § 7.5).
 
 use crate::frontends::browser::origin::{Host, Origin, Scheme};
 

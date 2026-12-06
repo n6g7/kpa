@@ -1,4 +1,4 @@
-//! The sign-in flow, after the gate (`docs/browser.md` § 7.4): the request is
+//! The sign-in flow, after the gate (`docs/browser.md` § 7.5): the request is
 //! checked, the passkeys that can answer are found, the user approves one on
 //! screen, it signs, and a line is logged.
 //!
@@ -67,8 +67,8 @@ impl Api {
     /// refusal doesn't. One sign-in that was signed, and one refused after the
     /// prompt was up, are logged with the site's id and the database; a
     /// request handed back to the browser is logged at `debug` and without the
-    /// site, since with passkeys on the extension sends kpa every site's
-    /// request and the log is no record of them.
+    /// site: a client is expected to send kpa the passkey requests of every
+    /// site, and the log is no record of them.
     pub(in crate::frontends::browser) fn passkey_sign_in(
         &self,
         request: &SignInRequest,
