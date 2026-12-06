@@ -85,14 +85,14 @@ in
       description = ''
         Settings written to kpa's config file, in the shape documented by
         `config.example.toml` in the kpa repository (`idle_timeout`,
-        `clipboard_timeout`, `prompt`, `prompt_timeout`, and one
+        `clipboard_timeout`, `password_prompt`, `password_prompt_timeout`, and one
         `[[database]]` table per vault).
       '';
       example = lib.literalExpression ''
         {
           idle_timeout = "30m";
           clipboard_timeout = "30s";
-          prompt = [ "sh" "-c" "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\"" ];
+          password_prompt = [ "sh" "-c" "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\"" ];
           database = [
             { name = "personal"; path = "/home/you/passwords.kdbx"; }
           ];
@@ -214,7 +214,7 @@ in
           # Wayland socket for the clipboard), never execs another program
           # itself, and needs no writable+executable memory. The one path
           # that breaks that pattern is `unlock`, which execs the configured
-          # `prompt` command (`config.example.toml`'s `prompt`, e.g. a
+          # `password_prompt` command (`config.example.toml`'s, e.g. a
           # dmenu-style picker) as a child that inherits every directive
           # below — each one here was checked against that child, not just
           # against kpa itself:

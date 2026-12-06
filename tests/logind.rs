@@ -765,7 +765,7 @@ fn the_display_session_state_gates_prompts_and_a_lock_ends_them_over_a_bus() {
         common::PASSWORD
     );
     let config = Config::parse(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", {script:?}]\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", {script:?}]\n\
          [[database]]\nname = \"personal\"\npath = {:?}\n",
         common::password_db().display().to_string()
     ))

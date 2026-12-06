@@ -19,7 +19,7 @@ fn daemon() -> InProcessDaemon {
     let ssh = common::ssh_db().display().to_string();
     let other = common::password_db().display().to_string();
     InProcessDaemon::start(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [[database]]\nname = \"personal\"\npath = \"{ssh}\"\n\n\
          [[database]]\nname = \"work\"\npath = \"{ssh}\"\n\n\
          [[database]]\nname = \"archive\"\npath = \"{other}\"\n",

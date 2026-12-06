@@ -224,7 +224,7 @@ walks the three cases.
 
 **Refusals and bounds.** An unlock for a database whose unlock is already in
 progress is `unlock_in_progress` even from a requester who couldn't be asked:
-the claim is taken before authorization. A prompt is ended by `prompt_timeout`
+the claim is taken before authorization. A prompt is ended by `password_prompt_timeout`
 (default 60 s) or by a lock of its database, and prompts share one queue, so a
 prompt still waiting its turn is cancelled the moment its database locks.
 
@@ -536,8 +536,8 @@ key.
 
 ```toml
 idle_timeout = "30m"
-prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-prompt_timeout = "60s"         # an unanswered prompt is killed after this
+password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
+password_prompt_timeout = "60s" # an unanswered prompt is killed after this
 clipboard_timeout = "30s"
 log_level = "info"             # error | warn | info | debug
 
@@ -551,13 +551,19 @@ name = "work"
 path = "~/vault/work.kdbx"
 ```
 
-`prompt` runs exactly as configured; what the unlock is about reaches it through
-`KPA_PROMPT_MESSAGE` in its environment, not its argv. A leading `~/` in `path`
-or `keyfile` expands to `$HOME`; `~user/` is refused, and other relative paths
-resolve against the daemon's working directory.
+`password_prompt` runs exactly as configured; what the unlock is about reaches
+it through `KPA_PROMPT_MESSAGE` in its environment, not its argv. Each kind of
+prompt has a setting named for it (`password_prompt`, `ssh_agent.confirm_prompt`,
+`passkeys.confirm_prompt`), and a timeout beside it (`password_prompt_timeout`,
+`confirm_prompt_timeout`); the approval prompts' timeouts are
+`password_prompt_timeout` unless set. A key kpa doesn't read, at the top level
+or in a table, is an error naming the keys there are, so a setting under a
+wrong name can't stay at its default. A leading `~/` in `path` or `keyfile`
+expands to `$HOME`; `~user/` is refused, and other relative paths resolve
+against the daemon's working directory.
 
 **What a prompt program is given.** Every prompt kpa runs as a program
-(`prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises and one
+(`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises and one
 the browser extension's popup raises, `ssh_agent.confirm_prompt` and
 `passkeys.confirm_prompt`) runs with two environment variables, and never with
 anything in its argv:
@@ -600,8 +606,8 @@ end its own quotation. Nor is a login's user escaped further: the message
 writes each of its characters that isn't an ASCII letter, digit, `.`, `_` or
 `-` as an escape, and the data holds the user as the other strings are.
 
-A program knows how it is asked from the setting it is configured in (`prompt`
-asks for a value it prints, `ssh_agent.confirm_prompt` for one of the lines on
+A program knows how it is asked from the setting it is configured in
+(`password_prompt` asks for a value it prints, `ssh_agent.confirm_prompt` for one of the lines on
 its stdin, `passkeys.confirm_prompt` for one of the lines on its stdin too,
 which are the choices of the question: `Allow`, `Use another authenticator` and
 `Deny`, or an account's line and the last two), so one program used for several

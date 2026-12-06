@@ -238,7 +238,7 @@ decided), then `no_prompt`. `no_display` is `copy`'s, `no_prompt` is
 On the terminal the daemon writes the prompt's message with echo off, reads
 one line and puts the terminal back, so the master password goes from the
 user's keyboard to the daemon without crossing the socket or passing through
-the CLI. Like a screen prompt, any lock ends it, `prompt_timeout` applies,
+the CLI. Like a screen prompt, any lock ends it, `password_prompt_timeout` applies,
 and so does the requester closing its connection. It doesn't wait in the
 screen prompt queue, and each database still allows one unlock at a time.
 `kpa unlock` waits for the daemon to close the connection after `^C`, so the

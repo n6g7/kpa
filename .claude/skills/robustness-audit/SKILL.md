@@ -58,7 +58,7 @@ Two practical notes for this repo: the toolchain comes from the flake, so
 prefix commands with `nix develop -c` when not already in the dev shell; and
 the daemon asks for the master password through its prompt program, or on
 a terminal the request passes, so driving the `kpa` binary takes a config
-whose `prompt` prints the fixture's password, or a pty for
+whose `password_prompt` prints the fixture's password, or a pty for
 `kpa unlock --tty`. Calling `kpa::databases` from the harness
 (`Databases::begin_unlock`, then `finish` with the password, as
 `tests/common/mod.rs` does) avoids the problem entirely and is usually the

@@ -51,7 +51,7 @@ impl Backends {
     pub fn real(config: &Config) -> Backends {
         Backends {
             clipboard: Box::new(WaylandBackend),
-            unlock_prompt: Arc::new(SecretProgram::new(config.prompt.clone())),
+            unlock_prompt: Arc::new(SecretProgram::new(config.password_prompt.clone())),
             confirm_prompt: Arc::new(ConfirmProgram::new(config.ssh_agent.confirm_prompt.clone())),
             passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
         }
@@ -103,7 +103,7 @@ pub fn build(
     let screen_unlock = Arc::new(Prompt::new(
         Arc::clone(&prompts),
         Arc::clone(&backends.unlock_prompt),
-        config.prompt_timeout,
+        config.password_prompt_timeout,
     ));
     let tray = Tray::new(
         Arc::clone(&databases),

@@ -40,15 +40,19 @@ impl Api {
             };
         log::debug(format_args!("prompting for {name:?}"));
         let question = Question::new(format!("Unlock {name}")).with("database", name);
-        let outcome = Prompt::new(Arc::clone(&self.prompts), backend, self.prompt_timeout)
-            .ask(&question, unlocking.unlock_token());
+        let outcome = Prompt::new(
+            Arc::clone(&self.prompts),
+            backend,
+            self.password_prompt_timeout,
+        )
+        .ask(&question, unlocking.unlock_token());
         let password = match outcome {
             Ok(PromptOutcome::Answer(password)) => password,
             Ok(PromptOutcome::Cancelled) => return Err(UnlockError::PromptCancelled { db: db() }),
             Ok(PromptOutcome::TimedOut) => {
                 log::info(format_args!(
                     "prompt for {name:?} unanswered after {:?}",
-                    self.prompt_timeout
+                    self.password_prompt_timeout
                 ));
                 return Err(UnlockError::PromptCancelled { db: db() });
             }
@@ -131,7 +135,7 @@ mod tests {
     fn fixture_timing_out_after(timeout: &str) -> Fixture {
         crate::frontends::control::testing::fixture_with(
             &["personal", "work"],
-            &format!("prompt_timeout = \"{timeout}\""),
+            &format!("password_prompt_timeout = \"{timeout}\""),
         )
     }
 
