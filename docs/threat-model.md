@@ -593,8 +593,16 @@ KDBX3 and KDBX4 files are read, and every other format `keepass` parses
 is used; a database file is read only if it is a regular file of at most
 128 MiB, and a keyfile only if it is one of at most 16 MiB, so a FIFO or a
 device can't hold an unlock; a header that asks for more than 2^30 AES
-rounds, 1 GiB of Argon2 memory, 256 Argon2 lanes or 32 GiB of Argon2 memory
-passes (memory times iterations) is refused before any key derivation. In
+rounds, 1 GiB of Argon2 memory, 256 Argon2 lanes, 32 GiB of Argon2 memory
+passes (memory times iterations) or 2^18 Argon2 lane passes (iterations
+times lanes) is refused before any key derivation. The last bounds the
+threads `keepass` spawns, one per lane for each slice of each iteration,
+which cost time however little memory a lane has: its worst case measures
+about 40 s of wall time on a 12-core machine, and the memory-pass
+ceiling's about 30 s. The settings clients write are far below it: KeePass
+defaults to 2 iterations on 2 lanes, KeePassXC to 10 on up to 4, and a
+one-second benchmark of 64 MiB on 32 lanes measures about 2000 lane
+passes. In
 scope, by severity: memory corruption or code execution; one database's
 file affecting another database's state; a tampered file that opens with
 altered content (KDBX3's header is authenticated only by `Meta/HeaderHash`,

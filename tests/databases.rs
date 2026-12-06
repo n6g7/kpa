@@ -554,6 +554,12 @@ fn a_key_derivation_above_the_ceiling_is_refused_at_once() {
             kdbx4_argon2d(1 << 20, 1, 1 << 24),
             KdfCeiling::Argon2Parallelism,
         ),
+        // At the ceiling of memory passes (32 GiB) and over that of the
+        // threads they take.
+        (
+            kdbx4_argon2d(2 << 20, 16384, 256),
+            KdfCeiling::Argon2LanePasses,
+        ),
     ];
     for (header, ceiling) in cases {
         fs::write(&path, &header).expect("failed to write the header");
@@ -576,6 +582,7 @@ fn a_key_derivation_above_the_ceiling_is_refused_at_once() {
         kdbx3_aes(1 << 30),
         kdbx4_aes(1 << 30),
         kdbx4_argon2d(1 << 30, 32, 256),
+        kdbx4_argon2d(2 << 20, 1024, 256),
     ] {
         fs::write(&path, &header).expect("failed to write the header");
         assert!(

@@ -28,15 +28,24 @@ const MAX_AES_ROUNDS: u64 = 1 << 30;
 /// fails aborts the daemon.
 const MAX_ARGON2_MEMORY: u64 = 1 << 30;
 
-/// Most lanes (parallelism) Argon2 may be asked for. Each runs on a thread
-/// of its own.
+/// Most lanes (parallelism) Argon2 may be asked for. `keepass` runs each on
+/// a thread of its own.
 const MAX_ARGON2_PARALLELISM: u32 = 256;
 
 /// Most Argon2 work, in bytes of memory processed: the memory times the
-/// iterations, since every iteration passes over all of it. The time is
-/// proportional to this, so it bounds how long an unlock can keep its core
-/// and its claim (roughly a second per GiB and lane).
+/// iterations, since every iteration passes over all of it. Hashing memory
+/// takes under a second per GiB on one core, so this is about 30 seconds of
+/// one core.
 const MAX_ARGON2_WORK: u64 = 32 << 30;
+
+/// Most Argon2 lane passes: the iterations times the lanes. `keepass` runs
+/// the lanes of an iteration in parallel and spawns a thread per lane for
+/// each of its four slices, however little memory a lane has. The time that
+/// takes follows this, not the memory (with 8 KiB a lane, `MAX_ARGON2_WORK`
+/// alone would allow 16384 iterations of 256 lanes: about 50 minutes), at
+/// about 0.14 ms per lane pass on a 12-core machine, so this is about 40
+/// seconds.
+const MAX_ARGON2_LANE_PASSES: u64 = 1 << 18;
 
 /// Which ceiling a header is above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +54,7 @@ pub enum KdfCeiling {
     Argon2Memory,
     Argon2Parallelism,
     Argon2Work,
+    Argon2LanePasses,
 }
 
 impl std::fmt::Display for KdfCeiling {
@@ -65,6 +75,10 @@ impl std::fmt::Display for KdfCeiling {
                 f,
                 "more than {} GiB of Argon2 memory passes (memory times iterations)",
                 MAX_ARGON2_WORK >> 30
+            ),
+            KdfCeiling::Argon2LanePasses => write!(
+                f,
+                "more than {MAX_ARGON2_LANE_PASSES} Argon2 lane passes (iterations times lanes)"
             ),
         }
     }
@@ -192,11 +206,16 @@ fn check_dictionary(buffer: &[u8]) -> Result<(), KdfCeiling> {
         if lanes.is_some_and(|lanes| lanes > MAX_ARGON2_PARALLELISM) {
             return Err(KdfCeiling::Argon2Parallelism);
         }
-        match (memory, iterations) {
-            (Some(memory), Some(iterations))
-                if memory.saturating_mul(iterations) > MAX_ARGON2_WORK =>
+        if let (Some(memory), Some(iterations)) = (memory, iterations)
+            && memory.saturating_mul(iterations) > MAX_ARGON2_WORK
+        {
+            return Err(KdfCeiling::Argon2Work);
+        }
+        match (iterations, lanes) {
+            (Some(iterations), Some(lanes))
+                if iterations.saturating_mul(u64::from(lanes)) > MAX_ARGON2_LANE_PASSES =>
             {
-                Err(KdfCeiling::Argon2Work)
+                Err(KdfCeiling::Argon2LanePasses)
             }
             _ => Ok(()),
         }
@@ -347,6 +366,62 @@ mod tests {
             check4(&argon2(1 << 20, (MAX_ARGON2_WORK >> 20) + 1, 4)),
             Err(KdfCeiling::Argon2Work)
         );
+    }
+
+    /// The memory ceiling doesn't bound the threads `keepass` spawns, one
+    /// per lane for each slice of each iteration: with the least memory a
+    /// lane may have (8 KiB) it allows 16384 iterations of 256 lanes, a
+    /// vault that takes an hour to open. The iterations times the lanes are
+    /// capped as well, and the settings clients write are far below it.
+    #[test]
+    fn argon2_lane_passes_are_capped() {
+        // 2 MiB of 256 lanes, 16384 iterations: 32 GiB of memory passes, which
+        // the work ceiling lets through, and over four million lane passes.
+        assert_eq!(
+            check4(&argon2(2 << 20, 16384, 256)),
+            Err(KdfCeiling::Argon2LanePasses)
+        );
+
+        let at_ceiling = MAX_ARGON2_LANE_PASSES / 256;
+        assert_eq!(check4(&argon2(2 << 20, at_ceiling, 256)), Ok(()));
+        assert_eq!(
+            check4(&argon2(2 << 20, at_ceiling + 1, 256)),
+            Err(KdfCeiling::Argon2LanePasses)
+        );
+        assert_eq!(
+            check4(&argon2(16 << 10, MAX_ARGON2_LANE_PASSES / 2 + 1, 2)),
+            Err(KdfCeiling::Argon2LanePasses)
+        );
+        assert_eq!(
+            check4(&argon2(64 << 20, u64::MAX, 256)),
+            Err(KdfCeiling::Argon2Work),
+            "the work ceiling is checked first"
+        );
+        assert_eq!(
+            check4(&argon2(0, u64::MAX, 256)),
+            Err(KdfCeiling::Argon2LanePasses),
+            "iterations times lanes doesn't overflow"
+        );
+
+        // What clients write: KeePass's defaults (64 MiB, 2 iterations,
+        // 2 lanes) and KeePassXC's (64 MiB, 10 iterations, up to 4 lanes);
+        // and a one-second benchmark of 64 MiB, which comes to about 60
+        // iterations on 4, 16 or 32 lanes, taken at 500, the most the work
+        // ceiling allows.
+        for (memory, iterations, lanes) in [
+            (64 << 20, 3, 4),
+            (64 << 20, 2, 2),
+            (64 << 20, 10, 4),
+            (64 << 20, 500, 4),
+            (64 << 20, 500, 16),
+            (64 << 20, 500, 32),
+        ] {
+            assert_eq!(
+                check4(&argon2(memory, iterations, lanes)),
+                Ok(()),
+                "M={memory} I={iterations} P={lanes}"
+            );
+        }
     }
 
     /// What can't be read is left to `keepass`, which fails on it before it
