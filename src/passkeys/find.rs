@@ -47,15 +47,6 @@ use super::reason::SkipReason;
 use crate::databases::{Entry, Open, Secret, Value, fields};
 use crate::host_name;
 
-const RELYING_PARTY: &str = "KPEX_PASSKEY_RELYING_PARTY";
-const CREDENTIAL_ID: &str = "KPEX_PASSKEY_CREDENTIAL_ID";
-/// What an older client calls the credential id.
-const OLDER_CREDENTIAL_ID: &str = "KPEX_PASSKEY_GENERATED_USER_ID";
-const USER_HANDLE: &str = "KPEX_PASSKEY_USER_HANDLE";
-const PASSKEY_USERNAME: &str = "KPEX_PASSKEY_USERNAME";
-/// What an older client calls the passkey's username.
-const OLDER_PASSKEY_USERNAME: &str = "KPXC_PASSKEY_USERNAME";
-
 /// The longest credential id WebAuthn allows, in bytes.
 pub(super) const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 /// The longest user handle WebAuthn allows, in bytes.
@@ -116,7 +107,10 @@ pub fn scan(open: &Open) -> Scan {
     for entry in open.entries().filter(|entry| !entry.in_recycle_bin()) {
         // Most entries of a vault hold no passkey: they are left before
         // anything is collected from them.
-        if !entry.fields().any(|field| field.key == RELYING_PARTY) {
+        if !entry
+            .fields()
+            .any(|field| field.key == fields::PASSKEY_RELYING_PARTY)
+        {
             continue;
         }
         let (attributes, private_key) = fields_of(&entry);
@@ -189,9 +183,10 @@ fn read(
             .iter()
             .find(|attribute| attribute.key == key && !attribute.value.is_empty())
     };
-    let relying_party = get(RELYING_PARTY)?;
-    let credential_id = get(OLDER_CREDENTIAL_ID).or_else(|| get(CREDENTIAL_ID))?;
-    let user_handle = get(USER_HANDLE)?;
+    let relying_party = get(fields::PASSKEY_RELYING_PARTY)?;
+    let credential_id =
+        get(fields::OLDER_PASSKEY_CREDENTIAL_ID).or_else(|| get(fields::PASSKEY_CREDENTIAL_ID))?;
+    let user_handle = get(fields::PASSKEY_USER_HANDLE)?;
     if !has_private_key {
         return None;
     }
@@ -227,7 +222,7 @@ fn read(
     // The passkey's own username, which the older name takes the place of,
     // then the entry's username, then its title: the first the user didn't
     // mark protected.
-    let username = get(OLDER_PASSKEY_USERNAME).or_else(|| get(PASSKEY_USERNAME));
+    let username = get(fields::OLDER_PASSKEY_USERNAME).or_else(|| get(fields::PASSKEY_USERNAME));
     let account = [username, get(fields::USERNAME), get(fields::TITLE)]
         .into_iter()
         .find_map(shown)
