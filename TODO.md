@@ -44,6 +44,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
+- [ ] Quick unlock on macOS: keep the master password behind Touch ID, with a TTL, to make unlocking easier (`docs/macos.md` § 2)
 
 ## Done
 
