@@ -20,8 +20,9 @@
 //! as base64url or standard base64, with or without padding.
 //!
 //! An entry that holds a passkey is served unless it is skipped, for the first
-//! of these: its site id is not a host name (letters, digits, `-` and `_`
-//! between non-empty labels, at most 253 bytes) or is an IP address; its
+//! of these: its site id is not a host name in the form a page's host is read
+//! in (`host_name::is_canonical`: lower case, no trailing dot) or is an IP
+//! address; its
 //! credential id or user handle is not base64; its key is not PKCS#8 that
 //! parses, is for an algorithm other than ES256 (P-256), EdDSA (Ed25519) or
 //! RS256 (RSA), or is an RSA key of under 2048 bits. Each is reported with its
@@ -47,6 +48,7 @@ use super::Passkey;
 use super::decode;
 use super::key::{self, Algorithm, KeyError, MIN_RSA_BITS};
 use crate::databases::{Entry, Open, Secret, Value, fields};
+use crate::host_name;
 
 const RELYING_PARTY: &str = "KPEX_PASSKEY_RELYING_PARTY";
 const CREDENTIAL_ID: &str = "KPEX_PASSKEY_CREDENTIAL_ID";
@@ -58,10 +60,6 @@ const USERNAME: &str = "KPEX_PASSKEY_USERNAME";
 const OLDER_USERNAME: &str = "KPXC_PASSKEY_USERNAME";
 const BACKUP_ELIGIBLE: &str = "KPEX_PASSKEY_FLAG_BE";
 const BACKED_UP: &str = "KPEX_PASSKEY_FLAG_BS";
-
-/// The most bytes a name may have as a host (RFC 1035): a longer one is no
-/// host, and a prompt can show any host whole.
-const MAX_HOST_NAME_LEN: usize = 253;
 
 /// One string field of an entry that has a value, as [`read`] takes it. A
 /// field that only derives, the private key's included, is not one.
@@ -281,17 +279,13 @@ fn flag(attribute: Option<&Attribute<'_>>) -> bool {
 }
 
 /// Whether `relying_party` can be a site's id: a host name that isn't an IP
-/// address. A host name is letters, digits, `-` and `_` between non-empty
-/// labels, at most 253 bytes (`docs/browser.md` § 4.1). An address is what
-/// `url` reads as one, `127.1` and `0x7f.1` included.
+/// address, as a page's host is read (`docs/browser.md` § 4.1). It is taken as
+/// stored, so one that isn't in canonical form (an upper-case letter, a dot at
+/// the end) is no host name: a page's host never reads like it, so it could
+/// never match. An address is what `url` reads as one, `127.1` and `0x7f.1`
+/// included.
 fn check_site(relying_party: &str) -> Result<(), SkipReason> {
-    let label_ok = |label: &str| {
-        !label.is_empty()
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    };
-    if relying_party.len() > MAX_HOST_NAME_LEN || !relying_party.split('.').all(label_ok) {
+    if !host_name::is_canonical(relying_party) {
         return Err(SkipReason::NotAHostName);
     }
     match url::Host::parse(relying_party) {
@@ -677,7 +671,9 @@ mod tests {
             "[::1]",
             "::1",
             "999.1.1.1",
-            &"a".repeat(MAX_HOST_NAME_LEN + 1),
+            &"a".repeat(254),
+            "GitHub.com",
+            "github.COM",
         ] {
             assert_eq!(
                 skipped(passkey(not_a_host_name, &es256_key())),
@@ -698,7 +694,7 @@ mod tests {
     #[test]
     fn host_names_are_served() {
         let name_of_253_bytes = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "a".repeat(61));
-        assert_eq!(name_of_253_bytes.len(), MAX_HOST_NAME_LEN);
+        assert_eq!(name_of_253_bytes.len(), 253);
         for name in [
             "github.com",
             "localhost",
