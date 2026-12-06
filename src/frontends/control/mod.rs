@@ -1,5 +1,5 @@
 //! kpa's own socket: the front end `kpa status`, `unlock`, `lock`, `list`,
-//! `copy` and `ssh keys` talk to. [`Api`] answers each request against the
+//! `copy`, `ssh keys` and `passkeys` talk to. [`Api`] answers each request against the
 //! databases, and [`CopyState`] ends a clipboard offer when the unlock it came
 //! from is locked. The connections are the [`transport`](crate::transport)'s.
 
@@ -10,6 +10,7 @@ mod authz;
 mod copy;
 mod handler;
 mod offer;
+mod passkeys;
 #[cfg(test)]
 mod testing;
 mod unlock;
@@ -99,6 +100,7 @@ impl Api {
             Op::SshPending => Response::SshPending(self.ssh_pending()),
             Op::SshApprove(approve) => Response::SshApprove(self.ssh_approve(approve)),
             Op::SshGrants => Response::SshGrants(self.ssh_grants()),
+            Op::Passkeys(passkeys) => Response::Passkeys(self.passkeys(passkeys)),
         }
     }
 

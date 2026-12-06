@@ -331,11 +331,13 @@ for a channel and G-4 for anything persistent:
   out through `Secret::reveal` alone, which `clippy.toml` disallows, so
   `clippy -D warnings`, which CI runs, fails on any call that does not carry
   an `#[allow(clippy::disallowed_methods)]` with a comment saying what it
-  derives. Outside tests, those allows are `otp`'s and, in `ssh`, the one on
-  the helper in `ssh::keys` that every read of an attachment goes through.
+  derives. Outside tests, those allows are `otp`'s, in `ssh` the one on
+  the helper in `ssh::keys` that every read of an attachment goes through, and
+  in `passkeys` the one on the helper in `passkeys::find` that every read of a
+  passkey's private key goes through.
   `databases` decides only what KeePass's own convention decides
-  (the fields keyed `otp` and `TimeOtp-Secret*` and every attachment are
-  derive-only), and applies
+  (the fields keyed `otp`, `TimeOtp-Secret*` and `KPEX_PASSKEY_PRIVATE_KEY_PEM`
+  and every attachment are derive-only), and applies
   no rule about what a front end may show.
 
   **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is

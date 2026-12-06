@@ -1348,6 +1348,314 @@ fn copy_of_totp_without_a_valid_otp_field_is_field_empty() {
     }
 }
 
+/// Passkeys (`docs/passkeys.md`) in `common::passkeys_db()`, which `personal`
+/// and `work` both configure, and a third database, `archive`, that stays
+/// locked.
+mod passkeys {
+    use std::process::{Command, Output};
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use serde_json::{Value, json};
+
+    use super::{InProcessDaemon, common};
+
+    fn daemon() -> InProcessDaemon {
+        let passkeys = common::passkeys_db().display().to_string();
+        let other = common::password_db().display().to_string();
+        InProcessDaemon::start(&format!(
+            "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+             [[database]]\nname = \"personal\"\npath = \"{passkeys}\"\n\n\
+             [[database]]\nname = \"work\"\npath = \"{passkeys}\"\n\n\
+             [[database]]\nname = \"archive\"\npath = \"{other}\"\n",
+            password = common::PASSWORD,
+        ))
+    }
+
+    fn unlocked(names: &[&str]) -> InProcessDaemon {
+        let daemon = daemon();
+        for name in names {
+            assert_eq!(daemon.run(&["unlock", name])["ok"], true);
+        }
+        daemon
+    }
+
+    fn kpa(daemon: &InProcessDaemon, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kpa"))
+            .arg("--socket")
+            .arg(&daemon.socket)
+            .args(args)
+            .output()
+            .expect("failed to spawn kpa")
+    }
+
+    fn stdout(output: &Output) -> String {
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout.clone()).expect("output is UTF-8")
+    }
+
+    /// What `passkeys` reports for `db`'s entries, by title: the site (null
+    /// when absent), the account and the algorithm.
+    fn found_by_title(response: &Value, db: &str) -> Vec<(String, Option<String>, String, String)> {
+        let mut found: Vec<_> = response["passkeys"]
+            .as_array()
+            .expect("a passkeys array")
+            .iter()
+            .filter(|passkey| passkey["db"] == db)
+            .map(|passkey| {
+                (
+                    passkey["title"].as_str().expect("a title").to_string(),
+                    passkey
+                        .get("site")
+                        .map(|site| site.as_str().expect("text").to_string()),
+                    passkey["account"].as_str().expect("an account").to_string(),
+                    passkey["algorithm"]
+                        .as_str()
+                        .expect("an algorithm")
+                        .to_string(),
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Every passkey the vault serves, with its site, account and the
+    /// algorithm of its key, each as the client wrote it; the entries it can't
+    /// serve with why; and nothing of what isn't current or isn't a passkey.
+    #[test]
+    fn passkeys_lists_what_the_vault_holds() {
+        let daemon = unlocked(&["personal"]);
+
+        let response = daemon.run(&["passkeys"]);
+
+        assert_eq!(response["ok"], true, "{response}");
+        let entry = |title: &str, site: Option<&str>, account: &str, algorithm: &str| {
+            (
+                title.to_string(),
+                site.map(str::to_string),
+                account.to_string(),
+                algorithm.to_string(),
+            )
+        };
+        assert_eq!(
+            found_by_title(&response, "personal"),
+            [
+                entry("Git host", Some("git.example.org"), "alice-ci", "EdDSA"),
+                entry("GitHub", Some("github.com"), "alice", "ES256"),
+                // The site id is protected: left out, and the passkey is
+                // still there.
+                entry("Hidden site", None, "dave", "ES256"),
+                entry("Mail", Some("mail.example.net"), "carol", "RS256"),
+            ]
+        );
+
+        let mut skipped: Vec<(&str, &str)> = response["skipped"]
+            .as_array()
+            .expect("a skipped array")
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry["db"], "personal");
+                (
+                    entry["title"].as_str().expect("a title"),
+                    entry["reason"].as_str().expect("a reason"),
+                )
+            })
+            .collect();
+        skipped.sort();
+        assert_eq!(
+            skipped,
+            [
+                ("Old forum", "an algorithm kpa doesn't sign with"),
+                ("Router", "a site id that is an IP address"),
+                ("Tiny", "an RSA key of 1024 bits, under 2048"),
+            ]
+        );
+        assert_eq!(response["locked"], json!(["work", "archive"]));
+
+        // `Historical` and `Recycled` are in no list, and the entries are
+        // named by uuid, which `list` shows.
+        let wire = response.to_string();
+        for invisible in ["Historical", "Recycled", "Plain login", "history.example"] {
+            assert!(!wire.contains(invisible), "{invisible} in {wire}");
+        }
+        let listed = daemon.run(&["list", "personal"]);
+        let uuid_of = |title: &str| {
+            listed["entries"]
+                .as_array()
+                .expect("entries")
+                .iter()
+                .find(|entry| entry["title"] == title)
+                .unwrap_or_else(|| panic!("no {title} in {listed}"))["uuid"]
+                .clone()
+        };
+        let github = response["passkeys"]
+            .as_array()
+            .expect("passkeys")
+            .iter()
+            .find(|passkey| passkey["title"] == "GitHub")
+            .expect("GitHub");
+        assert_eq!(github["entry"], uuid_of("GitHub"));
+    }
+
+    /// No credential id, user handle or key reaches the caller of `passkeys`,
+    /// in the JSON or in the text view.
+    #[test]
+    fn passkeys_never_return_a_credential_id_a_user_handle_or_a_key() {
+        let daemon = unlocked(&["personal"]);
+        let json = daemon.run(&["passkeys"]).to_string();
+        let text = stdout(&kpa(&daemon, &["passkeys", "--full"]));
+
+        for shown in [json.as_str(), text.as_str()] {
+            for secret in [
+                "credential-id",
+                "user-handle",
+                "KPEX_PASSKEY",
+                "KPXC_PASSKEY",
+                "PRIVATE KEY",
+                "MIG",
+            ] {
+                assert!(!shown.contains(secret), "{secret} in {shown}");
+            }
+            for id in ["credential-id-github", "user-handle-github"] {
+                let encoded = URL_SAFE_NO_PAD.encode(id);
+                assert!(!shown.contains(&encoded), "{id} in {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_named_database_is_read_alone_and_locked_or_unknown_ones_fail() {
+        let daemon = unlocked(&["personal", "work"]);
+
+        let all = daemon.run(&["passkeys"]);
+        assert_eq!(found_by_title(&all, "personal").len(), 4);
+        assert_eq!(found_by_title(&all, "work").len(), 4);
+        assert_eq!(all["locked"], json!(["archive"]));
+
+        let one = daemon.run(&["passkeys", "--database", "work"]);
+        assert_eq!(one["ok"], true, "{one}");
+        assert_eq!(found_by_title(&one, "personal"), []);
+        assert_eq!(found_by_title(&one, "work").len(), 4);
+        assert!(one.get("locked").is_none(), "{one}");
+
+        let locked = daemon.run(&["passkeys", "--database", "archive"]);
+        assert_eq!(locked["error"], "locked", "{locked}");
+        assert_eq!(locked["db"], "archive");
+        let unknown = daemon.run(&["passkeys", "--database", "nope"]);
+        assert_eq!(unknown["error"], "unknown_db", "{unknown}");
+    }
+
+    /// Without `--full` the table is the site, the account and the database,
+    /// and what has none says so; `--full` adds the title and the algorithm.
+    #[test]
+    fn the_text_view_has_the_site_account_and_database() {
+        let daemon = unlocked(&["personal"]);
+
+        let brief = stdout(&kpa(&daemon, &["passkeys"]));
+        // The rows come in the vault's order, which this test doesn't fix.
+        let mut rows: Vec<Vec<&str>> = brief
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .map(|line| line.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows.remove(0), ["SITE", "ACCOUNT", "DATABASE"]);
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                ["(protected)", "dave", "personal"],
+                ["git.example.org", "alice-ci", "personal"],
+                ["github.com", "alice", "personal"],
+                ["mail.example.net", "carol", "personal"],
+            ]
+        );
+        assert!(brief.contains("Skipped:"), "{brief}");
+        assert!(
+            brief.contains("an algorithm kpa doesn't sign with"),
+            "{brief}"
+        );
+        assert!(
+            brief.contains("Locked, not scanned: work, archive (`kpa unlock <database>` first)"),
+            "{brief}"
+        );
+        assert!(!brief.contains("ALGORITHM"), "{brief}");
+
+        let full = stdout(&kpa(&daemon, &["passkeys", "--full"]));
+        let header = full.lines().next().expect("a header");
+        assert_eq!(
+            header.split_whitespace().collect::<Vec<_>>(),
+            ["SITE", "ACCOUNT", "DATABASE", "TITLE", "ALGORITHM"]
+        );
+        let github = full
+            .lines()
+            .find(|line| line.starts_with("github.com"))
+            .expect("the GitHub row");
+        assert_eq!(
+            github.split_whitespace().collect::<Vec<_>>(),
+            ["github.com", "alice", "personal", "GitHub", "ES256"]
+        );
+    }
+
+    /// A failure is a sentence on stderr and a failed exit, and `--json`
+    /// prints the daemon's line.
+    #[test]
+    fn a_failed_passkeys_is_an_error_and_json_prints_the_line() {
+        let daemon = unlocked(&["personal"]);
+
+        let failed = kpa(&daemon, &["passkeys", "--database", "archive"]);
+        assert!(!failed.status.success());
+        assert!(failed.stdout.is_empty());
+
+        let json = kpa(&daemon, &["--json", "passkeys", "--database", "archive"]);
+        assert!(!json.status.success());
+        let line: Value =
+            serde_json::from_slice(&json.stdout).expect("the daemon's line on stdout");
+        assert_eq!(line["error"], "locked");
+    }
+
+    /// The private key is `list`'s and `copy`'s no more: `list` leaves it out
+    /// of an entry's fields, `copy` answers `field_empty` for it, and the
+    /// login the passkey sits on keeps its own fields.
+    #[test]
+    fn list_and_copy_leave_the_private_key_out() {
+        let daemon = unlocked(&["personal"]);
+        let listed = daemon.run(&["list", "personal"]);
+        let github = listed["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .find(|entry| entry["title"] == "GitHub")
+            .expect("the GitHub entry");
+
+        let fields: Vec<&str> = github["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .map(|field| field.as_str().expect("a name"))
+            .collect();
+        assert!(fields.contains(&"Password"), "{fields:?}");
+        assert!(fields.contains(&"totp"), "{fields:?}");
+        assert!(fields.contains(&"KPEX_PASSKEY_USERNAME"), "{fields:?}");
+        assert!(
+            !fields.contains(&"KPEX_PASSKEY_PRIVATE_KEY_PEM"),
+            "{fields:?}"
+        );
+        assert!(!listed.to_string().contains("PRIVATE_KEY"), "{listed}");
+
+        let uuid = github["uuid"].as_str().expect("a uuid");
+        let copied = daemon.run(&["copy", "personal", uuid, "KPEX_PASSKEY_PRIVATE_KEY_PEM"]);
+        assert_eq!(copied["ok"], false, "{copied}");
+        assert_eq!(copied["error"], "field_empty", "{copied}");
+        assert!(!copied.to_string().contains("PRIVATE KEY"), "{copied}");
+    }
+}
+
 /// A client that passes a terminal with its `unlock` (`docs/headless.md`
 /// § 4): the daemon asks on it where it can't ask on screen. The test is the
 /// client, over the socket directly, and the user at the pty.

@@ -192,12 +192,16 @@ cargo run -- ssh approve <id>  # approve one; the refused command then signs
 cargo run -- ssh grants        # the signature approvals currently granted, how
                                 # long each lasts and how often it was used
                                 # (--full for every column)
+cargo run -- passkeys          # the passkeys every unlocked database holds, by
+                                # site and account, and the entries skipped and
+                                # why (--full adds the title and the key's
+                                # algorithm; --database <name> for one)
 cargo run -- version           # the CLI's build version, and the running daemon's
 ```
 
 Each client subcommand prints the daemon's raw JSON response and exits
-non-zero when `ok` is `false`. `status` and the `ssh` commands are the
-exception: they print text, and a refusal as an error on stderr. `status`
+non-zero when `ok` is `false`. `status`, `passkeys` and the `ssh` commands are
+the exception: they print text, and a refusal as an error on stderr. `status`
 colours its lines on a terminal, unless `NO_COLOR` is set. `--json`, which every
 client command takes, before or after the subcommand, prints the raw JSON
 response line for them too; the commands without a text output yet print it either way,

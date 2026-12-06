@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use super::decode;
 
 /// RSA keys under this many bits are refused.
-const MIN_RSA_BITS: usize = 2048;
+pub(super) const MIN_RSA_BITS: usize = 2048;
 
 /// The longest key text read, in bytes. An RSA key of 8192 bits, the largest
 /// the `rsa` crate takes as a public key, is 4678 bytes of PKCS#8 (6392 as

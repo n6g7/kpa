@@ -14,12 +14,12 @@ use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
 use kpa::frontends::browser;
 use kpa::frontends::control::client::{
-    self, Format, lock_report, ssh_grants_report, ssh_keys_report, ssh_requests_report,
-    status_report,
+    self, Format, lock_report, passkeys_report, ssh_grants_report, ssh_keys_report,
+    ssh_requests_report, status_report,
 };
 use kpa::frontends::control::proto::{
-    CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
-    StatusResponse,
+    CopyRequest, ListRequest, LockRequest, Op, PasskeysReport, PasskeysRequest, SshApproveRequest,
+    SshKeysReport, SshKeysRequest, StatusResponse,
 };
 use kpa::hardening;
 use kpa::log::{self, Level, Status};
@@ -40,8 +40,8 @@ struct Cli {
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
-    /// Print the daemon's raw JSON response line. `status`, `lock`, `unlock`
-    /// and the `ssh` commands print text without it; the other commands print
+    /// Print the daemon's raw JSON response line. `status`, `lock`, `unlock`,
+    /// `passkeys` and the `ssh` commands print text without it; the other commands print
     /// the JSON line either way, until they have a text output of their own.
     /// `version` and `pick` have no JSON form and ignore it.
     #[arg(long, global = true)]
@@ -100,6 +100,16 @@ enum Command {
     Ssh {
         #[command(subcommand)]
         command: SshCommand,
+    },
+    /// Show the passkeys the unlocked databases hold, by site and account,
+    /// and the entries skipped and why (`docs/passkeys.md` § 7).
+    Passkeys {
+        /// Only this database's passkeys.
+        #[arg(long)]
+        database: Option<String>,
+        /// Show every column: the entry's title and the key's algorithm too.
+        #[arg(long)]
+        full: bool,
     },
     /// Print the version this binary was built from.
     Version,
@@ -264,6 +274,12 @@ fn dispatch(cli: Cli) -> ExitCode {
             Op::SshApprove(SshApproveRequest { id }),
             format,
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
+        ),
+        Command::Passkeys { database, full } => client::run(
+            &socket_path,
+            Op::Passkeys(PasskeysRequest { db: database }),
+            format,
+            |report: PasskeysReport| passkeys_report::render(&report, full),
         ),
         Command::Version | Command::Browser { .. } => {
             unreachable!("handled above, before socket_path is resolved")

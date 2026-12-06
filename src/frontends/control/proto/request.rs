@@ -12,6 +12,7 @@ use super::copy::CopyRequest;
 use super::error::{ErrorCode, ErrorFields};
 use super::list::ListRequest;
 use super::lock::LockRequest;
+use super::passkeys::PasskeysRequest;
 use super::ssh_approve::SshApproveRequest;
 use super::ssh_keys::SshKeysRequest;
 use super::unlock::UnlockRequest;
@@ -64,6 +65,7 @@ pub enum Op {
     SshPending,
     SshApprove(SshApproveRequest),
     SshGrants,
+    Passkeys(PasskeysRequest),
 }
 
 /// Why `decode_request` gave up. Deliberately one bucket for every JSON/shape
@@ -199,6 +201,16 @@ mod tests {
                 json!({"v": 3, "op": "ssh_keys"}),
             ),
             (
+                Op::Passkeys(PasskeysRequest {
+                    db: Some("personal".to_string()),
+                }),
+                json!({"v": 3, "op": "passkeys", "db": "personal"}),
+            ),
+            (
+                Op::Passkeys(PasskeysRequest { db: None }),
+                json!({"v": 3, "op": "passkeys"}),
+            ),
+            (
                 Op::Copy(CopyRequest {
                     db: "personal".to_string(),
                     uuid: uuid(),
@@ -296,6 +308,16 @@ mod tests {
                 Op::SshKeys(SshKeysRequest { db: None }),
             ),
             (
+                r#"{"v":3,"op":"passkeys","db":"personal"}"#,
+                Op::Passkeys(PasskeysRequest {
+                    db: Some("personal".to_string()),
+                }),
+            ),
+            (
+                r#"{"v":3,"op":"passkeys"}"#,
+                Op::Passkeys(PasskeysRequest { db: None }),
+            ),
+            (
                 r#"{"v":3,"op":"copy","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","field":"Password"}"#,
                 Op::Copy(CopyRequest {
                     db: "personal".to_string(),
@@ -353,6 +375,10 @@ mod tests {
             }),
             Op::SshKeys(SshKeysRequest { db: None }),
             Op::SshKeys(SshKeysRequest {
+                db: Some("personal".to_string()),
+            }),
+            Op::Passkeys(PasskeysRequest { db: None }),
+            Op::Passkeys(PasskeysRequest {
                 db: Some("personal".to_string()),
             }),
         ];

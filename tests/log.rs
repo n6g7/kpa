@@ -179,6 +179,41 @@ fn the_log_never_carries_what_ssh_keys_returns() {
     }
 }
 
+/// `kpa passkeys` hands entry titles, site ids and account names to its
+/// caller. The daemon's log, at the most verbose level, names none of them.
+#[test]
+fn the_log_never_carries_what_passkeys_returns() {
+    let daemon = InProcessDaemon::start(&config_toml(
+        &format!("printf %s '{}'", common::PASSWORD),
+        &common::passkeys_db().display().to_string(),
+    ));
+    let mut printed = String::new();
+    let log = capture_stderr(|| {
+        kpa::log::set_level(Level::Debug);
+        assert_eq!(daemon.run(&["unlock", "personal"])["ok"], true);
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_kpa"))
+            .arg("--socket")
+            .arg(&daemon.socket)
+            .args(["passkeys", "--full"])
+            .output()
+            .expect("failed to spawn kpa");
+        assert!(output.status.success());
+        printed = String::from_utf8(output.stdout).expect("UTF-8");
+        kpa::log::set_level(Level::Info);
+    });
+
+    for secret in [
+        "GitHub",
+        "github.com",
+        "alice",
+        "Old forum",
+        "mail.example.net",
+    ] {
+        assert!(printed.contains(secret), "sanity: {secret:?} not printed");
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
 /// A fill is logged as a copy is: the fields, the entry's title and the
 /// database, and nothing else. Not the site, which the entry's URL names,
 /// nor a value, the username included, nor the code (`docs/design.md`

@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::Passkey;
 use super::decode;
-use super::key::{self, Algorithm, KeyError};
+use super::key::{self, Algorithm, KeyError, MIN_RSA_BITS};
 use crate::databases::{Entry, Open, Secret, Value, fields};
 
 const RELYING_PARTY: &str = "KPEX_PASSKEY_RELYING_PARTY";
@@ -100,7 +100,7 @@ impl fmt::Display for SkipReason {
                 write!(f, "an algorithm kpa doesn't sign with")
             }
             SkipReason::Key(KeyError::RsaTooSmall(bits)) => {
-                write!(f, "an RSA key of {bits} bits, under 2048")
+                write!(f, "an RSA key of {bits} bits, under {MIN_RSA_BITS}")
             }
             SkipReason::NotAHostName => write!(f, "a site id that isn't a host name"),
             SkipReason::IsAnIpAddress => write!(f, "a site id that is an IP address"),
@@ -318,9 +318,9 @@ mod tests {
         testing::pem(&testing::es256_der(), Armour::Lines)
     }
 
-    /// An entry as KeePassXC writes one: the passkey's attributes beside
+    /// An entry as a KeePass client writes one: the passkey's attributes beside
     /// ordinary ones, the ids and key protected, and the flags it writes.
-    fn keepassxc_entry() -> TestEntry {
+    fn client_entry() -> TestEntry {
         passkey_entry("GitHub", "github.com", &es256_key())
             .field("UserName", "alice@example.org")
             .field("URL", "https://github.com")
@@ -330,8 +330,8 @@ mod tests {
     }
 
     #[test]
-    fn a_keepassxc_entry_is_a_passkey() {
-        let Found { passkey, algorithm } = found_with_key(keepassxc_entry());
+    fn an_entry_a_client_wrote_is_a_passkey() {
+        let Found { passkey, algorithm } = found_with_key(client_entry());
 
         assert_eq!(&*passkey.relying_party, "github.com");
         assert!(!passkey.relying_party_protected);
@@ -392,7 +392,7 @@ mod tests {
         }
     }
 
-    /// An entry from before KeePassXC renamed its attributes has the id under
+    /// An entry from before a client renamed its attributes has the id under
     /// its old name and the username under its old name, and an entry that
     /// has one uses it in place of the new.
     #[test]
@@ -527,7 +527,7 @@ mod tests {
     /// unread, and the entry is still the passkey's.
     #[test]
     fn a_login_entry_can_hold_a_passkey() {
-        let entry = keepassxc_entry()
+        let entry = client_entry()
             .protected_field("Password", "hunter2")
             .field("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP");
         assert_eq!(found(entry).account, "alice");

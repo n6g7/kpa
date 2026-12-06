@@ -90,6 +90,18 @@ pub fn ssh_db() -> PathBuf {
     ensure_fixtures().join("fixture-ssh.kdbx")
 }
 
+/// A database for `kpa passkeys` (`tests/fixture.sh`): entries `"GitHub"`
+/// (ES256, on a login with a password and a TOTP seed), `"Git host"` (EdDSA),
+/// `"Mail"` (RS256, in an older client's attribute names) and `"Hidden site"`
+/// (ES256, its site id protected) hold passkeys that are served; `"Old
+/// forum"` (an ECDSA P-384 key), `"Tiny"` (an RSA key of 1024 bits) and
+/// `"Router"` (a site id that is an IP address) hold passkeys that are
+/// skipped; `"Historical"`'s is reachable only through its history, and
+/// `"Recycled"`'s only through the recycle bin, so neither is seen.
+pub fn passkeys_db() -> PathBuf {
+    ensure_fixtures().join("fixture-passkeys.kdbx")
+}
+
 /// A `Databases` holding the one fixture at `path`, named `"fixture"`,
 /// unlocked with the fixtures' password.
 pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {

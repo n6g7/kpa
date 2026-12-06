@@ -202,7 +202,7 @@ pub(crate) fn id_text(id: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id)
 }
 
-/// An entry that holds a passkey the way KeePassXC writes one: the relying
+/// An entry that holds a passkey the way a KeePass client writes one: the relying
 /// party, credential id, user handle and username as ordinary attributes and
 /// the credential id and user handle protected, and the private key protected.
 /// `key` is the key's text.
