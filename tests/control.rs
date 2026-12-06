@@ -1620,38 +1620,51 @@ mod passkeys {
 
     /// The private key is `list`'s and `copy`'s no more: `list` leaves it out
     /// of an entry's fields, `copy` answers `field_empty` for it, and the
-    /// login the passkey sits on keeps its own fields.
+    /// login the passkey sits on keeps its own fields. It is so whether the
+    /// user marked the attribute protected, as a client does, or not.
     #[test]
     fn list_and_copy_leave_the_private_key_out() {
         let daemon = unlocked(&["personal"]);
         let listed = daemon.run(&["list", "personal"]);
-        let github = listed["entries"]
-            .as_array()
-            .expect("entries")
-            .iter()
-            .find(|entry| entry["title"] == "GitHub")
-            .expect("the GitHub entry");
+        assert!(!listed.to_string().contains("PRIVATE_KEY"), "{listed}");
+        let entry = |title: &str| {
+            listed["entries"]
+                .as_array()
+                .expect("entries")
+                .iter()
+                .find(|entry| entry["title"] == title)
+                .unwrap_or_else(|| panic!("no entry titled {title}"))
+        };
+        let fields_of = |title: &str| -> Vec<&str> {
+            entry(title)["fields"]
+                .as_array()
+                .expect("fields")
+                .iter()
+                .map(|field| field.as_str().expect("a name"))
+                .collect()
+        };
 
-        let fields: Vec<&str> = github["fields"]
-            .as_array()
-            .expect("fields")
-            .iter()
-            .map(|field| field.as_str().expect("a name"))
-            .collect();
+        // The entry of a login that is also a passkey keeps its own fields,
+        // and its key is protected.
+        let fields = fields_of("GitHub");
         assert!(fields.contains(&"Password"), "{fields:?}");
         assert!(fields.contains(&"totp"), "{fields:?}");
         assert!(fields.contains(&"KPEX_PASSKEY_USERNAME"), "{fields:?}");
-        assert!(
-            !fields.contains(&"KPEX_PASSKEY_PRIVATE_KEY_PEM"),
-            "{fields:?}"
-        );
-        assert!(!listed.to_string().contains("PRIVATE_KEY"), "{listed}");
+        // The key of the other is not protected.
+        assert!(fields_of("Mail").contains(&"KPXC_PASSKEY_USERNAME"));
 
-        let uuid = github["uuid"].as_str().expect("a uuid");
-        let copied = daemon.run(&["copy", "personal", uuid, "KPEX_PASSKEY_PRIVATE_KEY_PEM"]);
-        assert_eq!(copied["ok"], false, "{copied}");
-        assert_eq!(copied["error"], "field_empty", "{copied}");
-        assert!(!copied.to_string().contains("PRIVATE KEY"), "{copied}");
+        for title in ["GitHub", "Mail"] {
+            assert!(
+                !fields_of(title).contains(&"KPEX_PASSKEY_PRIVATE_KEY_PEM"),
+                "{title}: {:?}",
+                fields_of(title)
+            );
+            let uuid = entry(title)["uuid"].as_str().expect("a uuid");
+            let copied = daemon.run(&["copy", "personal", uuid, "KPEX_PASSKEY_PRIVATE_KEY_PEM"]);
+            assert_eq!(copied["ok"], false, "{title}: {copied}");
+            assert_eq!(copied["error"], "field_empty", "{title}: {copied}");
+            assert!(!copied.to_string().contains("PRIVATE KEY"), "{copied}");
+        }
     }
 }
 

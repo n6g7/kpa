@@ -190,11 +190,12 @@ PYEOF
 # Passkey fixtures (`src/passkeys/`): entries as a KeePass client writes a
 # passkey, with throwaway PKCS#8 keys made here: an ES256, an EdDSA and an
 # RS256 passkey (the last in an older client's attribute names, with its key
-# as bare base64 in one line), a passkey on a login entry, one whose site id
-# is protected, and four entries that are not served: an ECDSA P-384 key, an
-# RSA key of 1024 bits, a site id that is an IP address, and one in the
-# recycle bin; one more passkey is reachable only through history. Generated
-# fresh each run, like the rest of $OUT: none of this is committed.
+# as bare base64 in one line and not marked protected), a passkey on a login
+# entry, one whose site id is protected, and four entries that are not served:
+# an ECDSA P-384 key, an RSA key of 1024 bits, a site id that is an IP address,
+# and one in the recycle bin; one more passkey is reachable only through
+# history. Generated fresh each run, like the rest of $OUT: none of this is
+# committed.
 for key in es256 eddsa rs256 p384 rsa1024 history recycled; do
     case $key in
         es256) type='ecdsa -b 256' ;;
@@ -233,13 +234,13 @@ kp = create_database(path, password="testpass123")
 group = kp.add_group(kp.root_group, "Passkeys")
 
 
-def passkey(entry, site, name, pem, username=None, older=False, protect_site=False):
+def passkey(entry, site, name, pem, username=None, older=False, protect_site=False, protect_key=True):
     """A client's attributes: the ids and the key protected."""
     entry.set_custom_property("KPEX_PASSKEY_RELYING_PARTY", site, protect=protect_site)
     id_name = "KPEX_PASSKEY_GENERATED_USER_ID" if older else "KPEX_PASSKEY_CREDENTIAL_ID"
     entry.set_custom_property(id_name, b64url(f"credential-id-{name}".encode()), protect=True)
     entry.set_custom_property("KPEX_PASSKEY_USER_HANDLE", b64url(f"user-handle-{name}".encode()), protect=True)
-    entry.set_custom_property("KPEX_PASSKEY_PRIVATE_KEY_PEM", pem, protect=True)
+    entry.set_custom_property("KPEX_PASSKEY_PRIVATE_KEY_PEM", pem, protect=protect_key)
     if username:
         entry.set_custom_property("KPXC_PASSKEY_USERNAME" if older else "KPEX_PASSKEY_USERNAME", username)
 
@@ -257,7 +258,7 @@ def settle(entry):
 # A login that is also a passkey, ES256: its password, its one-time-password
 # seed and its passkey's key are three fields of one entry.
 entry = kp.add_entry(group, "GitHub", "alice@example.org", "pw-github", url="https://github.com")
-entry.otp = "otpauth://totp/KeePassXC:none?secret=JBSWY3DPEHPK3PXP&period=30&digits=6&issuer=KeePassXC"
+entry.otp = "otpauth://totp/Example:none?secret=JBSWY3DPEHPK3PXP&period=30&digits=6&issuer=Example"
 passkey(entry, "github.com", "github", key("es256"), username="alice")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "1")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "1")
@@ -270,9 +271,10 @@ entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "true")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "false")
 settle(entry)
 
-# RS256, in an older client's names, with the key as bare base64 in one line.
+# RS256, in an older client's names, with the key as bare base64 in one line and
+# not marked protected.
 entry = kp.add_entry(group, "Mail", "", "")
-passkey(entry, "mail.example.net", "mail", bare(key("rs256")), username="carol", older=True)
+passkey(entry, "mail.example.net", "mail", bare(key("rs256")), username="carol", older=True, protect_key=False)
 settle(entry)
 
 # A site id the user marked protected, which no listing shows.

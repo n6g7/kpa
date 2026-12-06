@@ -92,7 +92,8 @@ pub fn ssh_db() -> PathBuf {
 
 /// A database for `kpa passkeys` (`tests/fixture.sh`): entries `"GitHub"`
 /// (ES256, on a login with a password and a TOTP seed), `"Git host"` (EdDSA),
-/// `"Mail"` (RS256, in an older client's attribute names) and `"Hidden site"`
+/// `"Mail"` (RS256, in an older client's attribute names, its key not marked
+/// protected) and `"Hidden site"`
 /// (ES256, its site id protected) hold passkeys that are served; `"Old
 /// forum"` (an ECDSA P-384 key), `"Tiny"` (an RSA key of 1024 bits) and
 /// `"Router"` (a site id that is an IP address) hold passkeys that are
