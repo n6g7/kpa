@@ -4,7 +4,9 @@
 //! Dropping the source cancels all of its tokens at once, for good: a
 //! prompt on screen is killed, one still queued is never shown, and
 //! [`CancelToken::is_cancelled`] tells a caller whose prompt has already
-//! answered that a lock came in since.
+//! answered that a lock came in since. A prompt that is for several
+//! databases holds [`CancelToken::any`] of their tokens, which a lock of any
+//! of them cancels.
 //!
 //! Underneath, a flag and a socket pair, made the first time a prompt
 //! waits on the token, so a source no prompt ever waits on costs no file
@@ -19,7 +21,7 @@ use std::io;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// The lock side. Dropping it cancels every [`CancelToken`] it handed out.
 pub struct CancelSource {
@@ -27,7 +29,8 @@ pub struct CancelSource {
 }
 
 /// The prompt side: cloned freely, cancelled only by its
-/// [`CancelSource`].
+/// [`CancelSource`], or by one of the tokens it is [`any`](CancelToken::any)
+/// of.
 #[derive(Clone)]
 pub struct CancelToken {
     shared: Arc<Shared>,
@@ -36,6 +39,11 @@ pub struct CancelToken {
 struct Shared {
     cancelled: AtomicBool,
     wake: Mutex<Wake>,
+    /// The tokens made by [`CancelToken::any`] with this one among theirs,
+    /// which a cancel of this one cancels. Held weakly, so a token nobody
+    /// holds any more is not kept alive, and dropped from here the next time
+    /// one is added.
+    any: Mutex<Vec<Weak<Shared>>>,
 }
 
 enum Wake {
@@ -52,10 +60,7 @@ enum Wake {
 impl CancelSource {
     pub fn new() -> CancelSource {
         CancelSource {
-            shared: Arc::new(Shared {
-                cancelled: AtomicBool::new(false),
-                wake: Mutex::new(Wake::Idle),
-            }),
+            shared: Shared::new(),
         }
     }
 
@@ -85,18 +90,60 @@ impl PartialEq for CancelToken {
 impl Eq for CancelToken {}
 
 impl Drop for CancelSource {
-    /// Sets the flag before the wake-up, so a prompt the wake-up reaches
-    /// sees it set.
     fn drop(&mut self) {
-        self.shared.cancelled.store(true, Ordering::SeqCst);
-        let mut wake = self.shared.wake.lock().unwrap_or_else(|e| e.into_inner());
-        if let Wake::Armed { write, .. } = std::mem::replace(&mut *wake, Wake::Cancelled) {
-            let _ = write.shutdown(Shutdown::Write);
+        self.shared.cancel();
+    }
+}
+
+impl Shared {
+    fn new() -> Arc<Shared> {
+        Arc::new(Shared {
+            cancelled: AtomicBool::new(false),
+            wake: Mutex::new(Wake::Idle),
+            any: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Cancels this token, then every token made by [`CancelToken::any`] with
+    /// it among theirs. Sets the flag before the wake-up, so a prompt the
+    /// wake-up reaches sees it set, and before it takes the tokens made by
+    /// `any`, so [`CancelToken::any`], which adds to them under their lock,
+    /// either is among them or finds the flag set.
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        {
+            let mut wake = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+            if let Wake::Armed { write, .. } = std::mem::replace(&mut *wake, Wake::Cancelled) {
+                let _ = write.shutdown(Shutdown::Write);
+            }
+        }
+        let any = std::mem::take(&mut *self.any.lock().unwrap_or_else(|e| e.into_inner()));
+        for token in any.iter().filter_map(Weak::upgrade) {
+            token.cancel();
         }
     }
 }
 
 impl CancelToken {
+    /// A token that is cancelled once any of `tokens` is, and at once if one
+    /// already is. It never is, for no tokens. No thread waits for it: each of
+    /// `tokens` cancels it itself. What a prompt that is for several
+    /// databases ends with.
+    pub fn any(tokens: &[CancelToken]) -> CancelToken {
+        let any = Shared::new();
+        for token in tokens {
+            let mut linked = token.shared.any.lock().unwrap_or_else(|e| e.into_inner());
+            if token.is_cancelled() {
+                drop(linked);
+                any.cancel();
+                break;
+            }
+            linked.retain(|other| other.strong_count() > 0);
+            linked.push(Arc::downgrade(&any));
+        }
+        CancelToken { shared: any }
+    }
+
     /// Whether the source has dropped. Read under the same lock the source
     /// is dropped under, it is exact: nothing has locked since the token
     /// was taken if this says `false`.
@@ -175,6 +222,128 @@ mod tests {
         assert!(woken(&first));
         assert!(woken(&second));
         assert!(token.watch().expect("watch").is_none());
+    }
+
+    /// A token made by `any` is cancelled by whichever of its tokens is
+    /// cancelled first, and by that one alone.
+    #[test]
+    fn any_is_cancelled_by_the_first_of_its_tokens_to_be() {
+        for lock_first in [true, false] {
+            let (first, second) = (CancelSource::new(), CancelSource::new());
+            let any = CancelToken::any(&[first.token(), second.token()]);
+            assert!(!any.is_cancelled());
+
+            if lock_first {
+                drop(first);
+                assert!(any.is_cancelled());
+                assert!(!second.token().is_cancelled());
+            } else {
+                drop(second);
+                assert!(any.is_cancelled());
+                assert!(!first.token().is_cancelled());
+            }
+        }
+    }
+
+    /// Cancelling a token made by `any` doesn't cancel the tokens it is of.
+    #[test]
+    fn any_cancels_nothing_it_is_made_of() {
+        let source = CancelSource::new();
+        let token = source.token();
+        let any = CancelToken::any(std::slice::from_ref(&token));
+        any.shared.cancel();
+        assert!(any.is_cancelled());
+        assert!(!token.is_cancelled());
+    }
+
+    /// A token made of one that is cancelled already is cancelled at once,
+    /// and a prompt that waits on it finds so.
+    #[test]
+    fn any_of_a_cancelled_token_is_cancelled_at_once() {
+        let (live, gone) = (CancelSource::new(), CancelSource::new());
+        let tokens = [live.token(), gone.token()];
+        drop(gone);
+
+        let any = CancelToken::any(&tokens);
+
+        assert!(any.is_cancelled());
+        assert!(any.watch().expect("watch").is_none());
+    }
+
+    #[test]
+    fn any_of_no_token_is_never_cancelled() {
+        let any = CancelToken::any(&[]);
+        assert!(!any.is_cancelled());
+        assert!(any.watch().expect("watch").is_some());
+    }
+
+    /// A prompt waiting on the token made by `any` is woken by a cancel of
+    /// any of its tokens, and a cancel wakes every watch on it.
+    #[test]
+    fn a_cancel_of_one_token_wakes_a_prompt_waiting_on_any() {
+        let (first, second) = (CancelSource::new(), CancelSource::new());
+        let any = CancelToken::any(&[first.token(), second.token()]);
+        let watching = any.watch().expect("watch").expect("not cancelled");
+        let again = any.watch().expect("watch").expect("not cancelled");
+        assert!(!woken(&watching));
+
+        drop(second);
+
+        assert!(woken(&watching));
+        assert!(woken(&again));
+        assert!(!first.token().is_cancelled());
+    }
+
+    /// The tokens made by `any` nest.
+    #[test]
+    fn any_of_any_is_cancelled_by_the_innermost() {
+        let (first, second, third) = (
+            CancelSource::new(),
+            CancelSource::new(),
+            CancelSource::new(),
+        );
+        let inner = CancelToken::any(&[first.token(), second.token()]);
+        let outer = CancelToken::any(&[inner.clone(), third.token()]);
+
+        drop(second);
+
+        assert!(inner.is_cancelled());
+        assert!(outer.is_cancelled());
+    }
+
+    /// A token that lives long, as an unlocked database's does, is not left
+    /// holding something for each of the requests that were made of it.
+    #[test]
+    fn many_tokens_made_by_any_do_not_pile_up_on_the_token_they_are_of() {
+        let source = CancelSource::new();
+        let token = source.token();
+        let kept = CancelToken::any(std::slice::from_ref(&token));
+        for _ in 0..1000 {
+            drop(CancelToken::any(std::slice::from_ref(&token)));
+        }
+
+        let linked = source.shared.any.lock().expect("any").len();
+        assert!(linked <= 2, "{linked} tokens linked");
+
+        drop(source);
+        assert!(kept.is_cancelled(), "the one still held is cancelled");
+    }
+
+    /// A cancel and a token made by `any` at the same moment never leave the
+    /// new one uncancelled: it is among those the cancel takes, or it finds
+    /// the flag set.
+    #[test]
+    fn a_token_made_while_its_source_drops_is_cancelled() {
+        for _ in 0..500 {
+            let source = CancelSource::new();
+            let token = source.token();
+            let any = std::thread::scope(|scope| {
+                let making = scope.spawn(|| CancelToken::any(std::slice::from_ref(&token)));
+                drop(source);
+                making.join().expect("thread")
+            });
+            assert!(any.is_cancelled());
+        }
     }
 
     /// A token nobody waits on never makes its socket pair.
