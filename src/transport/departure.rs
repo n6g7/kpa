@@ -4,6 +4,11 @@
 //! sends nothing more and waits for the answer. A requester that has closed
 //! the connection, or its end for writing, will not take the answer, and a
 //! handler that is waiting on the user for it has nothing left to wait for.
+//!
+//! Only end of file or a hang-up counts, not a byte: a requester that sends
+//! more is not leaving, and the bytes are dropped. (The terminal prompt of a
+//! `control` request counts any readable byte, since that connection carries
+//! nothing after its request.)
 
 use std::cell::OnceCell;
 use std::io;
@@ -26,7 +31,9 @@ pub struct Departure<'a> {
 }
 
 impl<'a> Departure<'a> {
-    /// The departure of the requester on `connection`.
+    /// The departure of the requester on `connection`. Public so that tests
+    /// outside this module, a front end's and `tests/`, can build one over a
+    /// connection of their own.
     pub fn new(connection: &'a UnixStream) -> Departure<'a> {
         Departure {
             connection,
@@ -112,14 +119,19 @@ fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource) {
         match poll(&mut fds, None) {
             Ok(_) => {}
             Err(Errno::INTR) => continue,
-            Err(_) => break,
+            Err(err) => {
+                log::warn(format_args!(
+                    "could not keep watching a requester, which is taken to have left: {err}"
+                ));
+                break;
+            }
         }
         if !fds[1].revents().is_empty() {
             break;
         }
         let ready = fds[0].revents();
         if ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-            || (ready.contains(PollFlags::IN) && closed_for_writing(connection))
+            || (ready.contains(PollFlags::IN) && requester_is_gone(connection))
         {
             break;
         }
@@ -127,15 +139,22 @@ fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource) {
     drop(gone);
 }
 
-/// Whether the requester has closed its end for writing. Reads a little of
-/// what it sent, if anything, and drops it: a connection carries one request,
-/// and what follows is not read as another.
-fn closed_for_writing(connection: &UnixStream) -> bool {
+/// Whether the requester is gone: it has closed its end for writing, or the
+/// connection failed. Reads a little of what it sent, if anything, and drops
+/// it: a connection carries one request, and what follows is not read as
+/// another. A reset is the requester closing with something unread, a
+/// departure like any other; a failure of any other kind is logged.
+fn requester_is_gone(connection: &UnixStream) -> bool {
     let mut dropped = [0u8; 512];
     match recv(connection, &mut dropped, RecvFlags::DONTWAIT) {
-        Ok((0, _)) => true,
+        Ok((0, _)) | Err(Errno::CONNRESET) => true,
         Ok(_) | Err(Errno::AGAIN | Errno::INTR) => false,
-        Err(_) => true,
+        Err(err) => {
+            log::warn(format_args!(
+                "could not read from a requester, which is taken to have left: {err}"
+            ));
+            true
+        }
     }
 }
 

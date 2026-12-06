@@ -4,34 +4,12 @@
 //! it serves.
 //!
 //! Its own test binary because stderr and the log level are process-wide.
-//! The tests here take turns through `STDERR_LOCK`.
+//! The tests here take turns through `common::capture_stderr`.
 
 mod common;
 
-use std::io::{Read, Seek};
-use std::os::fd::AsFd;
-use std::sync::Mutex;
-
-use common::{InProcessDaemon, config_toml};
+use common::{InProcessDaemon, capture_stderr, config_toml};
 use kpa::log::Level;
-
-static STDERR_LOCK: Mutex<()> = Mutex::new(());
-
-/// Runs `body` with fd 2 pointed at a temp file, puts the original back,
-/// and returns what was written. `crate::log` writes to fd 2 directly, so
-/// the test harness's output capture doesn't see it.
-fn capture_stderr(body: impl FnOnce()) -> String {
-    let _turn = STDERR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let original = rustix::io::dup(std::io::stderr().as_fd()).expect("dup stderr");
-    let mut file = tempfile::tempfile().expect("tempfile");
-    rustix::stdio::dup2_stderr(&file).expect("point stderr at the file");
-    body();
-    rustix::stdio::dup2_stderr(&original).expect("restore stderr");
-    let mut log = String::new();
-    file.rewind().expect("rewind");
-    file.read_to_string(&mut log).expect("read log");
-    log
-}
 
 /// What the daemon logs names operations and databases, never what a
 /// database holds — at the most verbose level too (`docs/design.md`

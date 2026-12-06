@@ -17,8 +17,8 @@
 //! that came with one is the front end's to judge, so it is handed on with the
 //! connection it came on. Whether the requester has closed the connection
 //! while a handler works is the handler's to ask ([`Departure`]): a handler
-//! that doesn't ask is never told, so a request whose answer outlives its
-//! requester, as an unlock's does, is still answered.
+//! that doesn't ask is never told, and its request is answered whether or not
+//! its requester stays.
 
 mod deadline;
 mod departure;
@@ -84,8 +84,10 @@ pub struct PassedDescriptor<'a> {
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connections handled at once; past this, new ones are refused by
-/// closing them. Each holds a thread, and a flood should degrade into
-/// refusals rather than into the host refusing a thread spawn.
+/// closing them. Each holds a thread and a descriptor, and one whose handler
+/// asks to be told when its requester leaves holds a second thread and three
+/// more descriptors. A flood should degrade into refusals rather than into the
+/// host refusing a thread spawn.
 const MAX_CONNECTIONS: usize = 64;
 
 /// Holds one of the `MAX_CONNECTIONS` slots; releases it when dropped,

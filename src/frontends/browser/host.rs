@@ -177,8 +177,15 @@ fn wait_for_answer(stream: &UnixStream, input: &impl AsFd) -> Result<(), Unanswe
             Ok(_) => {}
             Err(Errno::INTR) => continue,
             // A poll that fails leaves nothing to watch with: the answer is
-            // waited for by reading, as it would be on any socket.
-            Err(_) => return Ok(()),
+            // waited for by reading, as it would be on any socket, and a
+            // browser that closes stdin in the meantime is not noticed until
+            // then.
+            Err(err) => {
+                log::warn(format_args!(
+                    "could not watch stdin while waiting for kpa: {err}"
+                ));
+                return Ok(());
+            }
         }
         if fds[1]
             .revents()
