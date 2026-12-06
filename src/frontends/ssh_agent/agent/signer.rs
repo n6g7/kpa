@@ -215,7 +215,7 @@ mod tests {
             .expect("a configured database");
         for key in &keys {
             let raw = sign(&mut hold, fingerprint(key), b"data", SignFlags::new(0)).expect("signs");
-            let signature = Signature::decode(&mut raw.as_slice()).expect("signature decodes");
+            let signature = Signature::try_from(raw.as_slice()).expect("signature decodes");
             signature::Verifier::verify(key.public_key(), b"data", &signature).expect("verifies");
         }
         let (_, scanned) = hold.unlocked().expect("unlocked");
