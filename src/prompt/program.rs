@@ -207,9 +207,10 @@ fn run(
         .spawn()?;
 
     if let Some(bytes) = stdin {
-        // Lines are few and short, as their asker keeps them (a message's
-        // cap each), so they fit in the pipe and this never blocks waiting
-        // for the child to start reading.
+        // Their asker keeps the lines few and short: the passkey prompt has at
+        // most 22, of at most 72 bytes each, under 2 KiB, which a pipe holds
+        // many times over (64 KiB on Linux), so this never blocks waiting for
+        // the child to start reading.
         if let Some(mut child_stdin) = child.stdin.take() {
             let _ = child_stdin.write_all(bytes);
         }
