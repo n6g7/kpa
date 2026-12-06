@@ -414,3 +414,164 @@ test('an unlock without the permission refreshes nothing', async () => {
   assert.equal(background.chrome.ports.length, 1);
   assert.deepEqual(background.chrome.badges, {});
 });
+
+// A background that records the time of each request it makes to kpa.
+function timingRequests(background) {
+  const times = [];
+  const connect = background.chrome.runtime.connectNative;
+  background.chrome.runtime.connectNative = (name) => {
+    times.push(background.chrome.now);
+    return connect(name);
+  };
+  return times;
+}
+
+// Answers every request not answered yet.
+async function answerAll(background, answer) {
+  for (const port of background.chrome.ports) {
+    if (!port.answered) {
+      port.answered = true;
+      port.answer(answer);
+    }
+  }
+  await settle();
+}
+
+test('20 refreshes in 100 ms ask kpa once, and once more for the last of them', async () => {
+  const tabs = { 3: LOGIN_PAGE };
+  const background = watching(tabs);
+  for (let i = 0; i < 20; i++) {
+    // The page moves to another origin along the way, so that the request for
+    // the last refresh is told from the first.
+    if (i === 10) {
+      tabs[3] = 'https://other.example/';
+    }
+    background.refresh(3);
+    await background.advance(5);
+  }
+  assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
+    [{ v: 2, origin: 'https://shop.example', op: 'logins' }],
+  ]);
+
+  background.chrome.ports[0].answer(answerWith('Shop'));
+  await background.advance(1000);
+  assert.deepEqual(background.chrome.ports.map((port) => port.posted), [
+    [{ v: 2, origin: 'https://shop.example', op: 'logins' }],
+    [{ v: 2, origin: 'https://other.example', op: 'logins' }],
+  ]);
+  assert.equal(background.chrome.badges[3], undefined, 'the answer for the page that was is not shown');
+  background.chrome.ports[1].answer(answerWith('Other', 'Other too'));
+  await background.advance(5000);
+  assert.equal(background.chrome.ports.length, 2, 'nothing more was asked for');
+  assert.equal(background.chrome.badges[3].text, '2');
+});
+
+test('a tab with a request in flight waits for its answer, however long, and asks again only if asked to', async () => {
+  const background = watching();
+  const times = timingRequests(background);
+  background.refresh(3);
+  for (let i = 0; i < 300; i++) {
+    background.refresh(3);
+    await background.advance(10);
+  }
+  assert.equal(times.length, 1, 'a request kpa is slow to answer is the only one');
+
+  background.chrome.ports[0].answer(answerWith('Shop'));
+  await background.advance(0);
+  assert.equal(times.length, 2, 'the refreshes since then are one request, at once as the gap is over');
+  background.chrome.ports[1].answer(answerWith('Shop'));
+  await background.advance(60000);
+  assert.equal(times.length, 2);
+});
+
+test('a tab\'s requests start at least 500 ms apart, however often a page makes its script ask', async () => {
+  const background = watching();
+  const times = timingRequests(background);
+  for (let i = 0; i < 500; i++) {
+    background.refresh(3);
+    // Kpa answers at once, so only the gap holds the next request back.
+    await background.advance(0);
+    await answerAll(background, answerWith('Shop'));
+    await background.advance(10);
+  }
+  // 5 s of asking every 10 ms: the first at once, then one every 500 ms.
+  assert.ok(times.length <= 11, `${times.length} requests in 5 s`);
+  assert.ok(times.length >= 9, `${times.length} requests in 5 s`);
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(times[i] - times[i - 1] >= 500, `request ${i} came ${times[i] - times[i - 1]} ms after the one before`);
+  }
+  assert.equal(background.chrome.badges[3].text, '1');
+});
+
+test('a refresh asked for in the gap after an answer waits for the gap to end', async () => {
+  const background = watching();
+  background.refresh(3);
+  await background.advance(0);
+  await answerAll(background, answerWith('Shop'));
+  assert.equal(background.chrome.ports.length, 1);
+
+  await background.advance(100);
+  background.refresh(3);
+  await background.advance(399);
+  assert.equal(background.chrome.ports.length, 1, '499 ms after the first');
+  await background.advance(1);
+  assert.equal(background.chrome.ports.length, 2, '500 ms after the first');
+});
+
+test('a refresh after a quiet gap runs at once', async () => {
+  const background = watching();
+  for (let i = 1; i <= 3; i++) {
+    background.refresh(3);
+    await background.advance(0);
+    assert.equal(background.chrome.ports.length, i, `refresh ${i} starts at once`);
+    await answerAll(background, answerWith('Shop'));
+    await background.advance(500);
+  }
+});
+
+test('tabs are throttled one by one: one tab\'s refreshes don\'t hold up another\'s', async () => {
+  const background = watching({ 3: LOGIN_PAGE, 4: 'http://plain.example/' });
+  for (let i = 0; i < 20; i++) {
+    background.refresh(3);
+    background.refresh(4);
+    await background.advance(5);
+  }
+  assert.deepEqual(
+    background.chrome.ports.map((port) => port.posted[0].origin).sort(),
+    ['http://plain.example', 'https://shop.example'],
+  );
+});
+
+test('a refresh that fails does not stop the next from running', async () => {
+  const background = watching();
+  background.chrome.runtime.connectNative = () => {
+    throw new Error('Access to the specified native messaging host is forbidden.');
+  };
+  background.refresh(3);
+  await background.advance(0);
+  const opened = [];
+  background.chrome.runtime.connectNative = (name) => {
+    opened.push(name);
+    return { onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} };
+  };
+  background.refresh(3);
+  await background.advance(500);
+  assert.deepEqual(opened, ['kpa']);
+});
+
+test('an unlock\'s refresh is coalesced with the others of its tab, and still runs', async () => {
+  const background = watching();
+  background.refresh(3);
+  await background.advance(0);
+  await answerAll(background, answerWith('Shop'));
+  assert.equal(background.chrome.ports.length, 1);
+
+  const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
+  await background.advance(0);
+  background.chrome.ports[1].answer({ v: 2, ok: true });
+  await answered;
+  await background.advance(0);
+  assert.equal(background.chrome.ports.length, 2, 'the refresh for the unlock waits for the gap');
+  await background.advance(500);
+  assert.deepEqual(background.chrome.ports.map((port) => port.posted[0].op), ['logins', 'unlock', 'logins']);
+});

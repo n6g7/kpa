@@ -24,7 +24,10 @@
 // when its answer changes, and, while the answer is yes, when the tab is shown,
 // the window gets the focus back or the browser restores the page from its
 // back/forward cache, since the unlocked databases may have changed meanwhile
-// and the browser forgot the badge. The background asks back with
+// and the browser forgot the badge. Only the browser's own events count for
+// those three: the page can dispatch a `focus` or a `visibilitychange` to the
+// script's listeners as often as it likes, and a script's event isn't
+// `isTrusted`. The background asks back with
 // `{type: 'has-login-form'}`, which it answers with `{present}`; with
 // `{type: 'stop'}` it stops watching, leaving nothing running.
 (() => {
@@ -94,21 +97,23 @@
     }
   }
 
-  function refreshIfPresent() {
-    if (present) {
+  // The tab came back, as the browser says: an event the page dispatched
+  // itself is not that.
+  function refreshIfPresent(event) {
+    if (present && event.isTrusted) {
       tellSoon();
     }
   }
 
-  function onVisibility() {
+  function onVisibility(event) {
     if (document.visibilityState === 'visible') {
-      refreshIfPresent();
+      refreshIfPresent(event);
     }
   }
 
   function onPageShow(event) {
     if (event.persisted) {
-      refreshIfPresent();
+      refreshIfPresent(event);
     }
   }
 

@@ -26,7 +26,8 @@ function fakeTarget() {
         listeners.splice(at, 1);
       }
     },
-    fire: (type, event = {}) => listeners.filter((l) => l.type === type).forEach((l) => l.fn(event)),
+    // An event as the browser raises it, unless the test says it isn't trusted.
+    fire: (type, event = {}) => listeners.filter((l) => l.type === type).forEach((l) => l.fn({ isTrusted: true, ...event })),
   };
 }
 
@@ -254,6 +255,30 @@ test('with a form, the window getting the focus back tells again', () => {
   page.window.fire('focus');
   page.advance(TELL_DELAY_MS);
   assert.equal(page.sent.length, 2);
+});
+
+test('an event the page dispatches itself tells nothing, however often', () => {
+  const page = loadWatch({ answer: true });
+  page.advance(TELL_DELAY_MS);
+  assert.equal(page.sent.length, 1);
+
+  // A script's event is not `isTrusted`, and neither is one with no such
+  // property.
+  for (const untrusted of [{ isTrusted: false }, { isTrusted: undefined }]) {
+    for (let i = 0; i < 50; i++) {
+      page.window.fire('focus', untrusted);
+      page.document.fire('visibilitychange', untrusted);
+      page.window.fire('pageshow', { ...untrusted, persisted: true });
+      page.advance(10);
+    }
+  }
+  assert.equal(page.pendingTimers(), 0, 'nothing is waiting to tell');
+  page.advance(60000);
+  assert.equal(page.sent.length, 1);
+
+  page.window.fire('focus');
+  page.advance(TELL_DELAY_MS);
+  assert.equal(page.sent.length, 2, 'the browser\'s own event still does');
 });
 
 test('being shown and getting the focus together tell once', () => {

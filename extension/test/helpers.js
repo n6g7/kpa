@@ -219,13 +219,18 @@ function contentScriptSender(tabId, url) {
 }
 
 // Loads background.js; `send` is a message from the popup (or from `sender`),
-// resolving to what the background answers it.
+// resolving to what the background answers it. Its timers, like its clock, only
+// move when the test says: `advance` lets time go by.
 function loadBackground(tabs) {
   const chrome = fakeBackgroundChrome(tabs);
   // What the script logs as warnings, as text.
   const warnings = [];
   const console = { warn: (...parts) => warnings.push(parts.map(String).join(' ')) };
-  run('background.js', { chrome, console, Date: { now: () => chrome.now } });
+  const timers = [];
+  const setTimeout = (fn, ms) => {
+    timers.push({ fn, at: chrome.now + ms });
+  };
+  run('background.js', { chrome, console, setTimeout, Date: { now: () => chrome.now } });
   const [listener] = chrome.messageListeners;
   const refused = (message, sender) => {
     let answered = false;
@@ -255,7 +260,24 @@ function loadBackground(tabs) {
     chrome.permissions.onRemoved.fire({ origins: ['http://*/*', 'https://*/*'] });
     await settle();
   };
-  return { chrome, warnings, send, refused, refresh, grant, revoke };
+  // Time goes by, `ms` milliseconds; what falls due runs, in its order, and
+  // what it starts is let run before the next.
+  const advance = async (ms) => {
+    const until = chrome.now + ms;
+    for (;;) {
+      const due = timers.filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!due) {
+        break;
+      }
+      timers.splice(timers.indexOf(due), 1);
+      chrome.now = Math.max(chrome.now, due.at);
+      due.fn();
+      await settle();
+    }
+    chrome.now = until;
+    await settle();
+  };
+  return { chrome, warnings, send, refused, refresh, grant, revoke, advance };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a

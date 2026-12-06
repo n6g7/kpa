@@ -328,8 +328,9 @@ function unlock(tabId, db) {
 // The settings page asks the user for the optional host permissions below, and
 // that is what turns the badge on: with them, the content script is registered
 // for every http and https page; without them it isn't, and none of this runs.
-// Nothing is kept here between runs: the content script holds whether its page
-// has a login form, the browser the badge, kpa the logins.
+// Nothing is kept here between runs, but the throttle on refreshes below: the
+// content script holds whether its page has a login form, the browser the
+// badge, kpa the logins.
 
 // What the settings page asks for, as in the manifest's
 // `optional_host_permissions`.
@@ -442,8 +443,8 @@ function showBadge(tabId, count) {
 // no badge, kpa's errors included: a locked database adds nothing, and a
 // screen that is locked (`no_display`) shows nothing. The page can have moved
 // on while kpa answered, so the origin and the form are looked at again, and a
-// badge for a page that is gone isn't set.
-async function refreshBadge(tabId) {
+// badge for a page that is gone isn't set. Never rejects.
+async function countBadge(tabId) {
   try {
     if (!(await mayWatch())) {
       return;
@@ -460,6 +461,59 @@ async function refreshBadge(tabId) {
     }
   } catch (e) {
     // The badge is a courtesy: whatever went wrong, it is left as it was.
+  }
+}
+
+// The shortest time between two requests for one tab's badge to start. Each
+// one starts a host process and asks kpa, and a page can make its content
+// script ask for a refresh as fast as it can add and remove a login form, so
+// a tab's refreshes are coalesced: one runs at a time, and what is asked for
+// meanwhile is one more run, started once the one before it is over and the
+// gap since its start has passed. The badge then ends as the last ask wants
+// it, and kpa hears from a tab twice a second at most.
+const BADGE_GAP_MS = 500;
+
+// The tabs with a refresh running or in its gap, each with whether another has
+// been asked for since it started. A tab is here only while it has one, so
+// nothing outlives it; the throttle starts over if the browser restarts this
+// script.
+const badgeRuns = new Map();
+
+function refreshBadge(tabId) {
+  const run = badgeRuns.get(tabId);
+  if (run) {
+    run.again = true;
+    return;
+  }
+  const fresh = { running: false, waiting: false, again: false };
+  badgeRuns.set(tabId, fresh);
+  startBadgeRun(tabId, fresh);
+}
+
+function startBadgeRun(tabId, run) {
+  run.again = false;
+  run.running = true;
+  run.waiting = true;
+  setTimeout(() => {
+    run.waiting = false;
+    endBadgeRun(tabId, run);
+  }, BADGE_GAP_MS);
+  countBadge(tabId).finally(() => {
+    run.running = false;
+    endBadgeRun(tabId, run);
+  });
+}
+
+// Once the run is over and its gap has passed: the next run, or the tab is
+// forgotten.
+function endBadgeRun(tabId, run) {
+  if (run.running || run.waiting) {
+    return;
+  }
+  if (run.again) {
+    startBadgeRun(tabId, run);
+  } else {
+    badgeRuns.delete(tabId);
   }
 }
 
