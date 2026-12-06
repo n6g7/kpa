@@ -99,6 +99,7 @@ fuzz_target!(|input: Entry<'_>| {
             path: path.clone(),
             keyfile: None,
             serve_ssh_keys: false,
+            serve_passkeys: false,
             serve_logins: false,
             ssh_keys: Vec::new(),
         }],

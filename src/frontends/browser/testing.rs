@@ -34,6 +34,7 @@ fn config(name: &str, serve_logins: bool) -> DatabaseConfig {
         path: PathBuf::new(),
         keyfile: None,
         serve_ssh_keys: false,
+        serve_passkeys: false,
         serve_logins,
         ssh_keys: Vec::new(),
     }

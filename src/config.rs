@@ -63,6 +63,12 @@ pub struct Config {
     /// even when no database serves SSH keys.
     #[serde(default)]
     pub ssh_agent: SshAgentConfig,
+
+    /// `[passkeys]` — settings for passkey sign-in (`docs/browser.md` § 8).
+    /// Present (with its own field defaults) even when no database serves
+    /// passkeys.
+    #[serde(default)]
+    pub passkeys: PasskeysConfig,
 }
 
 /// One `[[database]]` entry. An unknown key is an error: a misspelt
@@ -92,6 +98,12 @@ pub struct DatabaseConfig {
     /// (`docs/browser.md` § 8). On unless the database opts out.
     #[serde(default = "default_serve_logins")]
     pub serve_logins: bool,
+
+    /// Serve this database's passkeys to the browser extension, which signs
+    /// in with them after an approval on screen (`docs/browser.md` § 8).
+    /// Off unless the database opts in.
+    #[serde(default)]
+    pub serve_passkeys: bool,
 
     /// Per-key overrides, matched by fingerprint against the keys this
     /// database's entries hold. A config error unless `serve_ssh_keys` is
@@ -168,6 +180,25 @@ impl SshAgentConfig {
             .clone()
             .or_else(|| runtime_dir.map(|dir| dir.join("kpa/ssh-agent")))
     }
+}
+
+/// `[passkeys]` (`docs/browser.md` § 8). An unknown key is an error, so a
+/// typo fails the load rather than leaving a setting at its default.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeysConfig {
+    /// argv for the approval prompt, dmenu style (`docs/browser.md` § 8).
+    /// Empty (the default) until set — required once any database has
+    /// `serve_passkeys = true` (`Config::validate`).
+    #[serde(default)]
+    pub confirm_prompt: Vec<String>,
+
+    /// How long the approval prompt may stay open unanswered before it is
+    /// killed and the sign-in refused. `None` (unset) means the top-level
+    /// `prompt_timeout`, as [`Config::passkeys_confirm_prompt_timeout`]
+    /// resolves it.
+    #[serde(with = "humantime_serde", default)]
+    pub confirm_prompt_timeout: Option<Duration>,
 }
 
 /// `[[database.ssh_key]]`: an override for one key, matched by fingerprint
@@ -344,6 +375,14 @@ impl Config {
             .unwrap_or(self.prompt_timeout)
     }
 
+    /// How long the passkey approval prompt may stay open:
+    /// `passkeys.confirm_prompt_timeout` if set, `prompt_timeout` otherwise.
+    pub fn passkeys_confirm_prompt_timeout(&self) -> Duration {
+        self.passkeys
+            .confirm_prompt_timeout
+            .unwrap_or(self.prompt_timeout)
+    }
+
     /// Find, read, parse and resolve the config: `path` if given (from
     /// `--config`), otherwise `kpa/config.toml` under `paths`' config
     /// directory (`$XDG_CONFIG_HOME`, else `~/.config`).
@@ -427,7 +466,9 @@ impl Config {
     /// Checks the rules TOML's own shape can't express
     /// (`docs/ssh-agent.md` § 7):
     ///
-    /// - `ssh_agent.confirm_prompt` is required once any database opts in;
+    /// - `ssh_agent.confirm_prompt` is required once any database opts in
+    ///   with `serve_ssh_keys`, and `passkeys.confirm_prompt` once any does
+    ///   with `serve_passkeys`;
     /// - `ssh_agent.socket`, if set, is absolute, since a relative one
     ///   would bind against the daemon's working directory;
     /// - `ssh_agent.known_hosts` paths are absolute, for the same reason;
@@ -465,6 +506,13 @@ impl Config {
             && self.ssh_agent.confirm_prompt.is_empty()
         {
             return Err(ConfigError::SshAgentConfirmRequired {
+                config: config.to_path_buf(),
+            });
+        }
+        if self.databases.iter().any(|db| db.serve_passkeys)
+            && self.passkeys.confirm_prompt.is_empty()
+        {
+            return Err(ConfigError::PasskeysConfirmRequired {
                 config: config.to_path_buf(),
             });
         }
@@ -526,6 +574,11 @@ pub enum ConfigError {
         config.display()
     )]
     SshAgentConfirmRequired { config: PathBuf },
+    #[error(
+        "in {}: passkeys.confirm_prompt is required once a database has serve_passkeys = true",
+        config.display()
+    )]
+    PasskeysConfirmRequired { config: PathBuf },
     #[error(
         "in {}: ssh_agent.socket {} is relative; give an absolute path or one under ~/",
         config.display(),
@@ -1202,6 +1255,94 @@ socket = "/custom/sock"
         config
             .validate(Path::new("config.toml"))
             .expect("no database opts into serve_ssh_keys, so confirm_prompt isn't required");
+    }
+
+    #[test]
+    fn database_serve_passkeys_defaults_to_false() {
+        let config = Config::parse(
+            "[[database]]\nname = \"personal\"\npath = \"/p.kdbx\"\n\n\
+             [[database]]\nname = \"work\"\npath = \"/w.kdbx\"\nserve_passkeys = true\n",
+        )
+        .expect("valid config");
+        assert!(!config.databases[0].serve_passkeys);
+        assert!(config.databases[1].serve_passkeys);
+    }
+
+    #[test]
+    fn the_passkeys_table_has_defaults() {
+        let config = Config::parse("").expect("empty config should parse");
+        assert!(config.passkeys.confirm_prompt.is_empty());
+        assert_eq!(config.passkeys.confirm_prompt_timeout, None);
+
+        let config = Config::parse("[passkeys]\nconfirm_prompt = [\"fuzzel\", \"--dmenu\"]\n")
+            .expect("valid config");
+        assert_eq!(config.passkeys.confirm_prompt, ["fuzzel", "--dmenu"]);
+    }
+
+    /// A typo in `[passkeys]` fails the load, as one in `[ssh_agent]` does.
+    #[test]
+    fn an_unknown_key_in_the_passkeys_table_is_an_error_naming_it() {
+        let err = Config::parse("[passkeys]\nconfirm_promt = [\"x\"]\n")
+            .expect_err("a misspelt key should fail");
+        assert!(err.to_string().contains("confirm_promt"), "{err}");
+    }
+
+    /// Without its own timeout, the approval prompt uses `prompt_timeout`;
+    /// set, it overrides it for that prompt only. The SSH agent's timeout is
+    /// a different setting.
+    #[test]
+    fn the_passkeys_confirm_prompt_timeout_falls_back_to_prompt_timeout() {
+        let config = Config::parse("prompt_timeout = \"2m\"\n").expect("valid config");
+        assert_eq!(
+            config.passkeys_confirm_prompt_timeout(),
+            Duration::from_secs(120)
+        );
+
+        let config = Config::parse(
+            "prompt_timeout = \"2m\"\n\n\
+             [ssh_agent]\nconfirm_prompt_timeout = \"5s\"\n\n\
+             [passkeys]\nconfirm_prompt_timeout = \"15s\"\n",
+        )
+        .expect("valid config");
+        assert_eq!(
+            config.passkeys_confirm_prompt_timeout(),
+            Duration::from_secs(15)
+        );
+        assert_eq!(config.prompt_timeout, Duration::from_secs(120));
+        assert!(Config::parse("[passkeys]\nconfirm_prompt_timeout = \"soon\"\n").is_err());
+    }
+
+    #[test]
+    fn validate_requires_the_passkeys_confirm_prompt_once_a_database_opts_in() {
+        let opted_in =
+            "[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\nserve_passkeys = true\n";
+        let config = Config::parse(opted_in).expect("valid config should parse");
+        let err = config
+            .validate(Path::new("config.toml"))
+            .expect_err("passkeys.confirm_prompt is required");
+        assert!(matches!(err, ConfigError::PasskeysConfirmRequired { .. }));
+        assert!(err.to_string().contains("config.toml"), "{err}");
+
+        let with_prompt =
+            format!("[passkeys]\nconfirm_prompt = [\"fuzzel\", \"--dmenu\"]\n\n{opted_in}");
+        Config::parse(&with_prompt)
+            .expect("valid config should parse")
+            .validate(Path::new("config.toml"))
+            .expect("confirm_prompt is set");
+
+        // The SSH agent's program is not the passkeys' one.
+        let ssh_prompt = format!("[ssh_agent]\nconfirm_prompt = [\"fuzzel\"]\n\n{opted_in}");
+        let err = Config::parse(&ssh_prompt)
+            .expect("valid config should parse")
+            .validate(Path::new("config.toml"))
+            .expect_err("passkeys.confirm_prompt is required");
+        assert!(matches!(err, ConfigError::PasskeysConfirmRequired { .. }));
+
+        // A database that doesn't opt in needs none.
+        Config::parse("[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\n")
+            .expect("valid config should parse")
+            .validate(Path::new("config.toml"))
+            .expect("no database serves passkeys");
     }
 
     #[test]
