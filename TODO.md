@@ -6,7 +6,11 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.5.0: Login autofill in browsers
 
-- [ ] Design: the browser extension and its native messaging host
+- [x] Design: the browser extension and its native messaging host, per `docs/browser.md`
+- [x] The browser socket, the native messaging host and `kpa browser register`
+- [x] The extension: finding a page's fields, filling them, and unlocking a database from its popup
+- [x] The extension's packages on each release, the Nix package and home-manager module that install it, and the end-to-end test in Chromium and Firefox
+- [x] Security audit of the browser surface, against `docs/threat-model.md`
 
 ### 0.6.0: Passkey sign-in on Linux
 
@@ -31,6 +35,11 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] A desktop notification on each `copy` and SSH signature, so a read you didn't make gets noticed (`docs/threat-model.md` T-16)
 - [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
+- [ ] A browser autofill menu under a page's login fields, defended against clickjacking (`docs/browser.md` § 3)
+- [ ] Filling login forms in frames of another origin than the page's, which needs a host permission per site
+- [ ] Choosing the fields by hand on a page the browser extension reads wrong, remembered per site (`docs/browser.md` § 5.2)
+- [ ] Flatpak and Snap browsers: Firefox 157 and later start a host outside the sandbox through `xdg-native-messaging-proxy`; another route is a static host copied into the browser's sandbox, with a grant of the browser socket alone
+- [ ] Fill HTTP authentication dialogs from the browser extension
 - [ ] Refactor the other existing commands to use the new output/reply system
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
@@ -66,3 +75,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
   - [x] Threat model: cover the agent's prompt data, host naming through `known_hosts` and certificates, and the forwarding chain
   - [x] Fix the high and medium findings of the final security audit
 - [x] `Cargo.toml` and `fuzz/Cargo.toml` use the released `ssh-key` 0.7.0
+- [x] A nicer browser extension popup, with square corners
+- [x] More and better keyboard shortcuts in the browser extension popup
+- [x] A search bar in the browser extension popup, for logins with no URL field or the wrong one
+- [x] A browser extension icon that changes with the page's matches: a count badge
