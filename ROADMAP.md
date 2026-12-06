@@ -97,11 +97,16 @@ through Credential Manager. Design: `docs/android.md`, in review on
 
 ## 1.0.0
 
-1.0.0 follows the milestones above and waits for one thing. It has no
-design of its own, and its task is in [`TODO.md`](./TODO.md) under the
+1.0.0 follows the milestones above and waits for two things. It has no
+design of its own, and its tasks are in [`TODO.md`](./TODO.md) under the
 same name.
 
 - **The browser extension in the stores.** The extension is published on
   the Chrome Web Store and addons.mozilla.org, so it installs and updates
   from there, in place of the unpacked Chromium build and the unlisted
   signed Firefox package that each release attaches.
+- **Example prompt integrations, on Linux and macOS.** kpa runs any
+  program that keeps the prompt contract (`docs/design.md`
+  § Configuration and logging). The docs show working examples of the
+  unlock and confirm prompts with programs people already use on each
+  OS, none of which kpa requires.

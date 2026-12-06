@@ -28,6 +28,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 1.0.0
 
 - [ ] List the browser extension on the Chrome Web Store and addons.mozilla.org, so it installs and updates from there
+- [ ] Document example prompt integrations (unlock and confirm prompts) for Linux and macOS
 
 ### Unscheduled
 
