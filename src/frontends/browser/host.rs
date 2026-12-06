@@ -6,8 +6,8 @@
 //! that many bytes of UTF-8 JSON. The relay reads none of the JSON: each frame
 //! goes as one line on a connection of its own, and the line kpa answers goes
 //! back as one frame. The host answers itself only where kpa can't: a frame
-//! too long for the socket, no daemon to ask, and an answer too long for the
-//! browser.
+//! too long for the socket, no daemon to ask (a socket another user answers
+//! on is none), and an answer too long for the browser.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -16,6 +16,8 @@ use std::path::Path;
 use zeroize::Zeroize;
 
 use super::proto::{Error, Response};
+use crate::authn::{self, PeerRefused};
+use crate::log;
 use crate::transport::MAX_REQUEST_LEN;
 
 /// The most a browser takes in one frame from a host: 1 MiB.
@@ -30,11 +32,12 @@ const MAX_ANSWER_LEN: usize = 1024 * 1024;
 /// when `input` or `output` does.
 pub fn run(mut input: impl Read, mut output: impl Write, socket: Option<&Path>) -> io::Result<()> {
     let mut answer = Answer::new();
+    let daemon_uid = authn::process_uid();
     loop {
         let result = match read_frame(&mut input)? {
             Frame::Closed => return Ok(()),
             Frame::TooLong => Err(Error::MalformedRequest),
-            Frame::Request(request) => relay(socket, &request, &mut answer),
+            Frame::Request(request) => relay(socket, daemon_uid, &request, &mut answer),
         };
         let sent = match result {
             Ok(()) => write_frame(&mut output, answer.line()),
@@ -88,12 +91,32 @@ fn fill(input: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
 }
 
 /// Sends `request` as one line on a new connection to `socket` and reads
-/// kpa's answer line into `answer`. Anything that goes wrong with the
-/// connection, from not finding the socket to a daemon that closes it without
-/// answering, is [`Error::DaemonUnreachable`].
-fn relay(socket: Option<&Path>, request: &[u8], answer: &mut Answer) -> Result<(), Error> {
+/// kpa's answer line into `answer`, once the connection's peer is
+/// `daemon_uid`: a listener of another uid, or one whose uid can't be read,
+/// is sent nothing. Anything that goes wrong with the connection, from not
+/// finding the socket to a peer that isn't the daemon's or a daemon that
+/// closes it without answering, is [`Error::DaemonUnreachable`].
+fn relay(
+    socket: Option<&Path>,
+    daemon_uid: u32,
+    request: &[u8],
+    answer: &mut Answer,
+) -> Result<(), Error> {
     let socket = socket.ok_or(Error::DaemonUnreachable)?;
     let mut stream = UnixStream::connect(socket).map_err(|_| Error::DaemonUnreachable)?;
+    authn::check_peer_uid(&stream, daemon_uid).map_err(|refused| {
+        match refused {
+            PeerRefused::OtherUid(uid) => log::warn(format_args!(
+                "not sending to {}: it belongs to uid {uid}, not us",
+                socket.display()
+            )),
+            PeerRefused::Unknown(err) => log::warn(format_args!(
+                "not sending to {}: its owner can't be read: {err}",
+                socket.display()
+            )),
+        }
+        Error::DaemonUnreachable
+    })?;
     stream
         .write_all(request)
         .and_then(|()| stream.write_all(b"\n"))
@@ -358,6 +381,29 @@ mod tests {
                 assert_eq!(error_code(&answer), "daemon_unreachable");
             }
         }
+    }
+
+    /// A socket-pair peer has this process's uid, so a listener of another uid
+    /// is simulated the way `check_peer_uid`'s own tests do: by giving `relay`
+    /// a different uid to expect.
+    #[test]
+    fn a_listener_of_another_uid_is_sent_nothing_and_the_host_answers_daemon_unreachable() {
+        let daemon = Daemon::bind();
+        let served = daemon.answering(vec![
+            br#"{"v":2,"ok":true,"logins":[],"locked":[]}"#.to_vec(),
+        ]);
+        let other = authn::process_uid().wrapping_add(1);
+        let mut answer = Answer::new();
+
+        let result = relay(
+            Some(&daemon.path),
+            other,
+            br#"{"v":2,"op":"logins","origin":"https://example.com"}"#,
+            &mut answer,
+        );
+
+        assert_eq!(result, Err(Error::DaemonUnreachable));
+        assert_eq!(served.join().unwrap(), vec![Vec::<u8>::new()]);
     }
 
     #[test]

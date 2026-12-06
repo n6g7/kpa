@@ -25,7 +25,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `hardening` | what every process does about its own memory first: no core dumps | nothing |
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the prompt queue, backends, outcomes, `PromptOn` | nothing |
-| `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted | `prompt` |
+| `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn` |
 | `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler` | `authn`, `authz`, `socket` |

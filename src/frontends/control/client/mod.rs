@@ -15,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::authn;
+use crate::authn::{self, PeerRefused};
 use crate::frontends::control::proto::{self, ErrorCode, Op, PromptOn, Request, UnlockRequest};
 use crate::output::{Paint, print_escaped, print_styled, report_error};
 use crate::socket;
@@ -293,23 +293,19 @@ enum ClientError {
     WrongPeer(PathBuf, u32),
 }
 
-/// Refuses to go on talking to `stream` unless its peer is `expected`,
-/// mirroring `transport`'s server-side check
-/// (`transport::handle_connection`) on the other end of the same socket. An
-/// unreadable credential is treated the same as a mismatch: a socket
-/// where `SO_PEERCRED` can't be read is not one to trust with a request.
-/// A separate function, rather than inlined in `send_request`, so a test
-/// can inject a mismatched `expected` without needing a second real uid.
+/// Refuses to go on talking to `stream` unless its peer is `expected`
+/// ([`authn::check_peer_uid`]), naming `socket_path` in the error. A
+/// separate function, rather than inlined in `exchange`, so a test can
+/// inject a mismatched `expected` without needing a second real uid.
 fn check_peer_uid(
     socket_path: &Path,
     stream: &UnixStream,
     expected: u32,
 ) -> Result<(), ClientError> {
-    match authn::peer_uid(stream) {
-        Ok(uid) if uid == expected => Ok(()),
-        Ok(uid) => Err(ClientError::WrongPeer(socket_path.to_path_buf(), uid)),
-        Err(err) => Err(ClientError::Connect(socket_path.to_path_buf(), err)),
-    }
+    authn::check_peer_uid(stream, expected).map_err(|refused| match refused {
+        PeerRefused::OtherUid(uid) => ClientError::WrongPeer(socket_path.to_path_buf(), uid),
+        PeerRefused::Unknown(err) => ClientError::Connect(socket_path.to_path_buf(), err),
+    })
 }
 
 /// Sends one request and returns the daemon's raw response line, newline

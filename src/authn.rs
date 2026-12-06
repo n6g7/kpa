@@ -69,10 +69,34 @@ pub fn process_uid() -> u32 {
 /// The uid of the process on the other end of `stream`, from `SO_PEERCRED`.
 /// Fails if the kernel can't say, and the caller must treat that as a
 /// refusal, not as a match.
-pub fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     rustix::net::sockopt::socket_peercred(stream)
         .map(|cred| cred.uid.as_raw())
         .map_err(std::io::Error::from)
+}
+
+/// Why [`check_peer_uid`] won't take a peer for the user it expected.
+#[derive(Debug)]
+pub enum PeerRefused {
+    /// The peer is another user's, with this uid.
+    OtherUid(u32),
+    /// The kernel can't say whose the peer is.
+    Unknown(io::Error),
+}
+
+/// Refuses a `stream` whose peer is not the user `expected`: what a client
+/// asks of the socket it connected to before it sends anything, mirroring
+/// the check the serving side makes of each client. A peer whose uid can't
+/// be read is refused like a mismatch, since a socket that can't say whose
+/// it is is not one to trust with a request. `expected` is a parameter, not
+/// [`process_uid`], so a test can give a mismatched one without needing a
+/// second real uid.
+pub fn check_peer_uid(stream: &UnixStream, expected: u32) -> Result<(), PeerRefused> {
+    match peer_uid(stream) {
+        Ok(uid) if uid == expected => Ok(()),
+        Ok(uid) => Err(PeerRefused::OtherUid(uid)),
+        Err(err) => Err(PeerRefused::Unknown(err)),
+    }
 }
 
 /// Who is on the other end of a connection: plain facts about the caller,
@@ -235,6 +259,37 @@ fn read_bounded(path: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_of_another_uid_is_refused() {
+        let (_ours, theirs) = UnixStream::pair().expect("socket pair");
+        let other = process_uid().wrapping_add(1);
+
+        let refused = check_peer_uid(&theirs, other).expect_err("a uid mismatch is refused");
+
+        assert!(
+            matches!(refused, PeerRefused::OtherUid(uid) if uid == process_uid()),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_peer_of_the_expected_uid_is_accepted() {
+        let (_ours, theirs) = UnixStream::pair().expect("socket pair");
+
+        check_peer_uid(&theirs, process_uid()).expect("our own uid is accepted");
+    }
+
+    #[test]
+    fn a_peer_whose_uid_cannot_be_read_is_refused() {
+        // `SO_PEERCRED` of a descriptor that is not a socket fails.
+        let not_a_socket = UnixStream::from(OwnedFd::from(File::open("/dev/null").expect("open")));
+
+        let refused = check_peer_uid(&not_a_socket, process_uid())
+            .expect_err("an unreadable credential is refused");
+
+        assert!(matches!(refused, PeerRefused::Unknown(_)), "{refused:?}");
+    }
 
     #[test]
     fn the_peer_of_a_socket_pair_is_this_process() {
