@@ -3,14 +3,12 @@
 //! not read.
 //!
 //! Pure: a report in, text out. Cells go through `output::Table`, which
-//! escapes them; the rest of a line is built from `escape_one_line`
+//! escapes them, and so does the sentence that names the databases not read
 //! (`docs/threat-model.md` T-13).
 
+use super::lock_report;
 use crate::frontends::control::proto::PasskeysReport;
-use crate::output::{Table, escape_one_line};
-
-/// Longest escaped database name in a sentence.
-const MAX_TEXT_LEN: usize = 128;
+use crate::output::{Table, render_columns};
 
 /// A passkey whose site the user marked protected.
 const PROTECTED: &str = "(protected)";
@@ -38,15 +36,7 @@ pub fn render(report: &PasskeysReport, full: bool) -> String {
                 passkey.algorithm.as_str(),
             ]
         });
-        sections.push(if full {
-            let mut table = Table::new(HEADER);
-            rows.for_each(|row| table.row(row));
-            table.render()
-        } else {
-            let mut table = Table::new(BRIEF.map(|column| HEADER[column]));
-            rows.for_each(|row| table.row(BRIEF.map(|column| row[column])));
-            table.render()
-        });
+        sections.push(render_columns(HEADER, BRIEF, full, rows));
     }
 
     if !report.skipped.is_empty() {
@@ -64,15 +54,7 @@ pub fn render(report: &PasskeysReport, full: bool) -> String {
     }
 
     if !report.locked.is_empty() {
-        let names: Vec<String> = report
-            .locked
-            .iter()
-            .map(|db| escape_one_line(db, MAX_TEXT_LEN))
-            .collect();
-        sections.push(format!(
-            "Locked, not scanned: {} (`kpa unlock <database>` first)\n",
-            names.join(", ")
-        ));
+        sections.push(lock_report::not_scanned(&report.locked));
     }
     sections.join("\n")
 }
