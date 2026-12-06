@@ -14,7 +14,8 @@ use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
 use kpa::frontends::browser;
 use kpa::frontends::control::client::{
-    self, Format, ssh_grants_report, ssh_keys_report, ssh_requests_report, status_report,
+    self, Format, lock_report, ssh_grants_report, ssh_keys_report, ssh_requests_report,
+    status_report,
 };
 use kpa::frontends::control::proto::{
     CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
@@ -39,9 +40,9 @@ struct Cli {
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
-    /// Print the daemon's raw JSON response line. `status` and the `ssh`
-    /// commands print text without it; the other commands print the JSON
-    /// line either way, until they have a text output of their own.
+    /// Print the daemon's raw JSON response line. `status`, `lock`, `unlock`
+    /// and the `ssh` commands print text without it; the other commands print
+    /// the JSON line either way, until they have a text output of their own.
     /// `version` and `pick` have no JSON form and ignore it.
     #[arg(long, global = true)]
     json: bool,
@@ -202,16 +203,22 @@ fn dispatch(cli: Cli) -> ExitCode {
         },
     };
 
+    let format = if cli.json { Format::Json } else { Format::Text };
     match cli.command {
         Command::Serve { log_level } => run_serve(&socket_path, cli.config, log_level, paths),
         Command::Status => client::run_styled(
             &socket_path,
             Op::Status,
-            if cli.json { Format::Json } else { Format::Text },
+            format,
             |status: StatusResponse, paint| status_report::render(&status, paint),
         ),
-        Command::Unlock { db, tty } => client::run_unlock(&socket_path, db, tty),
-        Command::Lock { db } => client::run_client(&socket_path, Op::Lock(LockRequest { db })),
+        Command::Unlock { db, tty } => client::run_unlock(&socket_path, db, tty, format),
+        Command::Lock { db } => client::run_styled(
+            &socket_path,
+            Op::Lock(LockRequest { db }),
+            format,
+            |locked: lock_report::Locked, paint| lock_report::locked(&locked, paint),
+        ),
         Command::List { db } => client::run_client(&socket_path, Op::List(ListRequest { db })),
         Command::Copy { db, uuid, field } => {
             client::run_client(&socket_path, Op::Copy(CopyRequest { db, uuid, field }))
@@ -227,7 +234,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => client::run(
             &socket_path,
             Op::SshKeys(SshKeysRequest { db: database }),
-            if cli.json { Format::Json } else { Format::Text },
+            format,
             |report: SshKeysReport| ssh_keys_report::render(&report, toml, full),
         ),
         Command::Ssh {
@@ -235,7 +242,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => client::run(
             &socket_path,
             Op::SshPending,
-            if cli.json { Format::Json } else { Format::Text },
+            format,
             |pending: ssh_requests_report::Pending| {
                 ssh_requests_report::render(&pending, SystemTime::now())
             },
@@ -245,7 +252,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => client::run(
             &socket_path,
             Op::SshGrants,
-            if cli.json { Format::Json } else { Format::Text },
+            format,
             |grants: ssh_grants_report::Grants| {
                 ssh_grants_report::render(&grants, SystemTime::now(), full)
             },
@@ -255,7 +262,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => client::run(
             &socket_path,
             Op::SshApprove(SshApproveRequest { id }),
-            if cli.json { Format::Json } else { Format::Text },
+            format,
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
         ),
         Command::Version | Command::Browser { .. } => {

@@ -1455,13 +1455,15 @@ mod terminal_unlock {
     use super::{failing_prompt_daemon, in_process_with_prompt};
     use crate::common::{self, PTY_TIMEOUT, Pty};
 
-    /// Spawns `kpa --socket <socket> unlock [args]` attached to `pty` as
-    /// its controlling terminal, stdin/stdout/stderr included, so
-    /// `/dev/tty` inside it resolves to `pty`'s slave.
+    /// Spawns `kpa --socket <socket> --json unlock [args]` attached to
+    /// `pty` as its controlling terminal, stdin/stdout/stderr included, so
+    /// `/dev/tty` inside it resolves to `pty`'s slave. `--json`, since these
+    /// tests read the daemon's response line.
     fn spawn_unlock(socket: &std::path::Path, args: &[&str], pty: &Pty) -> Child {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kpa"));
         cmd.arg("--socket")
             .arg(socket)
+            .arg("--json")
             .arg("unlock")
             .args(args)
             .stdin(Stdio::null())
@@ -1471,13 +1473,14 @@ mod terminal_unlock {
         cmd.spawn().expect("failed to spawn kpa unlock")
     }
 
-    /// Runs `kpa unlock [args]` with no controlling terminal at all (a cron
-    /// job, say): `setsid` detaches the child from whatever controlling
-    /// terminal the test binary itself might have.
+    /// Runs `kpa --json unlock [args]` with no controlling terminal at all
+    /// (a cron job, say): `setsid` detaches the child from whatever
+    /// controlling terminal the test binary itself might have.
     fn unlock_without_a_terminal(socket: &std::path::Path, args: &[&str]) -> Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kpa"));
         cmd.arg("--socket")
             .arg(socket)
+            .arg("--json")
             .arg("unlock")
             .args(args)
             .stdin(Stdio::null())

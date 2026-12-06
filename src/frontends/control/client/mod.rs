@@ -22,6 +22,7 @@ use crate::socket;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+pub mod lock_report;
 mod pick;
 pub mod ssh_grants_report;
 pub mod ssh_keys_report;
@@ -74,7 +75,12 @@ pub fn run<T: DeserializeOwned>(
     format: Format,
     show: impl FnOnce(T) -> String,
 ) -> ExitCode {
-    run_printing(socket_path, op, format, show, print_escaped)
+    show_answer(
+        send_request(socket_path, &Request::new(op)),
+        format,
+        show,
+        print_escaped,
+    )
 }
 
 /// Like [`run`], for a view in colour. `show` gets the [`Paint`] to colour
@@ -87,24 +93,28 @@ pub fn run_styled<T: DeserializeOwned>(
     format: Format,
     show: impl FnOnce(T, Paint) -> String,
 ) -> ExitCode {
-    let paint = Paint::for_stdout();
-    run_printing(
-        socket_path,
-        op,
-        format,
-        |typed| show(typed, paint),
-        print_styled,
-    )
+    show_styled(send_request(socket_path, &Request::new(op)), format, show)
 }
 
-fn run_printing<T: DeserializeOwned>(
-    socket_path: &Path,
-    op: Op,
+/// Shows `answer` in colour, the way [`run_styled`] does.
+fn show_styled<T: DeserializeOwned>(
+    answer: Result<String, ClientError>,
+    format: Format,
+    show: impl FnOnce(T, Paint) -> String,
+) -> ExitCode {
+    let paint = Paint::for_stdout();
+    show_answer(answer, format, |typed| show(typed, paint), print_styled)
+}
+
+/// Shows `answer`, the daemon's response line or why there is none, as
+/// `format` asks, printing the text view with `print`.
+fn show_answer<T: DeserializeOwned>(
+    answer: Result<String, ClientError>,
     format: Format,
     show: impl FnOnce(T) -> String,
     print: fn(&str),
 ) -> ExitCode {
-    let line = match send_request(socket_path, &Request::new(op)) {
+    let line = match answer {
         Ok(line) => line,
         Err(err) => return report_client_error(err),
     };
@@ -353,8 +363,8 @@ fn exchange(
 /// request passes along (`docs/headless.md` § 4). `tty` asks on the terminal
 /// even where the daemon could ask on screen. A process with no controlling
 /// terminal passes none, and the daemon answers `no_prompt` where it can't
-/// ask on screen either.
-pub fn run_unlock(socket_path: &Path, db: String, tty: bool) -> ExitCode {
+/// ask on screen either. The answer is shown as [`run_styled`] shows one.
+pub fn run_unlock(socket_path: &Path, db: String, tty: bool, format: Format) -> ExitCode {
     let request = Request {
         preferred_prompt: tty.then_some(PromptOn::Terminal),
         ..Request::new(Op::Unlock(UnlockRequest { db }))
@@ -363,10 +373,9 @@ pub fn run_unlock(socket_path: &Path, db: String, tty: bool) -> ExitCode {
         Some(terminal) => send_request_with_terminal(socket_path, &request, &terminal),
         None => send_request(socket_path, &request),
     };
-    match answer {
-        Ok(line) => print_and_exit(&line),
-        Err(err) => report_client_error(err),
-    }
+    show_styled(answer, format, |unlocked: lock_report::Unlocked, paint| {
+        lock_report::unlocked(&unlocked, paint)
+    })
 }
 
 #[cfg(test)]
