@@ -23,7 +23,6 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 1.0.0
 
-- [ ] Move to `ssh-key` 0.7.0 once it is released (still 0.7.0-rc.12), in `Cargo.toml` and `fuzz/Cargo.toml`. Releases before 1.0.0 don't wait for it
 - [ ] List the browser extension on the Chrome Web Store and addons.mozilla.org, so it installs and updates from there
 
 ### Unscheduled
@@ -66,3 +65,4 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
   - [x] Final security audit of all of kpa, the core rewrite included
   - [x] Threat model: cover the agent's prompt data, host naming through `known_hosts` and certificates, and the forwarding chain
   - [x] Fix the high and medium findings of the final security audit
+- [x] `Cargo.toml` and `fuzz/Cargo.toml` use the released `ssh-key` 0.7.0

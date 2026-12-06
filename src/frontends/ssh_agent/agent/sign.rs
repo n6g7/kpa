@@ -340,7 +340,6 @@ mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
-    use ssh_key::encoding::Decode;
     use ssh_key::{HashAlg, PrivateKey, PublicKey, Signature};
     use zeroize::Zeroizing;
 
@@ -433,7 +432,7 @@ mod tests {
         let AgentResponse::SignResponse(raw) = sign(&fx, &key) else {
             panic!("expected a signature");
         };
-        let signature = Signature::decode(&mut raw.as_slice()).expect("signature decodes");
+        let signature = Signature::try_from(raw.as_slice()).expect("signature decodes");
         signature::Verifier::verify(key.public_key(), b"data to sign", &signature)
             .expect("verifies");
         assert!(fx.confirms.shown().is_empty());

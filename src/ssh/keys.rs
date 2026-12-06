@@ -35,12 +35,6 @@ const PEM_MARKERS: [&[u8]; 2] = [
 /// RSA keys under this many bits are refused (`docs/ssh-agent.md` § 6.5).
 const MIN_RSA_BITS: u32 = 2048;
 
-/// RSA keys over this many bits are refused too (`docs/ssh-agent.md` § 6.5).
-/// It is OpenSSH's own `SSH_RSA_MAXIMUM_MODULUS_SIZE`: one modulus above it
-/// makes a client reject the whole identity list, so no key a client can use
-/// is lost, and the work a signature costs is bounded.
-const MAX_RSA_BITS: u32 = 16384;
-
 /// One OpenSSH private key found among a database's current-entry
 /// attachments: its public half only. `scan` parses the whole key file to
 /// learn its type and public key, then drops the parsed private key;
@@ -60,21 +54,17 @@ pub enum SkipReason {
     /// PEM PKCS#1 or PKCS#8 — `ssh-keygen -p -f <file>` rewrites it to the
     /// OpenSSH format kpa reads.
     Pem,
-    /// Started with the OpenSSH marker but didn't parse as one.
+    /// Started with the OpenSSH marker but didn't parse as one. An RSA key
+    /// over OpenSSH's largest modulus, 16384 bits, is one: `ssh-key` doesn't
+    /// decode it.
     Unparseable,
     /// A recognized but unsupported algorithm (`sk-*`, DSA, …), named the
     /// way the wire protocol and `ssh-add -l` would.
     UnsupportedType(String),
     /// An RSA key under `MIN_RSA_BITS`.
     RsaTooSmall(u32),
-    /// An RSA key over `MAX_RSA_BITS`.
-    RsaTooLarge(u32),
     /// Protected by a passphrase, which kpa has no way to ask for.
     Encrypted,
-    /// An `ecdsa-sha2-nistp256` key whose private scalar is encoded in 31
-    /// bytes, which `ssh-key` 0.7.0-rc.12 can't read
-    /// (`docs/ssh-agent.md` § 6.5). Regenerating the key fixes it.
-    ShortEcdsaScalar,
 }
 
 /// What a log line says about a skipped attachment: the reason, and what
@@ -93,15 +83,7 @@ impl std::fmt::Display for SkipReason {
             SkipReason::RsaTooSmall(bits) => {
                 write!(f, "RSA key of {bits} bits, under {MIN_RSA_BITS}")
             }
-            SkipReason::RsaTooLarge(bits) => {
-                write!(f, "RSA key of {bits} bits, over {MAX_RSA_BITS}")
-            }
             SkipReason::Encrypted => write!(f, "protected by a passphrase"),
-            SkipReason::ShortEcdsaScalar => write!(
-                f,
-                "a P-256 key this build can't read (its private scalar is 31 bytes); \
-                 regenerate the key"
-            ),
         }
     }
 }
@@ -184,17 +166,11 @@ fn classify(origin: &Origin<'_>, data: &[u8], result: &mut ScanResult) {
         return;
     }
 
-    let private_key = match PrivateKey::from_openssh(data) {
-        Ok(key) => key,
-        Err(err) => {
-            let reason = if is_short_p256_scalar(data, &err) {
-                SkipReason::ShortEcdsaScalar
-            } else {
-                SkipReason::Unparseable
-            };
-            result.skipped.push(skipped(origin, reason));
-            return;
-        }
+    let Ok(private_key) = PrivateKey::from_openssh(data) else {
+        result
+            .skipped
+            .push(skipped(origin, SkipReason::Unparseable));
+        return;
     };
 
     if private_key.is_encrypted() {
@@ -228,55 +204,11 @@ fn skipped(origin: &Origin<'_>, reason: SkipReason) -> SkippedAttachment {
     }
 }
 
-/// Whether `err`, from parsing the OpenSSH key file `data`, is `ssh-key`
-/// 0.7.0-rc.12 refusing a P-256 private scalar encoded in 31 bytes: a
-/// length error on a file whose unencrypted header holds a P-256 public
-/// key (`docs/ssh-agent.md` § 6.5).
-fn is_short_p256_scalar(data: &[u8], err: &ssh_key::Error) -> bool {
-    matches!(
-        err,
-        ssh_key::Error::Encoding(ssh_key::encoding::Error::Length)
-    ) && matches!(
-        header_public_key(data),
-        Some(KeyData::Ecdsa(ssh_key::public::EcdsaPublicKey::NistP256(_)))
-    )
-}
-
-/// The public key in an OpenSSH private key file's header, read without
-/// touching the private section (`PROTOCOL.key`: the magic, cipher, KDF,
-/// KDF options, key count, then the first public key). The decoded file
-/// holds the private section too, so it is zeroized when dropped.
-fn header_public_key(data: &[u8]) -> Option<KeyData> {
-    use base64::Engine as _;
-    use ssh_key::encoding::Decode;
-    use zeroize::Zeroizing;
-
-    let text = std::str::from_utf8(data).ok()?;
-    let body: Zeroizing<String> = Zeroizing::new(
-        text.lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("-----"))
-            .collect(),
-    );
-    let decoded = Zeroizing::new(
-        base64::engine::general_purpose::STANDARD
-            .decode(body.as_bytes())
-            .ok()?,
-    );
-    let mut reader = decoded.strip_prefix(b"openssh-key-v1\0")?;
-    for _ in 0..3 {
-        // cipher name, KDF name, KDF options
-        Vec::<u8>::decode(&mut reader).ok()?;
-    }
-    u32::decode(&mut reader).ok()?;
-    let public_key = Vec::<u8>::decode(&mut reader).ok()?;
-    KeyData::decode(&mut public_key.as_slice()).ok()
-}
-
 /// `None` for `docs/ssh-agent.md` § 6.5's supported set — Ed25519,
-/// `ecdsa-sha2-nistp256`/`384`, and RSA of `MIN_RSA_BITS` to `MAX_RSA_BITS`
-/// — a reason otherwise. The size is the public modulus's length, which is
-/// known before anything is computed with the key.
+/// `ecdsa-sha2-nistp256`/`384`, and RSA of at least `MIN_RSA_BITS` — a
+/// reason otherwise. The size is the public modulus's length, which is known
+/// before anything is computed with the key. An RSA key over OpenSSH's
+/// largest modulus, 16384 bits, never gets here: `ssh-key` doesn't decode it.
 fn unsupported(algorithm: Algorithm, key_data: &KeyData) -> Option<SkipReason> {
     match algorithm {
         Algorithm::Ed25519 => None,
@@ -286,9 +218,6 @@ fn unsupported(algorithm: Algorithm, key_data: &KeyData) -> Option<SkipReason> {
         Algorithm::Rsa { .. } => match key_data {
             KeyData::Rsa(rsa) if rsa.key_size() < MIN_RSA_BITS => {
                 Some(SkipReason::RsaTooSmall(rsa.key_size()))
-            }
-            KeyData::Rsa(rsa) if rsa.key_size() > MAX_RSA_BITS => {
-                Some(SkipReason::RsaTooLarge(rsa.key_size()))
             }
             KeyData::Rsa(_) => None,
             _ => Some(SkipReason::UnsupportedType(algorithm.to_string())),
@@ -487,7 +416,7 @@ pub fn write_cache(dir: &Path, database: &str, keys: &[PublicKey]) -> std::io::R
 /// than failing the read — "nothing listed, never a crash"
 /// (`docs/ssh-agent.md` § 6.4). So is a key `unsupported` refuses, so the
 /// cache never lists what a scan wouldn't serve: an older cache may hold one
-/// (an RSA key over `MAX_RSA_BITS`, say).
+/// (an RSA key under `MIN_RSA_BITS`, say).
 pub fn read_cache(dir: &Path, database: &str) -> Vec<PublicKey> {
     let Ok(text) = std::fs::read_to_string(dir.join(database)) else {
         return Vec::new();
@@ -507,7 +436,7 @@ mod tests {
 
     use super::*;
     use crate::config::SshKeyConfig;
-    use crate::ssh::testing::{RSA_3072, filler_rsa_key_file};
+    use crate::ssh::testing::{RSA_3072, filler_rsa_key_file, filler_rsa_public_key};
 
     /// `ssh-key`'s own test vector (`tests/examples/id_ed25519`):
     /// unencrypted Ed25519.
@@ -776,20 +705,13 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
         )
     }
 
-    /// `ssh-key` 0.7.0-rc.12 can't read a P-256 key whose scalar OpenSSH
-    /// wrote in 31 bytes: the scan names that case, so its log line can
-    /// give the remedy, rather than calling the key unparseable.
+    /// OpenSSH writes a P-256 scalar with a leading zero byte in 31 bytes,
+    /// which about 1 generated key in 512 has. Such a key is served.
     #[test]
-    fn scan_names_a_p256_key_with_a_31_byte_scalar() {
+    fn scan_serves_a_p256_key_with_a_31_byte_scalar() {
         let result = scan(&[attachment("id_ecdsa", &p256_key_file(&[0x11; 31]))]);
-        assert!(result.found.is_empty());
-        assert_eq!(result.skipped.len(), 1);
-        assert_eq!(result.skipped[0].reason, SkipReason::ShortEcdsaScalar);
-        assert!(
-            SkipReason::ShortEcdsaScalar
-                .to_string()
-                .contains("regenerate the key")
-        );
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+        assert_eq!(result.found.len(), 1);
     }
 
     #[test]
@@ -814,44 +736,39 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
     /// OpenSSH refuses an RSA modulus over 16384 bits, and one such key in the
     /// list makes `ssh-add -l` fail for every key. A key of exactly that
     /// size is served; one a byte longer is skipped, so it is not listed,
-    /// not cached and never signed with.
+    /// not cached and never signed with. The limit is `ssh-key`'s own: it
+    /// doesn't decode an `mpint` of more than 16384 bits, so a key over it
+    /// is unparseable, and this test is what fails if a release lifts it.
     #[test]
     fn scan_skips_rsa_over_the_maximum_size() {
         let result = scan(&[attachment("max-rsa", &filler_rsa_key_file(16384))]);
         assert!(result.skipped.is_empty(), "{:?}", result.skipped);
         assert_eq!(result.found.len(), 1);
 
-        let result = scan(&[attachment("big-rsa", &filler_rsa_key_file(16392))]);
-        assert!(result.found.is_empty());
-        assert_eq!(result.skipped.len(), 1);
-        assert_eq!(result.skipped[0].reason, SkipReason::RsaTooLarge(16392));
-        assert_eq!(
-            result.skipped[0].reason.to_string(),
-            "RSA key of 16392 bits, over 16384"
-        );
-
-        // The largest file `ssh-key` reads is skipped as cheaply.
-        let result = scan(&[attachment("huge-rsa", &filler_rsa_key_file(1_966_080))]);
-        assert!(result.found.is_empty());
-        assert_eq!(result.skipped[0].reason, SkipReason::RsaTooLarge(1_966_080));
+        for bits in [16392, 1_966_080] {
+            let result = scan(&[attachment("big-rsa", &filler_rsa_key_file(bits))]);
+            assert!(result.found.is_empty(), "{bits} bits");
+            assert_eq!(result.skipped.len(), 1, "{bits} bits");
+            assert_eq!(result.skipped[0].reason, SkipReason::Unparseable);
+        }
     }
 
-    /// A cache written before oversized keys were skipped may hold one: it
-    /// is not listed from the cache while its database is locked (nor is any
-    /// key a scan would skip), and the next unlock's scan, which
-    /// `write_cache`s what it serves, leaves it out of the file.
+    /// A cache an older build wrote may hold a key a scan would skip: it is
+    /// not listed from the cache while its database is locked, and the next
+    /// unlock's scan, which `write_cache`s what it serves, leaves it out of
+    /// the file. An RSA key over 16384 bits, a line of public key `ssh-key`
+    /// doesn't decode, is one.
     #[test]
     fn the_cache_lists_only_keys_a_scan_would_serve() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let big = parse_private_key(filler_rsa_key_file(16392).as_bytes()).expect("parses");
         let small = parse_private_key(RSA_1024.as_bytes()).expect("parses");
         let ed25519 = parse_private_key(ED25519.as_bytes()).expect("parses");
-        let keys = [
-            big.public_key().clone(),
-            small.public_key().clone(),
-            ed25519.public_key().clone(),
-        ];
+        let keys = [small.public_key().clone(), ed25519.public_key().clone()];
         write_cache(dir.path(), "personal", &keys).expect("write_cache");
+        let mut text = std::fs::read_to_string(dir.path().join("personal")).expect("cache");
+        text.push_str(&filler_rsa_public_key(16392));
+        text.push('\n');
+        std::fs::write(dir.path().join("personal"), text).expect("write");
 
         let read_back = read_cache(dir.path(), "personal");
         assert_eq!(read_back.len(), 1);

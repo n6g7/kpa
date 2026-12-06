@@ -30,7 +30,7 @@
 //!   later binding is a hop (forwarding) or the destination (not).
 
 use signature::Verifier;
-use ssh_key::encoding::{Decode, Reader};
+use ssh_key::encoding::{Decode, Decoder};
 use ssh_key::public::KeyData;
 use ssh_key::{Certificate, Signature};
 
@@ -332,9 +332,9 @@ impl SessionBindState {
 /// the key it certifies, and is kept next to it, if it isn't too big, to name
 /// the host by.
 fn host_key_from_bytes(bytes: &[u8]) -> ssh_key::Result<BoundHost> {
-    let mut reader: &[u8] = bytes;
-    let key_data = KeyData::decode(&mut reader)?;
-    reader.ensure_finished()?;
+    let mut decoder = Decoder::from_bytes(bytes)?;
+    let key_data = KeyData::decode(&mut decoder)?;
+    decoder.ensure_finished()?;
     Ok(match key_data {
         KeyData::Certificate(certificate) => BoundHost {
             key: certificate.public_key().clone(),

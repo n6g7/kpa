@@ -15,7 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["ed25519", "alloc", "std"] }
+ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "alloc", "std"] }
 
 [dependencies.kpa]
 path = ".."
