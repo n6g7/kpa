@@ -62,9 +62,9 @@ pub enum VaultError {
     #[error("{} is larger than {} MiB", .0, .0.limit() >> 20)]
     TooLarge(VaultFile),
     /// The header asks for more key derivation than kpa runs: AES rounds,
-    /// or Argon2 memory, lanes or work above a ceiling (`kdf`). Refused
-    /// before any key derivation, which no file may be able to make hang or
-    /// abort the daemon.
+    /// or Argon2 memory, lanes, work or lane passes above a ceiling (`kdf`).
+    /// Refused before any key derivation, which no file may be able to make
+    /// hang or abort the daemon.
     #[error("key derivation above kpa's ceiling: {0}")]
     KdfAboveCeiling(KdfCeiling),
 
@@ -311,8 +311,11 @@ impl From<DatabaseOpenError> for VaultError {
 /// unlocked database goes with it) or keeps a core busy, in a thread that
 /// can't be cancelled, for as long as the database's unlock claim stays
 /// taken. The file's descriptor is closed before then. Above the ceilings
-/// the file is refused (`KdfAboveCeiling`); within them an unlock is bounded
-/// at about a minute of one core.
+/// the file is refused (`KdfAboveCeiling`); within them an unlock takes
+/// about a minute at most, each of the three things that take the time
+/// being capped: AES rounds, the memory Argon2 passes over (memory times
+/// iterations), and the threads Argon2 spawns (lanes times iterations,
+/// whatever the memory).
 ///
 /// One more gap in `keepass` 0.15.0 that `open` closes:
 ///
