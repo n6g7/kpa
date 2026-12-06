@@ -879,6 +879,10 @@ JSON:
   (a write that fails, a daemon that closes without answering), the host
   answers itself, with `daemon_unreachable`, so the extension can tell a
   missing daemon from a missing host;
+- right after connecting, before it writes anything, it checks that the
+  socket's peer is its own uid, as the CLI does for the control socket, and
+  answers `daemon_unreachable` where it is another uid or the kernel can't
+  say, so a listener of another user at that path is sent no request;
 - an answer over 1 MiB, the most a browser takes from a host, is replaced
   by `too_large`;
 - an answer is read into one buffer that never grows, so no reallocation
