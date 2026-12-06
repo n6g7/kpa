@@ -182,10 +182,8 @@ kpa (see §9).
   only its current major version, so tracking it is part of keeping these
   claims. The agent's key parsing and signatures are RustCrypto's
   (`ssh-key` and the crates behind it): kpa implements no cryptographic
-  primitive, and until `ssh-key` 0.7.0 is released pins its latest release
-  candidate exactly (`=0.7.0-rc.N`), moving the pin deliberately; 1.0.0
-  waits for the stable release (`ROADMAP.md`, `docs/ssh-agent.md` § 6.5). A
-  dependency or toolchain that is itself
+  primitive, and releases the agent only on a stable `ssh-key`
+  (`docs/ssh-agent.md` § 6.5). A dependency or toolchain that is itself
   malicious is out of scope.
 - **ASM-6** — Host hardening is the user's: swap, hibernation, zram
   writeback, `kernel.yama.ptrace_scope`, `fs.suid_dumpable`, full-disk

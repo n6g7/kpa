@@ -421,17 +421,7 @@ can produce: `ssh` then offers only that agent key.
 - **Dependency**: `ssh-key` 0.7 with `ed25519`, `p256`, `p384`, and `rsa`.
   0.7 builds on `rsa` 0.10, the first release with constant-time
   private-key operations (RUSTSEC-2023-0071, the Marvin attack, is patched
-  there), and on `sha2` 0.11, the version kpa already uses. 0.7 is still in
-  release candidates: kpa pins the current one exactly (`=0.7.0-rc.N`) and
-  bumps it deliberately. Releases before 1.0.0 don't wait for 0.7.0
-  (`ROADMAP.md`).
-- **Known limitation of 0.7.0-rc.12**: it can't read an
-  `ecdsa-sha2-nistp256` private key whose scalar OpenSSH encoded in 31
-  bytes, which about 1 generated key in 512 is
-  ([RustCrypto/SSH#620](https://github.com/RustCrypto/SSH/issues/620),
-  [#623](https://github.com/RustCrypto/SSH/issues/623); fixed upstream
-  after rc.12). The scan skips such a key and logs it with the remedy:
-  regenerate the key. The bump to 0.7.0 lifts the limitation.
+  there), and on `sha2` 0.11, the version kpa already uses.
 
 ### 6.6 Unlock on demand
 
