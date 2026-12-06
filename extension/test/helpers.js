@@ -81,6 +81,11 @@ function fakeEvent() {
   };
 }
 
+// What the browser's `storage.onChanged` is given for `set(items)`.
+function changesOf(items) {
+  return Object.fromEntries(Object.keys(items).map((key) => [key, { newValue: plain(items[key]) }]));
+}
+
 // `tabs` maps a tab id to the URL the browser holds for it.
 function fakeBackgroundChrome(tabs) {
   const chrome = {
@@ -105,6 +110,8 @@ function fakeBackgroundChrome(tabs) {
     // The session storage's items, by key, and the time in milliseconds the
     // script's clock tells.
     stored: {},
+    // The local storage's items, by key: the settings.
+    settings: {},
     now: 1_700_000_000_000,
     runtime: {
       id: EXTENSION_ID,
@@ -120,14 +127,27 @@ function fakeBackgroundChrome(tabs) {
       },
     },
     storage: {
+      // Fired for a change of either area, as the browser does: for the one
+      // that made it too, and with the area's name.
+      onChanged: fakeEvent(),
       session: {
         // Like the browser's: a key, or `null` for every item.
         get: async (key) => (key === null
           ? plain(chrome.stored)
           : (key in chrome.stored ? { [key]: plain(chrome.stored[key]) } : {})),
-        set: async (items) => { Object.assign(chrome.stored, plain(items)); },
+        set: async (items) => {
+          Object.assign(chrome.stored, plain(items));
+          chrome.storage.onChanged.fire(changesOf(items), 'session');
+        },
         // A key or a list of them.
         remove: async (keys) => { [].concat(keys).forEach((key) => { delete chrome.stored[key]; }); },
+      },
+      local: {
+        get: async (key) => (key in chrome.settings ? { [key]: plain(chrome.settings[key]) } : {}),
+        set: async (items) => {
+          Object.assign(chrome.settings, plain(items));
+          chrome.storage.onChanged.fire(changesOf(items), 'local');
+        },
       },
     },
     permissions: {
@@ -248,6 +268,12 @@ function loadBackground(tabs) {
   const refresh = (tabId, sender = contentScriptSender(tabId, tabs[tabId])) => {
     listener({ type: 'refresh-badge' }, sender, () => {});
   };
+  // The settings page stores the badge's setting, and the browser tells the
+  // extension.
+  const setBadge = async (on) => {
+    await chrome.storage.local.set({ badge: on });
+    await settle();
+  };
   // The user grants, or takes back, the optional host permissions, and the
   // browser tells the extension.
   const grant = async () => {
@@ -277,7 +303,7 @@ function loadBackground(tabs) {
     chrome.now = until;
     await settle();
   };
-  return { chrome, warnings, send, refused, refresh, grant, revoke, advance };
+  return { chrome, warnings, send, refused, refresh, setBadge, grant, revoke, advance };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a

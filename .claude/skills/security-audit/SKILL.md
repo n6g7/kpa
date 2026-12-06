@@ -781,7 +781,8 @@ frames on its stdin and a runtime directory of its own.
 - **What the extension keeps and sends** (G-4.6, T-2). After each kind of
   pick, read every storage area the browser gives an extension: the
   session's holds a database's name, a uuid and a time, for five minutes
-  at most, and the others nothing. No part of the extension asks anything
+  at most, the local one holds the `badge` boolean and nothing else, and
+  the others nothing. No part of the extension asks anything
   of the network or loads anything from outside its package: read its
   scripts, pages and styles for it, and record a run's traffic (Chromium's
   `--log-net-log`).

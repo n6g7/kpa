@@ -1,5 +1,6 @@
 // The background's side of the badge: which content script it registers and
-// when, who may tell it to refresh, and what the badge shows.
+// when (while the badge's setting is on and the permission is held), who may
+// tell it to refresh, and what the badge shows.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,8 +18,9 @@ const LOGIN_PAGE = 'https://shop.example/login';
 const login = (title) => ({ db: 'personal', uuid: `u-${title}`, title, username: 'alice', has: ['username', 'password'] });
 const answerWith = (...titles) => ({ v: 2, ok: true, logins: titles.map(login), locked: [] });
 
-// A background whose user has allowed the extension to look at every page, and
-// whose tab 3 shows a login page with a content script that says so.
+// A background whose user has allowed the extension to look at every page, with
+// no setting stored for the badge, and whose tab 3 shows a login page with a
+// content script that says so.
 function watching(tabs = { 3: LOGIN_PAGE }) {
   const background = loadBackground(tabs);
   background.chrome.granted = true;
@@ -77,6 +79,63 @@ test('with the permission, install and startup register the content script for h
   }
 });
 
+test('with the permission and no setting stored, install registers the content script: the badge an earlier install turned on keeps running', async () => {
+  const background = watching({ 3: LOGIN_PAGE });
+  assert.deepEqual(background.chrome.settings, {});
+  background.chrome.runtime.onInstalled.fire({ reason: 'update' });
+  await settle();
+  assert.equal(background.chrome.registered.length, 1);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['finder.js', 'watch.js'] }]);
+  const requests = await refreshAnswered(background, answerWith('Shop'));
+  assert.equal(requests.length, 1);
+  assert.equal(background.chrome.badges[3].text, '1');
+});
+
+test('with the permission and the setting on, install and startup register the content script', async () => {
+  for (const event of ['onInstalled', 'onStartup']) {
+    const background = watching();
+    background.chrome.settings.badge = true;
+    background.chrome.runtime[event].fire({ reason: 'update' });
+    await settle();
+    assert.equal(background.chrome.registered.length, 1, event);
+  }
+});
+
+test('with the permission and the setting off, nothing is registered, injected or cleared', async () => {
+  for (const event of ['onInstalled', 'onStartup']) {
+    const background = watching({ 3: LOGIN_PAGE, 4: 'https://other.example/' });
+    background.chrome.settings.badge = false;
+    background.chrome.runtime[event].fire({ reason: 'update' });
+    await settle();
+    assert.deepEqual(background.chrome.registered, [], event);
+    assert.deepEqual(background.chrome.injections, [], event);
+    assert.deepEqual(background.chrome.toTabs, [], event);
+    assert.deepEqual(background.chrome.badges, {}, event);
+  }
+});
+
+test('with the setting on and no permission, nothing is registered, injected or cleared', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  background.chrome.settings.badge = true;
+  background.chrome.runtime.onInstalled.fire({ reason: 'install' });
+  background.chrome.runtime.onStartup.fire();
+  await settle();
+  assert.deepEqual(background.chrome.registered, []);
+  assert.deepEqual(background.chrome.injections, []);
+  assert.deepEqual(background.chrome.toTabs, []);
+  assert.deepEqual(background.chrome.badges, {});
+});
+
+test('a setting that isn\'t a boolean is no badge', async () => {
+  for (const badge of [null, 0, 1, 'true', {}, []]) {
+    const background = watching();
+    background.chrome.settings.badge = badge;
+    background.chrome.runtime.onStartup.fire();
+    await settle();
+    assert.deepEqual(background.chrome.registered, [], JSON.stringify(badge));
+  }
+});
+
 test('the content script is registered once, however often the browser says so', async () => {
   const background = watching();
   background.chrome.runtime.onInstalled.fire({ reason: 'update' });
@@ -132,6 +191,179 @@ test('a revocation with nothing registered leaves the tabs alone', async () => {
   await background.revoke();
   assert.deepEqual(background.chrome.toTabs, []);
   assert.deepEqual(background.chrome.badges, {});
+});
+
+test('the setting turned on first, then the permission granted: the badge starts with the grant, and not before', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  // As the settings page does on a click: the setting, then the request, which
+  // the browser's prompt holds until the user answers.
+  await background.setBadge(true);
+  assert.deepEqual(background.chrome.registered, []);
+  assert.deepEqual(background.chrome.injections, []);
+  await background.grant();
+  assert.equal(background.chrome.registered.length, 1);
+  assert.deepEqual(background.chrome.injections, [{ tabId: 3, files: ['finder.js', 'watch.js'] }]);
+});
+
+test('a request the user declines, and the setting put back, never starts the badge', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  await background.setBadge(true);
+  await background.setBadge(false);
+  assert.deepEqual(background.chrome.registered, []);
+  assert.deepEqual(background.chrome.injections, []);
+  assert.deepEqual(background.chrome.toTabs, []);
+  assert.deepEqual(background.chrome.badges, {});
+});
+
+test('a grant in the browser\'s settings starts the badge only if its setting is on or was never stored', async () => {
+  for (const [setting, starts] of [[undefined, true], [true, true], [false, false]]) {
+    const background = loadBackground({ 3: LOGIN_PAGE });
+    if (setting !== undefined) {
+      background.chrome.settings.badge = setting;
+    }
+    await background.grant();
+    assert.equal(background.chrome.registered.length, starts ? 1 : 0, `setting ${setting}`);
+    assert.equal(background.chrome.injections.length, starts ? 1 : 0, `setting ${setting}`);
+  }
+});
+
+test('the permission taken back in the browser\'s settings stops the badge, and allowing it again starts it, with the setting on', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  background.chrome.settings.badge = true;
+  await background.grant();
+  background.chrome.badges = { 3: { text: '2' } };
+  background.chrome.toTabs.length = 0;
+  await background.revoke();
+  assert.deepEqual(background.chrome.registered, []);
+  assert.deepEqual(background.chrome.toTabs, [[3, { type: 'stop' }, undefined]]);
+  assert.equal(background.chrome.badges[3].text, '');
+  assert.equal(background.chrome.settings.badge, true, 'the setting is the user\'s, and stays');
+
+  await background.grant();
+  assert.equal(background.chrome.registered.length, 1);
+});
+
+test('turning the setting off with the permission still held unregisters the content script, stops the copies and clears every badge', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE, 4: 'https://other.example/', 5: 'chrome://settings/' });
+  await background.grant();
+  background.chrome.badges = { 3: { text: '2' }, 4: { text: '1' } };
+  await background.setBadge(false);
+  assert.equal(background.chrome.granted, true);
+  assert.deepEqual(background.chrome.registered, []);
+  assert.deepEqual(background.chrome.toTabs.map(([tabId, message]) => [tabId, message]), [
+    [3, { type: 'stop' }],
+    [4, { type: 'stop' }],
+    [5, { type: 'stop' }],
+  ]);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(background.chrome.badges).map(([tabId, badge]) => [tabId, badge.text])),
+    { 3: '', 4: '', 5: '' },
+  );
+});
+
+test('turning the setting on again, with the permission still held, starts the badge', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  await background.grant();
+  await background.setBadge(false);
+  assert.deepEqual(background.chrome.registered, []);
+  await background.setBadge(true);
+  assert.equal(background.chrome.registered.length, 1);
+});
+
+test('the permission given back after the setting went off finds nothing left to stop', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  await background.grant();
+  await background.setBadge(false);
+  background.chrome.toTabs.length = 0;
+  await background.revoke();
+  assert.deepEqual(background.chrome.toTabs, []);
+});
+
+test('with the setting off a refresh never reaches kpa, though the permission is held', async () => {
+  const background = watching();
+  background.chrome.settings.badge = false;
+  const requests = await refreshAnswered(background, answerWith('Shop'));
+  assert.deepEqual(requests, []);
+  assert.equal(background.chrome.ports.length, 0);
+  assert.deepEqual(background.chrome.toTabs, []);
+  assert.deepEqual(background.chrome.badges, {});
+});
+
+test('a refresh asked for before the setting went off never reaches kpa after', async () => {
+  const background = watching();
+  await background.grant();
+  background.refresh(3);
+  await background.setBadge(false);
+  await background.advance(1000);
+  assert.equal(background.chrome.ports.length, 0);
+});
+
+test('with the setting off an unlock from the popup refreshes nothing', async () => {
+  const background = watching();
+  background.chrome.settings.badge = false;
+  const answered = background.send({ type: 'unlock', tabId: 3, db: 'work' });
+  await settle();
+  background.chrome.ports[0].answer({ v: 2, ok: true });
+  await answered;
+  await settle();
+  assert.equal(background.chrome.ports.length, 1);
+  assert.deepEqual(background.chrome.badges, {});
+});
+
+test('the popup\'s messages are answered as before, with the setting off', async () => {
+  const background = watching();
+  background.chrome.settings.badge = false;
+  const answered = background.send({ type: 'logins', tabId: 3 }, POPUP_SENDER);
+  await settle();
+  background.chrome.ports[0].answer({ v: 2, ok: true, logins: [], locked: [] });
+  assert.deepEqual(await answered, { v: 2, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
+});
+
+test('only a change of the badge\'s setting in the local storage brings the content script in line', async () => {
+  const background = watching();
+  let asked = 0;
+  const contains = background.chrome.permissions.contains;
+  background.chrome.permissions.contains = (...args) => {
+    asked += 1;
+    return contains(...args);
+  };
+  const { onChanged } = background.chrome.storage;
+  onChanged.fire({ badge: { newValue: false } }, 'session');
+  onChanged.fire({ other: { newValue: true } }, 'local');
+  onChanged.fire({ badge: { newValue: false } }, 'sync');
+  await background.chrome.storage.session.set({ 'pick-3': { db: 'personal', uuid: 'u', at: 1 } });
+  await settle();
+  assert.equal(asked, 0);
+  assert.deepEqual(background.chrome.registered, []);
+
+  onChanged.fire({ badge: { newValue: true } }, 'local');
+  await settle();
+  assert.equal(asked, 1);
+  assert.equal(background.chrome.registered.length, 1);
+});
+
+test('a setting turned off and a permission granted close together end as the last of them', async () => {
+  const background = loadBackground({ 3: LOGIN_PAGE });
+  // The storage answers the first question late, with the setting as it was
+  // before the second change.
+  let release;
+  const late = new Promise((resolve) => { release = resolve; }).then(() => ({ badge: true }));
+  const { get } = background.chrome.storage.local;
+  let first = true;
+  background.chrome.storage.local.get = (key) => {
+    if (first) {
+      first = false;
+      return late;
+    }
+    return get(key);
+  };
+  background.chrome.granted = true;
+  background.chrome.permissions.onAdded.fire({});
+  await settle();
+  await background.setBadge(false);
+  release();
+  await settle();
+  assert.deepEqual(background.chrome.registered, []);
 });
 
 test('a grant and a revocation close together end as the last of them', async () => {

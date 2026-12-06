@@ -2,10 +2,10 @@
 // it reads the tab's origin from the browser, asks kpa through the native
 // messaging host and relays the answer.
 //
-// It also owns the toolbar icon's badge, for the user who has allowed the
-// extension to look at every page in its settings: the content script
-// (watch.js) tells it when a page's login form comes or goes, and it shows how
-// many logins kpa has for the tab's origin.
+// It also owns the toolbar icon's badge, for the user who has turned it on in
+// the settings page and allowed the extension to look at every page: the
+// content script (watch.js) tells it when a page's login form comes or goes,
+// and it shows how many logins kpa has for the tab's origin.
 //
 // A `logins` answer says which `origin` it is for, and with a match carries
 // `page`: what the find script found in the tab's page (`{signup, fields}`), or
@@ -325,12 +325,15 @@ function unlock(tabId, db) {
 
 // The badge.
 //
-// The settings page asks the user for the optional host permissions below, and
-// that is what turns the badge on: with them, the content script is registered
-// for every http and https page; without them it isn't, and none of this runs.
-// Nothing is kept here between runs, but the throttle on refreshes below: the
-// content script holds whether its page has a login form, the browser the
-// badge, kpa the logins.
+// The badge runs while the user has turned it on and the extension holds the
+// optional host permissions below. The settings page keeps the first in
+// `storage.local` as `badge`, a boolean, and asks the browser for the second.
+// Both can change on their own: the user can take the permissions back, or
+// allow them again, in the browser's own settings. While the badge runs, the
+// content script is registered for every http and https page; otherwise it
+// isn't, and none of this runs. Nothing else is kept here between runs, but the
+// throttle on refreshes below: the content script holds whether its page has a
+// login form, the browser the badge, kpa the logins.
 
 // What the settings page asks for, as in the manifest's
 // `optional_host_permissions`.
@@ -357,10 +360,18 @@ async function worked(promise) {
   }
 }
 
-// Whether the user has let the extension look at every page.
-async function mayWatch() {
+// Whether the badge runs: the user has turned it on, and has let the extension
+// look at every page. A user who never touched the switch has no `badge`
+// stored, and the permissions alone say: an install that held them before the
+// switch was stored keeps its badge. The settings page applies the same rule to
+// what its switch shows.
+async function badgeIsOn() {
   try {
-    return await chrome.permissions.contains(SITES);
+    if (!(await chrome.permissions.contains(SITES))) {
+      return false;
+    }
+    const { badge } = await chrome.storage.local.get('badge');
+    return badge === undefined || badge === true;
   } catch (e) {
     return false;
   }
@@ -389,7 +400,7 @@ async function startWatching() {
 }
 
 // Unregisters the content script, stops the copies running in open pages and
-// clears every badge. A user who never allowed it has nothing registered, and
+// clears every badge. A user whose badge never ran has nothing registered, and
 // the tabs are left alone.
 async function stopWatching() {
   if (!(await isRegistered())) {
@@ -402,13 +413,13 @@ async function stopWatching() {
   }
 }
 
-// Brings the content script in line with the permission, one change at a
-// time, so a grant and a revocation close together end as the last of them.
+// Brings the content script in line with the setting and the permission, one
+// change at a time, so changes close together end as the last of them.
 let syncing = Promise.resolve();
 function syncContentScript() {
   syncing = syncing.then(async () => {
     try {
-      await ((await mayWatch()) ? startWatching() : stopWatching());
+      await ((await badgeIsOn()) ? startWatching() : stopWatching());
     } catch (e) {
       // Nothing to show for a failure here: no content script, no badge.
     }
@@ -446,7 +457,7 @@ function showBadge(tabId, count) {
 // badge for a page that is gone isn't set. Never rejects.
 async function countBadge(tabId) {
   try {
-    if (!(await mayWatch())) {
+    if (!(await badgeIsOn())) {
       return;
     }
     const origin = await originOf(tabId);
@@ -569,3 +580,8 @@ chrome.runtime.onStartup.addListener(syncContentScript);
 chrome.runtime.onInstalled.addListener(syncContentScript);
 chrome.permissions.onAdded.addListener(syncContentScript);
 chrome.permissions.onRemoved.addListener(syncContentScript);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && 'badge' in changes) {
+    syncContentScript();
+  }
+});

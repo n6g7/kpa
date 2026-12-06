@@ -12,7 +12,8 @@ test('the shared manifest grants no host at install, and the badge waits for the
   const shared = manifest('manifest.json');
   assert.equal(shared.manifest_version, 3);
   // `storage` is for the session storage, in memory, where the background keeps
-  // which entry was picked on a tab's previous page.
+  // which entry was picked on a tab's previous page, and the local storage,
+  // where the settings page keeps whether the badge is on.
   assert.deepEqual(shared.permissions, ['activeTab', 'nativeMessaging', 'scripting', 'storage']);
   // No host is granted at install and no content script is declared: the
   // badge's content script is registered by the background only once the user
