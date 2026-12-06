@@ -1,5 +1,5 @@
 //! Passkeys: what `control` and the browser front end share about the
-//! credentials a KeePass client stores in a database (`docs/passkeys.md`).
+//! credentials a KeePass client stores in a database.
 //!
 //! - [`scan`] finds them in an open database: the current entries, the recycle
 //!   bin's left out, each read as clients write it, and each entry that holds
@@ -41,7 +41,7 @@ pub struct Passkey {
     pub title: Option<String>,
     /// The name kpa shows for the account: the passkey's username, else the
     /// entry's username, else its title, the first the user didn't mark
-    /// protected, else the entry's uuid (`docs/passkeys.md` § 4.1).
+    /// protected, else the entry's uuid.
     pub account: String,
     /// The site's id, as the entry stores it, protected or not: matching reads
     /// it all the same.

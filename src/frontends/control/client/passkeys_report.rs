@@ -1,6 +1,6 @@
-//! What `kpa passkeys` prints (`docs/passkeys.md` § 7): the passkeys the
-//! unlocked databases hold by site and account, the entries skipped and why,
-//! and the databases that were not read.
+//! What `kpa passkeys` prints: the passkeys the unlocked databases hold by
+//! site and account, the entries skipped and why, and the databases that were
+//! not read.
 //!
 //! Pure: a report in, text out. Cells go through `output::Table`, which
 //! escapes them; the rest of a line is built from `escape_one_line`

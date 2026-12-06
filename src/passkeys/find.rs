@@ -1,9 +1,38 @@
-//! Finding the passkeys in an open database (`docs/passkeys.md` § 4.1): which
-//! entries hold one, what each says once its attributes are decoded, and why
-//! an entry that holds one is not served.
+//! Finding the passkeys in an open database: which entries hold one, what each
+//! says once its attributes are decoded, and why an entry that holds one is not
+//! served.
 //!
 //! KeePass clients store a passkey as string attributes on an ordinary entry,
-//! and a scan reads each one in two steps. [`read`] decides from an entry's
+//! which may be a login too. An entry holds a passkey when it has a value for
+//! each of:
+//!
+//! - `KPEX_PASSKEY_RELYING_PARTY`, the site's id (`github.com`), as text;
+//! - `KPEX_PASSKEY_CREDENTIAL_ID`, base64url, or the older
+//!   `KPEX_PASSKEY_GENERATED_USER_ID`, which an entry that has it uses instead;
+//! - `KPEX_PASSKEY_USER_HANDLE`, base64url;
+//! - `KPEX_PASSKEY_PRIVATE_KEY_PEM`, the private key as PKCS#8.
+//!
+//! `KPEX_PASSKEY_USERNAME` (or the older `KPXC_PASSKEY_USERNAME`) names the
+//! account, and `KPEX_PASSKEY_FLAG_BE` and `KPEX_PASSKEY_FLAG_BS` say whether
+//! the passkey is backup eligible and backed up: `1` or `true` is set, a
+//! missing flag is set too, and backed up is never set without backup
+//! eligible. The entry's group, title, URL and tags play no part. Ids are read
+//! as base64url or standard base64, with or without padding.
+//!
+//! An entry that holds a passkey is served unless it is skipped, for the first
+//! of these: its site id is not a host name (letters, digits, `-` and `_`
+//! between non-empty labels, at most 253 bytes) or is an IP address; its
+//! credential id or user handle is not base64; its key is not PKCS#8 that
+//! parses, is for an algorithm other than ES256 (P-256), EdDSA (Ed25519) or
+//! RS256 (RSA), or is an RSA key of under 2048 bits. Each is reported with its
+//! reason.
+//!
+//! What is shown of a passkey is its site id and its account: the passkey's
+//! username, else the entry's username, else its title, the first the user
+//! didn't mark protected, else the entry's uuid. A site id or title the user
+//! marked protected is still read, and matched, but never shown.
+//!
+//! A scan reads each entry in two steps. [`read`] decides from an entry's
 //! attributes alone, which are all shareable, what the entry is: no passkey, a
 //! [`Passkey`] or a [`Skipped`] entry. Only then is the private key, which only
 //! derives, revealed and parsed for what it signs with. A reader that wants

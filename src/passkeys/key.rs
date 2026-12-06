@@ -1,6 +1,6 @@
-//! A passkey's private key as a KeePass client stores it (`docs/passkeys.md`
-//! § 4.1): PKCS#8, as PEM text or as the bare base64 of it, in any line
-//! breaking. Which algorithm it signs with is read from the key itself.
+//! A passkey's private key as a KeePass client stores it: PKCS#8, as PEM text
+//! or as the bare base64 of it, in any line breaking. Which algorithm it signs
+//! with is read from the key itself.
 //!
 //! The key text comes out of `databases` only as a derive-only value, so
 //! this reads text a caller has revealed for it and keeps none of it: the

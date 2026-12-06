@@ -79,7 +79,7 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_pending` | the SSH requests refused for want of an approval (§ 6.8) | no |
 | `ssh_approve` | approves one of them by its id | no |
 | `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
-| `passkeys` | the passkeys the unlocked databases hold ([`passkeys.md`](./passkeys.md) § 4.1, § 7) | yes, for each database read |
+| `passkeys` | the passkeys the unlocked databases hold | yes, for each database read |
 
 A `list`, `ssh_keys` or `passkeys` for every database reads each one under its
 own guard of the core, one after another, so a lock can land between two of
@@ -281,16 +281,32 @@ keeps them out of the daemon's log.
 `passkeys` is `ssh_keys` for passkeys, read the same way: a request with no `db`
 covers every unlocked database, each passkey and skipped entry says which
 database it is in, `locked` names the databases such a request could not scan,
-and one that names a locked database fails with `locked`. Each passkey has its
-`entry` (the uuid `list` gives), its `site` (the site's id, left out when the
-user marked it protected, as `list` leaves out a protected title), its `account`
-([`passkeys.md`](./passkeys.md) § 4.1: the passkey's username, else the entry's
-username, else its title, one the user didn't mark protected, else the entry's
-uuid), its `title` (left out when absent or protected) and its `algorithm`
-(`ES256`, `EdDSA` or `RS256`). Each skipped entry has its `entry`, its `title`
-and a `reason` in words. The answer never holds a credential id, a user handle
-or a key. Like `list`, it returns titles to the caller and keeps them out of the
-daemon's log.
+and one that names a locked database fails with `locked`. Like `list`, it
+returns titles to the caller and keeps them out of the daemon's log.
+
+A passkey is what a KeePass client stores on an entry, which may be a login too:
+a `KPEX_PASSKEY_RELYING_PARTY` (the site's id, such as `github.com`), a
+`KPEX_PASSKEY_CREDENTIAL_ID` (or the older `KPEX_PASSKEY_GENERATED_USER_ID`, which
+an entry that has it uses instead), a `KPEX_PASSKEY_USER_HANDLE` and a
+`KPEX_PASSKEY_PRIVATE_KEY_PEM`, each with a value. Only current entries are read:
+none in the recycle bin or in history. Each passkey has:
+
+- `entry`, the entry's uuid, which `list` gives;
+- `site`, the site's id, left out when the user marked it protected, as `list`
+  leaves out a protected title;
+- `account`, the passkey's username (`KPEX_PASSKEY_USERNAME`, or the older
+  `KPXC_PASSKEY_USERNAME`), else the entry's username, else its title, the first
+  the user didn't mark protected, else the entry's uuid;
+- `title`, the entry's, left out when it has none or the user marked it
+  protected;
+- `algorithm`, which the private key signs with: `ES256`, `EdDSA` or `RS256`.
+
+An entry that holds a passkey kpa can't use is a skipped entry, with its `entry`,
+its `title` (as above) and a `reason` in words: a site id that isn't a host name
+or is an IP address, a credential id or user handle that isn't base64, a private
+key that isn't PKCS#8 that parses, an algorithm other than those three, or an RSA
+key of under 2048 bits. The answer never holds a credential id, a user handle or
+a key.
 
 ## CLI output
 

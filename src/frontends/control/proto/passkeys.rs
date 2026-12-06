@@ -1,7 +1,6 @@
-//! `passkeys`: what the unlocked databases hold in the way of passkeys
-//! (`docs/passkeys.md` § 4.1, § 7), for `kpa passkeys`. A scan of unlocked
-//! databases, so like `list` it can only fail on *which* database was asked
-//! for.
+//! `passkeys`: what the unlocked databases hold in the way of passkeys, for
+//! `kpa passkeys`. A scan of unlocked databases, so like `list` it can only
+//! fail on *which* database was asked for.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

@@ -1,5 +1,5 @@
 //! `passkeys`: the passkeys the unlocked databases hold and the entries
-//! skipped, found as `list` reads the databases (`docs/passkeys.md` § 7).
+//! skipped, found as `list` reads the databases.
 
 use super::Api;
 use super::proto::{

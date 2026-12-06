@@ -1,6 +1,6 @@
-//! Reading the base64 a KeePass client stores a passkey's ids and key in
-//! (`docs/passkeys.md` § 4.1): clients differ in the alphabet, the padding and
-//! the line breaks they write, and all of those are read.
+//! Reading the base64 a KeePass client stores a passkey's ids and key in:
+//! clients differ in the alphabet, the padding and the line breaks they write,
+//! and all of those are read.
 
 use base64::Engine as _;
 use base64::alphabet;

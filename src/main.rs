@@ -102,7 +102,7 @@ enum Command {
         command: SshCommand,
     },
     /// Show the passkeys the unlocked databases hold, by site and account,
-    /// and the entries skipped and why (`docs/passkeys.md` § 7).
+    /// and the entries skipped and why.
     Passkeys {
         /// Only this database's passkeys.
         #[arg(long)]

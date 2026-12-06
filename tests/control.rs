@@ -1348,9 +1348,8 @@ fn copy_of_totp_without_a_valid_otp_field_is_field_empty() {
     }
 }
 
-/// Passkeys (`docs/passkeys.md`) in `common::passkeys_db()`, which `personal`
-/// and `work` both configure, and a third database, `archive`, that stays
-/// locked.
+/// Passkeys in `common::passkeys_db()`, which `personal` and `work` both
+/// configure, and a third database, `archive`, that stays locked.
 mod passkeys {
     use std::process::{Command, Output};
 
