@@ -75,6 +75,17 @@ pub mod fields {
 
     /// A passkey's private key, as PKCS#8 text.
     pub const PASSKEY_PRIVATE_KEY_PEM: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
+
+    /// The keys of the fields that only derive: the TOTP seeds and a passkey's
+    /// private key. An entry hands out the text of any other field as it is.
+    pub const DERIVE_ONLY: [&str; 6] = [
+        OTP,
+        TIME_OTP_SECRET_BASE32,
+        TIME_OTP_SECRET_HEX,
+        TIME_OTP_SECRET_BASE64,
+        TIME_OTP_SECRET,
+        PASSKEY_PRIVATE_KEY_PEM,
+    ];
 }
 pub use kdf::KdfCeiling;
 pub use vault::{VaultError, VaultFile};

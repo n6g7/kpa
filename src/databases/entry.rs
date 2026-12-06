@@ -117,10 +117,7 @@ impl<'a> Entry<'a> {
             if text.is_empty() {
                 return None;
             }
-            let derives = key == fields::OTP
-                || fields::TIME_OTP_SEEDS.contains(&key.as_str())
-                || key == fields::PASSKEY_PRIVATE_KEY_PEM;
-            let value = if derives {
+            let value = if fields::DERIVE_ONLY.contains(&key.as_str()) {
                 Value::DeriveOnly(Secret::new(text))
             } else {
                 Value::Shareable(text)
@@ -431,6 +428,19 @@ mod tests {
             ]
         );
         assert!(seen_fields(&find(&db, empty_seed).expect("entry")).is_empty());
+    }
+
+    /// The one list of the fields that only derive has every TOTP seed and a
+    /// passkey's private key, and nothing else.
+    #[test]
+    fn the_list_of_derive_only_fields_is_the_seeds_and_the_passkey_key() {
+        let mut expected = vec![fields::OTP, fields::PASSKEY_PRIVATE_KEY_PEM];
+        expected.extend(fields::TIME_OTP_SEEDS);
+        expected.sort();
+        let mut listed = fields::DERIVE_ONLY.to_vec();
+        listed.sort();
+
+        assert_eq!(listed, expected);
     }
 
     /// A passkey's private key only derives, protected or not, and a field
