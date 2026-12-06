@@ -12,7 +12,7 @@
 //! that key as a parameter precisely so this check can happen here, once,
 //! rather than being left to every caller to remember.
 
-use ssh_key::encoding::{Decode, Reader};
+use ssh_key::encoding::{Decode, Decoder, Reader};
 use ssh_key::public::KeyData;
 use ssh_key::{Algorithm, PublicKey};
 
@@ -84,13 +84,10 @@ pub fn classify(data: &[u8], signing_key: &PublicKey) -> Purpose {
 }
 
 /// Decode a string-wrapped key blob (`sshkey_froms` in OpenSSH), rejecting
-/// anything left over inside it once the key itself is decoded.
-fn read_key_blob(reader: &mut impl Reader) -> ssh_key::Result<KeyData> {
-    reader.read_prefixed(|inner| {
-        let key_data = KeyData::decode(inner)?;
-        inner.ensure_finished()?;
-        Ok(key_data)
-    })
+/// anything left over inside it once the key itself is decoded: a nested
+/// read must consume its whole scope.
+fn read_key_blob(decoder: &mut Decoder<impl Reader>) -> ssh_key::Result<KeyData> {
+    decoder.read_prefixed(KeyData::decode)
 }
 
 /// Do `claimed` (the signing request's own algorithm name, e.g.
@@ -112,51 +109,51 @@ fn same_key_type(claimed: &Algorithm, actual: &Algorithm) -> bool {
 }
 
 fn try_login(data: &[u8], signing_key: &PublicKey) -> Option<LoginRequest> {
-    let mut reader: &[u8] = data;
+    let mut decoder = Decoder::from_bytes(data).ok()?;
 
     // `sshbuf_froms(b, &sess_id)`: a non-empty `string`, read before the
     // type byte — a client on an unrelated protocol version is reported as
     // a version mismatch, not a bad signing request, by the same
     // reasoning `proto::decode_request` orders its own checks.
-    let session_id = Vec::<u8>::decode(&mut reader).ok()?;
+    let session_id = Vec::<u8>::decode(&mut decoder).ok()?;
     if session_id.is_empty() {
         return None;
     }
 
-    if u8::decode(&mut reader).ok()? != SSH2_MSG_USERAUTH_REQUEST {
+    if u8::decode(&mut decoder).ok()? != SSH2_MSG_USERAUTH_REQUEST {
         return None;
     }
-    let user = String::decode(&mut reader).ok()?;
-    let service = String::decode(&mut reader).ok()?;
+    let user = String::decode(&mut decoder).ok()?;
+    let service = String::decode(&mut decoder).ok()?;
     if service != SERVICE_SSH_CONNECTION {
         return None;
     }
-    let method = String::decode(&mut reader).ok()?;
+    let method = String::decode(&mut decoder).ok()?;
     let hostbound = match method.as_str() {
         METHOD_PUBLICKEY => false,
         METHOD_PUBLICKEY_HOSTBOUND => true,
         _ => return None,
     };
-    if u8::decode(&mut reader).ok()? != 1 {
+    if u8::decode(&mut decoder).ok()? != 1 {
         // "sig-follows": the client always sends 1 when it's actually
         // asking for a signature, which is the only case kpa ever sees.
         return None;
     }
-    let pkalg = String::decode(&mut reader).ok()?;
+    let pkalg = String::decode(&mut decoder).ok()?;
     let claimed_algorithm = Algorithm::new(&pkalg).ok()?;
     if !same_key_type(&claimed_algorithm, &signing_key.algorithm()) {
         return None;
     }
-    let key_blob = read_key_blob(&mut reader).ok()?;
+    let key_blob = read_key_blob(&mut decoder).ok()?;
     if &key_blob != signing_key.key_data() {
         return None;
     }
     let hostbound_hostkey = if hostbound {
-        Some(read_key_blob(&mut reader).ok()?)
+        Some(read_key_blob(&mut decoder).ok()?)
     } else {
         None
     };
-    reader.ensure_finished().ok()?;
+    decoder.ensure_finished().ok()?;
 
     Some(LoginRequest {
         session_id,
@@ -166,21 +163,21 @@ fn try_login(data: &[u8], signing_key: &PublicKey) -> Option<LoginRequest> {
 }
 
 fn try_sshsig(data: &[u8]) -> Option<String> {
-    let mut reader: &[u8] = data;
+    let mut decoder = Decoder::from_bytes(data).ok()?;
 
     let mut magic = [0u8; SSHSIG_MAGIC.len()];
-    reader.read(&mut magic).ok()?;
+    decoder.read(&mut magic).ok()?;
     if &magic != SSHSIG_MAGIC {
         return None;
     }
-    let namespace = String::decode(&mut reader).ok()?;
+    let namespace = String::decode(&mut decoder).ok()?;
     if namespace.is_empty() {
         return None;
     }
-    let _reserved = Vec::<u8>::decode(&mut reader).ok()?;
-    let _hash_algorithm = String::decode(&mut reader).ok()?;
-    let _hash = Vec::<u8>::decode(&mut reader).ok()?;
-    reader.ensure_finished().ok()?;
+    let _reserved = Vec::<u8>::decode(&mut decoder).ok()?;
+    let _hash_algorithm = String::decode(&mut decoder).ok()?;
+    let _hash = Vec::<u8>::decode(&mut decoder).ok()?;
+    decoder.ensure_finished().ok()?;
 
     Some(namespace)
 }

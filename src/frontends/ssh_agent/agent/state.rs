@@ -18,7 +18,7 @@ use crate::cancel::CancelToken;
 use crate::config::DatabaseConfig;
 use crate::databases::{Databases, Observer};
 use crate::log;
-use crate::ssh::keys::{self, ServedKey, SkipReason};
+use crate::ssh::keys::{self, ServedKey};
 
 /// What the agent keeps for each database: the scan of the unlock the
 /// database is in, and the backoff.
@@ -128,12 +128,7 @@ impl Observer for SshState {
         }
         let scan = keys::scan(&open);
         for skipped in &scan.skipped {
-            let log = match skipped.reason {
-                // The user's key isn't served, and they can fix that.
-                SkipReason::ShortEcdsaScalar => log::warn,
-                _ => log::debug,
-            };
-            log(format_args!(
+            log::debug(format_args!(
                 "ssh key scan: skipped an attachment on entry {} in {db:?}: {}",
                 skipped.entry_uuid, skipped.reason
             ));
@@ -173,7 +168,9 @@ mod tests {
 
     use super::*;
     use crate::databases::testing::TestEntry;
-    use crate::ssh::testing::{database, filler_rsa_key_file, key_entry, test_key};
+    use crate::ssh::testing::{
+        database, filler_rsa_key_file, filler_rsa_public_key, key_entry, test_key,
+    };
 
     const IDLE: Duration = Duration::from_secs(3600);
 
@@ -219,10 +216,12 @@ mod tests {
     #[test]
     fn an_unlock_rewrites_a_cache_that_holds_an_oversized_rsa_key() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let big = keys::parse_private_key(filler_rsa_key_file(16392).as_bytes())
-            .expect("a key that parses");
-        let old = [big.public_key().clone(), test_key(1).public_key().clone()];
-        keys::write_cache(dir.path(), "personal", &old).expect("write cache");
+        let ed25519 = test_key(1).public_key().to_openssh().expect("encodes");
+        std::fs::write(
+            dir.path().join("personal"),
+            format!("{}\n{ed25519}\n", filler_rsa_public_key(16392)),
+        )
+        .expect("write cache");
         let on_disk = || std::fs::read_to_string(dir.path().join("personal")).expect("cache");
         assert_eq!(on_disk().lines().count(), 2);
         assert_eq!(keys::read_cache(dir.path(), "personal").len(), 1);

@@ -57,59 +57,82 @@ pub(crate) fn key_entry(title: &str, key: &PrivateKey) -> TestEntry {
     TestEntry::new(title).attachment("id_ed25519", pem.as_bytes().to_vec())
 }
 
+fn wire_string(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_be_bytes());
+    out.extend(bytes);
+}
+
+fn wire_mpint(out: &mut Vec<u8>, bytes: &[u8]) {
+    let mut value = Vec::new();
+    if bytes[0] & 0x80 != 0 {
+        value.push(0);
+    }
+    value.extend(bytes);
+    wire_string(out, &value);
+}
+
+/// `len` bytes of filler with the top bit and the bottom bit set, as an RSA
+/// component has.
+fn filler(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0xA5; len];
+    bytes[0] |= 0x80;
+    bytes[len - 1] |= 1;
+    bytes
+}
+
+/// The wire form of an `ssh-rsa` public key whose modulus is `bits` bits of
+/// filler.
+fn filler_rsa_public_blob(bits: usize) -> Vec<u8> {
+    let mut public = Vec::new();
+    wire_string(&mut public, b"ssh-rsa");
+    wire_mpint(&mut public, &[1, 0, 1]);
+    wire_mpint(&mut public, &filler(bits / 8));
+    public
+}
+
+/// A public key line (`ssh-rsa AAAA…`) for an `ssh-rsa` key whose modulus is
+/// `bits` bits of filler. Whether it parses is up to the `ssh-key` in use.
+pub(crate) fn filler_rsa_public_key(bits: usize) -> String {
+    use base64::Engine as _;
+
+    format!(
+        "ssh-rsa {}",
+        base64::engine::general_purpose::STANDARD.encode(filler_rsa_public_blob(bits))
+    )
+}
+
 /// An unencrypted OpenSSH `ssh-rsa` key file whose modulus is `bits` bits
 /// and whose other components are filler: it parses, and could not sign.
 pub(crate) fn filler_rsa_key_file(bits: usize) -> String {
     use base64::Engine as _;
 
-    fn string(out: &mut Vec<u8>, bytes: &[u8]) {
-        out.extend((bytes.len() as u32).to_be_bytes());
-        out.extend(bytes);
-    }
-    fn mpint(out: &mut Vec<u8>, bytes: &[u8]) {
-        let mut value = Vec::new();
-        if bytes[0] & 0x80 != 0 {
-            value.push(0);
-        }
-        value.extend(bytes);
-        string(out, &value);
-    }
-    let filler = |len: usize| {
-        let mut bytes = vec![0xA5; len];
-        bytes[0] |= 0x80;
-        bytes[len - 1] |= 1;
-        bytes
-    };
     let (n, d) = (filler(bits / 8), filler(bits / 8));
     let (p, q, iqmp) = (filler(bits / 16), filler(bits / 16), filler(bits / 16));
 
-    let mut public = Vec::new();
-    string(&mut public, b"ssh-rsa");
-    mpint(&mut public, &[1, 0, 1]);
-    mpint(&mut public, &n);
+    let public = filler_rsa_public_blob(bits);
     let mut private = Vec::new();
     private.extend(0x0102_0304_u32.to_be_bytes());
     private.extend(0x0102_0304_u32.to_be_bytes());
-    string(&mut private, b"ssh-rsa");
-    mpint(&mut private, &n);
-    mpint(&mut private, &[1, 0, 1]);
-    mpint(&mut private, &d);
-    mpint(&mut private, &iqmp);
-    mpint(&mut private, &p);
-    mpint(&mut private, &q);
-    string(&mut private, b"");
+    wire_string(&mut private, b"ssh-rsa");
+    wire_mpint(&mut private, &n);
+    wire_mpint(&mut private, &[1, 0, 1]);
+    wire_mpint(&mut private, &d);
+    wire_mpint(&mut private, &iqmp);
+    wire_mpint(&mut private, &p);
+    wire_mpint(&mut private, &q);
+    wire_string(&mut private, b"");
     let mut pad = 1u8;
     while private.len() % 8 != 0 {
         private.push(pad);
         pad += 1;
     }
     let mut file = b"openssh-key-v1\0".to_vec();
-    string(&mut file, b"none");
-    string(&mut file, b"none");
-    string(&mut file, b"");
+    wire_string(&mut file, b"none");
+    wire_string(&mut file, b"none");
+    wire_string(&mut file, b"");
     file.extend(1u32.to_be_bytes());
-    string(&mut file, &public);
-    string(&mut file, &private);
+    wire_string(&mut file, &public);
+    wire_string(&mut file, &private);
 
     let body = base64::engine::general_purpose::STANDARD.encode(file);
     let lines: Vec<&str> = body

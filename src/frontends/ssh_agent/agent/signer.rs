@@ -4,7 +4,7 @@
 
 use std::collections::hash_map::Entry;
 
-use ssh_key::encoding::{Decode, Encode, Reader};
+use ssh_key::encoding::{Decode, Decoder, Encode};
 use ssh_key::public::KeyData;
 use ssh_key::{Fingerprint, HashAlg, PrivateKey};
 
@@ -16,9 +16,9 @@ use crate::ssh::keys;
 /// Decodes a raw public-key blob off the wire (`SIGN_REQUEST`'s
 /// `key_blob`), refusing trailing bytes.
 pub(super) fn key_data_from_blob(blob: &[u8]) -> ssh_key::Result<KeyData> {
-    let mut reader: &[u8] = blob;
-    let key_data = KeyData::decode(&mut reader)?;
-    reader.ensure_finished()?;
+    let mut decoder = Decoder::from_bytes(blob)?;
+    let key_data = KeyData::decode(&mut decoder)?;
+    decoder.ensure_finished()?;
     Ok(key_data)
 }
 
@@ -110,7 +110,7 @@ mod tests {
         let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
 
         let raw = sign_in(&fx, fingerprint(&key), 0).expect("signs");
-        let signature = Signature::decode(&mut raw.as_slice()).expect("signature decodes");
+        let signature = Signature::try_from(raw.as_slice()).expect("signature decodes");
         signature::Verifier::verify(key.public_key(), b"data", &signature).expect("verifies");
         assert!(
             fx.state.inner().scanned["personal"]
@@ -137,7 +137,7 @@ mod tests {
                 SignFlags::new(flags)
             ));
             let raw = sign_in(&fx, fingerprint(&key), flags).expect("signs");
-            let signature = Signature::decode(&mut raw.as_slice()).expect("signature decodes");
+            let signature = Signature::try_from(raw.as_slice()).expect("signature decodes");
             assert_eq!(signature.algorithm(), Algorithm::Rsa { hash: Some(hash) });
             signature::Verifier::verify(key.public_key(), b"data", &signature).expect("verifies");
         }

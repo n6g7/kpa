@@ -15,7 +15,7 @@
 //!
 //! [RFC 9987]: https://www.rfc-editor.org/rfc/rfc9987.html
 
-use ssh_key::encoding::{Decode, Encode, Reader};
+use ssh_key::encoding::{Decode, Decoder, Encode, Reader};
 
 /// `AGENT_MAX_LEN` in OpenSSH's `ssh-agent.c`: the largest message this
 /// agent accepts. [`next_frame`] checks a frame's declared length against
@@ -202,38 +202,38 @@ pub fn decode_request(message: &[u8]) -> AgentRequest {
 }
 
 fn try_decode(message: &[u8]) -> ssh_key::Result<AgentRequest> {
-    let mut reader: &[u8] = message;
-    let kind = u8::decode(&mut reader)?;
+    let mut decoder = Decoder::from_bytes(message)?;
+    let kind = u8::decode(&mut decoder)?;
     match kind {
         request_type::REQUEST_IDENTITIES => {
-            reader.ensure_finished()?;
+            decoder.ensure_finished()?;
             Ok(AgentRequest::RequestIdentities)
         }
         request_type::SIGN_REQUEST => {
-            let key_blob = Vec::<u8>::decode(&mut reader)?;
-            let data = Vec::<u8>::decode(&mut reader)?;
-            let flags = u32::decode(&mut reader)?;
-            reader.ensure_finished()?;
+            let key_blob = Vec::<u8>::decode(&mut decoder)?;
+            let data = Vec::<u8>::decode(&mut decoder)?;
+            let flags = u32::decode(&mut decoder)?;
+            decoder.ensure_finished()?;
             Ok(AgentRequest::SignRequest(SignRequest {
                 key_blob,
                 data,
                 flags: SignFlags(flags),
             }))
         }
-        request_type::EXTENSION => decode_extension(&mut reader),
+        request_type::EXTENSION => decode_extension(&mut decoder),
         _ => Ok(AgentRequest::Unsupported),
     }
 }
 
-fn decode_extension(reader: &mut &[u8]) -> ssh_key::Result<AgentRequest> {
-    let name = String::decode(reader)?;
+fn decode_extension(decoder: &mut Decoder<impl Reader>) -> ssh_key::Result<AgentRequest> {
+    let name = String::decode(decoder)?;
     match name.as_str() {
         SESSION_BIND_EXTENSION => {
-            let hostkey = Vec::<u8>::decode(reader)?;
-            let session_id = Vec::<u8>::decode(reader)?;
-            let signature = Vec::<u8>::decode(reader)?;
-            let is_forwarding = bool::decode(reader)?;
-            reader.ensure_finished()?;
+            let hostkey = Vec::<u8>::decode(decoder)?;
+            let session_id = Vec::<u8>::decode(decoder)?;
+            let signature = Vec::<u8>::decode(decoder)?;
+            let is_forwarding = bool::decode(decoder)?;
+            decoder.ensure_finished()?;
             Ok(AgentRequest::SessionBind(SessionBind {
                 hostkey,
                 session_id,
