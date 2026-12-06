@@ -12,10 +12,11 @@ use super::origin::Origin;
 use crate::authn::Requester;
 use crate::config::DatabaseConfig;
 use crate::databases::Databases;
+use crate::databases::fields;
 use crate::databases::testing::TestEntry;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::Algorithm;
-use crate::passkeys::testing::{self as passkey_testing, Armour, id_text};
+use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::prompt::{Prompt, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
@@ -25,7 +26,7 @@ pub(super) const SESSION: &str = "1";
 pub(super) struct Fixture {
     pub api: Api,
     pub databases: Arc<Databases>,
-    pub display: DisplayWriter,
+    pub display: Arc<DisplayWriter>,
     /// The unlock prompt: what it was asked, and how it answers.
     pub prompts: Scripted<Zeroizing<String>>,
     /// The passkey approval prompt: the same, and its answer is the index of
@@ -97,7 +98,7 @@ fn fixture_of(configs: Vec<DatabaseConfig>) -> Fixture {
             passkey_prompt,
         ),
         databases,
-        display,
+        display: Arc::new(display),
         prompts,
         passkey_prompts,
     }
@@ -128,15 +129,17 @@ pub(super) fn passkey_entry(
         Algorithm::EdDsa => passkey_testing::eddsa_der(),
         Algorithm::Rs256 => passkey_testing::rs256_der(),
     };
-    TestEntry::new("Entry")
-        .field("KPEX_PASSKEY_RELYING_PARTY", site)
-        .field("KPEX_PASSKEY_CREDENTIAL_ID", &id_text(id.as_bytes()))
-        .field("KPEX_PASSKEY_USER_HANDLE", &id_text(b"user-handle"))
-        .field("KPEX_PASSKEY_USERNAME", account)
+    let key = passkey_testing::pem(&der, Armour::Lines);
+    passkey_testing::passkey_entry("Entry", site, &key)
         .field(
-            "KPEX_PASSKEY_PRIVATE_KEY_PEM",
-            &passkey_testing::pem(&der, Armour::Lines),
+            fields::PASSKEY_CREDENTIAL_ID,
+            &passkey_testing::id_text(id.as_bytes()),
         )
+        .field(
+            fields::PASSKEY_USER_HANDLE,
+            &passkey_testing::id_text(b"user-handle"),
+        )
+        .field(fields::PASSKEY_USERNAME, account)
 }
 
 /// The cgroup of a requester on the desktop of the display session

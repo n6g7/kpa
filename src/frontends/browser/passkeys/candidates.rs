@@ -69,31 +69,18 @@ impl Api {
 mod tests {
     use super::*;
     use crate::databases::testing::TestEntry;
-    use crate::frontends::browser::testing::{Fixture, passkey_fixture};
-    use crate::passkeys::testing::{self, Armour, id_text, passkey_entry};
+    use crate::frontends::browser::testing::{Fixture, passkey_entry, passkey_fixture};
+    use crate::passkeys::Algorithm;
 
-    fn key() -> String {
-        testing::pem(&testing::es256_der(), Armour::Lines)
-    }
-
-    /// A passkey for `site` with the credential id `id`, titled `title`.
-    fn passkey(title: &str, site: &str, id: &str) -> TestEntry {
-        TestEntry::new(title)
-            .field("KPEX_PASSKEY_RELYING_PARTY", site)
-            .field("KPEX_PASSKEY_CREDENTIAL_ID", &id_text(id.as_bytes()))
-            .field("KPEX_PASSKEY_USER_HANDLE", &id_text(b"handle"))
-            .field("KPEX_PASSKEY_PRIVATE_KEY_PEM", &key())
-    }
-
-    fn titles(candidates: &[Candidate]) -> Vec<(String, Option<String>)> {
+    fn accounts(candidates: &[Candidate]) -> Vec<(String, String)> {
         candidates
             .iter()
-            .map(|candidate| (candidate.db.clone(), candidate.passkey.title.clone()))
+            .map(|candidate| (candidate.db.clone(), candidate.passkey.account.clone()))
             .collect()
     }
 
-    fn named(db: &str, title: &str) -> (String, Option<String>) {
-        (db.to_string(), Some(title.to_string()))
+    fn named(db: &str, account: &str) -> (String, String) {
+        (db.to_string(), account.to_string())
     }
 
     /// `personal`, `work` and `private` in this order, `private` not serving
@@ -116,18 +103,23 @@ mod tests {
     fn candidates_are_the_passkeys_of_the_databases_that_serve_them() {
         let fx = fixture_with(
             vec![
-                passkey("p1", "example.org", "a"),
-                passkey("elsewhere", "other.example", "b"),
-                passkey("p2", "example.org", "c"),
+                passkey_entry("p1", "example.org", "a", Algorithm::Es256),
+                passkey_entry("elsewhere", "other.example", "b", Algorithm::Es256),
+                passkey_entry("p2", "example.org", "c", Algorithm::Es256),
             ],
-            vec![passkey("w1", "example.org", "d")],
-            vec![passkey("private", "example.org", "e")],
+            vec![passkey_entry("w1", "example.org", "d", Algorithm::Es256)],
+            vec![passkey_entry(
+                "private",
+                "example.org",
+                "e",
+                Algorithm::Es256,
+            )],
         );
 
         let candidates = fx.api.candidates("example.org", &[]);
 
         assert_eq!(
-            titles(&candidates),
+            accounts(&candidates),
             [
                 named("personal", "p1"),
                 named("personal", "p2"),
@@ -142,20 +134,20 @@ mod tests {
     fn only_the_passkeys_that_answer_the_request_are_candidates() {
         let fx = fixture_with(
             vec![
-                passkey("a", "example.org", "a"),
-                passkey("b", "example.org", "b"),
-                passkey("sub", "app.example.org", "c"),
+                passkey_entry("a", "example.org", "a", Algorithm::Es256),
+                passkey_entry("b", "example.org", "b", Algorithm::Es256),
+                passkey_entry("sub", "app.example.org", "c", Algorithm::Es256),
             ],
             vec![],
             vec![],
         );
 
         assert_eq!(
-            titles(&fx.api.candidates("app.example.org", &[])),
+            accounts(&fx.api.candidates("app.example.org", &[])),
             [named("personal", "sub")]
         );
         assert_eq!(
-            titles(&fx.api.candidates("example.org", &[b"b".to_vec()])),
+            accounts(&fx.api.candidates("example.org", &[b"b".to_vec()])),
             [named("personal", "b")]
         );
         assert!(fx.api.candidates("example.com", &[]).is_empty());
@@ -172,18 +164,18 @@ mod tests {
     fn a_credential_id_is_one_candidate_from_the_first_database_that_has_it() {
         let fx = fixture_with(
             vec![
-                passkey("first", "example.org", "same"),
-                passkey("copy", "example.org", "same"),
+                passkey_entry("first", "example.org", "same", Algorithm::Es256),
+                passkey_entry("copy", "example.org", "same", Algorithm::Es256),
             ],
             vec![
-                passkey("work copy", "example.org", "same"),
-                passkey("work own", "example.org", "different"),
+                passkey_entry("work copy", "example.org", "same", Algorithm::Es256),
+                passkey_entry("work own", "example.org", "different", Algorithm::Es256),
             ],
             vec![],
         );
 
         assert_eq!(
-            titles(&fx.api.candidates("example.org", &[])),
+            accounts(&fx.api.candidates("example.org", &[])),
             [named("personal", "first"), named("work", "work own")]
         );
     }
@@ -193,13 +185,13 @@ mod tests {
     #[test]
     fn a_locked_database_has_no_candidates() {
         let fx = fixture_with(
-            vec![passkey("p", "example.org", "a")],
-            vec![passkey("w", "example.org", "b")],
+            vec![passkey_entry("p", "example.org", "a", Algorithm::Es256)],
+            vec![passkey_entry("w", "example.org", "b", Algorithm::Es256)],
             vec![],
         );
         fx.databases.lock("personal").expect("configured");
         assert_eq!(
-            titles(&fx.api.candidates("example.org", &[])),
+            accounts(&fx.api.candidates("example.org", &[])),
             [named("work", "w")]
         );
 
@@ -212,8 +204,8 @@ mod tests {
     #[test]
     fn a_candidate_carries_the_unlock_of_its_database() {
         let fx = fixture_with(
-            vec![passkey("p", "example.org", "a")],
-            vec![passkey("w", "example.org", "b")],
+            vec![passkey_entry("p", "example.org", "a", Algorithm::Es256)],
+            vec![passkey_entry("w", "example.org", "b", Algorithm::Es256)],
             vec![],
         );
         let candidates = fx.api.candidates("example.org", &[]);
@@ -230,7 +222,14 @@ mod tests {
     fn at_most_twenty_accounts_are_listed() {
         let entries = |db: &str, count: usize| {
             (0..count)
-                .map(|n| passkey(&format!("{db}{n:02}"), "example.org", &format!("{db}{n}")))
+                .map(|n| {
+                    passkey_entry(
+                        &format!("{db}{n:02}"),
+                        "example.org",
+                        &format!("{db}{n}"),
+                        Algorithm::Es256,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         let fx = fixture_with(entries("p", 15), entries("w", 15), vec![]);
@@ -242,7 +241,7 @@ mod tests {
             .map(|n| named("personal", &format!("p{n:02}")))
             .collect();
         expected.extend((0..5).map(|n| named("work", &format!("w{n:02}"))));
-        assert_eq!(titles(&candidates), expected);
+        assert_eq!(accounts(&candidates), expected);
 
         // Twenty exactly are all listed.
         let fx = fixture_with(entries("p", 20), vec![], vec![]);
@@ -257,15 +256,17 @@ mod tests {
     fn a_passkey_that_cannot_sign_is_no_candidate() {
         let fx = fixture_with(
             vec![
-                passkey_entry("garbage", "example.org", "not a key"),
-                passkey_entry("ok", "example.org", &key()).field("Password", "hunter2"),
+                passkey_entry("garbage", "example.org", "garbage", Algorithm::Es256)
+                    .field("KPEX_PASSKEY_PRIVATE_KEY_PEM", "not a key"),
+                passkey_entry("ok", "example.org", "ok", Algorithm::Es256)
+                    .field("Password", "hunter2"),
             ],
             vec![],
             vec![],
         );
 
         assert_eq!(
-            titles(&fx.api.candidates("example.org", &[])),
+            accounts(&fx.api.candidates("example.org", &[])),
             [named("personal", "ok")]
         );
     }
