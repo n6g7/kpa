@@ -328,7 +328,8 @@ a site kpa has a login for. For a page kpa had none for, it runs once a
 search has found something, which the user asked for (§ 5.1). It looks
 through the page, its frames of the same origin, and the shadow roots in
 both, closed ones included (the subtrees a web component keeps out of the
-page's own queries).
+page's own queries). Only HTML elements host a shadow root, so an SVG icon
+doesn't end the walk.
 
 A field counts only if the user can see it and type into it: enabled, not
 read-only, at least 10 pixels wide and high, not hidden by `display`,
@@ -803,7 +804,11 @@ asynchronous extension API returns a promise, as Firefox's do, so one
 script calls the same `chrome.*` APIs in both. Firefox 140 is the
 first to show an extension's data collection declaration
 (`data_collection_permissions`, declared as none), which
-addons.mozilla.org asks of every new extension.
+addons.mozilla.org asks of every new extension. The manifest gives Firefox
+for Android a minimum of 142, where that declaration begins. Firefox for
+Android has no native messaging, so kpa doesn't run there, and the key only
+keeps addons.mozilla.org's validator from reading the desktop minimum as
+Android's.
 
 A fill's pinning to one document needs `documentId`, which Chromium has
 from 106 and Firefox from 153 (§ 5.4). On Firefox 140 to 152 a fill checks
@@ -817,8 +822,8 @@ APIs both browsers have. Only the manifest differs, in the keys one
 browser reads and the other warns about. Chromium's names the background
 as a service worker and carries the `key` that fixes its id and its oldest
 version; Firefox's names the background's script and carries
-`browser_specific_settings` (its id, its oldest version and its data
-collection, none). `extension/manifest.json` holds the rest: the
+`browser_specific_settings` (its id, its oldest version, Android's oldest
+version and its data collection, none). `extension/manifest.json` holds the rest: the
 permissions, the optional host permissions, the icons, the toolbar action
 that opens `popup.html`, the settings page (`options_ui`, opened in a tab),
 and the `_execute_action` command that suggests the shortcut `Alt+K`.
@@ -998,7 +1003,9 @@ one this build doesn't know.
 shape: `{v, ok: true, …}` or `{v, ok: false, error, detail?}`. A `logins`
 answer says which `origin` it is for and, when there is a match, carries
 `page`, what the find script found (`{signup, fields}`, null if the script
-couldn't run) and the `documentId` it ran in, and `previous: {db, uuid}`
+couldn't run, which the background logs as a warning in the extension's
+console, as it does a script that ended without an answer) and the
+`documentId` it ran in, and `previous: {db, uuid}`
 when the tab's last pick wrote a username and nothing more, less than five
 minutes ago, and kpa lists that entry for this page (§ 5.4). A `fill` answer is
 `{written, left}`: the kinds written and those left alone with the reason,
@@ -1439,8 +1446,8 @@ nix/
   `autocomplete` marks, a search box, a newsletter box, hidden forms, a
   covered field, fields in open and closed shadow roots, same-origin and
   other-origin frames, a login in a frame that loads a second late, a
-  postal code field beside a code field), name the
-  fields each must find. The check also verifies the highlight's priority
+  login beside SVG icons, a postal code field beside a code field), name
+  the fields each must find. The check also verifies the highlight's priority
   and offset, that a second run finds the same, and that giving the page
   the focus back restores its inline styles exactly. Fill pages cover a
   login form, a one-time-code field, a row of six digit fields and one of
