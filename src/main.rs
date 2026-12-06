@@ -103,6 +103,7 @@ enum Command {
     },
     /// Show the passkeys the unlocked databases hold, by site and account,
     /// and the entries skipped and why.
+    #[command(visible_alias = "pk")]
     Passkeys {
         /// Only this database's passkeys.
         #[arg(long)]
@@ -417,7 +418,22 @@ mod tests {
 
     use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
 
+    use clap::Parser as _;
+
     use super::{Cli, Command, dispatch};
+
+    /// `pk` is `passkeys`, with its options.
+    #[test]
+    fn pk_is_an_alias_of_passkeys() {
+        let cli = Cli::try_parse_from(["kpa", "pk", "--database", "work", "--full"])
+            .expect("`pk` parses");
+
+        let Command::Passkeys { database, full } = cli.command else {
+            panic!("`pk` is not `passkeys`");
+        };
+        assert_eq!(database.as_deref(), Some("work"));
+        assert!(full);
+    }
 
     /// `dispatch` marks a client non-dumpable too, not just the daemon, and
     /// does it before the subcommand runs. This drives it down the `Unlock`

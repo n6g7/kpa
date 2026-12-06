@@ -194,8 +194,8 @@ cargo run -- ssh grants        # the signature approvals currently granted, how
                                 # (--full for every column)
 cargo run -- passkeys          # the passkeys every unlocked database holds, by
                                 # site and account, and the entries skipped and
-                                # why (--full adds the title and the key's
-                                # algorithm; --database <name> for one)
+                                # why (alias: pk; --full adds the title and the
+                                # key's algorithm; --database <name> for one)
 cargo run -- version           # the CLI's build version, and the running daemon's
 ```
 
