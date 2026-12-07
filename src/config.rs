@@ -137,7 +137,7 @@ pub struct SshAgentConfig {
 
     /// How long the confirm prompt may stay open unanswered before it is
     /// killed and the signature refused. `None` (unset) means the
-    /// top-level `password_prompt_timeout`, as [`Config::confirm_prompt_timeout`]
+    /// top-level `password_prompt_timeout`, as [`Config::ssh_agent_confirm_prompt_timeout`]
     /// resolves it.
     #[serde(with = "humantime_serde", default)]
     pub confirm_prompt_timeout: Option<Duration>,
@@ -374,7 +374,7 @@ impl Config {
     /// How long the SSH agent's confirm prompt may stay open:
     /// `ssh_agent.confirm_prompt_timeout` if set, `password_prompt_timeout`
     /// otherwise.
-    pub fn confirm_prompt_timeout(&self) -> Duration {
+    pub fn ssh_agent_confirm_prompt_timeout(&self) -> Duration {
         self.ssh_agent
             .confirm_prompt_timeout
             .unwrap_or(self.password_prompt_timeout)
@@ -705,35 +705,45 @@ mod tests {
         assert!(config.databases.is_empty());
     }
 
-    /// Without its own timeout, the confirm prompt uses `password_prompt_timeout`.
+    /// Without its own timeout, the SSH agent's confirm prompt uses
+    /// `password_prompt_timeout`.
     #[test]
-    fn the_confirm_prompt_timeout_falls_back_to_password_prompt_timeout() {
+    fn the_ssh_agent_confirm_prompt_timeout_falls_back_to_password_prompt_timeout() {
         let config = Config::parse("password_prompt_timeout = \"2m\"\n").expect("valid config");
         assert_eq!(config.ssh_agent.confirm_prompt_timeout, None);
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(120));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(120)
+        );
 
         let default = Config::parse("").expect("valid config");
         assert_eq!(
-            default.confirm_prompt_timeout(),
+            default.ssh_agent_confirm_prompt_timeout(),
             default.password_prompt_timeout
         );
     }
 
-    /// Set, it overrides `password_prompt_timeout` for the confirm prompt only, and
-    /// parses as `password_prompt_timeout` does.
+    /// Set, it overrides `password_prompt_timeout` for the SSH agent's confirm
+    /// prompt only, and parses as `password_prompt_timeout` does.
     #[test]
-    fn the_confirm_prompt_timeout_overrides_password_prompt_timeout() {
+    fn the_ssh_agent_confirm_prompt_timeout_overrides_password_prompt_timeout() {
         let config = Config::parse(
             "password_prompt_timeout = \"2m\"\n\n\
              [ssh_agent]\nconfirm_prompt_timeout = \"15s\"\n",
         )
         .expect("valid config");
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(15));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(15)
+        );
         assert_eq!(config.password_prompt_timeout, Duration::from_secs(120));
 
         let config = Config::parse("[ssh_agent]\nconfirm_prompt_timeout = \"1m 30s\"\n")
             .expect("valid config");
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(90));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(90)
+        );
         assert!(Config::parse("[ssh_agent]\nconfirm_prompt_timeout = \"soon\"\n").is_err());
     }
 
