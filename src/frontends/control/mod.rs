@@ -33,6 +33,7 @@ use crate::config::Config;
 use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::passkeys::HashCache;
 use crate::prompt::{self, PromptQueue};
 use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
@@ -49,12 +50,17 @@ pub struct Api {
     prompts: Arc<PromptQueue>,
     /// How the unlock prompt asks on screen.
     screen_unlock: Arc<dyn prompt::Backend<Zeroizing<String>>>,
+    /// What is known of the passkeys of a locked database.
+    passkey_cache: Arc<HashCache>,
     password_prompt_timeout: Duration,
     clipboard_timeout: Duration,
     retry_window: Duration,
 }
 
 impl Api {
+    // What the daemon shares with this front end, one argument for each: a
+    // struct of them would only name the list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
@@ -62,6 +68,7 @@ impl Api {
         copies: Arc<CopyState>,
         prompts: Arc<PromptQueue>,
         screen_unlock: Arc<dyn prompt::Backend<Zeroizing<String>>>,
+        passkey_cache: Arc<HashCache>,
         config: &Config,
     ) -> Api {
         Api {
@@ -71,6 +78,7 @@ impl Api {
             copies,
             prompts,
             screen_unlock,
+            passkey_cache,
             password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,
             retry_window: config.ssh_agent.retry_window,

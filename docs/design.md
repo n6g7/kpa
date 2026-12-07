@@ -341,8 +341,8 @@ asked). They are different protocols with different refusals.
   it, the cache holds two SHA-256 hashes for each passkey (the site's id and the
   credential id), in `$XDG_CACHE_HOME/kpa/passkeys/<database>`, mode 0600, and
   nothing else of it. It is what lets the browser offer to unlock a locked
-  database that holds a passkey for a site. It reads the core and never locks
-  it
+  database that holds a passkey for a site, and `kpa passkeys` say how many a
+  locked database held. It reads the core and never locks it
   ([`browser.md`](./browser.md) § 7.6).
 
 ## Protocol

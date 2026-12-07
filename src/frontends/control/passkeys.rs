@@ -1,5 +1,6 @@
 //! `passkeys`: the passkeys the unlocked databases hold and the entries
-//! skipped, found as `list` reads the databases.
+//! skipped, found as `list` reads the databases, and how many each locked
+//! database held at its last unlock.
 
 use super::Api;
 use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, WireSkippedPasskey};
@@ -7,8 +8,9 @@ use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, Wire
 impl Api {
     /// Scans the unlocked databases for passkeys, as `ssh_keys` scans them for
     /// SSH keys. A request for every database lists the locked ones in the
-    /// report; one that names a database fails on it if it is locked. Unlike
-    /// those two it is not activity: a listing doesn't keep a database
+    /// report, with the number of passkeys each held at its last unlock where
+    /// kpa kept it; one that names a database fails on it if it is locked.
+    /// Unlike those two it is not activity: a listing doesn't keep a database
     /// unlocked.
     pub(super) fn passkeys(&self, request: &PasskeysRequest) -> Result<PasskeysReport, ReadError> {
         let mut report = PasskeysReport::default();
@@ -36,6 +38,15 @@ impl Api {
                     reason: skipped.reason.to_string(),
                 }));
         })?;
+        report.at_last_unlock = report
+            .locked
+            .iter()
+            .filter(|name| self.serves_passkeys(name))
+            .filter_map(|name| {
+                let cached = self.passkey_cache.read(name)?;
+                Some((name.clone(), cached.len()))
+            })
+            .collect();
         Ok(report)
     }
 
@@ -50,6 +61,7 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
     use super::*;
@@ -164,6 +176,71 @@ mod tests {
         let wire = serde_json::to_string(&passkeys_of(&fx, Some("personal")).expect("scanned"))
             .expect("serializes");
         assert!(!wire.contains("not_served"), "{wire}");
+    }
+
+    /// A locked database that serves passkeys says how many it held at its last
+    /// unlock, from what kpa kept. One never unlocked has no count, and neither
+    /// has one that doesn't serve passkeys. One that is unlocked is scanned, so
+    /// it has none. Nothing is said of a passkey beyond the number.
+    #[test]
+    fn a_locked_database_says_how_many_passkeys_it_held_at_its_last_unlock() {
+        let fx = fixture_of(
+            "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n\n\
+             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\n\
+             [[database]]\nname = \"spare\"\npath = \"c.kdbx\"\n\n\
+             [[database]]\nname = \"archive\"\npath = \"d.kdbx\"\nserve_passkeys = true\n\n\
+             [[database]]\nname = \"open\"\npath = \"e.kdbx\"\nserve_passkeys = true\n",
+        );
+        let one = |site: &str| passkey_entry("Site", site, &es256_key());
+        fx.databases
+            .install_for_test("personal", vec![one("a.example"), one("b.example")]);
+        fx.databases
+            .install_for_test("work", vec![one("c.example")]);
+        fx.databases
+            .install_for_test("spare", vec![one("d.example")]);
+        fx.databases.install_for_test("open", vec![]);
+        fx.databases.lock_all();
+        fx.databases
+            .install_for_test("open", vec![one("e.example")]);
+
+        let report = passkeys_of(&fx, None).expect("scanned");
+
+        assert_eq!(report.locked, ["personal", "work", "spare", "archive"]);
+        assert_eq!(
+            report.at_last_unlock,
+            BTreeMap::from([("personal".to_string(), 2), ("work".to_string(), 1)])
+        );
+        assert_eq!(report.passkeys.len(), 1);
+        let wire = serde_json::to_string(&report).expect("serializes");
+        assert!(
+            wire.contains(r#""at_last_unlock":{"personal":2,"work":1}"#),
+            "{wire}"
+        );
+        // A request that names a locked database still fails on it.
+        assert_eq!(
+            passkeys_of(&fx, Some("work")),
+            Err(ReadError::Locked {
+                db: "work".to_string()
+            })
+        );
+    }
+
+    /// A database that serves passkeys and has been locked since an unlock that
+    /// found none has a count of none, which is not the same as no count.
+    #[test]
+    fn a_locked_database_that_held_none_says_so() {
+        let fx = fixture_of(
+            "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n",
+        );
+        fx.databases.install_for_test("personal", vec![]);
+        fx.databases.lock_all();
+
+        let report = passkeys_of(&fx, None).expect("scanned");
+
+        assert_eq!(
+            report.at_last_unlock,
+            BTreeMap::from([("personal".to_string(), 0)])
+        );
     }
 
     /// A request that names a database reads that one, and fails on one that

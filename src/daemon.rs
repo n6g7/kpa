@@ -124,6 +124,7 @@ pub fn build(
         copies,
         Arc::clone(&prompts),
         backends.unlock_prompt,
+        Arc::clone(&passkey_cache),
         &config,
     ));
     let passkey_prompt = Arc::new(Prompt::new(

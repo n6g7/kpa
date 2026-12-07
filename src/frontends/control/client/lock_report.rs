@@ -37,10 +37,17 @@ pub fn unlocked(answer: &Unlocked, paint: Paint) -> String {
 /// The sentence that names the databases a scan could not read because they
 /// are locked, and what to do about it. The names are escaped.
 pub fn not_scanned(locked: &[String]) -> String {
-    let names: Vec<String> = locked
-        .iter()
-        .map(|db| escape_one_line(db, MAX_CELL_LEN))
-        .collect();
+    not_scanned_named(
+        &locked
+            .iter()
+            .map(|db| escape_one_line(db, MAX_CELL_LEN))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The same sentence for names the caller has already made safe to show, and
+/// may have said more of: `names` are put in it as they are.
+pub fn not_scanned_named(names: &[String]) -> String {
     format!(
         "Locked, not scanned: {} (`kpa unlock <database>` first)\n",
         names.join(", ")
@@ -104,6 +111,15 @@ mod tests {
         assert_eq!(
             not_scanned(&["x\ny".to_string()]),
             "Locked, not scanned: x\\u000ay (`kpa unlock <database>` first)\n"
+        );
+    }
+
+    #[test]
+    fn names_that_say_more_are_put_in_the_sentence_as_they_are() {
+        assert_eq!(
+            not_scanned_named(&["work (2 passkeys at its last unlock)".to_string()]),
+            "Locked, not scanned: work (2 passkeys at its last unlock) \
+             (`kpa unlock <database>` first)\n"
         );
     }
 

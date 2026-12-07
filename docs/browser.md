@@ -1495,7 +1495,8 @@ says that none are known, where no file says that nothing is.
   sign with, and does it under the core's lock: an unlock of a database with
   many passkeys takes that much longer, and other requests wait for the core
   while it runs. A file that can't be written is a `warn`, and the database is
-  unlocked and served all the same.
+  unlocked and served all the same. `kpa passkeys` reads it too, for the count
+  it gives of a locked database ([`protocol.md`](./protocol.md)).
 
 ## 8. Configuration
 
