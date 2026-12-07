@@ -21,7 +21,7 @@ are the dependency graph; there is no arrow between two front ends.
 | Subsystem | Is | Uses |
 |---|---|---|
 | `paths` | the per-user base directories (runtime, cache, config, home), read from the environment once | nothing |
-| `config` | the config file's types and parser | `paths` |
+| `config` | the config file's types and parser | `paths`, `host_name` |
 | `hardening` | what every process does about its own memory first: no core dumps | nothing |
 | `host_name` | what a host name is, in the one form two of them are compared in | nothing |
 | `display_session` | `DisplaySession`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |

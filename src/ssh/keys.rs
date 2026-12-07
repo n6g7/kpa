@@ -844,6 +844,7 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
             serve_passkeys: false,
             serve_logins: true,
             ssh_keys,
+            passkeys: Vec::new(),
         };
 
         let served = resolve(&database(vec![]), std::slice::from_ref(&key));

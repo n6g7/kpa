@@ -119,6 +119,7 @@ pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {
             serve_passkeys: false,
             serve_logins: true,
             ssh_keys: Vec::new(),
+            passkeys: Vec::new(),
         }],
         std::time::Duration::from_secs(3600),
     );

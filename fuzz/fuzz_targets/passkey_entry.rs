@@ -181,6 +181,7 @@ fuzz_target!(|input: Entry<'_>| {
             serve_passkeys: false,
             serve_logins: false,
             ssh_keys: Vec::new(),
+            passkeys: Vec::new(),
         }],
         Duration::from_secs(3600),
     );

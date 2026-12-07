@@ -30,6 +30,7 @@ fn databases_at(path: &Path, keyfile: Option<PathBuf>) -> Databases {
             serve_passkeys: false,
             serve_logins: true,
             ssh_keys: Vec::new(),
+            passkeys: Vec::new(),
         }],
         Duration::from_secs(3600),
     )
