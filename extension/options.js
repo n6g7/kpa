@@ -1,29 +1,39 @@
-// The settings page: one switch, for the badge on the toolbar icon. The badge
-// runs while the switch's setting is on and the extension is allowed to look
-// at every page, which the browser lets the user allow or take back. The
-// setting is kept in `storage.local` as `badge`, a boolean; the switch shows
-// whether the badge runs, and a click on it stores the setting and asks the
-// browser for the permission, or gives it back. The page sends the background
-// nothing; the background hears of the setting and of the permission from the
-// browser (background.js).
+// The settings page: two switches, for the badge on the toolbar icon and for
+// signing in with passkeys. Each runs while its setting is on and the extension
+// is allowed to look at every page, which the browser lets the user allow or
+// take back, and which the two share. The settings are kept in `storage.local`
+// as `badge` and `passkeys`, booleans; a switch shows whether its feature
+// runs, and a click on it stores both settings as the page then shows them and
+// asks the browser for the permission, or gives it back once both are off. The
+// page sends the background nothing; the background hears of the settings and
+// of the permission from the browser (background.js).
 
 // As in the manifest's `optional_host_permissions`.
 const SITES = { origins: ['http://*/*', 'https://*/*'] };
 
-const toggle = document.getElementById('badge');
+const badge = document.getElementById('badge');
+const passkeys = document.getElementById('passkeys');
 const statusLine = document.getElementById('status');
 
-// Shows whether the badge runs, whoever changed the setting or the permission:
-// this page, or the user in the browser's own settings. A setting never stored
-// counts as on, so an install that held the permission before the setting was
-// stored shows its badge; the background applies the same rule.
+// Shows whether each feature runs, whoever changed the settings or the
+// permission: this page, or the user in the browser's own settings. A badge
+// setting never stored counts as on, so an install that held the permission
+// before the setting was stored shows its badge; a passkeys setting never
+// stored counts as off. The background applies the same rules.
 async function show() {
   try {
-    const { badge } = await chrome.storage.local.get('badge');
-    const turnedOn = badge === undefined || badge === true;
-    toggle.checked = turnedOn && (await chrome.permissions.contains(SITES));
+    const stored = await chrome.storage.local.get(['badge', 'passkeys']);
+    const wants = {
+      badge: stored.badge === undefined || stored.badge === true,
+      passkeys: stored.passkeys === true,
+    };
+    // A setting that is off needs no question to the browser.
+    const held = (wants.badge || wants.passkeys) && (await chrome.permissions.contains(SITES));
+    badge.checked = wants.badge && held;
+    passkeys.checked = wants.passkeys && held;
   } catch (e) {
-    toggle.checked = false;
+    badge.checked = false;
+    passkeys.checked = false;
   }
 }
 
@@ -39,28 +49,33 @@ async function attempt(work) {
 }
 
 // The browser accepts a request for a permission only as the answer to a click
-// of the user's, so the setting and the permission are both asked of it in the
-// click's own turn, before anything is awaited. The setting goes first, as the
-// switch shows it, so that the background, which hears from the browser that
-// the permission was granted, finds the setting stored. A request the user
-// declines leaves the badge off, and the setting goes back to say so. When the
-// browser won't take the permission back, the badge is off all the same, and
-// the switch shows it.
-toggle.addEventListener('click', async () => {
+// of the user's, so the settings and the permission are all asked of it in the
+// click's own turn, before anything is awaited. The settings go first, as the
+// switches show them, so that the background, which hears from the browser that
+// the permission was granted, finds them stored and starts only what the user
+// turned on. A request the user declines leaves the feature off, and its
+// setting goes back to say so. The permission is given back only when both
+// switches are off; when the browser won't take it back, the feature is off all
+// the same, and the switch shows it.
+async function onClick(clicked, other) {
   statusLine.textContent = '';
-  const turningOn = toggle.checked;
+  const turningOn = clicked.checked;
+  const settings = { [clicked.id]: clicked.checked, [other.id]: other.checked };
   const answer = await attempt(async () => {
     const [, answered] = await Promise.all([
-      chrome.storage.local.set({ badge: turningOn }),
-      turningOn ? chrome.permissions.request(SITES) : chrome.permissions.remove(SITES),
+      chrome.storage.local.set(settings),
+      turningOn ? chrome.permissions.request(SITES) : (!other.checked && chrome.permissions.remove(SITES)),
     ]);
     return answered;
   });
   if (turningOn && !answer) {
-    await attempt(() => chrome.storage.local.set({ badge: false }));
+    await attempt(() => chrome.storage.local.set({ ...settings, [clicked.id]: false }));
   }
   await show();
-});
+}
+
+badge.addEventListener('click', () => onClick(badge, passkeys));
+passkeys.addEventListener('click', () => onClick(passkeys, badge));
 
 chrome.permissions.onAdded.addListener(show);
 chrome.permissions.onRemoved.addListener(show);

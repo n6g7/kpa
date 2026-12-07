@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 function run(script, globals) {
   const source = fs.readFileSync(path.join(__dirname, '..', script), 'utf8');
-  vm.runInNewContext(source, { URL, ...globals }, { filename: script });
+  vm.runInNewContext(source, { URL, AbortController, ...globals }, { filename: script });
 }
 
 // Values made inside the script's context have that context's prototypes;
@@ -69,6 +69,41 @@ class FakePort {
   }
 }
 
+// A connection a relay opens to the background, as the background is given it:
+// `send` is the relay's message, `close` the relay going, and `answers` what the
+// background sent.
+class FakeRelayPort {
+  constructor(name, sender) {
+    this.name = name;
+    this.sender = sender;
+    this.answers = [];
+    this.disconnected = false;
+    this.messageListeners = [];
+    this.disconnectListeners = [];
+    this.onMessage = { addListener: (fn) => this.messageListeners.push(fn) };
+    this.onDisconnect = { addListener: (fn) => this.disconnectListeners.push(fn) };
+  }
+
+  postMessage(message) {
+    this.answers.push(plain(message));
+  }
+
+  // The background closes it.
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  send(message) {
+    this.messageListeners.forEach((fn) => fn(message));
+  }
+
+  // The relay closes it, or the page it serves goes.
+  close() {
+    this.disconnected = true;
+    this.disconnectListeners.forEach((fn) => fn(this));
+  }
+}
+
 const EXTENSION_ID = 'abcdefgh';
 
 // An event the browser fires, with the listeners the script gave it.
@@ -118,6 +153,7 @@ function fakeBackgroundChrome(tabs) {
       lastError: undefined,
       getURL: (file) => `chrome-extension://${EXTENSION_ID}/${file}`,
       onMessage: { addListener: (fn) => chrome.messageListeners.push(fn) },
+      onConnect: fakeEvent(),
       onStartup: fakeEvent(),
       onInstalled: fakeEvent(),
       connectNative: (name) => {
@@ -238,6 +274,11 @@ function contentScriptSender(tabId, url) {
   return { id: EXTENSION_ID, tab: { id: tabId, url }, frameId: 0, url };
 }
 
+// The same for a frame of the tab: `frameUrl` is the frame's own.
+function frameSender(tabId, tabUrl, frameId, frameUrl) {
+  return { id: EXTENSION_ID, tab: { id: tabId, url: tabUrl }, frameId, url: frameUrl };
+}
+
 // Loads background.js; `send` is a message from the popup (or from `sender`),
 // resolving to what the background answers it. Its timers, like its clock, only
 // move when the test says: `advance` lets time go by.
@@ -268,11 +309,22 @@ function loadBackground(tabs) {
   const refresh = (tabId, sender = contentScriptSender(tabId, tabs[tabId])) => {
     listener({ type: 'refresh-badge' }, sender, () => {});
   };
-  // The settings page stores the badge's setting, and the browser tells the
-  // extension.
+  // The settings page stores the badge's setting, or passkeys', and the browser
+  // tells the extension.
   const setBadge = async (on) => {
     await chrome.storage.local.set({ badge: on });
     await settle();
+  };
+  const setPasskeys = async (on) => {
+    await chrome.storage.local.set({ passkeys: on });
+    await settle();
+  };
+  // A relay's connection from a frame of a tab, which the background is given
+  // to serve; null if it closed the connection at once.
+  const connect = (sender, name = 'passkey') => {
+    const port = new FakeRelayPort(name, sender);
+    chrome.runtime.onConnect.fire(port);
+    return port;
   };
   // The user grants, or takes back, the optional host permissions, and the
   // browser tells the extension.
@@ -303,7 +355,9 @@ function loadBackground(tabs) {
     chrome.now = until;
     await settle();
   };
-  return { chrome, warnings, send, refused, refresh, setBadge, grant, revoke, advance };
+  return {
+    chrome, warnings, send, refused, refresh, setBadge, setPasskeys, connect, grant, revoke, advance,
+  };
 }
 
 // Just enough of the DOM for popup.js. `innerHTML` is not there to set: a
@@ -496,5 +550,5 @@ async function loadPopup({ tabId = 7, ask, firefox = false }) {
 }
 
 module.exports = {
-  EXTENSION_ID, POPUP_SENDER, contentScriptSender, loadBackground, loadPopup, plain, settle,
+  EXTENSION_ID, POPUP_SENDER, contentScriptSender, frameSender, loadBackground, loadPopup, plain, run, settle,
 };

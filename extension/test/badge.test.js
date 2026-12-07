@@ -319,7 +319,7 @@ test('the popup\'s messages are answered as before, with the setting off', async
   assert.deepEqual(await answered, { v: 3, ok: true, logins: [], locked: [], origin: 'https://shop.example' });
 });
 
-test('only a change of the badge\'s setting in the local storage brings the content script in line', async () => {
+test('only a change of a setting in the local storage brings the content scripts in line', async () => {
   const background = watching();
   let asked = 0;
   const contains = background.chrome.permissions.contains;
@@ -336,9 +336,10 @@ test('only a change of the badge\'s setting in the local storage brings the cont
   assert.equal(asked, 0);
   assert.deepEqual(background.chrome.registered, []);
 
+  // The badge's setting is asked about once, and passkeys' once.
   onChanged.fire({ badge: { newValue: true } }, 'local');
   await settle();
-  assert.equal(asked, 1);
+  assert.equal(asked, 2);
   assert.equal(background.chrome.registered.length, 1);
 });
 
