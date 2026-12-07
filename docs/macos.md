@@ -24,15 +24,18 @@ them on. § 15 says where a claim of
   Each OS seam is a module with one API and a file per OS, and nothing
   above the seams knows which OS it runs on (§ 16).
 - **A launch agent in the login session.** `kpa serve` is a per-user
-  launchd agent in the session the user logged in to at the Mac. Its main
-  thread runs AppKit's loop, which the menu bar icon, the pasteboard and
-  the screen-lock notifications need (§ 3).
+  launchd agent in the session the user logged in to at the Mac. Its
+  first thread waits for events from macOS (menu bar clicks, lock
+  notifications), since macOS delivers them to that thread alone, and
+  the sockets are served from other threads (§ 3).
 - **The desktop is the login session.** A requester is on the desktop
   when it runs in the daemon's own audit session, the one macOS made at
   login. An SSH login has another (§ 5).
-- **The screen's state is read.** macOS says whether the screen is locked
-  when asked, so kpa reads it at start and once a second, and treats the
-  lock notification as a shortcut. Sleep waits for kpa to lock (§ 6).
+- **A lock is pushed, and the screen's state is read too.** kpa locks on
+  macOS's screen-lock notification, as it does on logind's signal. macOS
+  gives no way to tell a notification was missed, so kpa also reads the
+  screen's state at start and once a second. Sleep waits for kpa to lock
+  (§ 6).
 - **Prompts are programs, as on Linux, and an approval is a
   fingerprint.** kpa draws no window of its own. The master password is
   asked by the program the config names, and an `Allow` or `Deny` by
@@ -106,13 +109,18 @@ An agent's environment is launchd's: `PATH` is
 program in the config is named by its full path, or by a `PATH` the agent
 sets.
 
-**The main thread is AppKit's.** A status item, a pasteboard write and a
-distributed notification all need the process's main thread to run its
-run loop. On macOS the main thread of `kpa serve` runs `NSApplication`,
-with the accessory activation policy: no Dock icon, no menu of its own.
-Every socket's accept loop, the control socket's included, runs on a
-thread of its own, on both OSes. A daemon whose session has no graphic
-access (§ 6) starts no AppKit: its main thread waits, as on Linux.
+**The first thread belongs to macOS's event loop.** AppKit, the macOS
+framework for anything on screen, hands a program its events (a click on
+the menu bar icon, a lock notification) through an event loop, and runs
+that loop only on the process's first thread, the one `main` starts on.
+So on macOS that thread of `kpa serve` starts the loop (`NSApplication`'s
+`run`) and stays in it for the life of the process. The program is an
+accessory: no Dock icon, no menu of its own. kpa writes the pasteboard
+from that thread too, as AppKit's classes expect. Every socket's accept
+loop, the control socket's included, runs on a thread of its own, on both
+OSes, and hands the loop a task when it needs one. A daemon whose session
+has no graphic access (§ 6) starts no event loop: its first thread waits,
+as on Linux.
 
 launchd ends the agent with `SIGTERM` at logout. kpa has no shutdown of
 its own: the databases go with the process, and the sockets it leaves are
@@ -224,11 +232,16 @@ daemon's own login session.
 | Sleep | IOKit's will-sleep message. kpa locks everything, then acknowledges it |
 | Idle, explicit, file changed | As on Linux |
 
-**The read is what kpa relies on.** A notification is sent once and
-nothing says when one was missed, and Apple documents neither the lock
-notification nor the key. So the state is read at start, since a daemon
-restarted behind a locked screen must start marked locked, and again on
-every tick, which bounds a missed notification to a second. The display
+**The notification, and a read behind it.** The notification locks at
+once, as logind's signal does on Linux. kpa asks for it to be delivered
+immediately: AppKit holds distributed notifications back from a program
+that isn't the active one, and an accessory program rarely is. But a
+notification is sent once, nothing says when one was missed, and Apple
+documents neither the lock notification nor the key, where on Linux a
+lost bus connection is seen and locks everything. So the state is also
+read at start, since a daemon restarted behind a locked screen must start
+marked locked, and on every tick, which bounds a missed notification to
+a second. The display
 session is written before anything is locked, as on Linux, so no prompt
 is raised behind the lock screen.
 
@@ -318,8 +331,12 @@ from the terminal a request passed ([`headless.md`](./headless.md) § 4).
    a password by, and its own name under `org.nspasteboard.source`.
 3. It keeps the pasteboard's change count.
 
-At `clipboard_timeout`, or at a lock of the unlock the secret came from,
-kpa clears the pasteboard if its change count is still the one it kept.
+The change count is a number macOS raises each time any program writes
+the pasteboard. At `clipboard_timeout`, or at a lock of the unlock the
+secret came from, kpa clears the pasteboard only if the count is still
+the one it kept: nothing has been copied since, so what the pasteboard
+holds is kpa's secret. A copy made since, by any program, raised the
+count, and kpa leaves it there.
 `copy`'s gate is Linux's: a requester on the desktop, a display session
 that is active and unlocked ([`headless.md`](./headless.md) § 5).
 
