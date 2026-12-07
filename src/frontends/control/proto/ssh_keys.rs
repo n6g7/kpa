@@ -6,8 +6,6 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::error::{ErrorCode, ErrorFields};
-
 /// What `{"op":"ssh_keys", ...}` carries; `Op::SshKeys` wraps it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SshKeysRequest {
@@ -66,34 +64,4 @@ pub struct WireSkippedKey {
     /// Why, in words, with what to do about it where there is something to
     /// do.
     pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SshKeysError {
-    UnknownDb {
-        db: String,
-    },
-    /// A locked database has nothing to scan. The request never falls back
-    /// to the key cache: it exists to show what the vault holds now. Only
-    /// a request that named the database fails on it.
-    Locked {
-        db: String,
-    },
-    /// The database's file changed on disk since it was unlocked. The
-    /// database is dropped by the time this is returned.
-    Stale {
-        db: String,
-    },
-}
-
-impl SshKeysError {
-    pub(super) fn fields(&self) -> ErrorFields<'_> {
-        match self {
-            SshKeysError::UnknownDb { db } => ErrorFields::new(ErrorCode::UnknownDb).db(db),
-            SshKeysError::Locked { db } => ErrorFields::new(ErrorCode::Locked).db(db),
-            SshKeysError::Stale { db } => ErrorFields::new(ErrorCode::Stale)
-                .db(db)
-                .detail("database changed on disk"),
-        }
-    }
 }

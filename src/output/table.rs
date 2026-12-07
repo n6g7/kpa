@@ -5,8 +5,9 @@ use std::fmt::Write as _;
 
 use super::escape_one_line;
 
-/// Longest escaped cell, in bytes.
-const MAX_CELL_LEN: usize = 128;
+/// Longest escaped cell, in bytes, and the longest escaped name or title in a
+/// sentence beside a table.
+pub const MAX_CELL_LEN: usize = 128;
 
 /// Rows under a header. A cell goes through [`escape_one_line`] as it is
 /// added, so no text a row is given can drive the terminal or leave its
@@ -59,9 +60,43 @@ impl<const N: usize> Table<N> {
     }
 }
 
+/// A table of `rows` under `header`, with every column when `full` is set and
+/// otherwise only the columns at the positions `brief` lists, in that order.
+pub fn render_columns<'a, const N: usize, const B: usize>(
+    header: [&'static str; N],
+    brief: [usize; B],
+    full: bool,
+    rows: impl IntoIterator<Item = [&'a str; N]>,
+) -> String {
+    if full {
+        let mut table = Table::new(header);
+        rows.into_iter().for_each(|row| table.row(row));
+        table.render()
+    } else {
+        let mut table = Table::new(brief.map(|column| header[column]));
+        rows.into_iter()
+            .for_each(|row| table.row(brief.map(|column| row[column])));
+        table.render()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_brief_columns_are_the_ones_listed_and_full_has_them_all() {
+        let rows = || [["a", "b", "c"], ["dd", "e", "f"]];
+
+        assert_eq!(
+            render_columns(["X", "Y", "Z"], [2, 0], true, rows()),
+            "X   Y  Z\na   b  c\ndd  e  f\n"
+        );
+        assert_eq!(
+            render_columns(["X", "Y", "Z"], [2, 0], false, rows()),
+            "Z  X\nc  a\nf  dd\n"
+        );
+    }
 
     #[test]
     fn columns_are_padded_to_the_widest_cell_and_the_last_is_not() {

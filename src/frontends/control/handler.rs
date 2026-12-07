@@ -104,11 +104,13 @@ fn log_response(response: &Response) {
 
         // Listed above rather than caught by a `_` arm on purpose: adding
         // an op should be a decision about whether it belongs in the log,
-        // not something a wildcard answers silently. `ssh_keys` carries
-        // entry titles, which stay out of the log like `list`'s.
+        // not something a wildcard answers silently. `ssh_keys` and
+        // `passkeys` carry entry titles, which stay out of the log like
+        // `list`'s, and `passkeys` site ids and account names.
         Response::Status { .. }
         | Response::List(_)
         | Response::SshKeys(_)
+        | Response::Passkeys(_)
         | Response::SshPending(_)
         | Response::SshGrants(_) => {}
     }

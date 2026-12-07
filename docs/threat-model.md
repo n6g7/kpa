@@ -23,7 +23,7 @@ files decrypted in memory. It has five front ends:
 
 | Front end | What it carries |
 | --- | --- |
-| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
+| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), and an unlock of a database that serves logins, asked on screen (`unlock`). It exists unless every database opts out of serving logins |
 | Tray | A status icon on the session bus: lock state, and a menu to lock and unlock |
@@ -245,8 +245,8 @@ for a channel and G-4 for anything persistent:
 | --- | --- |
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
 | A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3) |
-| A-2 TOTP seeds, attachments, SSH private keys, old versions of entries | Nothing outside the process |
-| A-3 | The answers to `list`, `ssh_keys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them; the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a copied or filled entry's title, in the log |
+| A-2 TOTP seeds, attachments, SSH private keys, passkey private keys, old versions of entries | Nothing outside the process |
+| A-3 | The answers to `list`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a copied or filled entry's title, in the log |
 | A-6 | Signatures on the agent socket, under G-13 and G-14 |
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
@@ -331,11 +331,13 @@ for a channel and G-4 for anything persistent:
   out through `Secret::reveal` alone, which `clippy.toml` disallows, so
   `clippy -D warnings`, which CI runs, fails on any call that does not carry
   an `#[allow(clippy::disallowed_methods)]` with a comment saying what it
-  derives. Outside tests, those allows are `otp`'s and, in `ssh`, the one on
-  the helper in `ssh::keys` that every read of an attachment goes through.
+  derives. Outside tests, those allows are `otp`'s, in `ssh` the one on
+  the helper in `ssh::keys` that every read of an attachment goes through, and
+  in `passkeys` the one on the helper in `passkeys::find` that every read of a
+  passkey's private key goes through.
   `databases` decides only what KeePass's own convention decides
-  (the fields keyed `otp` and `TimeOtp-Secret*` and every attachment are
-  derive-only), and applies
+  (the fields keyed `otp`, `TimeOtp-Secret*` and `KPEX_PASSKEY_PRIVATE_KEY_PEM`
+  and every attachment are derive-only), and applies
   no rule about what a front end may show.
 
   **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is
@@ -348,12 +350,12 @@ for a channel and G-4 for anything persistent:
   in-repo change can make `list` honour the marker without reimplementing
   the KDBX decryption. The full fix is upstream: `StringValue` must
   deserialize `@ProtectInMemory` into `Value::protected`. Until then, every
-  answer that leaves out a protected title,
-  username or URL shows such a value instead: `list`, the browser socket's
-  `logins` and `search` and the popup that shows them, `kpa pick`'s lines,
-  an SSH key's name (identity comments, prompts, `ssh_keys`), and a copied
-  or filled entry's title in the log. Each violates G-3 and T-4 as
-  written.
+  answer that leaves out a protected title, username, URL or site id shows
+  such a value instead: `list`, the browser socket's `logins` and `search`
+  and the popup that shows them, `kpa pick`'s lines, an SSH key's name
+  (identity comments, prompts, `ssh_keys`), the sites, accounts and titles
+  `passkeys` answers, and a copied or filled entry's title in the log. Each
+  violates G-3 and T-4 as written.
 - **G-4 No secret persisted.** kpa itself — the daemon, every CLI process
   and the browser host — never writes A-1 or A-2 to disk or to its own
   stdout/stderr, and prevents its own core dumps. The host's stdout is the
@@ -394,13 +396,12 @@ for a channel and G-4 for anything persistent:
      `idle_timeout` without activity on it; on explicit request, from the
      control socket or the tray; and when its file is found changed (G-8).
   2. Activity is a successful `list` or `ssh_keys` of that database, a
-     successful `copy` or `fill` from it, a successful local signature with one of
-     its keys, and the unlock that installed it. Each database has its own
-     idle timer, so using one does not keep another unlocked. `status`,
-     `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `logins`, `search`, listing
-     identities,
-     a forwarded signature, and refused or malformed requests are not
-     activity.
+     successful `copy` or `fill` from it, a successful local signature with
+     one of its keys, and the unlock that installed it. Each database has its
+     own idle timer, so using one does not keep another unlocked. `status`,
+     `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `passkeys`, `logins`,
+     `search`, listing identities, a forwarded signature, and refused or
+     malformed requests are not activity.
   3. Locked means kpa has dropped that database and serves nothing from it
      but its public keys, which the agent lists from the key cache.
   4. A lock that races an unlock wins.
@@ -1258,12 +1259,14 @@ scope, or at most hardening.
   parser copies, and keeps the unprotected values of an entry's old
   versions as plain strings, out of reach of kpa's wipe; these can survive
   a lock. So can whatever `ssh-key` allocates while it decodes a private
-  key, and what the `url` crate allocates while it parses an entry's URL
-  for the browser socket, and what `ssh-key` leaves on a thread's stack
-  while it decodes a key or signs with it: kpa does not wipe stacks. This
-  covers memory hygiene only: parser bugs are in scope (G-9, G-11, ASM-5).
-  A finding that kpa could avoid such a copy (a different API, not
-  cloning) is hardening.
+  key, whatever `rsa`, `p256` and `ed25519-dalek` allocate while they decode
+  a passkey's (`rsa` leaves copies of the primes it precomputes with), and
+  what the `url` crate allocates while it parses an entry's URL for the
+  browser socket, and what `ssh-key` leaves on a thread's stack while it
+  decodes a key or signs with it: kpa does not wipe stacks. This covers
+  memory hygiene only: parser bugs are in scope (G-9, G-11, ASM-5). A
+  finding that kpa could avoid such a copy (a different API, not cloning) is
+  hardening.
 - **NG-5 What other programs do with data kpa handed them**: the prompt
   programs' memory and command lines, the compositor, clipboard managers
   ignoring the tag, a launcher's display or storage of the `list` index,

@@ -3,10 +3,10 @@
 //! database while its guard lives, so nothing is copied until a front end
 //! copies the one value it serves. KeePass's own conventions are decided
 //! here and nowhere else: which entries are current, which field is a
-//! one-time-password seed, that an attachment is only ever used to derive
-//! something, which entries are in the recycle bin, and which a KeePass
-//! client keeps out of browsers. Nothing here makes a code or applies a rule
-//! about what a front end may show.
+//! one-time-password seed or a passkey's private key, that an attachment is
+//! only ever used to derive something, which entries are in the recycle bin,
+//! and which a KeePass client keeps out of browsers. Nothing here makes a
+//! code or applies a rule about what a front end may show.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -42,7 +42,8 @@ pub struct Entry<'a> {
 pub struct Field<'a> {
     pub key: &'a str,
     /// Shareable, except for a one-time-password seed (the field keyed `otp`
-    /// or one of KeePass 2.x's `TimeOtp-Secret*`), which only derives.
+    /// or one of KeePass 2.x's `TimeOtp-Secret*`) and a passkey's private key
+    /// (`KPEX_PASSKEY_PRIVATE_KEY_PEM`), which only derive.
     pub value: Value<'a, str>,
     /// Whether the user marked the field protected in their KeePass client.
     /// What that is worth is for the front end to decide.
@@ -116,7 +117,7 @@ impl<'a> Entry<'a> {
             if text.is_empty() {
                 return None;
             }
-            let value = if key == fields::OTP || fields::TIME_OTP_SEEDS.contains(&key.as_str()) {
+            let value = if fields::DERIVE_ONLY.contains(&key.as_str()) {
                 Value::DeriveOnly(Secret::new(text))
             } else {
                 Value::Shareable(text)
@@ -427,6 +428,56 @@ mod tests {
             ]
         );
         assert!(seen_fields(&find(&db, empty_seed).expect("entry")).is_empty());
+    }
+
+    /// The one list of the fields that only derive has every TOTP seed and a
+    /// passkey's private key, and nothing else.
+    #[test]
+    fn the_list_of_derive_only_fields_is_the_seeds_and_the_passkey_key() {
+        let mut expected = vec![fields::OTP, fields::PASSKEY_PRIVATE_KEY_PEM];
+        expected.extend(fields::TIME_OTP_SEEDS);
+        expected.sort();
+        let mut listed = fields::DERIVE_ONLY.to_vec();
+        listed.sort();
+
+        assert_eq!(listed, expected);
+    }
+
+    /// A passkey's private key only derives, protected or not, and a field
+    /// whose key differs from it in case is an ordinary field. The other
+    /// passkey attributes are shareable.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // The test reads the key it just stored.
+    fn only_a_passkeys_private_key_derives() {
+        let mut db = Database::new();
+        let uuid = {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_protected(fields::PASSKEY_PRIVATE_KEY_PEM, "PKCS8");
+            entry.set_unprotected("kpex_passkey_private_key_pem", "not the key");
+            entry.set_protected("KPEX_PASSKEY_CREDENTIAL_ID", "Y3JlZA");
+            entry.set_unprotected("KPEX_PASSKEY_RELYING_PARTY", "example.com");
+            entry.id().uuid()
+        };
+
+        let entry = find(&db, uuid).expect("entry");
+        assert_eq!(
+            seen_fields(&entry),
+            [
+                shared("KPEX_PASSKEY_CREDENTIAL_ID", "Y3JlZA", true),
+                ("KPEX_PASSKEY_PRIVATE_KEY_PEM".to_string(), None, true),
+                shared("KPEX_PASSKEY_RELYING_PARTY", "example.com", false),
+                shared("kpex_passkey_private_key_pem", "not the key", false),
+            ]
+        );
+        let key = entry
+            .fields()
+            .find(|field| field.key == fields::PASSKEY_PRIVATE_KEY_PEM)
+            .expect("the key");
+        let Value::DeriveOnly(secret) = key.value else {
+            panic!("a passkey's private key only derives");
+        };
+        assert_eq!(secret.reveal(), "PKCS8");
     }
 
     /// A seed read through its `Secret` is the field's text.

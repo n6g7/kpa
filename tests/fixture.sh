@@ -18,14 +18,15 @@ KDBX4_DB="$OUT/fixture-kdbx4.kdbx"
 HOSTILE_DB="$OUT/fixture-hostile.kdbx"
 FIELDS_DB="$OUT/fixture-fields.kdbx"
 SSH_DB="$OUT/fixture-ssh.kdbx"
+PASSKEYS_DB="$OUT/fixture-passkeys.kdbx"
 
-if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ]; then
+if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ]; then
     exit 0
 fi
 
 # Some fixture is missing, so rebuild all of them: keepassxc-cli's db-create
 # refuses to overwrite an existing file, so a partial set can't be topped up.
-rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB"
+rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$PASSKEYS_DB"
 
 # Password-only db with one group and one entry. keepassxc-cli's interactive
 # prompts are fed over stdin since there's no non-interactive password flag.
@@ -182,6 +183,142 @@ entry = kp.add_entry(group, "Recycled", "", "")
 entry.add_attachment(kp.add_binary(read("ed25519-recycled")), "id_ed25519_recycled")
 recycle_bin = kp._create_or_get_recyclebin_group()
 kp.move_entry(entry, recycle_bin)
+
+kp.save()
+PYEOF
+
+# Passkey fixtures (`src/passkeys/`): entries as a KeePass client writes a
+# passkey, with throwaway PKCS#8 keys made here: an ES256, an EdDSA and an
+# RS256 passkey (the last in an older client's attribute names, with its key
+# as bare base64 in one line and not marked protected), a passkey on a login
+# entry, one whose site id is protected, and four entries that are not served:
+# an ECDSA P-384 key, an RSA key of 1024 bits, a site id that is an IP address,
+# and one in the recycle bin; one more passkey is reachable only through
+# history. Generated fresh each run, like the rest of $OUT: none of this is
+# committed.
+for key in es256 eddsa rs256 p384 rsa1024 history recycled; do
+    case $key in
+        es256) type='ecdsa -b 256' ;;
+        eddsa) type='ed25519' ;;
+        rs256) type='rsa -b 2048' ;;
+        p384) type='ecdsa -b 384' ;;
+        rsa1024) type='rsa -b 1024' ;;
+        history | recycled) type='ecdsa -b 256' ;;
+    esac
+    # shellcheck disable=SC2086
+    ssh-keygen -q -t $type -N '' -C '' -m PKCS8 -f "$SSH_KEYS_DIR/passkey-$key"
+done
+
+python3 - "$PASSKEYS_DB" "$SSH_KEYS_DIR" <<'PYEOF'
+import base64
+import sys
+from pykeepass import create_database
+
+path, keys_dir = sys.argv[1], sys.argv[2]
+
+
+def key(name):
+    with open(f"{keys_dir}/passkey-{name}", "r") as f:
+        return f.read()
+
+
+def bare(pem):
+    return "".join(line for line in pem.splitlines() if not line.startswith("-----"))
+
+
+def b64url(raw):
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+kp = create_database(path, password="testpass123")
+group = kp.add_group(kp.root_group, "Passkeys")
+
+
+def passkey(entry, site, name, pem, username=None, older=False, protect_site=False, protect_key=True):
+    """A client's attributes: the ids and the key protected."""
+    entry.set_custom_property("KPEX_PASSKEY_RELYING_PARTY", site, protect=protect_site)
+    id_name = "KPEX_PASSKEY_GENERATED_USER_ID" if older else "KPEX_PASSKEY_CREDENTIAL_ID"
+    entry.set_custom_property(id_name, b64url(f"credential-id-{name}".encode()), protect=True)
+    entry.set_custom_property("KPEX_PASSKEY_USER_HANDLE", b64url(f"user-handle-{name}".encode()), protect=True)
+    entry.set_custom_property("KPEX_PASSKEY_PRIVATE_KEY_PEM", pem, protect=protect_key)
+    if username:
+        entry.set_custom_property("KPXC_PASSKEY_USERNAME" if older else "KPEX_PASSKEY_USERNAME", username)
+
+
+def settle(entry):
+    # pykeepass appends each new <String> after the existing <AutoType>, but
+    # `keepass` only collects a run of consecutive <String> elements: moving
+    # <AutoType> back to the end keeps them contiguous.
+    auto_type = entry._element.find("AutoType")
+    if auto_type is not None:
+        entry._element.remove(auto_type)
+        entry._element.append(auto_type)
+
+
+# A login that is also a passkey, ES256: its password, its one-time-password
+# seed and its passkey's key are three fields of one entry.
+entry = kp.add_entry(group, "GitHub", "alice@example.org", "pw-github", url="https://github.com")
+entry.otp = "otpauth://totp/Example:none?secret=JBSWY3DPEHPK3PXP&period=30&digits=6&issuer=Example"
+passkey(entry, "github.com", "github", key("es256"), username="alice")
+entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "1")
+entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "1")
+settle(entry)
+
+# EdDSA, with no username of its own: the entry's is the account.
+entry = kp.add_entry(group, "Git host", "alice-ci", "")
+passkey(entry, "git.example.org", "githost", key("eddsa"))
+entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "true")
+entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "false")
+settle(entry)
+
+# RS256, in an older client's names, with the key as bare base64 in one line and
+# not marked protected.
+entry = kp.add_entry(group, "Mail", "", "")
+passkey(entry, "mail.example.net", "mail", bare(key("rs256")), username="carol", older=True, protect_key=False)
+settle(entry)
+
+# A site id the user marked protected, which no listing shows.
+entry = kp.add_entry(group, "Hidden site", "", "")
+passkey(entry, "hidden.example.org", "hidden", key("es256"), username="dave", protect_site=True)
+settle(entry)
+
+# Not served.
+entry = kp.add_entry(group, "Old forum", "", "")
+passkey(entry, "forum.example.com", "forum", key("p384"), username="erin")
+settle(entry)
+
+entry = kp.add_entry(group, "Tiny", "", "")
+passkey(entry, "tiny.example.com", "tiny", key("rsa1024"), username="frank")
+settle(entry)
+
+entry = kp.add_entry(group, "Router", "", "")
+passkey(entry, "192.168.1.1", "router", key("es256"), username="admin")
+settle(entry)
+
+# Held only in history: the snapshot captures the passkey, then it is taken
+# off the live entry, so a scan must not look there.
+entry = kp.add_entry(group, "Historical", "", "")
+passkey(entry, "history.example.com", "history", key("history"), username="gina")
+settle(entry)
+entry.save_history()
+for name in (
+    "KPEX_PASSKEY_RELYING_PARTY",
+    "KPEX_PASSKEY_CREDENTIAL_ID",
+    "KPEX_PASSKEY_USER_HANDLE",
+    "KPEX_PASSKEY_PRIVATE_KEY_PEM",
+    "KPEX_PASSKEY_USERNAME",
+):
+    entry.delete_custom_property(name)
+
+# Held only in the recycle bin.
+entry = kp.add_entry(group, "Recycled", "", "")
+passkey(entry, "recycled.example.com", "recycled", key("recycled"), username="hank")
+settle(entry)
+recycle_bin = kp._create_or_get_recyclebin_group()
+kp.move_entry(entry, recycle_bin)
+
+# An ordinary login, which is no passkey.
+entry = kp.add_entry(group, "Plain login", "ivan", "pw-plain", url="https://plain.example.com")
 
 kp.save()
 PYEOF

@@ -14,12 +14,12 @@ use kpa::daemon;
 use kpa::frontends::auto_lock::Source;
 use kpa::frontends::browser;
 use kpa::frontends::control::client::{
-    self, Format, lock_report, ssh_grants_report, ssh_keys_report, ssh_requests_report,
-    status_report,
+    self, Format, lock_report, passkeys_report, ssh_grants_report, ssh_keys_report,
+    ssh_requests_report, status_report,
 };
 use kpa::frontends::control::proto::{
-    CopyRequest, ListRequest, LockRequest, Op, SshApproveRequest, SshKeysReport, SshKeysRequest,
-    StatusResponse,
+    CopyRequest, ListRequest, LockRequest, Op, PasskeysReport, PasskeysRequest, SshApproveRequest,
+    SshKeysReport, SshKeysRequest, StatusResponse,
 };
 use kpa::hardening;
 use kpa::log::{self, Level, Status};
@@ -40,8 +40,8 @@ struct Cli {
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
-    /// Print the daemon's raw JSON response line. `status`, `lock`, `unlock`
-    /// and the `ssh` commands print text without it; the other commands print
+    /// Print the daemon's raw JSON response line. `status`, `lock`, `unlock`,
+    /// `passkeys` and the `ssh` commands print text without it; the other commands print
     /// the JSON line either way, until they have a text output of their own.
     /// `version` and `pick` have no JSON form and ignore it.
     #[arg(long, global = true)]
@@ -100,6 +100,17 @@ enum Command {
     Ssh {
         #[command(subcommand)]
         command: SshCommand,
+    },
+    /// Show the passkeys the unlocked databases hold, by site and account,
+    /// and the entries skipped and why.
+    #[command(visible_alias = "pk")]
+    Passkeys {
+        /// Only this database's passkeys.
+        #[arg(long)]
+        database: Option<String>,
+        /// Show every column: the entry's title and the key's algorithm too.
+        #[arg(long)]
+        full: bool,
     },
     /// Print the version this binary was built from.
     Version,
@@ -265,6 +276,12 @@ fn dispatch(cli: Cli) -> ExitCode {
             format,
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
         ),
+        Command::Passkeys { database, full } => client::run(
+            &socket_path,
+            Op::Passkeys(PasskeysRequest { db: database }),
+            format,
+            |report: PasskeysReport| passkeys_report::render(&report, full),
+        ),
         Command::Version | Command::Browser { .. } => {
             unreachable!("handled above, before socket_path is resolved")
         }
@@ -401,7 +418,22 @@ mod tests {
 
     use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
 
+    use clap::Parser as _;
+
     use super::{Cli, Command, dispatch};
+
+    /// `pk` is `passkeys`, with its options.
+    #[test]
+    fn pk_is_an_alias_of_passkeys() {
+        let cli = Cli::try_parse_from(["kpa", "pk", "--database", "work", "--full"])
+            .expect("`pk` parses");
+
+        let Command::Passkeys { database, full } = cli.command else {
+            panic!("`pk` is not `passkeys`");
+        };
+        assert_eq!(database.as_deref(), Some("work"));
+        assert!(full);
+    }
 
     /// `dispatch` marks a client non-dumpable too, not just the daemon, and
     /// does it before the subcommand runs. This drives it down the `Unlock`

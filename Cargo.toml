@@ -30,6 +30,13 @@ png = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "p256", "p384", "rsa", "alloc", "std", "serde"] }
 signature = { version = "3", default-features = false }
+# The keys of passkeys, which KeePass clients store as PKCS#8: the crates
+# `ssh-key` already builds, named for their key decoding. `rsa`'s `encoding` is
+# its PKCS#8 support, and `ed25519-dalek` wipes a key it drops only with
+# `zeroize`.
+p256 = { version = "0.14", default-features = false, features = ["pkcs8"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8", "zeroize"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding"] }
 url = "2"
 
 [dev-dependencies]
@@ -40,6 +47,11 @@ rustix = { version = "1", features = ["stdio", "pty"] }
 # The server end of the Wayland protocol, for a compositor of our own in
 # `clipboard::wayland`'s tests. Already built for `wayland-client`.
 wayland-backend = "0.3"
+
+# `passkeys::testing` writes throwaway keys as PKCS#8, which these crates encode
+# only with `alloc`.
+p256 = { version = "0.14", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 
 # `tests/databases/kdb.rs` builds a KeePass 1.x file, which `keepass` can read but not write.
 aes = "0.9"

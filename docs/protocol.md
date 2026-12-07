@@ -61,6 +61,8 @@ always exits `0`.
 {"v":3,"op":"ssh_pending"}
 {"v":3,"op":"ssh_approve","id":"6f1c0a52-3d8e-4c11-9a4b-0e5d2f7b8a31"}
 {"v":3,"op":"ssh_grants"}
+{"v":3,"op":"passkeys"}                     // db omitted = all unlocked
+{"v":3,"op":"passkeys","db":"personal"}     // the passkeys the vault holds
 ```
 
 No request carries the master password. An `unlock` is asked for it by the
@@ -77,11 +79,12 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_pending` | the SSH requests refused for want of an approval (§ 6.8) | no |
 | `ssh_approve` | approves one of them by its id | no |
 | `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
+| `passkeys` | the passkeys the unlocked databases hold | no |
 
-A `list` or `ssh_keys` for every database reads each one under its own guard
-of the core, one after another, so a lock can land between two of them. A
-stale database fails the whole request, naming the first one; any stale ones
-after it are locked too.
+A `list`, `ssh_keys` or `passkeys` for every database reads each one under its
+own guard of the core, one after another, so a lock can land between two of
+them. A stale database fails the whole request, naming the first one; any stale
+ones after it are locked too.
 
 **A request may pass one terminal.** Any request may attach one file
 descriptor, as `SCM_RIGHTS` ancillary data on the `sendmsg` that sends its
@@ -132,6 +135,14 @@ and so are `TimeOtp-Length`, `TimeOtp-Period` and `TimeOtp-Algorithm`, which
 only say how the code is made. An entry with several seeds makes its code from
 `otp`, else from the first of base32, hex, base64 and text.
 
+**A passkey's private key.** The entry's `KPEX_PASSKEY_PRIVATE_KEY_PEM` field
+holds a passkey's private key, so it is never offered either: `copy` fails with
+`field_empty` for it and `list` never names it, in every database, whether or
+not the database serves passkeys. A field keyed `kpex_passkey_private_key_pem`
+is a different field and is offered like any other. The entry's other passkey
+fields (the site id, the credential id, the user handle, the username) are
+ordinary fields.
+
 ## Responses
 
 ```json
@@ -151,6 +162,12 @@ only say how the code is made. An entry with several seeds makes its code from
                           "attachment":"id_ed25519"}],
                 "skipped":[{"db":"personal","title":"Old","attachment":"id_rsa",
                             "reason":"PEM format; …"}],
+                "locked":["work"]}
+
+{"ok":true,"v":3,"passkeys":[{"db":"personal","entry":"…","site":"github.com",
+                              "account":"alice","title":"GitHub","algorithm":"ES256"}],
+                "skipped":[{"db":"personal","entry":"…","title":"Old forum",
+                            "reason":"an algorithm kpa doesn't sign with"}],
                 "locked":["work"]}
 
 {"ok":false,"v":3,"error":"locked","db":"personal"}
@@ -198,7 +215,7 @@ derived from a database file's contents.
 | `version_mismatch` | the request's `v` isn't the daemon's |
 | `malformed_request` | not JSON of a shape the daemon knows, an oversized line, bad descriptors |
 | `unknown_db` | the name isn't configured |
-| `locked` | the database is locked: asked of by `list`, `copy` or `ssh_keys`, or a `lock` ended this `unlock` while it prompted or derived (the lock wins: what the unlock opened is discarded, and a prompt still open is killed) |
+| `locked` | the database is locked: asked of by `list`, `copy`, `ssh_keys` or `passkeys`, or a `lock` ended this `unlock` while it prompted or derived (the lock wins: what the unlock opened is discarded, and a prompt still open is killed) |
 | `stale` | the file changed on disk after it was unlocked, or while it was read; the database is dropped, unlock again |
 | `unlock_in_progress` | an `unlock` of the same database is already prompting; refused, not queued |
 | `no_prompt` | an `unlock` has nowhere to ask: no screen the request may be asked on, no terminal passed; names no database |
@@ -208,7 +225,7 @@ derived from a database file's contents.
 | `corrupt` | the file isn't a database kpa can read: malformed, a format kpa doesn't read (only KDBX3 and KDBX4 are), a database file or keyfile that is not a regular file or is larger than kpa reads (128 MiB, a keyfile 16 MiB), or a header that asks for more key derivation than kpa runs; `detail` says which for all but the first |
 | `io` | the file couldn't be read, the prompt couldn't be shown, or the clipboard couldn't take a secret (`detail` says which) |
 | `unknown_uuid` | `copy`'s uuid names no entry |
-| `field_empty` | `copy`'s `field` is not a name the entry offers: absent, empty, `Title`, a seed field, or no such field |
+| `field_empty` | `copy`'s `field` is not a name the entry offers: absent, empty, `Title`, a seed field, a passkey's private key, or no such field |
 | `no_display` | `copy` has no clipboard to put a secret on: the requester isn't on the desktop, or the display session isn't active and unlocked ([`headless.md`](./headless.md) § 5) |
 | `not_pending` | `ssh_approve` names no pending request: it expired or a lock dropped it |
 
@@ -261,11 +278,43 @@ when there are none. A request that names a locked database fails with
 from the key cache. Like `list`, it returns entry titles to the caller and
 keeps them out of the daemon's log.
 
+`passkeys` is `ssh_keys` for passkeys, read the same way: a request with no `db`
+covers every unlocked database, each passkey and skipped entry says which
+database it is in, `locked` names the databases such a request could not scan,
+and one that names a locked database fails with `locked`. Like `list`, it
+returns titles to the caller and keeps them out of the daemon's log. Unlike
+`list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
+database unlocked.
+
+A passkey is what a KeePass client stores on an entry, which may be a login too:
+a `KPEX_PASSKEY_RELYING_PARTY` (the site's id, such as `github.com`), a
+`KPEX_PASSKEY_CREDENTIAL_ID` (or the older `KPEX_PASSKEY_GENERATED_USER_ID`, which
+an entry that has it uses instead), a `KPEX_PASSKEY_USER_HANDLE` and a
+`KPEX_PASSKEY_PRIVATE_KEY_PEM`, each with a value. Only current entries are read:
+none in the recycle bin or in history. Each passkey has:
+
+- `entry`, the entry's uuid, which `list` gives;
+- `site`, the site's id, left out when the user marked it protected, as `list`
+  leaves out a protected title;
+- `account`, the passkey's username (`KPEX_PASSKEY_USERNAME`, or the older
+  `KPXC_PASSKEY_USERNAME`), else the entry's username, else its title, the first
+  the user didn't mark protected, else the entry's uuid;
+- `title`, the entry's, left out when it has none or the user marked it
+  protected;
+- `algorithm`, which the private key signs with: `ES256`, `EdDSA` or `RS256`.
+
+An entry that holds a passkey kpa can't use is a skipped entry, with its `entry`,
+its `title` (as above) and a `reason` in words: a site id that isn't a host name
+(in lower case, with no dot at the end) or is an IP address, a credential id or user handle that isn't base64 or is over
+WebAuthn's 1023 and 64 bytes, a private key that isn't PKCS#8 that parses or is
+too large to read, an algorithm other than those three, or an RSA key of under
+2048 bits. The answer never holds a credential id, a user handle or a key.
+
 ## CLI output
 
 The protocol is what the CLI speaks; what it prints is a separate choice. A
 subcommand with a text output (`kpa status`, `kpa ssh keys`, `kpa ssh
-pending`) renders the response for a person, with every string the vault or
+pending`, `kpa passkeys`) renders the response for a person, with every string the vault or
 the requester supplied escaped (threat model T-13). `kpa status` colours its
 lines where stdout is a terminal that can show it (not with `NO_COLOR` set,
 nor `TERM=dumb`); the colour codes are the only escape sequences it prints.

@@ -1,8 +1,10 @@
 //! The error vocabulary every op shares.
 //!
 //! Ops deliberately don't share an error *type* — `lock` can't return
-//! `wrong_credentials`, and [`LockError`](super::LockError) says so — but
-//! they do all collapse to the same three wire fields on the way out
+//! `wrong_credentials`, and [`LockError`](super::LockError) says so; only the
+//! ops that read what is unlocked share [`ReadError`](super::ReadError),
+//! since they can fail in the same ways — but they do all collapse to the
+//! same three wire fields on the way out
 //! (`error`, `db`, `detail`). That mapping lives here, once, so each op
 //! module only has to say which code its variants mean.
 

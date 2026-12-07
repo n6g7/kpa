@@ -4,8 +4,10 @@
 //! One module per op, since an op's payload type and its error type belong
 //! together and nothing outside that op needs either: [`status`],
 //! [`unlock`], [`lock`], [`list`], [`copy`], [`ssh_keys`], [`ssh_pending`],
-//! [`ssh_approve`], [`ssh_grants`]. [`request`] holds the request half plus the failures that precede dispatch, and [`error`] the wire
-//! vocabulary all of them share.
+//! [`ssh_approve`], [`ssh_grants`], [`passkeys`]. The ops that only read what
+//! the unlocked databases hold share one error, [`read_error`]. [`request`]
+//! holds the request half plus the failures that precede dispatch, and
+//! [`error`] the wire vocabulary all of them share.
 //!
 //! [`Response`] itself stays here rather than being split up: it's the one
 //! place the whole wire shape is visible as a single match, which is worth
@@ -15,6 +17,8 @@ mod copy;
 mod error;
 mod list;
 mod lock;
+mod passkeys;
+mod read_error;
 mod request;
 mod ssh_approve;
 mod ssh_grants;
@@ -25,12 +29,14 @@ mod unlock;
 
 pub use copy::{CopyError, CopyOutcome, CopyRequest, TOTP};
 pub use error::ErrorCode;
-pub use list::{ListError, ListRequest, ListResponse, WireEntry};
+pub use list::{ListRequest, ListResponse, WireEntry};
 pub use lock::{LockError, LockRequest};
+pub use passkeys::{PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey};
+pub use read_error::ReadError;
 pub use request::{DecodeError, Op, ProtocolError, Request, decode_request, encode_request};
 pub use ssh_approve::{SshApproveError, SshApproveRequest};
 pub use ssh_grants::WireGrant;
-pub use ssh_keys::{SshKeysError, SshKeysReport, SshKeysRequest, WireSkippedKey, WireSshKey};
+pub use ssh_keys::{SshKeysReport, SshKeysRequest, WireSkippedKey, WireSshKey};
 pub use ssh_pending::{WireHost, WirePending, WireRequestDetails, WireScope};
 pub use status::{DatabaseStatus, StatusResponse};
 pub use unlock::{UnlockError, UnlockRequest};
@@ -76,12 +82,12 @@ pub enum Response {
     /// `Ok` names the database that was locked; `None` means "all of them".
     Lock(Result<Option<String>, LockError>),
     /// `Ok` carries the entries of every database the request covered.
-    List(Result<ListResponse, ListError>),
+    List(Result<ListResponse, ReadError>),
     /// `Ok` names which field was copied and for how long it will stay on
     /// the clipboard — never the value itself (see `copy`'s module doc).
     Copy(Result<CopyOutcome, CopyError>),
     /// `Ok` carries what the scan of the database found.
-    SshKeys(Result<SshKeysReport, SshKeysError>),
+    SshKeys(Result<SshKeysReport, ReadError>),
     /// The SSH requests refused for want of an approval. Like `Status` it
     /// carries no `Result`.
     SshPending(Vec<WirePending>),
@@ -89,6 +95,8 @@ pub enum Response {
     /// The signature approvals currently granted. Like `Status` it carries no
     /// `Result`.
     SshGrants(Vec<WireGrant>),
+    /// `Ok` carries what the scan of the databases found.
+    Passkeys(Result<PasskeysReport, ReadError>),
     /// Rejected before the daemon knew which op was even being asked for,
     /// so it belongs to no op's `Result`.
     Protocol(ProtocolError),
@@ -152,6 +160,15 @@ impl Serialize for Response {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("grants", grants)?;
             }
+            Response::Passkeys(Ok(report)) => {
+                map.serialize_entry("ok", &true)?;
+                map.serialize_entry("passkeys", &report.passkeys)?;
+                map.serialize_entry("skipped", &report.skipped)?;
+                if !report.locked.is_empty() {
+                    map.serialize_entry("locked", &report.locked)?;
+                }
+            }
+            Response::Passkeys(Err(err)) => serialize_error(&mut map, &err.fields())?,
             Response::Protocol(err) => serialize_error(&mut map, &err.fields())?,
         }
         map.end()
@@ -307,6 +324,71 @@ mod tests {
                 "locked": ["archive"],
             })
         );
+
+        // A passkey without a site (the user protected it) or a title leaves
+        // the field out, and never has anything of the passkey itself.
+        let passkeys = Response::Passkeys(Ok(PasskeysReport {
+            passkeys: vec![
+                WirePasskey {
+                    db: "personal".to_string(),
+                    entry: Uuid::from_u128(1),
+                    site: Some("github.com".to_string()),
+                    account: "alice".to_string(),
+                    title: Some("GitHub".to_string()),
+                    algorithm: "ES256".to_string(),
+                },
+                WirePasskey {
+                    db: "work".to_string(),
+                    entry: Uuid::from_u128(2),
+                    site: None,
+                    account: "00000000-0000-0000-0000-000000000002".to_string(),
+                    title: None,
+                    algorithm: "RS256".to_string(),
+                },
+            ],
+            skipped: vec![WireSkippedPasskey {
+                db: "personal".to_string(),
+                entry: Uuid::from_u128(3),
+                title: Some("Old forum".to_string()),
+                reason: "an algorithm kpa doesn't sign with".to_string(),
+            }],
+            locked: vec!["archive".to_string()],
+        }));
+        assert_eq!(
+            serde_json::to_value(&passkeys).expect("passkeys should serialize"),
+            json!({
+                "v": 3,
+                "ok": true,
+                "passkeys": [
+                    {
+                        "db": "personal",
+                        "entry": "00000000-0000-0000-0000-000000000001",
+                        "site": "github.com",
+                        "account": "alice",
+                        "title": "GitHub",
+                        "algorithm": "ES256",
+                    },
+                    {
+                        "db": "work",
+                        "entry": "00000000-0000-0000-0000-000000000002",
+                        "account": "00000000-0000-0000-0000-000000000002",
+                        "algorithm": "RS256",
+                    },
+                ],
+                "skipped": [{
+                    "db": "personal",
+                    "entry": "00000000-0000-0000-0000-000000000003",
+                    "title": "Old forum",
+                    "reason": "an algorithm kpa doesn't sign with",
+                }],
+                "locked": ["archive"],
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Response::Passkeys(Ok(PasskeysReport::default())))
+                .expect("an empty report should serialize"),
+            json!({"v": 3, "ok": true, "passkeys": [], "skipped": []})
+        );
     }
 
     /// The reason `Response` is `Serialize`-only: these two are different
@@ -366,6 +448,29 @@ mod tests {
         };
         let wire = serde_json::to_string(&Response::Copy(Ok(outcome.clone()))).unwrap();
         assert_eq!(serde_json::from_str::<CopyOutcome>(&wire).unwrap(), outcome);
+
+        let passkeys = PasskeysReport {
+            passkeys: vec![WirePasskey {
+                db: "personal".to_string(),
+                entry: Uuid::nil(),
+                site: None,
+                account: "alice".to_string(),
+                title: Some("GitHub".to_string()),
+                algorithm: "EdDSA".to_string(),
+            }],
+            skipped: vec![WireSkippedPasskey {
+                db: "personal".to_string(),
+                entry: Uuid::nil(),
+                title: None,
+                reason: "a site id that is an IP address".to_string(),
+            }],
+            locked: vec!["archive".to_string()],
+        };
+        let wire = serde_json::to_string(&Response::Passkeys(Ok(passkeys.clone()))).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PasskeysReport>(&wire).unwrap(),
+            passkeys
+        );
     }
 
     /// A daemon that predates `can_copy` doesn't send it: the client reads
@@ -442,7 +547,7 @@ mod tests {
         let owned = || db.to_string();
 
         // (response, expected code, expected `db`, expected `detail`)
-        let cases: [(Response, &str, Option<&str>, Option<&str>); 28] = [
+        let cases: [(Response, &str, Option<&str>, Option<&str>); 31] = [
             (
                 Response::Unlock(Err(UnlockError::InProgress { db: owned() })),
                 "unlock_in_progress",
@@ -462,7 +567,7 @@ mod tests {
                 Some("database changed on disk"),
             ),
             (
-                Response::List(Err(ListError::Stale { db: owned() })),
+                Response::List(Err(ReadError::Stale { db: owned() })),
                 "stale",
                 Some(db),
                 Some("database changed on disk"),
@@ -539,13 +644,13 @@ mod tests {
                 None,
             ),
             (
-                Response::List(Err(ListError::UnknownDb { db: owned() })),
+                Response::List(Err(ReadError::UnknownDb { db: owned() })),
                 "unknown_db",
                 Some(db),
                 None,
             ),
             (
-                Response::List(Err(ListError::Locked { db: owned() })),
+                Response::List(Err(ReadError::Locked { db: owned() })),
                 "locked",
                 Some(db),
                 None,
@@ -557,19 +662,37 @@ mod tests {
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::UnknownDb { db: owned() })),
+                Response::SshKeys(Err(ReadError::UnknownDb { db: owned() })),
                 "unknown_db",
                 Some(db),
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::Locked { db: owned() })),
+                Response::SshKeys(Err(ReadError::Locked { db: owned() })),
                 "locked",
                 Some(db),
                 None,
             ),
             (
-                Response::SshKeys(Err(SshKeysError::Stale { db: owned() })),
+                Response::SshKeys(Err(ReadError::Stale { db: owned() })),
+                "stale",
+                Some(db),
+                Some("database changed on disk"),
+            ),
+            (
+                Response::Passkeys(Err(ReadError::UnknownDb { db: owned() })),
+                "unknown_db",
+                Some(db),
+                None,
+            ),
+            (
+                Response::Passkeys(Err(ReadError::Locked { db: owned() })),
+                "locked",
+                Some(db),
+                None,
+            ),
+            (
+                Response::Passkeys(Err(ReadError::Stale { db: owned() })),
                 "stale",
                 Some(db),
                 Some("database changed on disk"),

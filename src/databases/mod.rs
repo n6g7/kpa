@@ -45,7 +45,8 @@ pub use secret::{Secret, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can
-/// have, and the one-time-password seeds and settings.
+/// have, the one-time-password seeds and settings, and the fields a KeePass
+/// client keeps a passkey in.
 pub mod fields {
     pub use keepass::db::fields::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
 
@@ -71,6 +72,32 @@ pub mod fields {
     pub const TIME_OTP_PERIOD: &str = "TimeOtp-Period";
     /// The hash of a code made from a `TimeOtp-Secret*` seed.
     pub const TIME_OTP_ALGORITHM: &str = "TimeOtp-Algorithm";
+
+    /// The id of the site a passkey is for, as text.
+    pub const PASSKEY_RELYING_PARTY: &str = "KPEX_PASSKEY_RELYING_PARTY";
+    /// A passkey's credential id, in base64url.
+    pub const PASSKEY_CREDENTIAL_ID: &str = "KPEX_PASSKEY_CREDENTIAL_ID";
+    /// What an older client calls the credential id.
+    pub const OLDER_PASSKEY_CREDENTIAL_ID: &str = "KPEX_PASSKEY_GENERATED_USER_ID";
+    /// The user handle the site gave a passkey's account, in base64url.
+    pub const PASSKEY_USER_HANDLE: &str = "KPEX_PASSKEY_USER_HANDLE";
+    /// The name of a passkey's account.
+    pub const PASSKEY_USERNAME: &str = "KPEX_PASSKEY_USERNAME";
+    /// What an older client calls the passkey's username.
+    pub const OLDER_PASSKEY_USERNAME: &str = "KPXC_PASSKEY_USERNAME";
+    /// A passkey's private key, as PKCS#8 text.
+    pub const PASSKEY_PRIVATE_KEY_PEM: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
+
+    /// The keys of the fields that only derive: the TOTP seeds and a passkey's
+    /// private key. An entry hands out the text of any other field as it is.
+    pub const DERIVE_ONLY: [&str; 6] = [
+        OTP,
+        TIME_OTP_SECRET_BASE32,
+        TIME_OTP_SECRET_HEX,
+        TIME_OTP_SECRET_BASE64,
+        TIME_OTP_SECRET,
+        PASSKEY_PRIVATE_KEY_PEM,
+    ];
 }
 pub use kdf::KdfCeiling;
 pub use vault::{VaultError, VaultFile};

@@ -1,10 +1,12 @@
 //! What `kpa lock` and `kpa unlock` print: the line that says what they
-//! locked or unlocked, with the mark `kpa status` gives that state.
+//! locked or unlocked, with the mark `kpa status` gives that state. And the
+//! sentence the reports of a scan (`kpa ssh keys`, `kpa passkeys`) end with
+//! when it skipped databases because they were locked.
 //!
 //! Pure: the answer and the colouring in, text out. The database name goes
 //! through `output::Paint`, which escapes it (`docs/threat-model.md` T-13).
 
-use crate::output::Paint;
+use crate::output::{MAX_CELL_LEN, Paint, escape_one_line};
 use serde::Deserialize;
 
 /// What `lock` answers: the database it locked, or none when it locked
@@ -30,6 +32,19 @@ pub fn locked(answer: &Locked, paint: Paint) -> String {
 
 pub fn unlocked(answer: &Unlocked, paint: Paint) -> String {
     format!("{} {}\n", paint.green("● Unlocked"), paint.bold(&answer.db))
+}
+
+/// The sentence that names the databases a scan could not read because they
+/// are locked, and what to do about it. The names are escaped.
+pub fn not_scanned(locked: &[String]) -> String {
+    let names: Vec<String> = locked
+        .iter()
+        .map(|db| escape_one_line(db, MAX_CELL_LEN))
+        .collect();
+    format!(
+        "Locked, not scanned: {} (`kpa unlock <database>` first)\n",
+        names.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -77,6 +92,18 @@ mod tests {
         assert_eq!(
             unlocked(&answer(line), Paint::colour()),
             "\x1b[32m● Unlocked\x1b[0m \x1b[1ma\x1b[0m\n"
+        );
+    }
+
+    #[test]
+    fn the_databases_a_scan_skipped_are_named_with_what_to_do() {
+        assert_eq!(
+            not_scanned(&["work".to_string(), "archive".to_string()]),
+            "Locked, not scanned: work, archive (`kpa unlock <database>` first)\n"
+        );
+        assert_eq!(
+            not_scanned(&["x\ny".to_string()]),
+            "Locked, not scanned: x\\u000ay (`kpa unlock <database>` first)\n"
         );
     }
 
