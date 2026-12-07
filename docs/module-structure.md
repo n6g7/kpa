@@ -33,7 +33,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `clipboard` | the clipboard, with its Wayland backend inside | `authn`, `authz`, `display_session` |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
-| `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs | `databases` (reads only), `host_name` |
+| `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `host_name`, `paths` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
 | `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `host_name`, `paths` |
@@ -56,9 +56,9 @@ are the dependency graph; there is no arrow between two front ends.
   and approvals. Only `main` and the daemon's wiring import `frontends::`.
 - **Only front ends drive the core.** Only a front end unlocks or locks a
   `databases` database. `ssh/` may read it through a guard a front end hands
-  it and hear of a lock, `passkeys` reads through a guard too, `otp` reads an
-  entry a front end hands it, and the daemon's wiring builds it. `authz`,
-  `clipboard`, `prompt` and the rest never see it.
+  it and hear of a lock, `passkeys` reads through a guard too and hears of an
+  unlock, `otp` reads an entry a front end hands it, and the daemon's wiring
+  builds it. `authz`, `clipboard`, `prompt` and the rest never see it.
 - **A type's behaviour stays in its subsystem.** No `impl` blocks for
   another subsystem's types. No blanket impl whose only real implementor
   is one concrete type from another subsystem; wrap that type in one of
@@ -168,6 +168,8 @@ src/
     find.rs             finding passkeys in an open database: an entry's attributes, then its key;
                         the ones that answer a request for one site
     assertion.rs        Assertion: the authenticator data and the signature of a sign-in
+    cache.rs            the cache of hashes: its files, the observer that writes them at an unlock,
+                        and the pure test of what a cache holds that answers a request
     reason.rs           SkipReason: why an entry that holds a passkey isn't served
     key.rs              the private key: PKCS#8 in, what it signs with and its signature out
     decode.rs           reading the base64 the ids and the key are stored in
