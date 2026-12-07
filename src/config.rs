@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::host_name;
 use crate::log::Level;
@@ -369,7 +369,7 @@ impl DatabaseConfig {
 /// A `confirm` setting: when a use of what it guards asks the user. The
 /// setting names its own default and says what its words mean for it: an SSH
 /// key's in `docs/ssh-agent.md` § 6.7.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Confirm {
     /// Every use asks.
@@ -381,14 +381,20 @@ pub enum Confirm {
     Never,
 }
 
-/// The word the config spells it with.
-impl fmt::Display for Confirm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl Confirm {
+    /// The word the config spells it with.
+    pub fn as_str(self) -> &'static str {
+        match self {
             Confirm::Always => "always",
             Confirm::Once => "once",
             Confirm::Never => "never",
-        })
+        }
+    }
+}
+
+impl fmt::Display for Confirm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

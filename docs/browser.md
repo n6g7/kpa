@@ -1595,7 +1595,9 @@ name in lower case, and overrides under a database that doesn't set
 matches no passkey kpa can sign with in its database is a warning in the log
 at each unlock of it, since a database may not have been unlocked on this
 machine yet: `passkey scan: [[database.passkey]] for "git.example.org" in
-"personal" matches no passkey kpa can sign with`.
+"personal" matches no passkey kpa can sign with`. `kpa passkeys` shows the
+`confirm` in force for each passkey (`--full`), and `kpa passkeys --toml`
+prints a block per site and database to paste into the config.
 
 ## 9. Installing
 

@@ -195,9 +195,11 @@ cargo run -- ssh grants        # the signature approvals currently granted, how
 cargo run -- passkeys          # the passkeys every unlocked database holds, by
                                 # site and account, the entries skipped and
                                 # why, and how many a locked one held at its
-                                # last unlock (alias: pk; --full adds the title
-                                # and the key's algorithm; --database <name>
-                                # for one)
+                                # last unlock (alias: pk; --full adds the title,
+                                # the key's algorithm and how a sign-in is
+                                # approved; --toml prints a [[database.passkey]]
+                                # block per site to paste into the config;
+                                # --database <name> for one)
 cargo run -- version           # the CLI's build version, and the running daemon's
 ```
 

@@ -189,6 +189,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::config::Confirm;
 
     /// `Response`'s `Serialize` is hand-written, so these pin the exact wire
     /// shape of each variant against `docs/protocol.md` rather than
@@ -344,6 +345,7 @@ mod tests {
                     account: "alice".to_string(),
                     title: Some("GitHub".to_string()),
                     algorithm: "ES256".to_string(),
+                    confirm: Confirm::Once,
                 },
                 WirePasskey {
                     db: "work".to_string(),
@@ -352,6 +354,7 @@ mod tests {
                     account: "00000000-0000-0000-0000-000000000002".to_string(),
                     title: None,
                     algorithm: "RS256".to_string(),
+                    confirm: Confirm::Always,
                 },
             ],
             skipped: vec![WireSkippedPasskey {
@@ -377,12 +380,14 @@ mod tests {
                         "account": "alice",
                         "title": "GitHub",
                         "algorithm": "ES256",
+                        "confirm": "once",
                     },
                     {
                         "db": "work",
                         "entry": "00000000-0000-0000-0000-000000000002",
                         "account": "00000000-0000-0000-0000-000000000002",
                         "algorithm": "RS256",
+                        "confirm": "always",
                     },
                 ],
                 "skipped": [{
@@ -469,6 +474,7 @@ mod tests {
                 account: "alice".to_string(),
                 title: Some("GitHub".to_string()),
                 algorithm: "EdDSA".to_string(),
+                confirm: Confirm::Never,
             }],
             skipped: vec![WireSkippedPasskey {
                 db: "personal".to_string(),

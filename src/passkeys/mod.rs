@@ -78,6 +78,13 @@ pub struct Passkey {
 }
 
 impl Passkey {
+    /// The site's id as the entry stores it, protected or not: for matching,
+    /// as a site's `[[database.passkey]]` override is. What is shown is
+    /// [`Passkey::shown_relying_party`].
+    pub fn relying_party(&self) -> &str {
+        &self.relying_party
+    }
+
     /// The site's id as kpa shows it: left out when the user marked it
     /// protected, as a protected title is.
     pub fn shown_relying_party(&self) -> Option<&str> {
