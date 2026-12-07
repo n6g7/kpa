@@ -29,14 +29,14 @@ are the dependency graph; there is no arrow between two front ends.
 | `authn` | `Requester`: who is on the other end of a socket, and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn` |
-| `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler` | `authn`, `authz`, `socket` |
+| `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler`, which can ask a `Departure` whether its requester has closed the connection | `authn`, `authz`, `socket` |
 | `clipboard` | the clipboard, with its Wayland backend inside | `authn`, `authz`, `display_session` |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs | `databases` (reads only), `host_name` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap and `Handler`), `host_name`, `paths` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
@@ -186,6 +186,7 @@ src/
     request.rs          reading one request line, bounded in size and time
     response.rs         writing one response line from a zeroizing buffer
     deadline.rs         reads and writes that end by one deadline
+    departure.rs        Departure: a token cancelled once the requester closes the connection
   authn.rs  authz.rs  prompt/  config.rs  paths.rs  socket.rs
   cancel.rs  clock.rs  log.rs  output/
 tests/                  integration tests, each named for what it drives

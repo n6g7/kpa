@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -147,6 +148,44 @@ fn it_exits_when_stdin_closes_inside_a_frame() {
 
     assert!(host.close_and_wait());
     stop_daemon(dir.path(), daemon);
+}
+
+/// A browser ends a request by closing the host's stdin. With kpa still
+/// waiting on the user, the host closes its connection to the browser socket
+/// and exits, which is how kpa learns that the requester left.
+#[test]
+fn it_closes_its_connection_and_exits_when_stdin_closes_while_kpa_takes_its_time() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(dir.path().join("kpa")).expect("mkdir");
+    let listener = UnixListener::bind(dir.path().join("kpa").join("browser")).expect("bind");
+    let (asked, request_read) = std::sync::mpsc::channel();
+    // Takes the request and never answers: tells the test when it has the
+    // line, and then when the host has closed the connection.
+    let daemon = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut byte = [0u8; 1];
+        while stream.read(&mut byte).expect("read") == 1 && byte[0] != b'\n' {}
+        asked.send(()).expect("tell the test");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("a read timeout");
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).expect("the host closes it");
+        (rest, Instant::now())
+    });
+    let mut host = Host::start(&[], Some(dir.path()));
+    host.send(br#"{"v":1}"#);
+    request_read.recv().expect("the host sent the request");
+
+    let hung_up = Instant::now();
+    host.stdin = None;
+    let (rest, saw_it_closed) = daemon.join().expect("daemon thread");
+
+    let took = saw_it_closed.duration_since(hung_up);
+    assert!(rest.is_empty());
+    assert!(took < Duration::from_secs(2), "closed after {took:?}");
+    // Nothing is written to a browser that has hung up, and the host ends.
+    assert!(host.close_and_wait());
 }
 
 #[test]

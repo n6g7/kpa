@@ -68,10 +68,13 @@ fn setup_on_desktop(on_desktop: bool) -> Setup {
         )
     };
     // Answers with the fixtures' password, after writing down what it was
-    // asked.
+    // asked and its process id, saying it is up and waiting for as long as
+    // `wait` exists.
     let prompt = format!(
         "printf %s \"$KPA_PROMPT_MESSAGE\" > {dir}/message; \
          printf %s \"$KPA_PROMPT_DATA\" > {dir}/data; \
+         printf %s $$ > {dir}/pid; : > {dir}/up; \
+         while [ -e {dir}/wait ]; do sleep 0.05; done; \
          printf %s {password}",
         dir = dir.path().display(),
         password = common::PASSWORD,
@@ -642,6 +645,45 @@ fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
     });
     let answer = unlock(&locked.socket.path, "https://github.com", "work");
     assert_eq!(answer["ok"], true, "{answer}");
+}
+
+/// An unlock outlives the popup that asked, so a requester that closes its
+/// connection while the prompt is up doesn't end it: the prompt stays, and
+/// what the user answers unlocks the database.
+#[test]
+fn an_unlock_goes_on_when_its_requester_leaves() {
+    use std::time::{Duration, Instant};
+
+    let setup = setup();
+    let file = |name: &str| setup.dir.path().join(name);
+    std::fs::write(file("wait"), "").expect("hold the prompt");
+    let mut requester = UnixStream::connect(&setup.socket.path).expect("connect");
+    let request = json!({"v": 3, "op": "unlock", "origin": "https://github.com", "db": "work"});
+    requester
+        .write_all(format!("{request}\n").as_bytes())
+        .expect("send");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !file("up").exists() {
+        assert!(Instant::now() < deadline, "the prompt was never shown");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = std::fs::read_to_string(file("pid")).expect("the program's pid");
+    let pid = rustix::process::Pid::from_raw(pid.parse().expect("a pid")).expect("a pid");
+
+    drop(requester);
+
+    // Long enough that a daemon that ended the prompt on this would have.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        rustix::process::test_kill_process(pid).is_ok(),
+        "the prompt was ended"
+    );
+    assert!(setup.daemon.databases.open("work").is_err());
+    std::fs::remove_file(file("wait")).expect("release the prompt");
+    while setup.daemon.databases.open("work").is_err() {
+        assert!(Instant::now() < deadline, "the database was never unlocked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn search(socket: &Path, origin: &str, query: &str) -> Value {
@@ -1328,6 +1370,65 @@ mod passkeys {
         assert_eq!(answer["error"], "refused", "{answer}");
         assert!(slow.asked());
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A requester that leaves while the prompt is up, as a page that ends
+    /// its request does, ends it: the program is killed, nothing is signed,
+    /// and the daemon goes on to the next request.
+    #[test]
+    fn a_requester_that_leaves_while_the_prompt_is_up_ends_it() {
+        let setup = setup();
+        let at = kpa::clock::Moment::now() + Duration::from_secs(60);
+        let idle_left = || {
+            setup
+                .daemon
+                .databases
+                .open("personal")
+                .unwrap_or_else(|_| panic!("personal is unlocked"))
+                .idle_left(at)
+        };
+        let before = idle_left();
+        std::thread::sleep(Duration::from_millis(5));
+        setup.hold();
+        setup.answer("Allow");
+        let requester = setup.start_sign_in(&https("github.com"), "github.com");
+        setup.wait_until_asked();
+
+        let left = Instant::now();
+        drop(requester);
+        setup.wait_until_approval_program_gone();
+
+        assert!(
+            left.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            left.elapsed()
+        );
+        assert_eq!(idle_left(), before);
+        // The queue is free for the next prompt, which is asked afresh.
+        setup.forget();
+        setup.release();
+        let next = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(next["ok"], true, "{next}");
+        assert!(setup.asked());
+    }
+
+    /// A requester that stays, answering nothing for longer than any
+    /// departure takes to be seen, is still asked and answered.
+    #[test]
+    fn a_requester_that_waits_for_the_user_is_answered() {
+        let setup = setup();
+        setup.hold();
+        setup.answer("Allow");
+
+        let answer = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| setup.sign_in(&https("github.com"), "github.com", &[]));
+            setup.wait_until_asked();
+            std::thread::sleep(Duration::from_millis(500));
+            setup.release();
+            asking.join().expect("the request thread")
+        });
+
+        assert_eq!(answer["ok"], true, "{answer}");
     }
 
     /// A lock while the prompt is up ends it: the program is killed, the

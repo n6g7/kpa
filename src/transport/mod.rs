@@ -15,9 +15,13 @@
 //!
 //! The transport knows nothing of what a request means. A file descriptor
 //! that came with one is the front end's to judge, so it is handed on with the
-//! connection it came on.
+//! connection it came on. Whether the requester has closed the connection
+//! while a handler works is the handler's to ask ([`Departure`]): a handler
+//! that doesn't ask is never told, and its request is answered whether or not
+//! its requester stays.
 
 mod deadline;
+mod departure;
 mod request;
 mod response;
 
@@ -30,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+pub use self::departure::Departure;
 pub use self::request::MAX_REQUEST_LEN;
 use self::request::{RequestLine, read_request};
 use self::response::write_response;
@@ -46,11 +51,16 @@ pub trait Handler: Send + Sync + 'static {
     /// `requester`. The line is any bytes: not even UTF-8 is checked. Whoever
     /// answers logs what it wants of the answer before returning it, so the
     /// event is in the log by the time the client has seen the answer.
+    ///
+    /// `departure` tells whether the requester leaves before the answer is
+    /// ready. Nothing ends the handler when it does: a handler that has
+    /// something to end, such as a prompt, asks for its token.
     fn answer(
         &self,
         line: &[u8],
         requester: &Requester,
         descriptor: Option<PassedDescriptor<'_>>,
+        departure: &Departure<'_>,
     ) -> Self::Response;
 
     /// The answer to a request that was refused before it was read as one:
@@ -74,8 +84,10 @@ pub struct PassedDescriptor<'a> {
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connections handled at once; past this, new ones are refused by
-/// closing them. Each holds a thread, and a flood should degrade into
-/// refusals rather than into the host refusing a thread spawn.
+/// closing them. Each holds a thread and a descriptor, and one whose handler
+/// asks to be told when its requester leaves holds a second thread and three
+/// more descriptors. A flood should degrade into refusals rather than into the
+/// host refusing a thread spawn.
 const MAX_CONNECTIONS: usize = 64;
 
 /// Holds one of the `MAX_CONNECTIONS` slots; releases it when dropped,
@@ -176,7 +188,12 @@ fn handle_connection<H: Handler>(
                     descriptor,
                     connection: &stream,
                 });
-                handler.answer(&buf[..len], &requester, descriptor)
+                handler.answer(
+                    &buf[..len],
+                    &requester,
+                    descriptor,
+                    &Departure::new(&stream),
+                )
             }
         }
     };
@@ -208,6 +225,7 @@ mod tests {
             line: &[u8],
             _: &Requester,
             descriptor: Option<PassedDescriptor<'_>>,
+            _: &Departure<'_>,
         ) -> Value {
             json!({
                 "line": String::from_utf8_lossy(line),
@@ -218,6 +236,35 @@ mod tests {
 
         fn malformed(&self) -> Value {
             json!({"malformed": true})
+        }
+    }
+
+    /// Waits until its requester has left, and tells the test whether it was
+    /// told so within ten seconds.
+    struct WaitsForLeaving(std::sync::mpsc::Sender<bool>);
+
+    impl Handler for WaitsForLeaving {
+        type Response = Value;
+
+        fn answer(
+            &self,
+            _: &[u8],
+            _: &Requester,
+            _: Option<PassedDescriptor<'_>>,
+            departure: &Departure<'_>,
+        ) -> Value {
+            let left = match departure.token().watch().expect("watch") {
+                None => true,
+                Some(watch) => {
+                    deadline::readable_by(&watch, Instant::now() + Duration::from_secs(10)).is_ok()
+                }
+            };
+            let _ = self.0.send(left);
+            json!({})
+        }
+
+        fn malformed(&self) -> Value {
+            json!({})
         }
     }
 
@@ -417,5 +464,27 @@ mod tests {
         let mut reply = String::new();
         ours.read_to_string(&mut reply).expect("read");
         assert!(reply.starts_with('{'), "expected a reply, got {reply:?}");
+    }
+
+    /// A handler that is working on a request is told when its requester
+    /// closes the connection, and not before.
+    #[test]
+    fn a_handler_is_told_when_its_requester_closes_the_connection() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let owner = crate::authn::process_uid();
+        let (mut ours, theirs) = UnixStream::pair().expect("socket pair");
+        ours.write_all(b"hello\n").expect("write");
+
+        thread::scope(|scope| {
+            scope.spawn(|| handle_connection(&WaitsForLeaving(tell), theirs, owner, IO_TIMEOUT));
+            assert!(
+                told.recv_timeout(Duration::from_millis(300)).is_err(),
+                "told before the requester left"
+            );
+
+            drop(ours);
+
+            assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+        });
     }
 }

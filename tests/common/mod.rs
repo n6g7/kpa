@@ -10,10 +10,12 @@
 //! structural fact, not for genuinely unused fixtures.
 #![allow(dead_code)]
 
+use std::io::{Read as _, Seek as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once};
 
 pub mod passkeys;
 
@@ -610,4 +612,23 @@ impl Pty {
             }
         }
     }
+}
+
+static STDERR_LOCK: Mutex<()> = Mutex::new(());
+
+/// Runs `body` with fd 2 pointed at a temp file, puts the original back,
+/// and returns what was written. `crate::log` writes to fd 2 directly, so
+/// the test harness's output capture doesn't see it. Stderr is process-wide,
+/// so captures take turns.
+pub fn capture_stderr(body: impl FnOnce()) -> String {
+    let _turn = STDERR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let original = rustix::io::dup(std::io::stderr().as_fd()).expect("dup stderr");
+    let mut file = tempfile::tempfile().expect("tempfile");
+    rustix::stdio::dup2_stderr(&file).expect("point stderr at the file");
+    body();
+    rustix::stdio::dup2_stderr(&original).expect("restore stderr");
+    let mut log = String::new();
+    file.rewind().expect("rewind");
+    file.read_to_string(&mut log).expect("read log");
+    log
 }

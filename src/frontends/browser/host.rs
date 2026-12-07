@@ -8,11 +8,18 @@
 //! back as one frame. The host answers itself only where kpa can't: a frame
 //! too long for the socket, no daemon to ask (a socket another user answers
 //! on is none), and an answer too long for the browser.
+//!
+//! While it waits for kpa's answer, the host watches its stdin. A browser that
+//! closes it has ended the request: the host closes its connection to the
+//! socket, which is how kpa learns of it, and stops.
 
 use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 use zeroize::Zeroize;
 
 use super::proto::{Error, Response};
@@ -25,19 +32,30 @@ const MAX_ANSWER_LEN: usize = 1024 * 1024;
 
 /// Relays every frame read from `input` to the browser socket at `socket`,
 /// and writes the answers to `output`, until `input` ends, in the middle of a
-/// frame or not. `socket` is `None` where there is no place to look for it:
-/// every frame is then answered `daemon_unreachable`.
+/// frame or not, or hangs up while kpa is being waited on: the connection is
+/// closed and that frame goes unanswered. `socket` is `None` where there is no
+/// place to look for it: every frame is then answered `daemon_unreachable`.
 ///
 /// Frames are answered in the order they arrive, one at a time. Fails only
 /// when `input` or `output` does.
-pub fn run(mut input: impl Read, mut output: impl Write, socket: Option<&Path>) -> io::Result<()> {
+pub fn run(
+    mut input: impl Read + AsFd,
+    mut output: impl Write,
+    socket: Option<&Path>,
+) -> io::Result<()> {
     let mut answer = Answer::new();
     let daemon_uid = authn::process_uid();
     loop {
         let result = match read_frame(&mut input)? {
             Frame::Closed => return Ok(()),
             Frame::TooLong => Err(Error::MalformedRequest),
-            Frame::Request(request) => relay(socket, daemon_uid, &request, &mut answer),
+            Frame::Request(request) => {
+                match relay(socket, daemon_uid, &request, &input, &mut answer) {
+                    Ok(()) => Ok(()),
+                    Err(Unanswered::Failed(error)) => Err(error),
+                    Err(Unanswered::InputHungUp) => return Ok(()),
+                }
+            }
         };
         let sent = match result {
             Ok(()) => write_frame(&mut output, answer.line()),
@@ -90,18 +108,37 @@ fn fill(input: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
     }
 }
 
+/// Why [`relay`] brought back no answer line.
+#[derive(Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// kpa couldn't be asked, or didn't answer: what the host answers instead.
+    Failed(Error),
+    /// The browser closed `input` while the host waited for kpa. It takes no
+    /// answer, and the connection is closed so that kpa knows.
+    InputHungUp,
+}
+
+impl From<Error> for Unanswered {
+    fn from(error: Error) -> Unanswered {
+        Unanswered::Failed(error)
+    }
+}
+
 /// Sends `request` as one line on a new connection to `socket` and reads
 /// kpa's answer line into `answer`, once the connection's peer is
 /// `daemon_uid`: a listener of another uid, or one whose uid can't be read,
 /// is sent nothing. Anything that goes wrong with the connection, from not
 /// finding the socket to a peer that isn't the daemon's or a daemon that
-/// closes it without answering, is [`Error::DaemonUnreachable`].
+/// closes it without answering, is [`Error::DaemonUnreachable`]. While kpa
+/// takes its time, `input` is watched: if it hangs up, the connection is
+/// dropped.
 fn relay(
     socket: Option<&Path>,
     daemon_uid: u32,
     request: &[u8],
+    input: &impl AsFd,
     answer: &mut Answer,
-) -> Result<(), Error> {
+) -> Result<(), Unanswered> {
     let socket = socket.ok_or(Error::DaemonUnreachable)?;
     let mut stream = UnixStream::connect(socket).map_err(|_| Error::DaemonUnreachable)?;
     authn::check_peer_uid(&stream, daemon_uid).map_err(|refused| {
@@ -121,7 +158,45 @@ fn relay(
         .write_all(request)
         .and_then(|()| stream.write_all(b"\n"))
         .map_err(|_| Error::DaemonUnreachable)?;
-    answer.read_line(&mut stream)
+    wait_for_answer(&stream, input)?;
+    Ok(answer.read_line(&mut stream)?)
+}
+
+/// Waits until kpa has begun to answer on `stream` (or has closed it), which
+/// can take as long as the user takes to answer a prompt, or until the
+/// browser has hung up `input`. What is waiting on `input` stays there to be
+/// read: only a hang-up ends the wait, so frames the browser has sent ahead
+/// are not consumed.
+fn wait_for_answer(stream: &UnixStream, input: &impl AsFd) -> Result<(), Unanswered> {
+    loop {
+        let mut fds = [
+            PollFd::new(stream, PollFlags::IN),
+            PollFd::new(input, PollFlags::empty()),
+        ];
+        match poll(&mut fds, None) {
+            Ok(_) => {}
+            Err(Errno::INTR) => continue,
+            // A poll that fails leaves nothing to watch with: the answer is
+            // waited for by reading, as it would be on any socket, and a
+            // browser that closes stdin in the meantime is not noticed until
+            // then.
+            Err(err) => {
+                log::warn(format_args!(
+                    "could not watch stdin while waiting for kpa: {err}"
+                ));
+                return Ok(());
+            }
+        }
+        if fds[1]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+        {
+            return Err(Unanswered::InputHungUp);
+        }
+        if !fds[0].revents().is_empty() {
+            return Ok(());
+        }
+    }
 }
 
 /// The buffer an answer is read into, wiped by [`Answer::wipe`] after each
@@ -202,9 +277,10 @@ fn write_frame(output: &mut impl Write, body: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
     use std::os::unix::net::UnixListener;
+    use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
@@ -285,10 +361,69 @@ mod tests {
         }
     }
 
+    /// What the host writes to its stdout, as a test reads it while the host
+    /// runs.
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Written {
+        fn bytes(&self) -> Vec<u8> {
+            self.0.lock().expect("written").clone()
+        }
+    }
+
+    impl Write for Written {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("written").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// How many frames `bytes` holds whole, a cut one at its end not counted.
+    fn whole_frames(mut bytes: &[u8]) -> usize {
+        let mut count = 0;
+        while let Some((header, rest)) = bytes.split_first_chunk::<4>() {
+            let len = u32::from_ne_bytes(*header) as usize;
+            if rest.len() < len {
+                break;
+            }
+            bytes = &rest[len..];
+            count += 1;
+        }
+        count
+    }
+
+    /// Runs the host on a stdin that is a pipe, written with `input`, and
+    /// returns the frames it wrote. The browser keeps its end open until the
+    /// host has answered every frame that came whole, as a browser does while
+    /// it waits, and then closes it.
     fn relayed(input: Vec<u8>, socket: Option<&Path>) -> Vec<Vec<u8>> {
-        let mut output = Vec::new();
-        run(Cursor::new(input), &mut output, socket).expect("run");
-        frames(&output)
+        let (stdin, mut browser) = io::pipe().expect("a pipe");
+        let output = Written::default();
+        let socket = socket.map(Path::to_path_buf);
+        let host = thread::spawn({
+            let output = output.clone();
+            move || run(stdin, output, socket.as_deref())
+        });
+        // The host reads as this writes, so a frame over the pipe's buffer
+        // goes through.
+        browser.write_all(&input).expect("send the frames");
+        let expected = whole_frames(&input);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while whole_frames(&output.bytes()) < expected {
+            assert!(
+                Instant::now() < deadline,
+                "the host did not answer every frame"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        drop(browser);
+        host.join().expect("the host's thread").expect("run");
+        frames(&output.bytes())
     }
 
     #[test]
@@ -393,16 +528,18 @@ mod tests {
             br#"{"v":3,"ok":true,"logins":[],"locked":[]}"#.to_vec(),
         ]);
         let other = authn::process_uid().wrapping_add(1);
+        let (stdin, _browser) = io::pipe().expect("a pipe");
         let mut answer = Answer::new();
 
         let result = relay(
             Some(&daemon.path),
             other,
             br#"{"v":3,"op":"logins","origin":"https://example.com"}"#,
+            &stdin,
             &mut answer,
         );
 
-        assert_eq!(result, Err(Error::DaemonUnreachable));
+        assert_eq!(result, Err(Unanswered::Failed(Error::DaemonUnreachable)));
         assert_eq!(served.join().unwrap(), vec![Vec::<u8>::new()]);
     }
 
@@ -453,6 +590,93 @@ mod tests {
         let _ = served.join();
         assert_eq!(error_code(&answers[0]), "too_large");
         assert_eq!(answers[1], b"next");
+    }
+
+    /// The browser ends a request by closing the host's stdin, and kpa learns
+    /// of it from the host's connection closing. The host writes no answer.
+    #[test]
+    fn stdin_closing_while_the_host_waits_for_kpa_closes_its_connection() {
+        let daemon = Daemon::bind();
+        let (stdin, mut browser) = io::pipe().expect("a pipe");
+        let output = Written::default();
+        let host = thread::spawn({
+            let (output, socket) = (output.clone(), daemon.path.clone());
+            move || run(stdin, output, Some(&socket))
+        });
+        browser.write_all(&frame(b"{}")).expect("send the frame");
+        let (mut connection, _) = daemon.listener.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("a read timeout");
+        let mut line = [0u8; 3];
+        connection.read_exact(&mut line).expect("the request line");
+        assert_eq!(&line, b"{}\n");
+
+        let closed = Instant::now();
+        drop(browser);
+
+        let mut rest = Vec::new();
+        connection
+            .read_to_end(&mut rest)
+            .expect("the host closes its connection");
+        let waited = closed.elapsed();
+        host.join().expect("the host's thread").expect("run");
+        assert!(rest.is_empty());
+        assert!(output.bytes().is_empty(), "the host answered the browser");
+        assert!(waited < Duration::from_secs(2), "closed after {waited:?}");
+    }
+
+    /// A browser that has closed stdin has given its frame up, so a frame whose
+    /// stdin was closed with it is not answered, though kpa would answer it
+    /// at once: the hang-up is seen before the answer, which makes this
+    /// the same however fast kpa is. A browser keeps stdin open until it has
+    /// its answer, and a tool that drives the host by hand has to too.
+    #[test]
+    fn a_frame_whose_stdin_was_closed_with_it_is_not_answered_even_by_a_quick_kpa() {
+        let daemon = Daemon::bind();
+        let served = daemon.answering(vec![br#"{"v":3,"ok":true}"#.to_vec()]);
+        let (stdin, mut browser) = io::pipe().expect("a pipe");
+        browser.write_all(&frame(b"{}")).expect("send the frame");
+        drop(browser);
+        let output = Written::default();
+
+        run(stdin, output.clone(), Some(&daemon.path)).expect("run");
+
+        assert_eq!(served.join().unwrap(), vec![b"{}".to_vec()]);
+        assert!(
+            output.bytes().is_empty(),
+            "the host answered a browser that left"
+        );
+    }
+
+    /// Frames the browser sent ahead are waiting, not hung up on: the host
+    /// doesn't read them while it waits, and answers them in turn.
+    #[test]
+    fn frames_sent_ahead_are_still_there_when_the_host_has_waited() {
+        let daemon = Daemon::bind();
+        let listener = daemon.listener.try_clone().expect("clone");
+        let slow = thread::spawn(move || {
+            let mut seen = Vec::new();
+            for answer in [b"one", b"two"] {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut line = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read(&mut byte).expect("read") == 1 && byte[0] != b'\n' {
+                    line.push(byte[0]);
+                }
+                thread::sleep(Duration::from_millis(200));
+                let _ = writeln!(stream, "{}", String::from_utf8_lossy(answer));
+                seen.push(line);
+            }
+            seen
+        });
+        let mut input = frame(b"a");
+        input.extend(frame(b"b"));
+
+        let answers = relayed(input, Some(&daemon.path));
+
+        assert_eq!(answers, vec![b"one".to_vec(), b"two".to_vec()]);
+        assert_eq!(slow.join().unwrap(), vec![b"a".to_vec(), b"b".to_vec()]);
     }
 
     #[test]

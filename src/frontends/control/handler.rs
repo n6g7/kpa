@@ -9,7 +9,7 @@ use crate::authn::Requester;
 use crate::authz;
 use crate::log;
 use crate::prompt::Terminal;
-use crate::transport::{Handler, PassedDescriptor};
+use crate::transport::{Departure, Handler, PassedDescriptor};
 
 impl Handler for Api {
     type Response = Response;
@@ -21,6 +21,7 @@ impl Handler for Api {
         line: &[u8],
         requester: &Requester,
         descriptor: Option<PassedDescriptor<'_>>,
+        _: &Departure<'_>,
     ) -> Response {
         log::debug(format_args!(
             "connection from {}",
