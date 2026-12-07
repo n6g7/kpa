@@ -155,6 +155,18 @@ assert expect "the other Chromium-based browsers" (linked others) {
   ];
   data = [ "kpa/browser-extension" ];
 };
+# The unit's file system is read-only but for what it names, and an unlock
+# writes kpa's cache under `$XDG_CACHE_HOME/kpa`: both are defaults a caller
+# can override.
+assert expect "the unit's file system"
+  (lib.getAttrs [
+    "ProtectSystem"
+    "CacheDirectory"
+  ] both.systemd.user.services.kpa.Service)
+  {
+    ProtectSystem = lib.mkDefault "strict";
+    CacheDirectory = lib.mkDefault "kpa";
+  };
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
   false
   true
