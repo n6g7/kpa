@@ -246,6 +246,33 @@ fn one_unlock_at_a_time_and_every_way_out_clears_the_claim() {
     ));
 }
 
+/// The claim is readable without taking it: held from `begin_unlock` until the
+/// unlock is dropped, finished or overtaken, and never for a database that is
+/// unlocked or isn't configured.
+#[test]
+fn the_claim_on_an_unlock_can_be_read() {
+    let databases = databases(&["work", "home"]);
+    assert!(!databases.unlock_in_progress("work"));
+
+    let unlocking = started(&databases, "work");
+    assert!(databases.unlock_in_progress("work"));
+    assert!(!databases.unlock_in_progress("home"));
+    assert!(!databases.unlock_in_progress("nope"));
+    // The read takes nothing: the claim is still the unlock's.
+    assert!(matches!(
+        databases.begin_unlock("work"),
+        Err(BeginError::InProgress)
+    ));
+
+    drop(unlocking);
+    assert!(!databases.unlock_in_progress("work"));
+
+    let unlocking = started(&databases, "work");
+    let (db, stamp) = opened(&databases, "work");
+    unlocking.install(db, stamp).unwrap();
+    assert!(!databases.unlock_in_progress("work"));
+}
+
 #[test]
 fn a_late_drop_does_not_clear_a_newer_claim() {
     let databases = databases(&["work"]);

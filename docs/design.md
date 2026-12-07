@@ -158,7 +158,9 @@ protected title is not shown are the control front end's, and the SSH agent's
 title rule is `ssh`'s.
 
 Per database it owns the `Database` while unlocked, the file's fingerprint
-taken when it was read, the idle timer, an unlock-in-progress flag, and a
+taken when it was read, the idle timer, an unlock-in-progress flag (which
+`unlock_in_progress` reads, for a front end that offers a database's unlock and
+leaves one that someone is already doing), and a
 source of cancel tokens that every lock covering the database replaces,
 cancelling every token taken from the one before. A token from the current
 source is *the unlock's token*: it belongs to the unlock the database is in,
