@@ -224,9 +224,13 @@ pub struct SshKeyConfig {
     #[serde(default)]
     pub name: Option<String>,
 
-    /// Local approval policy (`docs/ssh-agent.md` § 6.7).
-    #[serde(default)]
-    pub confirm: SshKeyConfirm,
+    /// Local approval policy (`docs/ssh-agent.md` § 6.7), `"once"` unless
+    /// set. `"always"`: every signature asks, forwarded ones included.
+    /// `"once"`: the first local signature after each unlock asks.
+    /// `"never"`: no local signature asks, and a forwarded use still needs
+    /// its own per-session approval.
+    #[serde(default = "SshKeySettings::default_confirm")]
+    pub confirm: Confirm,
 
     /// Usable through `ssh -A`, with its own approval. `false` keeps the
     /// key off every forwarded connection.
@@ -266,12 +270,16 @@ where
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshKeySettings {
     pub name: Option<String>,
-    pub confirm: SshKeyConfirm,
+    pub confirm: Confirm,
     pub forwarded: bool,
     pub serve: bool,
 }
 
 impl SshKeySettings {
+    fn default_confirm() -> Confirm {
+        Confirm::Once
+    }
+
     fn default_forwarded() -> bool {
         true
     }
@@ -285,7 +293,7 @@ impl Default for SshKeySettings {
     fn default() -> Self {
         SshKeySettings {
             name: None,
-            confirm: SshKeyConfirm::default(),
+            confirm: Self::default_confirm(),
             forwarded: Self::default_forwarded(),
             serve: Self::default_serve(),
         }
@@ -315,18 +323,18 @@ impl DatabaseConfig {
     }
 }
 
-/// `[[database.ssh_key]]`'s `confirm` (`docs/ssh-agent.md` § 6.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+/// A `confirm` setting: when a use of what it guards asks the user. The
+/// setting names its own default and says what its words mean for it: an SSH
+/// key's in `docs/ssh-agent.md` § 6.7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum SshKeyConfirm {
-    /// The first local signature with the key after each unlock asks; the
-    /// approval holds until the database locks.
-    #[default]
-    Once,
-    /// Every signature asks, forwarded ones included.
+pub enum Confirm {
+    /// Every use asks.
     Always,
-    /// Local signatures never ask. Forwarded use still needs its own
-    /// per-session approval regardless.
+    /// The first use after each unlock asks, and the approval holds until the
+    /// database locks.
+    Once,
+    /// No use asks.
     Never,
 }
 
@@ -1021,11 +1029,11 @@ mod tests {
         assert!(personal.serve_ssh_keys);
         assert_eq!(personal.ssh_keys.len(), 2);
         assert_eq!(personal.ssh_keys[0].name.as_deref(), Some("prod-root"));
-        assert_eq!(personal.ssh_keys[0].confirm, SshKeyConfirm::Always);
+        assert_eq!(personal.ssh_keys[0].confirm, Confirm::Always);
         assert!(!personal.ssh_keys[0].forwarded);
         assert!(personal.ssh_keys[0].serve);
         assert_eq!(personal.ssh_keys[1].name, None);
-        assert_eq!(personal.ssh_keys[1].confirm, SshKeyConfirm::Once);
+        assert_eq!(personal.ssh_keys[1].confirm, Confirm::Once);
         assert!(personal.ssh_keys[1].forwarded);
         assert!(!personal.ssh_keys[1].serve);
 
@@ -1105,7 +1113,7 @@ socket = "/custom/sock"
         let key = &config.databases[0].ssh_keys[0];
         assert_eq!(key.fingerprint.to_string(), FINGERPRINT);
         assert_eq!(key.name, None);
-        assert_eq!(key.confirm, SshKeyConfirm::Once);
+        assert_eq!(key.confirm, Confirm::Once);
         assert!(key.forwarded);
         assert!(key.serve);
     }
@@ -1127,7 +1135,7 @@ socket = "/custom/sock"
             .parse()
             .expect("fingerprint");
         assert_eq!(db.ssh_key_settings(other), SshKeySettings::default());
-        assert_eq!(SshKeySettings::default().confirm, SshKeyConfirm::Once);
+        assert_eq!(SshKeySettings::default().confirm, Confirm::Once);
         assert!(SshKeySettings::default().forwarded);
         assert!(SshKeySettings::default().serve);
     }

@@ -90,7 +90,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::config::SshKeyConfirm;
+    use crate::config::Confirm;
     use crate::frontends::ssh_agent::testing::Fixture;
     use crate::ssh::testing::{RSA_3072, test_key};
 
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn a_signature_verifies_and_the_key_is_kept_for_the_next() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
 
         let raw = sign_in(&fx, fingerprint(&key), 0).expect("signs");
         let signature = Signature::try_from(raw.as_slice()).expect("signature decodes");
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn an_rsa_key_signs_with_sha2_only() {
         let key = PrivateKey::from_openssh(RSA_3072).expect("test vector");
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
 
         assert!(!supported(key.public_key().key_data(), SignFlags::new(0)));
         assert!(matches!(
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn a_key_whose_entry_is_gone_does_not_sign() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         fx.state
             .inner()
             .scanned
@@ -174,13 +174,13 @@ mod tests {
     #[test]
     fn a_key_outside_the_scan_or_a_locked_database_does_not_sign() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         assert!(matches!(
             sign_in(&fx, fingerprint(&test_key(2)), 0),
             Err(Refused::NotServed)
         ));
 
-        let locked = Fixture::locked(&key, SshKeyConfirm::Never);
+        let locked = Fixture::locked(&key, Confirm::Never);
         assert!(matches!(
             sign_in(&locked, fingerprint(&key), 0),
             Err(Refused::Locked)

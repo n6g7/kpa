@@ -292,7 +292,7 @@ mod tests {
     use ssh_key::public::KeyData;
 
     use super::*;
-    use crate::config::SshKeyConfirm;
+    use crate::config::Confirm;
     use crate::frontends::ssh_agent::classify::LoginRequest;
     use crate::ssh::testing::test_key;
 
@@ -307,7 +307,7 @@ mod tests {
             entry_uuid: uuid::Uuid::nil(),
             title: None,
             attachment: None,
-            confirm: SshKeyConfirm::Once,
+            confirm: Confirm::Once,
             forwarded: true,
         }
     }

@@ -346,7 +346,7 @@ mod tests {
     use super::super::request::sign_line;
     use super::*;
     use crate::clock::Moment;
-    use crate::config::{SshKeyConfig, SshKeyConfirm};
+    use crate::config::{Confirm, SshKeyConfig};
     use crate::databases::testing::PASSWORD;
     use crate::display_session::DisplaySession;
     use crate::frontends::ssh_agent::testing::{
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn confirm_never_signs_without_prompting_and_the_signature_verifies() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
 
         let AgentResponse::SignResponse(raw) = sign(&fx, &key) else {
             panic!("expected a signature");
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn confirm_once_prompts_for_the_first_signature_only() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::allow());
 
         assert!(signed(&sign(&fx, &key)));
@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn confirm_always_prompts_for_every_signature_and_stores_nothing() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         fx.confirms.push(Step::allow());
         fx.confirms.push(Step::allow());
 
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn a_request_during_the_prompt_gets_its_own_prompt() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         let (second_tx, second) = mpsc::channel();
         let (second_agent, second_key) = (Arc::clone(&fx.agent), key.clone());
         fx.confirms.push(Step::allow().while_up(move || {
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn a_requester_who_cannot_be_asked_does_not_wait_for_a_prompt() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let (outcome_tx, outcome) = mpsc::channel();
         let (second_agent, second_key) = (Arc::clone(&fx.agent), key.clone());
         fx.confirms.push(Step::allow().while_up(move || {
@@ -538,7 +538,7 @@ mod tests {
             ("time out", PromptOutcome::TimedOut),
         ];
         for (name, declined) in declines {
-            let fx = Fixture::unlocked_with(&key, SshKeyConfirm::Once, no_backoff());
+            let fx = Fixture::unlocked_with(&key, Confirm::Once, no_backoff());
             fx.confirms.push(Step::new(declined));
             fx.confirms.push(Step::fails());
             assert!(
@@ -571,7 +571,7 @@ mod tests {
             ("time out", Step::new(PromptOutcome::TimedOut), true),
         ];
         for (name, end, backs_off) in ends {
-            let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+            let fx = Fixture::unlocked(&key, Confirm::Once);
             fx.confirms.push(end);
             assert!(outcome(&fx, &key).is_err(), "{name}");
 
@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn a_cancelled_prompt_backs_off_until_the_backoff_has_passed() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::new(PromptOutcome::Cancelled));
         assert!(matches!(
             outcome(&fx, &key),
@@ -606,7 +606,7 @@ mod tests {
         assert!(matches!(outcome(&fx, &key), Err(Refused::BackingOff)));
         assert_eq!(fx.confirms.shown().len(), 1);
 
-        let fx = Fixture::unlocked_with(&key, SshKeyConfirm::Once, no_backoff());
+        let fx = Fixture::unlocked_with(&key, Confirm::Once, no_backoff());
         fx.confirms.push(Step::new(PromptOutcome::Cancelled));
         assert!(outcome(&fx, &key).is_err());
         fx.confirms.push(Step::allow());
@@ -625,11 +625,11 @@ mod tests {
             fx
         };
 
-        let never = backed_off(SshKeyConfirm::Never);
+        let never = backed_off(Confirm::Never);
         assert!(signed(&sign(&never, &key)));
         assert!(never.confirms.shown().is_empty());
 
-        let once = backed_off(SshKeyConfirm::Once);
+        let once = backed_off(Confirm::Once);
         assert!(matches!(outcome(&once, &key), Err(Refused::BackingOff)));
         once.grant(scope(&key));
         assert!(signed(&sign(&once, &key)));
@@ -641,7 +641,7 @@ mod tests {
     #[test]
     fn a_lock_does_not_end_a_backoff() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::new(PromptOutcome::Cancelled));
         assert!(outcome(&fx, &key).is_err());
 
@@ -656,7 +656,7 @@ mod tests {
     #[test]
     fn an_unlock_ends_a_backoff() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::locked(&key, Confirm::Once);
         fx.unlocks.push(Step::new(PromptOutcome::Cancelled));
         assert!(matches!(
             outcome(&fx, &key),
@@ -689,9 +689,9 @@ mod tests {
         // listed by `kpa ssh grants`, names it by its entry's title.
         let approval = "Approve use of key \"github\"?";
         for (confirm, asked, kept) in [
-            (SshKeyConfirm::Once, true, true),
-            (SshKeyConfirm::Always, true, false),
-            (SshKeyConfirm::Never, false, false),
+            (Confirm::Once, true, true),
+            (Confirm::Always, true, false),
+            (Confirm::Never, false, false),
         ] {
             let fx = Fixture::locked(&key, confirm);
             fx.unlocks.push(typed());
@@ -723,7 +723,7 @@ mod tests {
     #[test]
     fn an_unlock_that_was_answered_does_not_approve_the_key() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::locked(&key, Confirm::Once);
         fx.unlocks.push(typed());
         fx.confirms
             .push(Step::new(PromptOutcome::Answer(ConfirmAnswer::Deny)));
@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn an_unlock_that_finds_the_database_open_is_not_an_approval() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::locked(&key, Confirm::Once);
         fx.confirms.push(Step::allow());
 
         let turn = fx.agent.turns["personal"].lock().expect("turn");
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn a_cancelled_unlock_refuses_and_backs_off() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlocks.push(Step::new(PromptOutcome::TimedOut));
 
         assert!(matches!(
@@ -799,7 +799,7 @@ mod tests {
         assert!(matches!(outcome(&fx, &key), Err(Refused::BackingOff)));
         assert_eq!(fx.unlocks.shown().len(), 1);
 
-        let fx = Fixture::locked_with(&key, SshKeyConfirm::Never, no_backoff());
+        let fx = Fixture::locked_with(&key, Confirm::Never, no_backoff());
         fx.unlocks.push(Step::new(PromptOutcome::TimedOut));
         assert!(outcome(&fx, &key).is_err());
         fx.unlocks.push(typed());
@@ -812,7 +812,7 @@ mod tests {
     #[test]
     fn nothing_prompts_to_unlock_where_no_prompt_may_appear() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Once).without_prompts();
+        let fx = Fixture::locked(&key, Confirm::Once).without_prompts();
 
         assert!(matches!(outcome(&fx, &key), Err(Refused::Locked)));
         assert!(fx.unlocks.shown().is_empty() && fx.confirms.shown().is_empty());
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn no_unlock_prompt_is_raised_while_the_display_session_is_locked() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         fx.display.set(DisplaySession::Locked {
             id: SESSION.to_string(),
             active: true,
@@ -846,7 +846,7 @@ mod tests {
     #[test]
     fn an_unlock_in_progress_refuses_the_signature() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         let claim = fx.databases.begin_unlock("personal").expect("claim");
 
         assert!(matches!(outcome(&fx, &key), Err(Refused::UnlockInProgress)));
@@ -859,7 +859,7 @@ mod tests {
     #[test]
     fn a_lock_while_the_unlock_prompt_is_up_fails_the_signature() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlocks.push(typed().while_up(locking(&fx)));
 
         assert!(matches!(
@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn a_failed_unlock_refuses_without_a_backoff() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlocks
             .push(Step::new(PromptOutcome::Answer(Zeroizing::new(
                 "not the password".to_string(),
@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn concurrent_signers_share_one_unlock_prompt() {
         let key = test_key(1);
-        let fx = Arc::new(Fixture::locked(&key, SshKeyConfirm::Once));
+        let fx = Arc::new(Fixture::locked(&key, Confirm::Once));
         let (tx, second) = mpsc::channel();
         let (inner, inner_key) = (Arc::clone(&fx), key.clone());
         fx.unlocks
@@ -916,7 +916,7 @@ mod tests {
     #[test]
     fn identical_concurrent_requests_share_one_approval_prompt() {
         let key = test_key(1);
-        let fx = Arc::new(Fixture::unlocked(&key, SshKeyConfirm::Once));
+        let fx = Arc::new(Fixture::unlocked(&key, Confirm::Once));
         let (tx, others) = mpsc::channel();
         let (inner, inner_key) = (Arc::clone(&fx), key.clone());
         fx.confirms.push(Step::allow().while_up(move || {
@@ -935,7 +935,7 @@ mod tests {
     #[test]
     fn no_prompt_where_none_may_appear() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once).without_prompts();
+        let fx = Fixture::unlocked(&key, Confirm::Once).without_prompts();
 
         assert!(matches!(outcome(&fx, &key), Err(Refused::NeedsApproval)));
         assert!(fx.confirms.shown().is_empty());
@@ -946,7 +946,7 @@ mod tests {
     #[test]
     fn an_approved_key_signs_where_no_prompt_may_appear() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once).without_prompts();
+        let fx = Fixture::unlocked(&key, Confirm::Once).without_prompts();
         fx.grant(scope(&key));
 
         assert!(signed(&sign(&fx, &key)));
@@ -986,7 +986,7 @@ mod tests {
     #[test]
     fn a_refused_request_is_pending_and_signs_once_approved() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
 
         assert!(!signed(&sign_from_outside(&fx, &key)));
         let pending = fx.pending();
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn an_always_keys_approval_covers_one_retry() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
 
         assert!(!signed(&sign_from_outside(&fx, &key)));
         assert!(approve_from_terminal(&fx, &key));
@@ -1023,7 +1023,7 @@ mod tests {
     #[test]
     fn a_one_shot_approval_expires() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
         // A window that has passed by the retry.
         assert!(approve_for(&fx, &key, Duration::ZERO));
@@ -1041,7 +1041,7 @@ mod tests {
     #[test]
     fn two_concurrent_retries_of_a_one_signature_approval_sign_once() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
         assert!(approve_for(&fx, &key, Duration::from_secs(3600)));
 
@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     fn a_lock_clears_pending_requests_and_one_shot_approvals() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
         assert!(approve_from_terminal(&fx, &key));
         fx.databases.lock("personal").expect("configured");
@@ -1088,7 +1088,7 @@ mod tests {
     #[test]
     fn identical_requests_merge_and_other_destinations_do_not() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let bound = |seed: u64| ConnectionClass::LocalBound {
             dest: test_key(seed).public_key().key_data().clone().into(),
         };
@@ -1107,12 +1107,12 @@ mod tests {
     #[test]
     fn only_a_request_that_could_not_be_asked_is_pending() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::allow());
         assert!(signed(&sign(&fx, &key)));
         assert!(fx.pending().is_empty());
 
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         assert!(signed(&sign_from_outside(&fx, &key)));
         assert!(fx.pending().is_empty());
     }
@@ -1122,7 +1122,7 @@ mod tests {
     #[test]
     fn a_lock_while_the_prompt_is_up_signs_nothing() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::allow().while_up(locking(&fx)));
 
         assert!(matches!(
@@ -1139,7 +1139,7 @@ mod tests {
     #[test]
     fn a_lock_after_the_answer_is_in_signs_nothing() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::allow().then(locking(&fx)));
 
         assert!(matches!(outcome(&fx, &key), Err(Refused::Locked)));
@@ -1154,7 +1154,7 @@ mod tests {
     #[test]
     fn a_lock_and_a_fresh_unlock_after_the_answer_sign_nothing() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let (databases, entries) = (Arc::clone(&fx.databases), vec![key_entry("github", &key)]);
         fx.confirms.push(Step::allow().then(move || {
             databases.lock("personal").expect("configured");
@@ -1177,11 +1177,11 @@ mod tests {
     #[test]
     fn a_changed_file_is_never_signed_with() {
         let key = test_key(1);
-        let unasked = Fixture::unlocked(&key, SshKeyConfirm::Never).without_prompts();
+        let unasked = Fixture::unlocked(&key, Confirm::Never).without_prompts();
         unasked.databases.change_file_for_test("personal");
         assert!(matches!(outcome(&unasked, &key), Err(Refused::Locked)));
 
-        let asked = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let asked = Fixture::unlocked(&key, Confirm::Once);
         let databases = Arc::clone(&asked.databases);
         asked
             .confirms
@@ -1196,7 +1196,7 @@ mod tests {
     #[test]
     fn a_locked_database_refuses_where_no_prompt_may_appear() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never).without_prompts();
+        let fx = Fixture::locked(&key, Confirm::Never).without_prompts();
 
         assert_eq!(
             fx.agent
@@ -1215,7 +1215,7 @@ mod tests {
     #[test]
     fn a_database_unlocked_but_not_yet_scanned_refuses_a_signature_as_locked() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlock(&key);
         fx.state.inner().scanned.clear();
         fx.unlocks.push(typed());
@@ -1283,7 +1283,7 @@ mod tests {
         .expect("write known_hosts");
         let fx = Fixture::unlocked_with(
             &key,
-            SshKeyConfirm::Never,
+            Confirm::Never,
             Options {
                 known_hosts: vec![known_hosts],
                 ..Options::default()
@@ -1308,7 +1308,7 @@ mod tests {
     #[test]
     fn a_forwarded_always_key_asks_every_time() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         for _ in 0..2 {
             fx.confirms.push(Step::allow());
         }
@@ -1330,7 +1330,7 @@ mod tests {
     #[test]
     fn a_forwarded_request_that_may_not_be_signed_is_refused_without_a_prompt() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
 
         let sshsig = SignRequest {
             data: [b"SSHSIG".as_slice(), &[0, 0, 0, 3], b"git"].concat(),
@@ -1375,7 +1375,7 @@ mod tests {
         let settings = SshKeyConfig {
             fingerprint: key.public_key().fingerprint(HashAlg::Sha256),
             name: None,
-            confirm: SshKeyConfirm::Never,
+            confirm: Confirm::Never,
             forwarded: false,
             serve: true,
         };
@@ -1402,7 +1402,7 @@ mod tests {
     #[test]
     fn a_forwarded_request_from_outside_is_pending_and_approved_for_its_session() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let outside = outside_running("ssh");
         let login =
             |session: u8| forwarded_login(&fx, &key, &forwarded(session), &[session], &outside);
@@ -1433,7 +1433,7 @@ mod tests {
     #[test]
     fn a_grant_counts_the_signatures_it_covers() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.confirms.push(Step::allow());
 
         for _ in 0..3 {
@@ -1444,7 +1444,7 @@ mod tests {
         assert_eq!(grants[0].by, GrantSource::OnScreen);
         assert_eq!(grants[0].uses, 3);
 
-        for confirm in [SshKeyConfirm::Never, SshKeyConfirm::Always] {
+        for confirm in [Confirm::Never, Confirm::Always] {
             let fx = Fixture::unlocked(&key, confirm);
             fx.confirms.push(Step::allow());
             assert!(signed(&sign(&fx, &key)));
@@ -1457,7 +1457,7 @@ mod tests {
     #[test]
     fn an_approved_request_is_a_grant_by_ssh_approve_until_its_one_signature() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+        let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
         assert!(approve_from_terminal(&fx, &key));
 
@@ -1475,7 +1475,7 @@ mod tests {
     #[test]
     fn a_forwarded_grant_names_its_forwarding_host() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         fx.confirms.push(Step::allow());
         for _ in 0..2 {
             assert!(signed(&forwarded_login(
@@ -1504,7 +1504,7 @@ mod tests {
     #[test]
     fn a_forwarded_signature_leaves_the_idle_timer_alone() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         fx.confirms.push(Step::allow());
         let installed = Moment::now();
         std::thread::sleep(Duration::from_millis(5));
@@ -1524,7 +1524,7 @@ mod tests {
     #[test]
     fn a_key_nobody_serves_is_refused() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         assert!(!signed(&sign(&fx, &test_key(2))));
     }
 
@@ -1533,7 +1533,7 @@ mod tests {
     #[test]
     fn a_sha1_rsa_request_is_refused_without_a_prompt() {
         let key = PrivateKey::from_openssh(RSA_3072).expect("test vector");
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let unbound = ConnectionClass::LocalUnbound;
 
         let sha1 = request_with(&key, 0);
@@ -1564,7 +1564,7 @@ mod tests {
         let override_named = |name: Option<&str>| SshKeyConfig {
             fingerprint,
             name: name.map(str::to_string),
-            confirm: SshKeyConfirm::Never,
+            confirm: Confirm::Never,
             forwarded: true,
             serve: true,
         };
@@ -1600,7 +1600,7 @@ mod tests {
     #[test]
     fn a_local_signature_resets_the_idle_timer() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         let installed = Moment::now();
         std::thread::sleep(Duration::from_millis(5));
 
@@ -1740,7 +1740,7 @@ mod tests {
             .expect("write known_hosts");
             let fx = Fixture::unlocked_with(
                 &key,
-                SshKeyConfirm::Never,
+                Confirm::Never,
                 Options {
                     known_hosts: vec![known_hosts],
                     ..Options::default()
@@ -1820,7 +1820,7 @@ mod tests {
         .expect("write known_hosts");
         let fx = Fixture::unlocked_with(
             &key,
-            SshKeyConfirm::Once,
+            Confirm::Once,
             Options {
                 known_hosts: vec![known_hosts],
                 ..Options::default()
@@ -1863,7 +1863,7 @@ mod tests {
         .expect("write known_hosts");
         let fx = Fixture::unlocked_with(
             &key,
-            SshKeyConfirm::Once,
+            Confirm::Once,
             Options {
                 known_hosts: vec![known_hosts],
                 ..Options::default()
@@ -1906,14 +1906,14 @@ mod tests {
     #[test]
     fn a_request_that_needs_nothing_lacks_nothing() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         assert!(lacking_in(&fx, None).is_none());
     }
 
     #[test]
     fn a_locked_database_lacks_its_unlock_before_anything_else() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.grant(scope(&key));
         fx.databases.lock("personal").expect("configured");
 
@@ -1928,7 +1928,7 @@ mod tests {
     #[test]
     fn an_approval_nothing_covers_is_what_the_request_lacks() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let unlock = fx
             .databases
             .open("personal")
@@ -1954,7 +1954,7 @@ mod tests {
     fn an_approval_the_database_holds_is_not_lacking() {
         let key = test_key(1);
         for remember in [true, false] {
-            let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+            let fx = Fixture::unlocked(&key, Confirm::Once);
             let needed = asked(&key, remember);
             {
                 let open = fx.databases.open("personal").expect("unlocked");

@@ -9,7 +9,7 @@
 
 use super::bind::ConnectionClass;
 use super::classify::Purpose;
-use crate::config::SshKeyConfirm;
+use crate::config::Confirm;
 use crate::ssh::approvals::{Scope, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use ssh_key::public::KeyData;
@@ -90,7 +90,7 @@ pub fn authorize_sign(
             // Whatever `confirm` says, a forwarded login needs an approval.
             return Ok(Some(SignatureApproval {
                 scope: Scope::forwarded(key, session, host.key(), dest.key()),
-                remember: key.confirm != SshKeyConfirm::Always,
+                remember: key.confirm != Confirm::Always,
             }));
         }
         ConnectionClass::LocalBound { dest } => {
@@ -105,9 +105,9 @@ pub fn authorize_sign(
         ConnectionClass::LocalUnbound => Scope::local(key, None),
     };
     let remember = match key.confirm {
-        SshKeyConfirm::Never => return Ok(None),
-        SshKeyConfirm::Once => true,
-        SshKeyConfirm::Always => false,
+        Confirm::Never => return Ok(None),
+        Confirm::Once => true,
+        Confirm::Always => false,
     };
     Ok(Some(SignatureApproval { scope, remember }))
 }
@@ -141,7 +141,7 @@ mod tests {
     use crate::frontends::ssh_agent::classify::LoginRequest;
     use crate::ssh::testing::test_key;
 
-    fn key(confirm: SshKeyConfirm) -> ServedKey {
+    fn key(confirm: Confirm) -> ServedKey {
         let public_key = test_key(1).public_key().clone();
         ServedKey {
             database: "personal".to_string(),
@@ -217,7 +217,7 @@ mod tests {
     /// destination, kept until lock.
     #[test]
     fn s1_a_once_key_needs_an_approval_it_keeps() {
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         assert_eq!(
             authorize_sign(&key, &bound(), &login(b"sid"), Some(b"sid")),
             Ok(approval(&key, Some(&host_key(2)), true))
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn s1_a_login_on_a_bound_connection_must_match_its_session() {
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         assert_eq!(
             authorize_sign(&key, &bound(), &login(b"other"), Some(b"sid")),
             Err(Refusal::SessionMismatch)
@@ -245,7 +245,7 @@ mod tests {
     /// unbound connection's login has none either.
     #[test]
     fn s2_signing_data_and_unbound_logins_have_no_session_to_match() {
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         assert_eq!(
             authorize_sign(&key, &bound(), &sshsig(), Some(b"sid")),
             Ok(approval(&key, Some(&host_key(2)), true))
@@ -270,9 +270,9 @@ mod tests {
     #[test]
     fn s3_a_forwarded_login_always_needs_an_approval() {
         for (confirm, remember) in [
-            (SshKeyConfirm::Never, true),
-            (SshKeyConfirm::Once, true),
-            (SshKeyConfirm::Always, false),
+            (Confirm::Never, true),
+            (Confirm::Once, true),
+            (Confirm::Always, false),
         ] {
             let key = key(confirm);
             assert_eq!(
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn s3_a_forwarded_approval_is_for_its_forwarding_session_and_host_only() {
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         let asked = |class: &ConnectionClass, dest: u64| {
             authorize_sign(&key, class, &hostbound(b"sid", dest), Some(b"sid"))
                 .unwrap()
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn s3_a_forwarded_connection_refuses_what_it_may_not_sign() {
-        let mut local_only = key(SshKeyConfirm::Once);
+        let mut local_only = key(Confirm::Once);
         local_only.forwarded = false;
         assert_eq!(
             authorize_sign(
@@ -328,7 +328,7 @@ mod tests {
             ),
             Err(Refusal::NotForwardable)
         );
-        let key = key(SshKeyConfirm::Never);
+        let key = key(Confirm::Never);
         for purpose in [sshsig(), Purpose::Other] {
             assert_eq!(
                 authorize_sign(&key, &forwarded(Some(8)), &purpose, Some(b"sid")),
@@ -355,7 +355,7 @@ mod tests {
     /// destination.
     #[test]
     fn s3_a_forwarded_login_must_name_the_destination() {
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         let forwarded = forwarded(Some(8));
         assert_eq!(
             authorize_sign(&key, &forwarded, &hostbound(b"sid", 7), Some(b"sid")),
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn s3_a_forwarded_plain_login_is_refused() {
-        let key = key(SshKeyConfirm::Never);
+        let key = key(Confirm::Never);
         assert_eq!(
             authorize_sign(&key, &forwarded(Some(8)), &login(b"sid"), Some(b"sid")),
             Err(Refusal::ForwardedNotHostbound)
@@ -401,7 +401,7 @@ mod tests {
             user: "alice".to_string(),
             hostbound_hostkey: Some(KeyData::Certificate(Box::new(certificate))),
         });
-        let key = key(SshKeyConfirm::Once);
+        let key = key(Confirm::Once);
         assert_eq!(
             authorize_sign(&key, &forwarded(Some(8)), &purpose, Some(b"sid")),
             Ok(forwarded_approval(&key, true))
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn confirm_always_asks_every_time_and_keeps_nothing() {
-        let key = key(SshKeyConfirm::Always);
+        let key = key(Confirm::Always);
         assert_eq!(
             authorize_sign(&key, &bound(), &sshsig(), Some(b"sid")),
             Ok(approval(&key, Some(&host_key(2)), false))
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn confirm_never_needs_nothing() {
-        let key = key(SshKeyConfirm::Never);
+        let key = key(Confirm::Never);
         assert_eq!(
             authorize_sign(&key, &bound(), &sshsig(), Some(b"sid")),
             Ok(None)

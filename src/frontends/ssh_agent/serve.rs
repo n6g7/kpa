@@ -220,7 +220,7 @@ mod tests {
     use super::super::testing::{Fixture, Options, outside, requester, signed_bind};
     use super::super::wire::{SignFlags, SignRequest};
     use super::*;
-    use crate::config::SshKeyConfirm;
+    use crate::config::Confirm;
     use crate::ssh::testing::{database, test_key};
 
     /// An agent with one database, locked, and no keys.
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn identities_are_listed_for_the_connections_requester() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
         let comment = |requester: &Requester| {
             let response = dispatch(
                 &fx.agent,
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn a_session_bind_reaches_later_signatures() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         let mut state = SessionBindState::new();
         let mut ask =
             |request: &AgentRequest| dispatch(&fx.agent, &mut state, request, &requester());
