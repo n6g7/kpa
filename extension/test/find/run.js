@@ -485,6 +485,93 @@ async function checkPasskeyTabClosed(browser, server) {
   await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
 }
 
+// A document the browser's own `get` would refuse is not served either: one
+// whose own origin is opaque, as a sandboxed document's is whatever its URL says,
+// and one whose permissions policy turns passkeys off, where the browser has
+// that policy (Chromium does, and Firefox neither exposes it nor refuses its own
+// `get` for it, so a page of Firefox that sets it is served). kpa is asked
+// nothing for a document refused: the request is the browser's, which says what
+// it thinks.
+async function checkPasskeyRefusedDocuments(browser, server) {
+  for (const [name, refused] of [['sandboxed', true], ['no-policy', browser.name === 'chromium']]) {
+    const before = server.passkeyRequests.length;
+    const tab = await browser.visit(`${browser.pageBase}/passkey/${name}?do=frame&key=${name}`);
+    try {
+      const got = await server.result(name);
+      assert.equal(got.first, true, `${name}: the page script was there`);
+      if (refused) {
+        assert.ok(got.pending || got.error, `${name}: ${JSON.stringify(got)}`);
+        assert.equal(got.userHandle, undefined, `${name}: given an assertion from kpa`);
+        assert.equal(server.passkeyRequests.length, before, `${name}: kpa was asked`);
+      } else {
+        assert.equal(got.isCredential, true, `${name}: served`);
+        assert.equal(server.passkeyRequests.length, before + 1, `${name}: kpa was asked once`);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
+// One request of a tab at a time: a frame of the page that asks while the page's
+// own request waits is answered `busy` at once, and is the browser's. Only the
+// first reaches kpa.
+async function checkPasskeyBusy(browser, server) {
+  const before = server.passkeyRequests.length;
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'busy', 'busy'));
+  try {
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    const left = await server.result('frame-busy');
+    assert.equal(left.first, true, 'the page script was there');
+    assert.ok(left.pending || left.error, JSON.stringify(left));
+    assert.equal(left.userHandle, undefined, 'given an assertion from kpa');
+    assert.deepEqual(server.passkeyRequests.slice(before).map((request) => request.site), ['hold']);
+  } finally {
+    await tab.close();
+  }
+  await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+}
+
+// The page's own timeout, at the shortest a browser keeps, ends the request with
+// a NotAllowedError, and with kpa.
+async function checkPasskeyTimeout(browser, server) {
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'timeout', 'timeout'));
+  try {
+    const got = await server.result('timeout', 40);
+    assert.equal(got.error, 'NotAllowedError');
+    assert.ok(got.seconds >= 9 && got.seconds <= 20, `after ${got.seconds} seconds`);
+    await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+  } finally {
+    await tab.close();
+  }
+}
+
+// A page that is navigated away from, to a page of its own origin and to one of
+// another, ends its request with kpa, and the tab's next page can ask. A page
+// the browser keeps for its Back button isn't gone, and has to end its request
+// all the same.
+async function checkPasskeyNavigated(browser, server) {
+  const origin = new URL(browser.pageBase).origin;
+  const other = origin.replace('localhost', 'other.localhost');
+  for (const [name, next] of [['same', origin], ['cross', other]]) {
+    const before = server.passkeyRequests.length;
+    const ended = server.passkeysEnded();
+    const tab = await browser.visit(passkeyUrl(browser.pageBase, 'hold', `held-${name}`));
+    try {
+      await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+      await tab.evaluate(`void (location.href = ${JSON.stringify(passkeyUrl(next, 'object', `after-${name}`))})`);
+      await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+      const got = await server.result(`after-${name}`);
+      assert.equal(got.error, undefined, `${name}: ${got.error}`);
+      assert.equal(got.userHandle.origin, next, `${name}: the next page's request reached kpa`);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function checkPasskeys(browser, server, pageBase) {
   const failures = [];
   await waitForScripts(browser, server, pageBase, [...PASSKEY_IDS, ...WATCH_IDS]);
@@ -493,6 +580,10 @@ async function checkPasskeys(browser, server, pageBase) {
     ['frames of the page\'s origin and of others', checkPasskeyFrames],
     ['an abort ends the request with kpa', checkPasskeyAbort],
     ['a closed tab ends the request with kpa', checkPasskeyTabClosed],
+    ['a sandboxed document and one whose policy turns passkeys off are left to the browser', checkPasskeyRefusedDocuments],
+    ['a frame asking while the tab\'s request waits is the browser\'s', checkPasskeyBusy],
+    ['the page\'s timeout ends the request with kpa', checkPasskeyTimeout],
+    ['a page navigated away from ends its request with kpa, and the tab can ask again', checkPasskeyNavigated],
   ]) {
     try {
       await check(browser, server);

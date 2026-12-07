@@ -69,6 +69,7 @@ const SHIPPED_FILES = [
   'manifest.json',
   'options.html',
   'options.js',
+  'passkey-background.js',
   'passkey-page.js',
   'passkey-relay.js',
   'popup.html',
@@ -116,7 +117,7 @@ function testTree(shipped, scratch, browser) {
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://*.localhost/*'] }];
   manifest.background = browser === 'chromium'
     ? { service_worker: 'test-background.js' }
-    : { scripts: ['background.js', 'hook.js'] };
+    : { scripts: ['background.js', 'passkey-background.js', 'hook.js'] };
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
   const added = ['hook.js', 'witness.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
   for (const file of added) {
@@ -174,6 +175,20 @@ async function waitUntil(what, condition, seconds = 30) {
 // How many times the page's `get` has reached the browser's own, which the
 // test's witness counts (witness.js).
 const nativeGets = (tab) => tab.evaluate('(window.wrappedJSObject || window).__nativeGets');
+
+// Moves the tab to `target`, as a link or a script of the page does, and waits
+// for the page there.
+async function navigate(tab, target) {
+  await tab.evaluate(`void (location.href = ${JSON.stringify(target)})`);
+  await waitUntil('loaded the page', async () => {
+    try {
+      return (await tab.evaluate(`location.href === ${JSON.stringify(target)} && document.readyState === 'complete'`)) === true;
+    } catch (error) {
+      // The tab is between documents.
+      return false;
+    }
+  });
+}
 
 // The user presses the page's sign-in button, with the tab in front.
 async function pressSignIn(tab) {
@@ -602,6 +617,69 @@ const scenarios = {
       await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
     });
     assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+  },
+
+  // The user's answer `Use another authenticator` is the browser's own `get`,
+  // as kpa having no passkey is: nothing is signed.
+  async 'a sign-in answered with another authenticator is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('another');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    try {
+      await withTab(`${url('pass', 'passkey-login')}?key=another`, async (tab) => {
+        await pressSignIn(tab);
+        await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
+      });
+    } finally {
+      answerPasskeysWith('allow');
+    }
+    assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked');
+    assert.equal(server.verdicts.length, verdicts, 'nothing was signed');
+  },
+
+  // A site's id that isn't the page's host or a parent domain of it is one kpa
+  // doesn't serve: it answers `site_mismatch`, raises no prompt, and the request
+  // is the browser's own.
+  async 'a site id that is not the page\'s is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    await withTab(`${url('pass', 'passkey-login')}?key=mismatch&site=example.com`, async (tab) => {
+      await pressSignIn(tab);
+      await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
+    });
+    assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+  },
+
+  // A page that is navigated away from, to a page of its own origin and to one
+  // of another, ends the prompt, as a browser ends its own: kpa kills the
+  // program, and the tab's next page can sign in. (A page the browser keeps for
+  // its Back button doesn't go, and has to end its request all the same.)
+  async 'a page navigated away from ends the prompt, and the tab can sign in again'({ browser, server, url }) {
+    for (const [name, between] of [['same', null], ['cross', url('nopass', 'passkey-login')]]) {
+      answerPasskeysWith('hold');
+      fs.rmSync(passkeyPromptFile('pid'), { force: true });
+      const verdicts = server.verdicts.length;
+      const tab = await browser.visit(`${url('pass', 'passkey-login')}?key=held-${name}`);
+      try {
+        try {
+          await pressSignIn(tab);
+          await waitUntil('wrote its process id', () => fileLines(passkeyPromptFile('pid')).length > 0);
+        } finally {
+          answerPasskeysWith('allow');
+        }
+        const pid = Number(fileLines(passkeyPromptFile('pid'))[0]);
+        assert.equal(processIsAlive(pid), true, `${name}: the prompt is up while the page is`);
+        await navigate(tab, `${between || url('pass', 'passkey-login')}?key=moved-${name}`);
+        await waitUntil('killed the prompt', () => !processIsAlive(pid));
+        assert.equal(server.verdicts.length, verdicts, `${name}: nothing was signed`);
+        // The tab's next page signs in.
+        await navigate(tab, `${url('pass', 'passkey-login')}?key=next-${name}`);
+        await pressSignIn(tab);
+        assert.deepEqual(await server.result(`next-${name}`), { signedIn: { ok: true } }, name);
+      } finally {
+        await tab.close();
+      }
+    }
   },
 
   // A tab that closes while the prompt is up ends the prompt: kpa kills the

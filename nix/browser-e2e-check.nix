@@ -36,8 +36,9 @@
 #   asks in a prompt this test can't answer.
 # - The unlock prompt and the approval prompt of passkeys. Each is a script that
 #   writes down what it was asked, and answers with the throwaway password or, as
-#   the test says, with the line that allows, the line that denies, or none until
-#   it is killed. Neither draws a window.
+#   the test says, with the line that allows, the line that denies, the line that
+#   hands the request to another authenticator, or none until it is killed.
+#   Neither draws a window.
 # - The sites. Pages on `*.localhost` names, which a browser resolves to the
 #   machine itself, over plain HTTP.
 let
@@ -45,7 +46,7 @@ let
   password = "e2e-throwaway";
 
   databases = runCommand "kpa-e2e-databases" {
-    nativeBuildInputs = [ (python3.withPackages (ps: [ ps.pykeepass ])) ];
+    nativeBuildInputs = [ (python3.withPackages (ps: [ ps.pykeepass ps.pycryptodomex ])) ];
   } ''
     mkdir $out
     python3 ${./browser-e2e/databases.py} $out ${password}
@@ -71,9 +72,9 @@ let
   '';
 
   # The approval prompt of passkeys: it writes down what it was asked, and
-  # answers as the test says in a file. `allow` and `deny` choose that line; `hold`
-  # writes its process id and waits to be killed, as a prompt does while a user is
-  # deciding.
+  # answers as the test says in a file. `allow`, `deny` and `another` choose that
+  # line; `hold` writes its process id and waits to be killed, as a prompt does
+  # while a user is deciding.
   passkeyPrompt = writeShellScript "kpa-e2e-passkey-prompt" ''
     export PATH=${lib.makeBinPath [ coreutils ]}
     files="$XDG_RUNTIME_DIR/kpa-e2e-passkey"
@@ -82,6 +83,7 @@ let
     printf '%s\n' "$KPA_PROMPT_DATA" >> "$files-asked.data"
     case "$(cat "$files-mode" 2>/dev/null || echo allow)" in
       deny) printf Deny ;;
+      another) printf 'Use another authenticator' ;;
       hold)
         echo $$ > "$files-pid"
         exec sleep 600

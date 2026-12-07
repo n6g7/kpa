@@ -69,8 +69,13 @@ function startServer() {
     }
     // The path alone: a page can take parameters.
     const [, kind, name] = /^\/(page|frame|passkey)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url.split('?')[0]) || [];
-    const bodies = { page: pages[name] && pages[name].body, frame: frames[name], passkey: passkeyPages[name] };
+    const bodies = {
+      page: pages[name] && pages[name].body,
+      frame: frames[name],
+      passkey: passkeyPages[name] && passkeyPages[name].body,
+    };
     const body = bodies[kind];
+    const headers = kind === 'passkey' && passkeyPages[name] ? passkeyPages[name].headers : {};
     if (body === undefined) {
       response.writeHead(404).end();
       return;
@@ -79,13 +84,13 @@ function startServer() {
     // embeds it has loaded.
     const delay = kind === 'frame' && name.startsWith('slow-') ? 1000 : 0;
     setTimeout(() => {
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(layout(body));
     }, delay);
   });
   // The result the driver page posted for `page`, which is then forgotten, so
   // the same page can be run again in another browser.
-  const result = (page) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), 15000);
+  const result = (page, seconds = 15) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), seconds * 1000);
     const done = () => {
       clearTimeout(timer);
       resolve(results.get(page));

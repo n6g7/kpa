@@ -29,9 +29,11 @@ const pages = {
   // A site's "sign in with a passkey" button: it gets a challenge from the
   // server, asks the browser for a passkey for its own host, and gives the
   // server what it got to check, as a site does. It reports the server's verdict,
-  // or the error the browser gave, under the `key` of its URL.
+  // or the error the browser gave, under the `key` of its URL. It asks for its
+  // own host unless the `site` of its URL says another.
   'passkey-login': `<button id="signin">Sign in with a passkey</button><script>
-    const key = new URLSearchParams(location.search).get('key');
+    const params = new URLSearchParams(location.search);
+    const key = params.get('key');
     const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
       .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
     const decode = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
@@ -41,7 +43,7 @@ const pages = {
       let credential;
       try {
         credential = await navigator.credentials.get({
-          publicKey: { challenge: decode(issued.challenge), rpId: location.hostname, timeout: 120000 },
+          publicKey: { challenge: decode(issued.challenge), rpId: params.get('site') || location.hostname, timeout: 120000 },
         });
       } catch (error) {
         await report({ error: error.name });

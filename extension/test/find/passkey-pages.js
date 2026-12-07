@@ -10,17 +10,22 @@
 const BYTES = '(buffer) => Array.from(new Uint8Array(buffer))';
 const TEXT = '(buffer) => new TextDecoder().decode(buffer)';
 
-const passkeyPages = {
-  // The page's own first script says whether `get` was replaced already. What
-  // the page does next:
-  // - `object`: asks, and reports the credential it is given;
-  // - `frames`: embeds a frame of its own origin, one of another origin, and
-  //   one of its own origin inside the other, each of which asks;
-  // - `abort`: asks for a site the user never answers, aborts, and reports the
-  //   error;
-  // - `hold`: asks for a site the user never answers, and waits;
-  // - `replaced`: nothing, until the test asks (`__isReplaced()`).
-  'page': `<script>
+// The page's own first script says whether `get` was replaced already. What
+// the page does next:
+// - `object`: asks, and reports the credential it is given;
+// - `frames`: embeds a frame of its own origin, one of another origin, and
+//   one of its own origin inside the other, each of which asks;
+// - `frame`: asks for its own host, and reports what became of it after a
+//   while: a request the browser has can wait for the user;
+// - `abort`: asks for a site the user never answers, aborts, and reports the
+//   error;
+// - `timeout`: asks for a site the user never answers, with the shortest
+//   timeout a browser keeps, and reports the error;
+// - `hold`: asks for a site the user never answers, and waits;
+// - `busy`: asks for a site the user never answers, and a second later embeds a
+//   frame of its own origin that asks;
+// - `replaced`: nothing, until the test asks (`__isReplaced()`).
+const PAGE = `<script>
     window.__first = !String(navigator.credentials.get).includes('[native code]');
     window.__isReplaced = () => !String(navigator.credentials.get).includes('[native code]');
   </script>
@@ -34,12 +39,12 @@ const passkeyPages = {
       mode: 'no-cors',
       body: JSON.stringify(value),
     });
-    const ask = (site, signal) => navigator.credentials.get({
+    const ask = (site, signal, timeout = 60000) => navigator.credentials.get({
       publicKey: {
         challenge: new Uint8Array([1, 2, 3]),
         rpId: site,
         allowCredentials: [{ type: 'public-key', id: new Uint8Array([7, 8]), transports: ['usb'] }],
-        timeout: 60000,
+        timeout,
       },
       signal,
     });
@@ -96,10 +101,32 @@ const passkeyPages = {
       const controller = new AbortController();
       ask('hold', controller.signal).then(() => report({ error: 'none' }), (error) => report({ error: error.name }));
       setTimeout(() => controller.abort(), 500);
+    } else if (action === 'timeout') {
+      const asked = Date.now();
+      ask('hold', undefined, 10000).then(
+        () => report({ error: 'none' }),
+        (error) => report({ error: error.name, seconds: Math.round((Date.now() - asked) / 1000) }),
+      );
     } else if (action === 'hold') {
       ask('hold').then(() => report({ error: 'none' }), (error) => report({ error: error.name }));
+    } else if (action === 'busy') {
+      ask('hold').catch(() => {});
+      setTimeout(() => {
+        const frame = document.createElement('iframe');
+        frame.src = '/passkey/page?do=frame&key=frame-busy';
+        document.body.append(frame);
+      }, 1000);
     }
-  </script>`,
+  </script>`;
+
+// Each page is served as it is with these headers, which are the ways a page
+// says the browser's own `get` is not for it.
+const passkeyPages = {
+  'page': { body: PAGE },
+  // A document of this site's origin whose own origin is opaque.
+  'sandboxed': { body: PAGE, headers: { 'content-security-policy': 'sandbox allow-scripts' } },
+  // A page whose permissions policy turns passkeys off.
+  'no-policy': { body: PAGE, headers: { 'permissions-policy': 'publickey-credentials-get=()' } },
 };
 
 module.exports = { passkeyPages };
