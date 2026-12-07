@@ -2118,7 +2118,11 @@ nix/
   sign-in from a page's button with the database unlocked (the test's server is
   the site: it issues the challenge and verifies the assertion against the
   passkey it holds, the origin, the hash of the site's id, the flags and the
-  signature, and the approval prompt's message and data are checked), a deny
+  signature, and the approval prompt's message and data are checked), the same
+  with the passkey in a database that is locked (an unlock at the desk has left
+  the cache of hashes: kpa asks for the password, whose message and data are
+  checked, then for the approval, each once, and the site verifies the
+  assertion as it does for an unlocked database), a deny
   (`NotAllowedError`, and the site is given nothing to check), the answer `Use
   another authenticator` (the browser's own `get` is called, nothing is signed),
   a site's id that isn't the page's (kpa answers `site_mismatch`, raises no
@@ -2159,8 +2163,9 @@ nix/
     a request it leaves to the browser. No security key answers that call, so it
     waits. The check that a request kpa answers never reaches the browser's own
     `get` is the same count.
-  - The unlock prompt is a script that writes down what it was asked and
-    answers with a throwaway password. The approval prompt of passkeys is a
+  - The unlock prompt, the popup's and a passkey sign-in's, is a script that
+    writes down what it was asked and answers with a throwaway password. The
+    approval prompt of passkeys is a
     script too, which writes down what it was asked and answers `Allow`,
     `Deny` or nothing until it is killed, as the test says. The pages are plain
     HTTP on

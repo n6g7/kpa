@@ -2,10 +2,11 @@
 logins for made-up hosts, with a throwaway password.
 
 `personal` is unlocked by the test before the browsers run, and `work` stays
-locked until a pick of the popup unlocks it. It holds one passkey, for
-`pass.localhost`, with a throwaway key made here; `passkeys.json` in the
-directory says what a site needs to check its assertions (the credential's id
-and the public key), which the test's server reads.
+locked until a pick of the popup, or a passkey sign-in, unlocks it. `personal`
+holds one passkey, for `pass.localhost`, and `work` one for `lock.localhost`,
+each with a throwaway key made here; `passkeys.json` in the directory says what
+a site needs to check its assertions (the credential's id and the public key),
+which the test's server reads, by the site's host.
 
     python3 databases.py <directory> <password>
 """
@@ -40,34 +41,37 @@ personal.add_entry(personal.root_group, "Bare account", "dana", "pw-bare")
 personal.add_entry(personal.root_group, "Inn guest", "frank", "pw-inn-guest", url="http://inn.localhost")
 personal.add_entry(personal.root_group, "Inn staff", "gina", "pw-inn-staff", url="http://inn.localhost")
 
-# A passkey as a KeePass client writes it: an ES256 key as PKCS#8, and the ids and
-# the key marked protected.
-PASSKEY_SITE = "pass.localhost"
-passkey_key = ECC.generate(curve="P-256")
-credential_id = os.urandom(16)
-user_handle = os.urandom(16)
-passkey = personal.add_entry(personal.root_group, "Pass site", "", "")
-passkey.set_custom_property("KPEX_PASSKEY_RELYING_PARTY", PASSKEY_SITE)
-passkey.set_custom_property("KPEX_PASSKEY_CREDENTIAL_ID", b64url(credential_id), protect=True)
-passkey.set_custom_property("KPEX_PASSKEY_USER_HANDLE", b64url(user_handle), protect=True)
-passkey.set_custom_property(
-    "KPEX_PASSKEY_PRIVATE_KEY_PEM", passkey_key.export_key(format="PEM", use_pkcs8=True), protect=True
-)
-passkey.set_custom_property("KPEX_PASSKEY_USERNAME", "alice")
-with open(f"{directory}/passkeys.json", "w") as out:
-    json.dump(
-        {
-            PASSKEY_SITE: {
-                "credential_id": b64url(credential_id),
-                "user_handle": b64url(user_handle),
-                "public_key": passkey_key.public_key().export_key(format="PEM"),
-            }
-        },
-        out,
+# What each site of the test holds of its passkey, by host, which the test's
+# server checks an assertion against.
+sites = {}
+
+
+def add_passkey(database, title, site, username):
+    """A passkey as a KeePass client writes it: an ES256 key as PKCS#8, and the
+    ids and the key marked protected."""
+    key = ECC.generate(curve="P-256")
+    credential_id = os.urandom(16)
+    user_handle = os.urandom(16)
+    entry = database.add_entry(database.root_group, title, "", "")
+    entry.set_custom_property("KPEX_PASSKEY_RELYING_PARTY", site)
+    entry.set_custom_property("KPEX_PASSKEY_CREDENTIAL_ID", b64url(credential_id), protect=True)
+    entry.set_custom_property("KPEX_PASSKEY_USER_HANDLE", b64url(user_handle), protect=True)
+    entry.set_custom_property(
+        "KPEX_PASSKEY_PRIVATE_KEY_PEM", key.export_key(format="PEM", use_pkcs8=True), protect=True
     )
+    entry.set_custom_property("KPEX_PASSKEY_USERNAME", username)
+    sites[site] = {
+        "credential_id": b64url(credential_id),
+        "user_handle": b64url(user_handle),
+        "public_key": key.public_key().export_key(format="PEM"),
+    }
+
+
+add_passkey(personal, "Pass site", "pass.localhost", "alice")
 
 work = create_database(f"{directory}/work.kdbx", password=password)
 work.add_entry(work.root_group, "Work shop", "carol", "pw-work", url="http://work.localhost")
+add_passkey(work, "Lock site", "lock.localhost", "carol")
 
 
 def keep_strings_together(database):
@@ -85,3 +89,6 @@ def keep_strings_together(database):
 for database in (personal, work):
     keep_strings_together(database)
     database.save()
+
+with open(f"{directory}/passkeys.json", "w") as out:
+    json.dump(sites, out)

@@ -38,7 +38,8 @@
 #   writes down what it was asked, and answers with the throwaway password or, as
 #   the test says, with the line that allows, the line that denies, the line that
 #   hands the request to another authenticator, or none until it is killed.
-#   Neither draws a window.
+#   Neither draws a window. The unlock prompt answers the unlock a popup asks
+#   for, and the one a passkey sign-in asks for.
 # - The sites. Pages on `*.localhost` names, which a browser resolves to the
 #   machine itself, over plain HTTP.
 let
@@ -107,6 +108,7 @@ let
     [[database]]
     name = "work"
     path = "${databases}/work.kdbx"
+    serve_passkeys = true
   '';
 
   # The test, started in the user's service manager.
@@ -204,7 +206,8 @@ testers.runNixOSTest {
     assert status(on_the_desktop("${kpa}/bin/kpa --json status")) is True
     assert status("runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000 ${kpa}/bin/kpa --json status") is False
 
-    # `personal` is unlocked at the desk; `work` is left for the popup's unlock.
+    # `personal` is unlocked at the desk; `work` is left for the popup's unlock
+    # and for a passkey sign-in's.
     machine.succeed(on_the_desktop("${kpa}/bin/kpa unlock personal"))
 
     print(machine.succeed(on_the_desktop("${run}"), timeout=3000))

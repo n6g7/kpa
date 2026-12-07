@@ -14,7 +14,7 @@
 //     prompt's program: what it was asked (`-asked`, `-asked.data`), what it is
 //     to answer (`-mode`: `allow`, `deny` or `hold`, which waits to be killed)
 //     and, when it holds, its process id (`-pid`);
-//   KPA_E2E_PASSKEYS: the passkey the databases hold, as the site checks it
+//   KPA_E2E_PASSKEYS: the passkeys the databases hold, as each site checks them
 //     (nix/browser-e2e/databases.py).
 //
 // What a tab's page shows comes from the test's own server; what the popup
@@ -606,6 +606,46 @@ const scenarios = {
     answerPasskeysWith('allow');
   },
 
+  // The passkey is in `work`, which is locked. The unlock that left kpa knowing
+  // `work` holds a passkey for the site is done here, from the CLI, as it was
+  // done at the desk; once `work` is locked again, the button's request is kpa's:
+  // it asks for `work`'s password on screen, the unlock prompt's script answers
+  // it, the approval prompt's script allows the sign-in, and the site checks the
+  // assertion as it does for a database that was unlocked. The prompts are asked
+  // in that order, each once.
+  async 'a passkey sign-in with a database unlocked on demand'({ browser, server, url, withTab }) {
+    kpa('unlock', 'work');
+    kpa('lock', 'work');
+    answerPasskeysWith('allow');
+    const unlocks = fileLines(required('KPA_E2E_ASKED')).length;
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    try {
+      await withTab(`${url('lock', 'passkey-login')}?key=on-demand`, async (tab) => {
+        await pressSignIn(tab);
+        assert.deepEqual(await server.result('on-demand'), { signedIn: { ok: true } });
+        assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` was not called');
+      });
+      assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'lock.localhost', ok: true }]);
+      assert.equal(fileLines(required('KPA_E2E_ASKED')).length, unlocks + 1, 'kpa asked for the password once');
+      assert.deepEqual(lastAsked(), {
+        message: 'Unlock database work to sign in to lock.localhost?',
+        data: { v: 1, database: 'work', site: 'lock.localhost' },
+      });
+      const prompts = passkeyPromptsAsked().slice(asked);
+      assert.equal(prompts.length, 1, 'kpa asked for the approval once');
+      assert.equal(prompts[0].message, 'Approve sign-in to lock.localhost as "carol"?');
+      assert.deepEqual(prompts[0].data, {
+        v: 1,
+        site: 'lock.localhost',
+        accounts: [{ name: 'carol', database: 'work' }],
+      });
+    } finally {
+      // Back as it was, for the next scenario.
+      kpa('lock', 'work');
+    }
+  },
+
   // kpa has no passkey for the site: it raises no prompt, and the request is the
   // browser's own `get`, which the test's witness counts (witness.js). The
   // browser has no security key to answer it in the test, so it waits.
@@ -754,6 +794,7 @@ async function main() {
     work: 'work.localhost',
     inn: 'inn.localhost',
     pass: 'pass.localhost',
+    lock: 'lock.localhost',
     nopass: 'nopass.localhost',
   };
   const pageBase = `http://${hosts.shop}:${server.port}`;
