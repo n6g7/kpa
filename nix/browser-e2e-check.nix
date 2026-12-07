@@ -21,8 +21,7 @@
 # machine. extension/test/e2e/run.js is the test; this sets the machine up.
 #
 # What is real: `kpa serve`, run by the user's service manager as it runs for
-# a user, so that the host a browser starts counts as on the desktop, and with
-# the file system the home-manager module's unit has; logind's
+# a user, so that the host a browser starts counts as on the desktop; logind's
 # display session, which a login on the console gives the user; the host and
 # its manifests, the package's own; the extension's trees as they ship, and the
 # background script's handling of every request; and the pages' fields, which
@@ -164,16 +163,15 @@ testers.runNixOSTest {
       ];
 
       # `kpa serve` as a user service: it runs in the user's service manager, as
-      # it does for a user, which is where the desktop's programs run. Its file
-      # system is the home-manager module's: read-only but for kpa's cache
-      # directory, where an unlock writes what a passkey sign-in needs of a
-      # locked database.
+      # it does for a user, which is where the desktop's programs run. It has the
+      # home-manager module's `ProtectSystem = "strict"`, so that the sign-in
+      # with a database unlocked on demand shows that an unlock writes its cache
+      # under it.
       systemd.user.services.kpa = {
         wantedBy = [ "default.target" ];
         serviceConfig = {
           ExecStart = "${kpa}/bin/kpa serve --config ${config}";
           ProtectSystem = "strict";
-          CacheDirectory = "kpa";
         };
       };
     };
