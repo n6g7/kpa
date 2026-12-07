@@ -19,14 +19,18 @@ HOSTILE_DB="$OUT/fixture-hostile.kdbx"
 FIELDS_DB="$OUT/fixture-fields.kdbx"
 SSH_DB="$OUT/fixture-ssh.kdbx"
 PASSKEYS_DB="$OUT/fixture-passkeys.kdbx"
+# The keys of the passkeys that sign in through the browser socket's tests, one
+# file each (`es256`, `eddsa`, `rs256`), which check a signature with them.
+PASSKEY_KEYS_DIR="$OUT/passkey-keys"
 
-if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ]; then
+if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
     exit 0
 fi
 
 # Some fixture is missing, so rebuild all of them: keepassxc-cli's db-create
 # refuses to overwrite an existing file, so a partial set can't be topped up.
 rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$PASSKEYS_DB"
+rm -rf "$PASSKEY_KEYS_DIR"
 
 # Password-only db with one group and one entry. keepassxc-cli's interactive
 # prompts are fed over stdin since there's no non-interactive password flag.
@@ -207,6 +211,10 @@ for key in es256 eddsa rs256 p384 rsa1024 history recycled; do
     esac
     # shellcheck disable=SC2086
     ssh-keygen -q -t $type -N '' -C '' -m PKCS8 -f "$SSH_KEYS_DIR/passkey-$key"
+done
+mkdir -p "$PASSKEY_KEYS_DIR"
+for key in es256 eddsa rs256; do
+    cp "$SSH_KEYS_DIR/passkey-$key" "$PASSKEY_KEYS_DIR/$key"
 done
 
 python3 - "$PASSKEYS_DB" "$SSH_KEYS_DIR" <<'PYEOF'

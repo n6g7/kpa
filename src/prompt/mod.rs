@@ -1,19 +1,22 @@
 //! Prompts that ask the user something: `unlock`'s prompt
-//! (`docs/design.md` decision #9, `Config::prompt`) and the SSH agent's
+//! (`docs/design.md` decision #9, `Config::prompt`), the SSH agent's
 //! confirm prompt (`ssh_agent.confirm_prompt`, same contract —
-//! `docs/ssh-agent.md` § 6.7).
+//! `docs/ssh-agent.md` § 6.7) and the passkeys' approval prompt, which
+//! picks one of several lines (`passkeys.confirm_prompt`).
 //!
 //! - [`Prompt`]: one kind of question, with its own backend and timeout:
 //!   [`ask`](Prompt::ask) shows it and brings back the answer.
 //! - [`PromptQueue`]: one prompt on screen at a time, across every kind,
 //!   in the order they were asked for. The daemon builds one and every
 //!   [`Prompt`] shares it.
-//! - [`Backend`]: how a prompt is shown. [`SecretProgram`] and
-//!   [`ConfirmProgram`], dmenu-style external programs, put it on screen;
+//! - [`Backend`]: how a prompt is shown. [`SecretProgram`],
+//!   [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style external programs,
+//!   put it on screen;
 //!   [`SecretTerminal`] asks on a terminal a requester passed
 //!   (`docs/headless.md` § 4).
 //! - [`PromptOutcome`]: how a prompt ended, generic over its answer;
-//!   [`ConfirmAnswer`] is a confirm prompt's, and [`Declined`] says how a
+//!   [`ConfirmAnswer`] is a confirm prompt's, a choice prompt's is the index of
+//!   the line it picked, and [`Declined`] says how a
 //!   prompt that ended without an answer, or without an allow, ended.
 //! - [`CancelSource`](crate::cancel::CancelSource) and [`CancelToken`]: how a
 //!   lock ends the prompts it no longer wants answered.
@@ -46,7 +49,7 @@ pub use data::Question;
 pub(crate) use fake::{Scripted, Step};
 pub use message::MAX_PROMPT_MESSAGE_LEN;
 pub use outcome::{ConfirmAnswer, Declined, PromptOutcome};
-pub use program::{ConfirmProgram, SecretProgram};
+pub use program::{ChoiceProgram, ConfirmProgram, SecretProgram};
 pub use question::Prompt;
 pub use queue::PromptQueue;
 pub use terminal::{SecretTerminal, Terminal};

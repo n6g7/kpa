@@ -4,9 +4,10 @@ use libfuzzer_sys::fuzz_target;
 
 // Exercises the decode path the browser socket runs on a request line once
 // it's off the socket (`kpa::frontends::browser`): a UTF-8 check, then
-// `decode_request`, which reads `v`, the `op` and the origin the request
-// names, parsing it as a URL. Arbitrary bytes must only ever produce an
-// `Err` or a request, never a panic or an unbounded hang.
+// `decode_request`, which reads `v`, the `op` and the fields the request
+// names: an origin, parsed as a URL, and a passkey sign-in's challenge and
+// credential ids, parsed as base64url. Arbitrary bytes must only ever produce
+// an `Err` or a request, never a panic or an unbounded hang.
 //
 // The socket's request-size cap lives at the read layer, above this
 // function, and only makes a line shorter before it reaches

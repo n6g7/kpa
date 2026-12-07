@@ -102,7 +102,7 @@ fn setup() -> Setup {
 fn logins(socket: &Path, origin: &str) -> Value {
     ask_line(
         socket,
-        &json!({"v": 2, "op": "logins", "origin": origin}).to_string(),
+        &json!({"v": 3, "op": "logins", "origin": origin}).to_string(),
     )
 }
 
@@ -117,7 +117,7 @@ fn logins_lists_the_matches_of_unlocked_databases_and_the_locked_ones() {
     assert_eq!(
         answer,
         json!({
-            "v": 2,
+            "v": 3,
             "ok": true,
             "logins": [{
                 "db": "personal",
@@ -139,7 +139,7 @@ fn logins_for_a_site_with_no_login_lists_only_the_locked_databases() {
 
     assert_eq!(
         answer,
-        json!({"v": 2, "ok": true, "logins": [], "locked": ["work"]})
+        json!({"v": 3, "ok": true, "logins": [], "locked": ["work"]})
     );
 }
 
@@ -174,7 +174,7 @@ fn a_database_whose_file_changed_is_listed_under_locked() {
 
     assert_eq!(
         answer,
-        json!({"v": 2, "ok": true, "logins": [], "locked": ["personal", "work"]})
+        json!({"v": 3, "ok": true, "logins": [], "locked": ["personal", "work"]})
     );
 }
 
@@ -184,7 +184,7 @@ fn off_the_desktop_the_answer_is_no_display_and_nothing_is_listed() {
 
     let answer = logins(&setup.socket.path, "https://github.com");
 
-    assert_eq!(answer["v"], 2);
+    assert_eq!(answer["v"], 3);
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["error"], "no_display");
     assert!(answer.get("logins").is_none() && answer.get("locked").is_none());
@@ -223,14 +223,16 @@ fn on_a_locked_or_missing_display_session_the_answer_is_no_display() {
 fn another_version_is_answered_with_the_one_kpa_speaks() {
     let setup = setup();
 
-    let answer = ask_line(
-        &setup.socket.path,
-        r#"{"v":1,"op":"logins","origin":"https://github.com"}"#,
-    );
+    for version in [1, 2, 4] {
+        let answer = ask_line(
+            &setup.socket.path,
+            &format!(r#"{{"v":{version},"op":"logins","origin":"https://github.com"}}"#),
+        );
 
-    assert_eq!(answer["v"], 2);
-    assert_eq!(answer["ok"], false);
-    assert_eq!(answer["error"], "version_mismatch");
+        assert_eq!(answer["v"], 3);
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["error"], "version_mismatch", "{version}");
+    }
 }
 
 #[test]
@@ -245,14 +247,14 @@ fn an_origin_that_is_not_http_or_https_is_malformed() {
     ] {
         let answer = logins(&setup.socket.path, origin);
         assert_eq!(answer["error"], "malformed_request", "{origin:?}: {answer}");
-        assert_eq!(answer["v"], 2);
+        assert_eq!(answer["v"], 3);
     }
 }
 
 #[test]
 fn a_request_that_is_not_one_is_malformed() {
     let setup = setup();
-    for line in ["", "not json", "[]", r#"{"v":2}"#, r#"{"v":2,"op":"nope"}"#] {
+    for line in ["", "not json", "[]", r#"{"v":3}"#, r#"{"v":3,"op":"nope"}"#] {
         let answer = ask_line(&setup.socket.path, line);
         assert_eq!(answer["error"], "malformed_request", "{line:?}: {answer}");
     }
@@ -279,7 +281,7 @@ fn a_request_with_a_file_descriptor_is_malformed() {
     let setup = setup();
     let (spare, _other) = UnixStream::pair().expect("a descriptor to send");
     let stream = UnixStream::connect(&setup.socket.path).expect("connect");
-    let request = json!({"v": 2, "op": "logins", "origin": "https://github.com"}).to_string();
+    let request = json!({"v": 3, "op": "logins", "origin": "https://github.com"}).to_string();
 
     kpa::socket::send_with_fd(
         &stream,
@@ -310,7 +312,7 @@ fn fill(socket: &Path, origin: &str, db: &str, uuid: &Value, fields: &[&str]) ->
     ask_line(
         socket,
         &json!({
-            "v": 2, "op": "fill", "origin": origin, "db": db, "uuid": uuid, "fields": fields,
+            "v": 3, "op": "fill", "origin": origin, "db": db, "uuid": uuid, "fields": fields,
         })
         .to_string(),
     )
@@ -340,7 +342,7 @@ fn a_fill_answers_with_the_fields_asked_for_and_the_current_code() {
     assert_eq!(
         answer,
         json!({
-            "v": 2,
+            "v": 3,
             "ok": true,
             "values": {"username": "alice", "password": "hunter2", "totp": code},
         })
@@ -355,7 +357,7 @@ fn a_fill_answers_with_the_fields_asked_for_and_the_current_code() {
     );
     assert_eq!(
         only_password,
-        json!({"v": 2, "ok": true, "values": {"password": "hunter2"}})
+        json!({"v": 3, "ok": true, "values": {"password": "hunter2"}})
     );
 }
 
@@ -555,7 +557,7 @@ fn a_fill_resets_the_idle_timer_and_logins_does_not() {
 fn unlock(socket: &Path, origin: &str, db: &str) -> Value {
     ask_line(
         socket,
-        &json!({"v": 2, "op": "unlock", "origin": origin, "db": db}).to_string(),
+        &json!({"v": 3, "op": "unlock", "origin": origin, "db": db}).to_string(),
     )
 }
 
@@ -570,7 +572,7 @@ fn an_unlock_asks_on_screen_for_the_page_and_the_database_then_lists_its_logins(
 
     let answer = unlock(socket, "https://github.com/login", "work");
 
-    assert_eq!(answer, json!({"v": 2, "ok": true}));
+    assert_eq!(answer, json!({"v": 3, "ok": true}));
     let message = std::fs::read_to_string(setup.dir.path().join("message")).expect("message");
     assert_eq!(
         message,
@@ -645,7 +647,7 @@ fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
 fn search(socket: &Path, origin: &str, query: &str) -> Value {
     ask_line(
         socket,
-        &json!({"v": 2, "op": "search", "origin": origin, "query": query}).to_string(),
+        &json!({"v": 3, "op": "search", "origin": origin, "query": query}).to_string(),
     )
 }
 
@@ -662,7 +664,7 @@ fn a_search_finds_logins_of_the_unlocked_databases_that_serve_logins() {
     assert_eq!(
         answer,
         json!({
-            "v": 2,
+            "v": 3,
             "ok": true,
             "results": [{
                 "db": "personal",
@@ -691,7 +693,7 @@ fn a_search_says_which_results_are_not_for_the_page_and_a_blank_query_finds_noth
         let blank = search(socket, "https://github.com", query);
         assert_eq!(
             blank,
-            json!({"v": 2, "ok": true, "results": []}),
+            json!({"v": 3, "ok": true, "results": []}),
             "{query:?}"
         );
     }
@@ -712,7 +714,7 @@ fn a_search_that_is_not_one_is_malformed_and_one_off_the_desktop_is_no_display()
     for query in [json!(too_long), json!(7), json!(null)] {
         let answer = ask_line(
             &setup.socket.path,
-            &json!({"v": 2, "op": "search", "origin": origin, "query": query}).to_string(),
+            &json!({"v": 3, "op": "search", "origin": origin, "query": query}).to_string(),
         );
         assert_eq!(answer["error"], "malformed_request", "{answer}");
     }
@@ -733,7 +735,7 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
     let uuid = answer["results"][0]["uuid"].clone();
     let fill_with = |extra: Value| {
         let mut request = json!({
-            "v": 2, "op": "fill", "origin": "https://github.com", "db": "personal",
+            "v": 3, "op": "fill", "origin": "https://github.com", "db": "personal",
             "uuid": uuid, "fields": ["password"],
         });
         request
@@ -750,7 +752,7 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
     );
     assert_eq!(
         fill_with(json!({"from_search": true})),
-        json!({"v": 2, "ok": true, "values": {"password": "x"}})
+        json!({"v": 3, "ok": true, "values": {"password": "x"}})
     );
     // A database that opts out, an unknown one and a locked one stay refused.
     for (db, error) in [
@@ -766,11 +768,752 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
     let refused = ask_line(
         &off.socket.path,
         &json!({
-            "v": 2, "op": "fill", "origin": "https://github.com", "db": "personal",
+            "v": 3, "op": "fill", "origin": "https://github.com", "db": "personal",
             "uuid": uuid, "fields": ["password"], "from_search": true,
         })
         .to_string(),
     );
     assert_eq!(refused["error"], "no_display");
     assert!(refused.get("values").is_none(), "{refused}");
+}
+
+/// The `passkey_sign_in` op, through the real socket and a real approval
+/// program, a shell script that writes down what it was asked and prints what
+/// the test says it answers.
+mod passkeys {
+    use std::time::{Duration, Instant};
+
+    use kpa::display_session::DisplaySession;
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+
+    use super::{ask_line, common};
+    use common::passkeys::{Algorithm, Answer, Passkey, Setup};
+
+    const CLIENT_DATA: &str = r#"{"type":"webauthn.get","challenge":"AQID","origin":"https://github.com","crossOrigin":false}"#;
+
+    fn passkey<'a>(account: &'a str, site: &'a str, id: &'a str) -> Passkey<'a> {
+        Passkey {
+            account,
+            site,
+            id,
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }
+    }
+
+    /// `personal` holds an ES256 passkey for `github.com` and one each of
+    /// EdDSA and RS256 for other sites, `work` another for `github.com`, and
+    /// `private`, which doesn't serve passkeys, one for `private.example`.
+    fn setup() -> Setup {
+        Setup::start(
+            &[
+                Passkey {
+                    flags: Some(("1", "1")),
+                    ..passkey("alice", "github.com", "id-alice")
+                },
+                Passkey {
+                    algorithm: Algorithm::EdDsa,
+                    flags: Some(("true", "false")),
+                    ..passkey("alice-ci", "git.example.org", "id-ci")
+                },
+                Passkey {
+                    algorithm: Algorithm::Rs256,
+                    ..passkey("carol", "mail.example.net", "id-carol")
+                },
+                passkey("local", "localhost", "id-local"),
+            ],
+            &[passkey("a.martin", "gist.github.com", "id-martin")],
+            &[passkey("secret", "private.example", "id-private")],
+        )
+    }
+
+    fn https(site: &str) -> String {
+        format!("https://{site}")
+    }
+
+    /// An answered sign-in, checked as a site would check it.
+    fn assert_signed(
+        answer: &Value,
+        algorithm: Algorithm,
+        site: &str,
+        id: &str,
+        user_handle: &str,
+        flags: u8,
+    ) -> Answer {
+        let signed = Answer::of(answer);
+        assert_eq!(signed.credential_id, id.as_bytes(), "{answer}");
+        assert_eq!(signed.user_handle, user_handle.as_bytes());
+        assert_eq!(signed.authenticator_data.len(), 37);
+        assert_eq!(signed.authenticator_data[..32], Sha256::digest(site)[..]);
+        assert_eq!(signed.authenticator_data[32], flags);
+        assert_eq!(signed.authenticator_data[33..], [0, 0, 0, 0]);
+        assert!(signed.verifies(algorithm), "{algorithm:?}: {answer}");
+        signed
+    }
+
+    /// One passkey of each algorithm, each approved on screen: the answer has
+    /// the five parts, the client data kpa wrote, and a signature that
+    /// verifies with the key's public half.
+    #[test]
+    fn a_sign_in_is_approved_on_screen_and_signed_for_each_algorithm() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        for (site, algorithm, id, user_handle, flags) in [
+            (
+                "github.com",
+                Algorithm::Es256,
+                "id-alice",
+                "user-handle-alice",
+                0x1d,
+            ),
+            (
+                "git.example.org",
+                Algorithm::EdDsa,
+                "id-ci",
+                "user-handle-alice-ci",
+                0x0d,
+            ),
+            // No flags in the entry: backup-eligible and backed up.
+            (
+                "mail.example.net",
+                Algorithm::Rs256,
+                "id-carol",
+                "user-handle-carol",
+                0x1d,
+            ),
+        ] {
+            setup.forget();
+
+            let answer = setup.sign_in(&https(site), site, &[]);
+
+            let signed = assert_signed(&answer, algorithm, site, id, user_handle, flags);
+            assert_eq!(answer["v"], 3);
+            assert!(setup.asked());
+            let (message, lines, data) = setup.question();
+            assert!(
+                message.starts_with(&format!("Approve sign-in to {site} as \"")),
+                "{message}"
+            );
+            assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
+            assert_eq!(data["v"], 1);
+            assert_eq!(data["site"], site);
+            assert_eq!(data["accounts"].as_array().map(Vec::len), Some(1));
+            assert_eq!(
+                String::from_utf8(signed.client_data).expect("UTF-8"),
+                format!(
+                    r#"{{"type":"webauthn.get","challenge":"AQID","origin":"https://{site}","crossOrigin":false}}"#
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_answer_has_exactly_the_five_parts_in_base64url_without_padding() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        let fields: Vec<&str> = answer
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut sorted = fields.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            [
+                "authenticator_data",
+                "client_data",
+                "credential_id",
+                "ok",
+                "signature",
+                "user_handle",
+                "v"
+            ]
+        );
+        for field in &fields[..] {
+            if let Some(text) = answer[*field].as_str() {
+                assert!(!text.contains(['=', '+', '/']), "{field}: {text}");
+            }
+        }
+        let signed = Answer::of(&answer);
+        assert_eq!(
+            String::from_utf8(signed.client_data).expect("UTF-8"),
+            CLIENT_DATA
+        );
+    }
+
+    /// The approval's question says who asks and for which account, and the
+    /// program gets the pieces in its data.
+    #[test]
+    fn the_approval_names_the_site_and_the_account() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, r#"Approve sign-in to github.com as "alice"?"#);
+        assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
+        assert_eq!(
+            data,
+            json!({
+                "v": 1,
+                "site": "github.com",
+                "accounts": [{"name": "alice", "database": "personal"}],
+            })
+        );
+    }
+
+    /// A page on a subdomain signs in for the site's id, and the client data
+    /// names the page's own origin.
+    #[test]
+    fn a_page_on_a_subdomain_and_a_port_signs_in_for_its_parent_site() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        let answer = setup.sign_in("https://login.github.com:8443/a?b#c", "github.com", &[]);
+
+        let signed = assert_signed(
+            &answer,
+            Algorithm::Es256,
+            "github.com",
+            "id-alice",
+            "user-handle-alice",
+            0x1d,
+        );
+        assert_eq!(
+            String::from_utf8(signed.client_data).expect("UTF-8"),
+            r#"{"type":"webauthn.get","challenge":"AQID","origin":"https://login.github.com:8443","crossOrigin":false}"#
+        );
+    }
+
+    /// `localhost` is secure over `http`, and a passkey for it is served.
+    #[test]
+    fn localhost_is_served_over_http() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        let answer = setup.sign_in("http://localhost:3000", "localhost", &[]);
+
+        let signed = Answer::of(&answer);
+        assert_eq!(signed.credential_id, b"id-local");
+        assert_eq!(
+            String::from_utf8(signed.client_data).expect("UTF-8"),
+            r#"{"type":"webauthn.get","challenge":"AQID","origin":"http://localhost:3000","crossOrigin":false}"#
+        );
+    }
+
+    /// A request kpa doesn't serve is `site_mismatch`, and nothing is asked.
+    #[test]
+    fn a_request_kpa_does_not_serve_is_a_site_mismatch_with_no_prompt() {
+        let setup = setup();
+        setup.answer("Allow");
+        for (origin, top_origin, site) in [
+            ("http://github.com", "http://github.com", "github.com"),
+            ("https://github.com", "https://example.org", "github.com"),
+            (
+                "https://github.com:8443",
+                "https://github.com",
+                "github.com",
+            ),
+            (
+                "https://evilgithub.com",
+                "https://evilgithub.com",
+                "github.com",
+            ),
+            (
+                "https://github.com.evil.example",
+                "https://github.com.evil.example",
+                "github.com",
+            ),
+            (
+                "https://github.com",
+                "https://github.com",
+                "gist.github.com",
+            ),
+            ("https://github.com", "https://github.com", "GitHub.com"),
+            ("https://github.com", "https://github.com", ""),
+            ("https://127.0.0.1", "https://127.0.0.1", "127.0.0.1"),
+            (
+                "http://localhost.example",
+                "http://localhost.example",
+                "localhost.example",
+            ),
+        ] {
+            let answer = setup.sign_in_framed(origin, top_origin, site, &[]);
+
+            assert_eq!(
+                answer["ok"], false,
+                "{origin} {top_origin} {site}: {answer}"
+            );
+            assert_eq!(
+                answer["error"], "site_mismatch",
+                "{origin} {top_origin} {site}"
+            );
+            assert!(
+                answer.get("db").is_none() && answer.get("detail").is_none(),
+                "{answer}"
+            );
+        }
+        assert!(!setup.asked());
+    }
+
+    /// With nothing to sign in with, the answer is `not_found` and the browser
+    /// handles it: a site no database holds a passkey for, an allow list that
+    /// names none of them, and a database that doesn't serve passkeys.
+    #[test]
+    fn with_no_passkey_the_answer_is_not_found_and_nothing_is_asked() {
+        let setup = setup();
+        setup.answer("Allow");
+
+        for (site, allow) in [
+            ("example.com", &[][..]),
+            ("github.com", &[&b"someone-elses"[..]][..]),
+            ("private.example", &[][..]),
+        ] {
+            let answer = setup.sign_in(&https(site), site, allow);
+            assert_eq!(answer["error"], "not_found", "{site}: {answer}");
+            assert!(answer.get("db").is_none(), "{answer}");
+        }
+        assert!(!setup.asked());
+    }
+
+    /// Several accounts of one site, in two databases: the user picks one by
+    /// its line, and that one signs.
+    #[test]
+    fn with_several_accounts_the_user_picks_a_line_and_that_one_signs() {
+        let setup = Setup::start(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "github.com", "id-ci"),
+            ],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+
+        for (line, id) in [
+            ("alice [personal]", "id-alice"),
+            ("alice-ci [personal]", "id-ci"),
+            ("a.martin [work]", "id-martin"),
+        ] {
+            setup.answer(line);
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(
+                Answer::of(&answer).credential_id,
+                id.as_bytes(),
+                "{line}: {answer}"
+            );
+            let (message, lines, data) = setup.question();
+            assert_eq!(message, "Sign in to github.com with which account?");
+            assert_eq!(
+                lines,
+                [
+                    "alice [personal]",
+                    "alice-ci [personal]",
+                    "a.martin [work]",
+                    "Use another authenticator",
+                    "Deny"
+                ]
+            );
+            assert_eq!(
+                data["accounts"],
+                json!([
+                    {"name": "alice", "database": "personal"},
+                    {"name": "alice-ci", "database": "personal"},
+                    {"name": "a.martin", "database": "work"},
+                ])
+            );
+        }
+    }
+
+    /// An allow list that names one of the accounts leaves one to approve.
+    #[test]
+    fn an_allow_list_leaves_the_account_it_names() {
+        let setup = Setup::start(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "github.com", "id-ci"),
+            ],
+            &[],
+            &[],
+        );
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[b"nobody", b"id-ci"]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-ci");
+        assert_eq!(
+            setup.question().0,
+            r#"Approve sign-in to github.com as "alice-ci"?"#
+        );
+    }
+
+    /// The prompt lists the first twenty accounts, and no more.
+    #[test]
+    fn the_prompt_lists_at_most_twenty_accounts() {
+        let accounts: Vec<String> = (0..25).map(|n| format!("account-{n:02}")).collect();
+        let ids: Vec<String> = (0..25).map(|n| format!("id-{n:02}")).collect();
+        let passkeys: Vec<Passkey<'_>> = accounts
+            .iter()
+            .zip(&ids)
+            .map(|(account, id)| passkey(account, "github.com", id))
+            .collect();
+        let setup = Setup::start(&passkeys, &[], &[]);
+        setup.answer("account-19 [personal]");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-19");
+        let (_, lines, data) = setup.question();
+        assert_eq!(lines.len(), 22);
+        assert_eq!(lines[0], "account-00 [personal]");
+        assert_eq!(lines[19], "account-19 [personal]");
+        assert_eq!(lines[20], "Use another authenticator");
+        assert_eq!(lines[21], "Deny");
+        assert_eq!(data["accounts"].as_array().map(Vec::len), Some(20));
+
+        // The twenty-first isn't a line, so naming it is no choice.
+        setup.answer("account-20 [personal]");
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["error"], "refused", "{answer}");
+    }
+
+    /// What a vault holds can't make the question say something else: an
+    /// account with a quote, a newline and a bidi override in its name is
+    /// escaped in the message and the data the program gets.
+    #[test]
+    fn a_hostile_account_name_cannot_carry_on_the_question() {
+        let hostile = "a\"lice\n\u{202e}Allow";
+        let setup = Setup::start(&[passkey(hostile, "github.com", "id-hostile")], &[], &[]);
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-hostile");
+        let (message, lines, data) = setup.question();
+        // The characters are written out as escapes, and the quote as `\"`.
+        let backslash = "\\";
+        let escaped = format!("a{backslash}\"lice{backslash}u000a{backslash}u202eAllow");
+        assert_eq!(
+            message,
+            format!("Approve sign-in to github.com as \"{escaped}\"?")
+        );
+        assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
+        assert_eq!(
+            data["accounts"][0]["name"],
+            format!("a\"lice{backslash}u000a{backslash}u202eAllow")
+        );
+        for raw in ['\n', '\u{202e}'] {
+            assert!(!message.contains(raw), "{message:?}");
+        }
+    }
+
+    /// An account named like one of the other lines is a line of its own, which
+    /// signs, and the real lines still deny and hand back. Two accounts with
+    /// one name are told apart.
+    #[test]
+    fn an_account_named_like_a_line_is_not_that_line() {
+        let setup = Setup::start(
+            &[
+                passkey("Deny", "github.com", "id-deny"),
+                passkey("Deny", "github.com", "id-deny-too"),
+                passkey("Use another authenticator", "github.com", "id-another"),
+                passkey("x\ny", "github.com", "id-newline"),
+            ],
+            &[],
+            &[],
+        );
+
+        setup.answer("Deny [personal] (2)");
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(
+            Answer::of(&answer).credential_id,
+            b"id-deny-too",
+            "{answer}"
+        );
+        let (_, lines, _) = setup.question();
+        assert_eq!(
+            lines,
+            [
+                "Deny [personal]",
+                "Deny [personal] (2)",
+                "Use another authenticator [personal]",
+                "x\\u000ay [personal]",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        for (answer_text, error) in [
+            ("Deny", "refused"),
+            ("Use another authenticator", "another_authenticator"),
+        ] {
+            setup.answer(answer_text);
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], error, "{answer_text}: {answer}");
+        }
+    }
+
+    /// Anything but an approval is `refused`, `another_authenticator` for the
+    /// line that says so, and none of them signs.
+    #[test]
+    fn a_prompt_that_does_not_approve_is_refused_or_handed_back() {
+        let setup = setup();
+        for (answer_text, error) in [
+            ("Deny", "refused"),
+            ("Use another authenticator", "another_authenticator"),
+            // A line kpa didn't offer, however much it looks like one.
+            ("mallory", "refused"),
+            ("allow", "refused"),
+            ("Allow Allow", "refused"),
+            ("Allow\nAllow", "refused"),
+            ("", "refused"),
+        ] {
+            setup.answer(answer_text);
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(answer["ok"], false, "{answer_text:?}: {answer}");
+            assert_eq!(answer["error"], error, "{answer_text:?}");
+            assert!(answer.get("signature").is_none(), "{answer}");
+        }
+    }
+
+    /// An approval program that fails, that can't be run, or that never
+    /// answers in time, is a refusal too, and the request is answered.
+    #[test]
+    fn a_program_that_fails_cannot_run_or_times_out_is_a_refusal() {
+        let github = [passkey("alice", "github.com", "id-alice")];
+        // Exits with a failure after the choice was put to it.
+        let failing = Setup::configured(
+            &github,
+            &[],
+            &[],
+            "confirm_prompt = [\"/bin/sh\", \"-c\", \"cat >/dev/null; exit 1\"]",
+            true,
+        );
+        let missing = Setup::configured(
+            &github,
+            &[],
+            &[],
+            "confirm_prompt = [\"/nonexistent/approve\"]",
+            true,
+        );
+        for setup in [&failing, &missing] {
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], "refused", "{answer}");
+        }
+
+        let slow = Setup::configured(
+            &github,
+            &[],
+            &[],
+            "confirm_prompt_timeout = \"300ms\"",
+            true,
+        );
+        slow.hold();
+        slow.answer("Allow");
+        let started = Instant::now();
+
+        let answer = slow.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(slow.asked());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A lock while the prompt is up ends it: the program is killed, the
+    /// request is `refused`, and nothing was signed.
+    #[test]
+    fn a_lock_while_the_prompt_is_up_ends_it() {
+        let setup = setup();
+        setup.hold();
+        setup.answer("Allow");
+
+        let answer = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| setup.sign_in(&https("github.com"), "github.com", &[]));
+            setup.wait_until_asked();
+            setup
+                .daemon
+                .databases
+                .lock("personal")
+                .expect("a configured database");
+            asking.join().expect("the request thread")
+        });
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(answer.get("signature").is_none());
+    }
+
+    /// The display session locking while the prompt is up, as the lock
+    /// trigger does it (the session is written, then every database is
+    /// locked), ends it, and the next request is turned away at the gate.
+    #[test]
+    fn the_screen_locking_while_the_prompt_is_up_ends_it() {
+        let setup = setup();
+        setup.hold();
+        setup.answer("Allow");
+
+        let answer = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| setup.sign_in(&https("github.com"), "github.com", &[]));
+            setup.wait_until_asked();
+            setup.daemon.set_display(DisplaySession::Locked {
+                id: "test".to_string(),
+                active: true,
+            });
+            setup.daemon.databases.lock_all();
+            asking.join().expect("the request thread")
+        });
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        setup.forget();
+        let next = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(next["error"], "no_display", "{next}");
+        assert!(!setup.asked());
+    }
+
+    /// A locked database has nothing to offer, until it is unlocked again.
+    #[test]
+    fn a_locked_database_offers_nothing() {
+        let setup = setup();
+        setup.answer("Allow");
+        setup
+            .daemon
+            .databases
+            .lock("personal")
+            .expect("a configured database");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert!(!setup.asked());
+
+        setup.daemon.unlock("personal");
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+
+    /// The gate comes first: a requester off the desktop, and a display
+    /// session that is locked, inactive or absent, is `no_display` and asks
+    /// nothing, whatever the request.
+    #[test]
+    fn off_the_desktop_or_with_no_active_unlocked_session_nothing_is_asked() {
+        let off_the_desktop = Setup::configured(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[],
+            "",
+            false,
+        );
+        off_the_desktop.answer("Allow");
+        for (site, origin) in [
+            ("github.com", "https://github.com"),
+            ("example.com", "https://example.com"),
+            ("github.com", "http://github.com"),
+        ] {
+            let answer = off_the_desktop.sign_in(origin, site, &[]);
+            assert_eq!(answer["error"], "no_display", "{origin}: {answer}");
+        }
+        assert!(!off_the_desktop.asked());
+
+        let setup = setup();
+        setup.answer("Allow");
+        for session in [
+            DisplaySession::Locked {
+                id: "test".to_string(),
+                active: true,
+            },
+            DisplaySession::Unlocked {
+                id: "test".to_string(),
+                active: false,
+            },
+            DisplaySession::None,
+        ] {
+            setup.daemon.set_display(session.clone());
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(answer["error"], "no_display", "{session:?}: {answer}");
+        }
+        assert!(!setup.asked());
+    }
+
+    /// Only a sign-in that was approved and signed resets the idle timer.
+    #[test]
+    fn only_a_signed_sign_in_resets_the_idle_timer() {
+        let setup = setup();
+        let at = kpa::clock::Moment::now() + Duration::from_secs(60);
+        let idle_left = || {
+            setup
+                .daemon
+                .databases
+                .open("personal")
+                .unwrap_or_else(|_| panic!("personal is unlocked"))
+                .idle_left(at)
+        };
+        let before = idle_left();
+        std::thread::sleep(Duration::from_millis(5));
+
+        for answer_text in ["Deny", "Use another authenticator", "mallory"] {
+            setup.answer(answer_text);
+            setup.sign_in(&https("github.com"), "github.com", &[]);
+        }
+        setup.sign_in(&https("example.com"), "example.com", &[]);
+        setup.sign_in("http://github.com", "github.com", &[]);
+        assert_eq!(idle_left(), before);
+
+        setup.answer("Allow");
+        let signed = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(signed["ok"], true, "{signed}");
+        assert!(idle_left() > before);
+    }
+
+    /// A request that isn't one is told so before anything is read.
+    #[test]
+    fn a_sign_in_that_is_malformed_or_of_another_version_is_told_so() {
+        let setup = setup();
+        let line = |extra: Value| {
+            let mut request = json!({
+                "v": 3,
+                "op": "passkey_sign_in",
+                "origin": "https://github.com",
+                "top_origin": "https://github.com",
+                "site": "github.com",
+                "allow": [],
+                "challenge": "AQID",
+            });
+            for (key, value) in extra.as_object().expect("an object") {
+                request[key] = value.clone();
+            }
+            request.to_string()
+        };
+        for extra in [
+            json!({"challenge": "AQI="}),
+            json!({"challenge": "+/+/"}),
+            json!({"allow": ["AQI="]}),
+            json!({"allow": "AQID"}),
+            json!({"origin": "file:///etc/passwd"}),
+            json!({"top_origin": "chrome-extension://abc"}),
+            json!({"site": null}),
+        ] {
+            let answer = ask_line(&setup.socket.path, &line(extra.clone()));
+            assert_eq!(answer["error"], "malformed_request", "{extra}: {answer}");
+        }
+        for version in [2, 4] {
+            let answer = ask_line(&setup.socket.path, &line(json!({"v": version})));
+            assert_eq!(answer["error"], "version_mismatch", "{version}: {answer}");
+            assert_eq!(answer["v"], 3);
+        }
+        // A field this build doesn't know is ignored, as in every request.
+        setup.answer("Deny");
+        let answer = ask_line(&setup.socket.path, &line(json!({"waiting": true})));
+        assert_eq!(answer["error"], "refused", "{answer}");
+    }
 }

@@ -14,6 +14,9 @@ impl Api {
         let mut report = PasskeysReport::default();
         report.locked = self.read_covered(request.db.as_deref(), |name, open| {
             let scan = crate::passkeys::scan(open);
+            if !scan.found.is_empty() && !self.serves_passkeys(name) {
+                report.not_served.push(name.to_string());
+            }
             report
                 .passkeys
                 .extend(scan.found.into_iter().map(|found| WirePasskey {
@@ -35,6 +38,14 @@ impl Api {
         })?;
         Ok(report)
     }
+
+    /// Whether `name` is a configured database that sets `serve_passkeys`.
+    fn serves_passkeys(&self, name: &str) -> bool {
+        self.databases
+            .configs()
+            .iter()
+            .any(|config| config.name == name && config.serve_passkeys)
+    }
 }
 
 #[cfg(test)]
@@ -44,7 +55,7 @@ mod tests {
     use super::*;
     use crate::clock::Moment;
     use crate::databases::testing::TestEntry;
-    use crate::frontends::control::testing::{Fixture, fixture, fixture_with};
+    use crate::frontends::control::testing::{Fixture, fixture, fixture_of, fixture_with};
     use crate::passkeys::testing::{self, Armour, passkey_entry};
 
     const HOUR: Duration = Duration::from_secs(3600);
@@ -108,6 +119,51 @@ mod tests {
             "a private key that isn't PKCS#8 kpa can read"
         );
         assert_eq!(report.locked, ["archive"]);
+    }
+
+    /// A database that doesn't set `serve_passkeys` is read all the same, and
+    /// named, so the report shows what turning it on would serve. One that
+    /// serves them, and one with no passkey, is not named.
+    #[test]
+    fn the_databases_that_do_not_serve_their_passkeys_are_named() {
+        let fx = fixture_of(
+            "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n\n\
+             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\n\n\
+             [[database]]\nname = \"spare\"\npath = \"c.kdbx\"\n\n\
+             [[database]]\nname = \"broken\"\npath = \"d.kdbx\"\n\n\
+             [[database]]\nname = \"archive\"\npath = \"e.kdbx\"\n",
+        );
+        for name in ["personal", "work"] {
+            fx.databases.install_for_test(
+                name,
+                vec![passkey_entry("Site", "site.example", &es256_key())],
+            );
+        }
+        fx.databases.install_for_test("spare", vec![]);
+        // Only entries kpa can't serve: nothing to name it for.
+        fx.databases.install_for_test(
+            "broken",
+            vec![passkey_entry("Site", "site.example", "not a key")],
+        );
+
+        let report = passkeys_of(&fx, None).expect("scanned");
+
+        assert_eq!(report.passkeys.len(), 2);
+        assert_eq!(report.not_served, ["work"]);
+        assert_eq!(report.locked, ["archive"]);
+        assert_eq!(
+            passkeys_of(&fx, Some("personal"))
+                .expect("scanned")
+                .not_served,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            passkeys_of(&fx, Some("work")).expect("scanned").not_served,
+            ["work"]
+        );
+        let wire = serde_json::to_string(&passkeys_of(&fx, Some("personal")).expect("scanned"))
+            .expect("serializes");
+        assert!(!wire.contains("not_served"), "{wire}");
     }
 
     /// A request that names a database reads that one, and fails on one that

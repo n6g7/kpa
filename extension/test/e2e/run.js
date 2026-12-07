@@ -422,7 +422,7 @@ const scenarios = {
       assert.deepEqual(before.locked, ['work']);
 
       const unlocked = await ask(browser, server, pageUrl, { type: 'unlock', db: 'work' });
-      assert.deepEqual(unlocked, { v: 2, ok: true });
+      assert.deepEqual(unlocked, { v: 3, ok: true });
       const asked = lastAsked();
       assert.equal(asked.message, 'Unlock database work to find a login for work.localhost?');
       assert.deepEqual(asked.data, { v: 1, database: 'work', site: 'work.localhost' });
@@ -496,7 +496,7 @@ const scenarios = {
       assert.equal(asked(), askedBefore, 'a prompt was raised');
 
       const unlocked = await ask(browser, server, pageUrl, { type: 'unlock', db: 'work' });
-      assert.deepEqual(unlocked, { v: 2, ok: true });
+      assert.deepEqual(unlocked, { v: 3, ok: true });
       assert.equal((await badge(browser, server, pageUrl, 'wait')).text, '1');
     });
     // Back as it was, for the next browser.

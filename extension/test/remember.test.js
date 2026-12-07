@@ -9,14 +9,14 @@ const PAGE = 'https://example.com/login';
 const SECRET = 'correct horse battery';
 
 const login = (uuid, title) => ({ db: 'personal', uuid, title, username: `user-${uuid}`, has: ['username', 'password'] });
-const listing = (...logins) => ({ v: 2, ok: true, logins, locked: [] });
+const listing = (...logins) => ({ v: 3, ok: true, logins, locked: [] });
 const FIRST = login('u1', 'First');
 const SECOND = login('u2', 'Second');
 
 const pick = (entry, tabId = 3) => ({
   type: 'fill', tabId, origin: 'https://example.com', db: entry.db, uuid: entry.uuid, fields: ['username'],
 });
-const FILL_ANSWER = { v: 2, ok: true, values: { username: 'alice', password: SECRET, totp: '123456' } };
+const FILL_ANSWER = { v: 3, ok: true, values: { username: 'alice', password: SECRET, totp: '123456' } };
 
 // What writing into the page gives back.
 const wrote = (...written) => ({ written, left: [] });
@@ -146,7 +146,7 @@ test('a pick that wrote nothing leaves it as it was', async () => {
 test('a pick kpa refuses leaves it as it was', async () => {
   const background = loadBackground({ 3: PAGE });
   await picked(background, SECOND, wrote('username'));
-  const reply = await exchange(background, pick(FIRST), { v: 2, ok: false, error: 'not_found' });
+  const reply = await exchange(background, pick(FIRST), { v: 3, ok: false, error: 'not_found' });
   assert.equal(reply.ok, false);
   assert.deepEqual((await listed(background)).previous, { db: 'personal', uuid: 'u2' });
 });

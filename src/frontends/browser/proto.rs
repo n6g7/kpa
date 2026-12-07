@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -13,7 +15,7 @@ use super::origin::Origin;
 
 /// The version of the browser protocol this build speaks. Every answer
 /// carries it, whatever version the request claimed.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// One request, by its `op`.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -27,6 +29,49 @@ pub enum Request {
     Fill(FillRequest),
     /// Unlocks a database, asking on screen, to find a login for a page.
     Unlock(UnlockRequest),
+    /// Signs a page in with a passkey, after an approval on screen.
+    PasskeySignIn(SignInRequest),
+}
+
+/// What `passkey_sign_in` asks for: a sign-in to the site `site`, for the
+/// frame at `origin` of the tab at `top_origin`, with `challenge` to sign and
+/// `allow` as the credential ids the site accepts, none if it named none.
+///
+/// `site` is the relying party's id as the page named it, text kpa takes as it
+/// is and checks (`passkeys::site`). The challenge and the ids are base64url,
+/// read strictly.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct SignInRequest {
+    pub origin: Origin,
+    pub top_origin: Origin,
+    pub site: String,
+    #[serde(deserialize_with = "credential_ids")]
+    pub allow: Vec<Vec<u8>>,
+    #[serde(deserialize_with = "base64url")]
+    pub challenge: Vec<u8>,
+}
+
+/// Base64url without padding, as the alphabet writes it: a character outside
+/// it, padding, white space or bits left over in the last character is no
+/// base64url.
+fn base64url<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    decode_base64url(&text)
+}
+
+fn credential_ids<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Vec<u8>>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|text| decode_base64url(text))
+        .collect()
+}
+
+fn decode_base64url<E: serde::de::Error>(text: &str) -> Result<Vec<u8>, E> {
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| E::custom("not base64url"))
 }
 
 /// What `unlock` asks for: the database `db` unlocked, for the page at
@@ -185,6 +230,31 @@ impl fmt::Debug for Values {
     }
 }
 
+/// The answer to `passkey_sign_in`: what the page hands to the site, each part
+/// as bytes that go on the wire in base64url. Its `Debug` shows how long each
+/// part is, never what it holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    pub credential_id: Vec<u8>,
+    /// The client data kpa wrote and signed.
+    pub client_data: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub user_handle: Vec<u8>,
+}
+
+impl fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedIn")
+            .field("credential_id", &self.credential_id.len())
+            .field("client_data", &self.client_data.len())
+            .field("authenticator_data", &self.authenticator_data.len())
+            .field("signature", &self.signature.len())
+            .field("user_handle", &self.user_handle.len())
+            .finish()
+    }
+}
+
 /// Everything a request can fail with. Those that are about one database
 /// name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +298,20 @@ pub enum Error {
     /// its limits, or the prompt couldn't be shown. `detail` says why in
     /// words of kpa's own, never anything from inside the file.
     UnlockFailed { db: String, detail: Option<String> },
+    /// kpa has no passkey that answers the sign-in: none for the site, or none
+    /// on the request's allow list, in a database that serves passkeys and is
+    /// unlocked. Not [`Error::NotFound`], which is about an entry; both are
+    /// `not_found` on the wire.
+    NoPasskey,
+    /// The sign-in isn't one kpa serves: the site isn't the origin's host or a
+    /// parent domain of it, the origin isn't secure, its host is an IP address,
+    /// or the frame isn't of the tab's origin (`docs/browser.md` § 7.5).
+    SiteMismatch,
+    /// The user picked "use another authenticator" in the approval prompt.
+    AnotherAuthenticator,
+    /// kpa won't sign: the approval was denied, cancelled, timed out or
+    /// couldn't be asked, or a lock came in before the signature.
+    Refused,
 }
 
 impl Error {
@@ -248,6 +332,10 @@ impl Error {
             Error::PromptCancelled { .. } => "prompt_cancelled",
             Error::WrongCredentials { .. } => "wrong_credentials",
             Error::UnlockFailed { .. } => "unlock_failed",
+            Error::NoPasskey => "not_found",
+            Error::SiteMismatch => "site_mismatch",
+            Error::AnotherAuthenticator => "another_authenticator",
+            Error::Refused => "refused",
         }
     }
 
@@ -267,7 +355,11 @@ impl Error {
             | Error::MalformedRequest
             | Error::NoDisplay
             | Error::TooLarge
-            | Error::DaemonUnreachable => None,
+            | Error::DaemonUnreachable
+            | Error::NoPasskey
+            | Error::SiteMismatch
+            | Error::AnotherAuthenticator
+            | Error::Refused => None,
         }
     }
 
@@ -280,6 +372,10 @@ impl Error {
             Error::Stale { .. } => Some("database changed on disk".to_string()),
             Error::UnlockFailed { detail, .. } => detail.clone(),
             Error::MalformedRequest
+            | Error::NoPasskey
+            | Error::SiteMismatch
+            | Error::AnotherAuthenticator
+            | Error::Refused
             | Error::UnknownDb { .. }
             | Error::Locked { .. }
             | Error::NotFound { .. }
@@ -305,6 +401,8 @@ pub enum Response {
     Fill(Values),
     /// The database is unlocked.
     Unlocked,
+    /// A sign-in, signed.
+    PasskeySignIn(SignedIn),
     Error(Error),
 }
 
@@ -325,6 +423,20 @@ impl Serialize for Response {
                 map.serialize_entry("results", found)?;
             }
             Response::Unlocked => map.serialize_entry("ok", &true)?,
+            Response::PasskeySignIn(signed) => {
+                map.serialize_entry("ok", &true)?;
+                map.serialize_entry(
+                    "credential_id",
+                    &URL_SAFE_NO_PAD.encode(&signed.credential_id),
+                )?;
+                map.serialize_entry("client_data", &URL_SAFE_NO_PAD.encode(&signed.client_data))?;
+                map.serialize_entry(
+                    "authenticator_data",
+                    &URL_SAFE_NO_PAD.encode(&signed.authenticator_data),
+                )?;
+                map.serialize_entry("signature", &URL_SAFE_NO_PAD.encode(&signed.signature))?;
+                map.serialize_entry("user_handle", &URL_SAFE_NO_PAD.encode(&signed.user_handle))?;
+            }
             Response::Fill(values) => {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("values", &WireValues(values))?;
@@ -370,7 +482,7 @@ mod tests {
 
     #[test]
     fn a_logins_request_names_an_origin() {
-        let request = decode_request(r#"{"v":2,"op":"logins","origin":"https://example.com"}"#);
+        let request = decode_request(r#"{"v":3,"op":"logins","origin":"https://example.com"}"#);
         assert_eq!(
             request,
             Ok(Request::Logins(LoginsRequest {
@@ -382,8 +494,8 @@ mod tests {
     #[test]
     fn a_request_of_another_version_is_told_so_whatever_else_is_in_it() {
         for line in [
-            r#"{"v":1,"op":"logins","origin":"https://example.com"}"#,
-            r#"{"v":3,"op":"something_new"}"#,
+            r#"{"v":2,"op":"logins","origin":"https://example.com"}"#,
+            r#"{"v":4,"op":"something_new"}"#,
             r#"{"v":0}"#,
             r#"{"v":18446744073709551615,"op":["a"]}"#,
         ] {
@@ -407,13 +519,13 @@ mod tests {
             "{}",
             r#"{"v":"1","op":"logins","origin":"https://example.com"}"#,
             r#"{"v":-1,"op":"logins"}"#,
-            r#"{"v":2}"#,
-            r#"{"v":2,"op":"fill"}"#,
-            r#"{"v":2,"op":"logins"}"#,
-            r#"{"v":2,"op":"logins","origin":7}"#,
-            r#"{"v":2,"op":"logins","origin":"file:///etc/passwd"}"#,
-            r#"{"v":2,"op":"logins","origin":"example.com"}"#,
-            r#"{"v":2,"op":"logins","origin":""}"#,
+            r#"{"v":3}"#,
+            r#"{"v":3,"op":"fill"}"#,
+            r#"{"v":3,"op":"logins"}"#,
+            r#"{"v":3,"op":"logins","origin":7}"#,
+            r#"{"v":3,"op":"logins","origin":"file:///etc/passwd"}"#,
+            r#"{"v":3,"op":"logins","origin":"example.com"}"#,
+            r#"{"v":3,"op":"logins","origin":""}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -444,7 +556,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({
-                "v": 2,
+                "v": 3,
                 "ok": true,
                 "logins": [
                     {
@@ -467,16 +579,16 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&mismatch).unwrap(),
             json!({
-                "v": 2,
+                "v": 3,
                 "ok": false,
                 "error": "version_mismatch",
-                "detail": "client sent v1; this daemon speaks v2",
+                "detail": "client sent v1; this daemon speaks v3",
             })
         );
         let value = serde_json::to_value(Response::Error(Error::MalformedRequest)).unwrap();
         assert_eq!(
             value,
-            json!({"v": 2, "ok": false, "error": "malformed_request"})
+            json!({"v": 3, "ok": false, "error": "malformed_request"})
         );
         for (error, code) in [
             (Error::NoDisplay, "no_display"),
@@ -490,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_fill_request_names_an_origin_an_entry_and_fields() {
-        let line = r#"{"v":2,"op":"fill","origin":"https://example.com","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","fields":["username","password","totp"]}"#;
+        let line = r#"{"v":3,"op":"fill","origin":"https://example.com","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","fields":["username","password","totp"]}"#;
 
         assert_eq!(
             decode_request(line),
@@ -507,16 +619,16 @@ mod tests {
     #[test]
     fn a_fill_request_that_is_missing_something_or_names_another_field_is_malformed() {
         for line in [
-            r#"{"v":2,"op":"fill","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","fields":["password"]}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000"}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"not a uuid","fields":["password"]}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["notes"]}"#,
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["Password"]}"#,
+            r#"{"v":3,"op":"fill","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","fields":["password"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000"}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"not a uuid","fields":["password"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["notes"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["Password"]}"#,
             // Nothing asked for: not a fill, so not activity.
-            r#"{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":[]}"#,
-            r#"{"v":2,"op":"fill","origin":"ftp://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
+            r#"{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":[]}"#,
+            r#"{"v":3,"op":"fill","origin":"ftp://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -524,7 +636,7 @@ mod tests {
 
     #[test]
     fn an_unlock_request_names_an_origin_and_a_database() {
-        let line = r#"{"v":2,"op":"unlock","origin":"https://example.com","db":"work"}"#;
+        let line = r#"{"v":3,"op":"unlock","origin":"https://example.com","db":"work"}"#;
 
         assert_eq!(
             decode_request(line),
@@ -534,10 +646,10 @@ mod tests {
             }))
         );
         for line in [
-            r#"{"v":2,"op":"unlock","db":"work"}"#,
-            r#"{"v":2,"op":"unlock","origin":"https://example.com"}"#,
-            r#"{"v":2,"op":"unlock","origin":"file:///x","db":"work"}"#,
-            r#"{"v":2,"op":"unlock","origin":"https://example.com","db":7}"#,
+            r#"{"v":3,"op":"unlock","db":"work"}"#,
+            r#"{"v":3,"op":"unlock","origin":"https://example.com"}"#,
+            r#"{"v":3,"op":"unlock","origin":"file:///x","db":"work"}"#,
+            r#"{"v":3,"op":"unlock","origin":"https://example.com","db":7}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -547,7 +659,7 @@ mod tests {
     fn an_unlock_answers_ok_and_nothing_else() {
         assert_eq!(
             serde_json::to_value(Response::Unlocked).unwrap(),
-            json!({"v": 2, "ok": true})
+            json!({"v": 3, "ok": true})
         );
     }
 
@@ -561,7 +673,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Response::Error(failed)).unwrap(),
             json!({
-                "v": 2,
+                "v": 3,
                 "ok": false,
                 "error": "unlock_failed",
                 "db": "work",
@@ -578,7 +690,7 @@ mod tests {
 
     #[test]
     fn a_search_request_names_an_origin_and_a_query() {
-        let line = r#"{"v":2,"op":"search","origin":"https://example.com","query":"git hub"}"#;
+        let line = r#"{"v":3,"op":"search","origin":"https://example.com","query":"git hub"}"#;
 
         assert_eq!(
             decode_request(line),
@@ -589,7 +701,7 @@ mod tests {
         );
         // An empty query is a request, answered with nothing.
         assert!(
-            decode_request(r#"{"v":2,"op":"search","origin":"https://example.com","query":""}"#)
+            decode_request(r#"{"v":3,"op":"search","origin":"https://example.com","query":""}"#)
                 .is_ok()
         );
     }
@@ -597,20 +709,20 @@ mod tests {
     #[test]
     fn a_search_request_that_is_missing_something_or_asks_too_much_is_malformed() {
         let too_long = format!(
-            r#"{{"v":2,"op":"search","origin":"https://example.com","query":"{}"}}"#,
+            r#"{{"v":3,"op":"search","origin":"https://example.com","query":"{}"}}"#,
             "a".repeat(MAX_QUERY_LEN + 1)
         );
         let longest = format!(
-            r#"{{"v":2,"op":"search","origin":"https://example.com","query":"{}"}}"#,
+            r#"{{"v":3,"op":"search","origin":"https://example.com","query":"{}"}}"#,
             "a".repeat(MAX_QUERY_LEN)
         );
         assert!(decode_request(&longest).is_ok());
         for line in [
             too_long.as_str(),
-            r#"{"v":2,"op":"search","query":"x"}"#,
-            r#"{"v":2,"op":"search","origin":"https://example.com"}"#,
-            r#"{"v":2,"op":"search","origin":"https://example.com","query":7}"#,
-            r#"{"v":2,"op":"search","origin":"file:///x","query":"x"}"#,
+            r#"{"v":3,"op":"search","query":"x"}"#,
+            r#"{"v":3,"op":"search","origin":"https://example.com"}"#,
+            r#"{"v":3,"op":"search","origin":"https://example.com","query":7}"#,
+            r#"{"v":3,"op":"search","origin":"file:///x","query":"x"}"#,
         ] {
             assert_eq!(decode_request(line), Err(Error::MalformedRequest), "{line}");
         }
@@ -620,7 +732,7 @@ mod tests {
     fn a_fill_says_whether_a_search_found_the_entry_and_by_default_none_did() {
         let line = |extra: &str| {
             format!(
-                r#"{{"v":2,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]{extra}}}"#
+                r#"{{"v":3,"op":"fill","origin":"https://example.com","db":"p","uuid":"00000000-0000-0000-0000-000000000000","fields":["password"]{extra}}}"#
             )
         };
         let from_search = |line: String| match decode_request(&line) {
@@ -664,7 +776,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({
-                "v": 2,
+                "v": 3,
                 "ok": true,
                 "results": [
                     {
@@ -682,7 +794,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(Response::Search(Vec::new())).unwrap(),
-            json!({"v": 2, "ok": true, "results": []})
+            json!({"v": 3, "ok": true, "results": []})
         );
     }
 
@@ -696,7 +808,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({
-                "v": 2,
+                "v": 3,
                 "ok": true,
                 "values": {"password": "hunter2", "totp": "123456"},
             })
@@ -767,10 +879,189 @@ mod tests {
             ),
         ] {
             let value = serde_json::to_value(Response::Error(err)).unwrap();
-            assert_eq!(value["v"], 2);
+            assert_eq!(value["v"], 3);
             assert_eq!(value["ok"], false);
             assert_eq!(value["error"], code);
             assert_eq!(value["db"], "work", "{code}");
+        }
+    }
+
+    fn sign_in_line(site: &str, allow: &str, challenge: &str) -> String {
+        format!(
+            r#"{{"v":3,"op":"passkey_sign_in","origin":"https://gist.github.com","top_origin":"https://gist.github.com","site":"{site}","allow":{allow},"challenge":"{challenge}"}}"#
+        )
+    }
+
+    #[test]
+    fn a_sign_in_request_names_the_origins_the_site_the_allow_list_and_the_challenge() {
+        let line = sign_in_line("github.com", r#"["AQID","-_-_"]"#, "BAUG");
+
+        assert_eq!(
+            decode_request(&line),
+            Ok(Request::PasskeySignIn(SignInRequest {
+                origin: origin("https://gist.github.com"),
+                top_origin: origin("https://gist.github.com"),
+                site: "github.com".to_string(),
+                allow: vec![vec![1, 2, 3], vec![0xfb, 0xff, 0xbf]],
+                challenge: vec![4, 5, 6],
+            }))
+        );
+        // No credential id on the list is a site that named none, and an empty
+        // challenge is a challenge.
+        let line = sign_in_line("github.com", "[]", "");
+        let Ok(Request::PasskeySignIn(request)) = decode_request(&line) else {
+            panic!("not a sign-in");
+        };
+        assert!(request.allow.is_empty() && request.challenge.is_empty());
+    }
+
+    /// A field this build doesn't know is ignored, as it is in every request.
+    #[test]
+    fn a_sign_in_request_with_a_field_this_build_does_not_know_is_still_one() {
+        let line = sign_in_line("github.com", "[]", "AQID").replace(
+            r#""op":"passkey_sign_in","#,
+            r#""op":"passkey_sign_in","waiting":true,"#,
+        );
+        assert!(matches!(
+            decode_request(&line),
+            Ok(Request::PasskeySignIn(_))
+        ));
+    }
+
+    /// Base64url is read as the alphabet writes it, and nothing else: no
+    /// padding, no other alphabet, no white space, and no bits left over.
+    #[test]
+    fn the_challenge_and_the_ids_are_strict_base64url() {
+        for bad in [
+            "AQI=",
+            "AQ==",
+            "+/+/",
+            "AQ ID",
+            " AQID",
+            "AQID\n",
+            "A",
+            "AB",
+            "AQID!",
+            "\u{e9}\u{e9}",
+        ] {
+            assert_eq!(
+                decode_request(&sign_in_line("github.com", "[]", bad)),
+                Err(Error::MalformedRequest),
+                "challenge {bad:?}"
+            );
+            assert_eq!(
+                decode_request(&sign_in_line("github.com", &format!("[{bad:?}]"), "AQID")),
+                Err(Error::MalformedRequest),
+                "id {bad:?}"
+            );
+        }
+        // One bad id is a bad request, whatever else is on the list.
+        assert_eq!(
+            decode_request(&sign_in_line("github.com", r#"["AQID","AQI="]"#, "AQID")),
+            Err(Error::MalformedRequest)
+        );
+    }
+
+    #[test]
+    fn a_sign_in_request_that_is_missing_something_or_has_the_wrong_kind_of_it_is_malformed() {
+        let good = sign_in_line("github.com", "[]", "AQID");
+        for field in ["origin", "top_origin", "site", "allow", "challenge"] {
+            let mut value: serde_json::Value = serde_json::from_str(&good).unwrap();
+            value.as_object_mut().unwrap().remove(field);
+            assert_eq!(
+                decode_request(&value.to_string()),
+                Err(Error::MalformedRequest),
+                "without {field}"
+            );
+        }
+        for (field, wrong) in [
+            ("origin", json!("file:///etc/passwd")),
+            ("origin", json!("chrome-extension://abc")),
+            ("top_origin", json!("github.com")),
+            ("top_origin", json!(7)),
+            ("site", json!(["github.com"])),
+            ("site", json!(null)),
+            ("allow", json!("AQID")),
+            ("allow", json!([7])),
+            ("allow", json!(null)),
+            ("challenge", json!(["AQID"])),
+            ("challenge", json!(7)),
+        ] {
+            let mut value: serde_json::Value = serde_json::from_str(&good).unwrap();
+            value[field] = wrong.clone();
+            assert_eq!(
+                decode_request(&value.to_string()),
+                Err(Error::MalformedRequest),
+                "{field} {wrong}"
+            );
+        }
+    }
+
+    /// The version is the browser protocol's, and a request of another says
+    /// so, whichever way it differs.
+    #[test]
+    fn a_sign_in_request_of_another_version_is_told_so() {
+        for v in [2, 4] {
+            let line = sign_in_line("github.com", "[]", "AQID")
+                .replace(r#""v":3"#, &format!(r#""v":{v}"#));
+            assert_eq!(
+                decode_request(&line),
+                Err(Error::VersionMismatch { client_v: v })
+            );
+        }
+        assert_eq!(VERSION, 3);
+    }
+
+    /// The five answers are base64url without padding, in this order, beside
+    /// the version and `ok`.
+    #[test]
+    fn a_sign_in_answers_with_its_five_parts_in_base64url() {
+        let answer = Response::PasskeySignIn(SignedIn {
+            credential_id: vec![0xfb, 0xff, 0xbf],
+            client_data: b"{}".to_vec(),
+            authenticator_data: vec![1, 2, 3, 4],
+            signature: vec![5, 6],
+            user_handle: vec![7],
+        });
+
+        assert_eq!(
+            serde_json::to_string(&answer).unwrap(),
+            r#"{"v":3,"ok":true,"credential_id":"-_-_","client_data":"e30","authenticator_data":"AQIDBA","signature":"BQY","user_handle":"Bw"}"#
+        );
+    }
+
+    /// What a sign-in holds is not shown by its `Debug`, only how long it is.
+    #[test]
+    fn a_signed_in_is_never_shown_by_debug() {
+        let signed = SignedIn {
+            credential_id: b"CREDENTIAL-ID".to_vec(),
+            client_data: b"CLIENT-DATA".to_vec(),
+            authenticator_data: vec![0; 37],
+            signature: b"SIGNATURE".to_vec(),
+            user_handle: b"USER-HANDLE".to_vec(),
+        };
+
+        let shown = format!("{:?}", Response::PasskeySignIn(signed));
+
+        for content in ["CREDENTIAL-ID", "SIGNATURE", "USER-HANDLE", "CLIENT-DATA"] {
+            assert!(!shown.contains(content), "{shown}");
+        }
+    }
+
+    /// The four errors a sign-in adds carry no database and no detail, and
+    /// `not_found` is the code of two of them.
+    #[test]
+    fn the_errors_of_a_sign_in_have_their_codes_and_say_nothing_else() {
+        for (error, code) in [
+            (Error::NoPasskey, "not_found"),
+            (Error::SiteMismatch, "site_mismatch"),
+            (Error::AnotherAuthenticator, "another_authenticator"),
+            (Error::Refused, "refused"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(Response::Error(error)).unwrap(),
+                json!({"v": 3, "ok": false, "error": code})
+            );
         }
     }
 

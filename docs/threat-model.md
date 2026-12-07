@@ -25,7 +25,7 @@ files decrypted in memory. It has five front ends:
 | --- | --- |
 | Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
-| Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), and an unlock of a database that serves logins, asked on screen (`unlock`). It exists unless every database opts out of serving logins |
+| Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen (`passkey_sign_in`). It exists when a database serves logins or passkeys |
 | Tray | A status icon on the session bus: lock state, and a menu to lock and unlock |
 | Lock triggers | logind on the system bus (screen lock, suspend), an idle timer per database, and a vault file that changed on disk |
 
@@ -365,7 +365,10 @@ for a channel and G-4 for anything persistent:
      operation log names the operation, the database and how it ended. Of a
      vault it carries an entry's UUID and, for a `copy` or a `fill`, the
      names of the fields and the entry's unprotected title, never the site
-     a fill was for; of an SSH key, its
+     a fill was for; of a passkey sign-in that was signed or was refused
+     after its prompt was up, the site's id (the host the request asked to
+     sign in to, not an entry's URL), never the account, the entry's title
+     or the credential id; of an SSH key, its
      fingerprint and the name config gives it. Nothing else from a vault is
      logged, at any level (`docs/design.md` § Secrets). A signature's line
      also says what it was for and names the hosts its connection is bound
@@ -397,7 +400,9 @@ for a channel and G-4 for anything persistent:
      control socket or the tray; and when its file is found changed (G-8).
   2. Activity is a successful `list` or `ssh_keys` of that database, a
      successful `copy` or `fill` from it, a successful local signature with
-     one of its keys, and the unlock that installed it. Each database has its
+     one of its keys, a passkey sign-in with one of its passkeys that the
+     user approved on screen and that was signed, and the unlock that
+     installed it. Each database has its
      own idle timer, so using one does not keep another unlocked. `status`,
      `lock`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `passkeys`, `logins`,
      `search`, listing identities, a forwarded signature, and refused or
@@ -539,10 +544,11 @@ for a channel and G-4 for anything persistent:
   § 7.3).
   1. What the extension can ask of kpa is what the browser socket speaks:
      the logins that match an origin, a search of the logins by a typed
-     query, a fill of one of them and an unlock of a database that serves
-     logins. A search answers at most 20 entries, with no title or
+     query, a fill of one of them, an unlock of a database that serves
+     logins and a passkey sign-in, which kpa signs only after the user
+     approves it on screen. A search answers at most 20 entries, with no title or
      username that is protected, and none of a database that opts out. It can't `list`
-     every entry, `copy`, approve a signature or reach a database that opts
+     every entry, `copy`, approve an SSH signature or reach a database that opts
      out, even once a page has taken it over. It can't open a socket
      itself, so the socket bounds it.
   2. Nothing of the extension runs in a page until the user opens its popup
@@ -1214,7 +1220,7 @@ entry, or that says so and skips more than the URL rule.
 Response: the extension's only way to kpa is native messaging to
 `kpa-browser-host`, which the browser starts only for the extension the
 host manifest names and which relays to the browser socket alone, without
-reading what it relays. The socket speaks four ops and nothing of
+reading what it relays. The socket speaks five ops and nothing of
 `control`'s. The host takes no arguments and ignores the browser's, since
 any process of the user could start it with any. The background answers
 the popup only: a message from a tab, or from a page of the extension

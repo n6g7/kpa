@@ -14,7 +14,10 @@ the host is `src/bin/kpa-browser-host.rs`, and the extension is
 It follows `copy`'s rules ([`headless.md`](./headless.md) § 5): a secret
 leaves only for a requester on the desktop, while the display session is
 active and unlocked, and a fill asks nothing more of the user than a
-`copy` does. A locked database is unlocked on demand, on screen.
+`copy` does. A locked database is unlocked on demand, on screen. The same
+socket signs a page in to a site with a passkey a database holds, once the
+user has approved it on screen (§ 7.5). The extension doesn't send that
+request yet.
 
 ## 1. Overview
 
@@ -552,7 +555,9 @@ version, is answered as such wherever it comes from; nothing is listed
 either way. A `logins` or `fill` that decodes reads the gate when it
 arrives, as `copy` does: a fill never waits on a prompt, so a screen that
 locks after the check doesn't stop that fill, and the next request is
-`no_display`. An `unlock` answers an unknown database, one that opts out
+`no_display`. A `passkey_sign_in` that decodes reads it before anything
+else, and nothing of a database is read for a requester it turns away
+(§ 7.5). An `unlock` answers an unknown database, one that opts out
 and one whose unlock is under way before it reads the gate, as `kpa
 unlock` does, since a requester outside the desktop could read the config
 for the same. Its gate comes once the unlock has its token (§ 5.6).
@@ -609,7 +614,10 @@ database, so such a file has no `detail`.
   does. A `logins` request doesn't, so opening the popup on page after
   page keeps no database unlocked.
 - kpa keeps nothing per fill, so a lock has nothing of the browser front
-  end's to end but an unlock prompt.
+  end's to end but an unlock prompt and an approval prompt (§ 7.5).
+- A passkey sign-in counts as activity for its database when the user
+  approved it on screen and it was signed. A refusal, a request handed back
+  to the browser and an approval that wasn't answered don't.
 - A fill is logged at `info` as a copy is: the fields, the entry's title
   and the database (`filled username, password of "Shop" from "personal"`),
   the entry's uuid standing in for a protected title. The site isn't
@@ -619,6 +627,15 @@ database, so such a file has no `detail`.
   it isn't logged and isn't activity. A fill of a searched entry says so in
   its line (`filled password of "Shop" from "personal", found by search`),
   still without the site.
+- A passkey sign-in that was signed is logged at `info`, and one refused
+  after the approval prompt was up at `warn`, each with the site's id, the
+  database and how it ended (`passkey sign-in signed: github.com in
+  "personal", approved on screen`). The site is the one thing of a sign-in
+  that is logged: it is the host the user asked to sign in to, the request's
+  and not the entry's, and a request kpa hands back to the browser is logged
+  at `debug` only and without it: a client is expected to send kpa the
+  passkey requests of every site, and the log is no record of them. Never
+  the account's name, the entry's title or a credential id.
 - A fill or an unlock that fails is a `warn` with its error and database,
   never the site, as a failed copy is. A request rejected as malformed or
   of another version is a `warn` too; `no_display` isn't logged.
@@ -916,8 +933,9 @@ and to take the answer, and a cap on concurrent connections. The
 file descriptor is `malformed_request`: the host passes none.
 
 Its path is fixed (`frontends::browser::socket_path`), so the host finds it
-with no config. It exists unless every database sets
-`serve_logins = false`, and failing to bind it stops `kpa serve`, as the
+with no config. It exists when a database serves logins or passkeys, so
+unless every database sets `serve_logins = false` and none sets
+`serve_passkeys = true`, and failing to bind it stops `kpa serve`, as the
 agent's socket does. With no absolute `$XDG_RUNTIME_DIR`, where the host
 looks, `kpa serve` starts without it: headless setups run that way. The
 opening lines of `kpa serve` give the socket's path or say why there is
@@ -926,19 +944,19 @@ none.
 It is a socket and a front end of its own, not more `control` ops, for two
 reasons:
 
-- **It is all the extension can reach.** The host relays without reading
-  (§ 7.2), so whatever the socket answers, the extension can ask: on the
-  browser socket, a site's logins, a search, a fill and an unlock. A
-  search answers at most 20 entries of the unlocked databases that serve
-  logins for a typed query, with what the popup shows of each: no title or
-  username the user marked protected, no URL of theirs but its host when it
-  matches the page, and no database that opts out. On `control` it
-  could also ask for `list`, every entry's title and username, those of
-  databases that opt out included, and `ssh_approve`. The extension can't
-  open a socket itself, so what this socket speaks bounds what the
-  extension can do, even one a page has taken over. On one socket the
-  daemon couldn't bound it, since kpa can't tell the host's connections
-  from the CLI's ([`threat-model.md`](./threat-model.md) NG-1).
+- **It is all the extension can reach.** The host relays without reading (§
+  7.2), so whatever the socket answers, the extension can ask: on the browser
+  socket, a site's logins, a search, a fill, an unlock and a passkey sign-in,
+  which kpa signs only once the user has approved it on screen. A search
+  answers at most 20 entries of the unlocked databases that serve logins for a
+  typed query, with what the popup shows of each: no title or username the user
+  marked protected, no URL of theirs but its host when it matches the page, and
+  no database that opts out. On `control` it could also ask for `list`, every
+  entry's title and username, those of databases that opt out included, and
+  `ssh_approve`. The extension can't open a socket itself, so what this socket
+  speaks bounds what the extension can do, even one a page has taken over. On
+  one socket the daemon couldn't bound it, since kpa can't tell the host's
+  connections from the CLI's ([`threat-model.md`](./threat-model.md) NG-1).
 - **It has a version of its own.** `control` refuses a request of another
   version ([`protocol.md`](./protocol.md) § Version), which suits a CLI
   installed with its daemon. The extension updates apart from kpa
@@ -957,11 +975,14 @@ the control socket.
 | `search` | `origin`, `query`: at most 256 bytes | `results`: at most 20, each with a login's `db`, `uuid`, `title`, `username` and `has`, the `host` of its URL (left out when there is none to show) and `matches_origin` |
 | `fill` | `origin`, `db`, `uuid`, `fields`: some of `username`, `password`, `totp`, and `from_search`, false unless given | `values`: each asked field's value, `totp` being the current code |
 | `unlock` | `origin`, `db` | once the database is unlocked; a database that is unlocked already answers at once |
+| `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge` | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle`, each base64url without padding |
 
-An `op` or a field this build doesn't know, and an origin that isn't one
-(§ 4.1), is `malformed_request`. So is a `fill` for no field: an answered
-fill counts as activity, and one that fills nothing would keep a database
-unlocked for nothing. A field named twice in `fields` is answered once.
+An `op` this build doesn't know, a field that is missing or of the wrong
+kind, and an origin that isn't one (§ 4.1), is `malformed_request`. A field
+this build doesn't know is ignored. A `fill` for no field is
+`malformed_request`: an answered fill counts as activity, and one that fills
+nothing would keep a database unlocked for nothing. A field named twice in
+`fields` is answered once.
 
 A `search` looks through the unlocked databases that serve logins, and
 finds an entry under the conditions `logins` offers it under, except its
@@ -978,6 +999,9 @@ protected one included. The `host` is that of the URL that matches the
 page, a protected one included, else of the first URL that isn't
 protected. A search is a read: it counts as no activity. The gate is
 `logins`'s.
+
+**`passkey_sign_in`** signs a page in to a site with a passkey a database
+holds (§ 7.5).
 
 `fill` checks again that the entry is offered for the origin (§ 4.4), with
 the rule `logins` uses, or, with `from_search`, that it can be filled at
@@ -1001,17 +1025,20 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `no_display` | the gate (§ 5.5); names no database |
 | `unknown_db` | the database isn't configured, or sets `serve_logins = false` |
 | `locked`, `stale` | the database is locked, or its file changed since its unlock and it is locked now |
-| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill |
+| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it (§ 7.5), which names no database |
 | `field_empty` | `fill` names a field the entry lacks, or a seed that makes no code |
 | `unlock_in_progress` | another unlock of the database is asking for the password |
 | `prompt_cancelled` | the unlock's prompt ended without a password: dismissed, unanswered in time, or ended by a lock |
 | `wrong_credentials` | the password or keyfile doesn't open the database |
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
+| `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
+| `another_authenticator` | the user chose `Use another authenticator` in the approval prompt (§ 7.5) |
+| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
 
 **The version.** `v` is this protocol's own, a number that changes when a
-request or an answer does: kpa speaks 2. The extension
+request or an answer does: kpa speaks 3. The extension
 and kpa update separately, so a request with another `v` is answered with
 the one kpa speaks, whatever else it holds, and the popup says which side
 to update. A request of another version is told so even when its `op` is
@@ -1042,16 +1069,109 @@ answering). A `version_mismatch` carries the extension's own version as
 `extension_v`. The content script's `refresh-badge`, and the `has-login-form`
 and `stop` messages the background sends it, are the badge's (§ 5.8).
 
+### 7.5 Signing in with a passkey
+
+A passkey is what a KeePass client stores on an entry, which may be a login
+too (`kpa passkeys` lists what kpa reads of them; [`protocol.md`](./protocol.md)
+has the attributes). `passkey_sign_in` answers a page's WebAuthn request for
+one. The extension doesn't send it yet: what this section says of a client is
+what the protocol expects of one. The request carries the page's `origin` and
+the tab's `top_origin`, the
+relying party's id as the page named it (`site`, text kpa takes as it is and
+compares byte for byte), the credential ids the site accepts (`allow`, none
+if it named none) and the `challenge` to sign. `allow` and `challenge` are
+base64url without padding, read strictly: another alphabet, padding, white
+space or bits left over is `malformed_request`. The request is one line under
+the socket's cap of 64 KiB, which bounds the list. kpa goes through it in
+this order:
+
+1. **The gate** (§ 5.5), read first: a requester outside the desktop, or a
+   display session that isn't active and unlocked, is `no_display`, and
+   nothing of any database is read for it.
+2. **The origin and the site.** kpa serves an `https` origin, or an `http`
+   one whose host is `localhost` or a name under it, which browsers treat as
+   secure without TLS; a frame whose origin is the tab's, in scheme, host
+   and port; and a `site` that is the origin's host or one of its parent
+   domains, on a label boundary (`github.com` from `gist.github.com`, never
+   from `evilgithub.com`). A host that is an IP address has no site's id.
+   Anything else is `site_mismatch`: kpa signs nothing, and a client is
+   expected to leave the request to the browser, which refuses it or applies
+   its own rules. There is no public suffix list: a browser doesn't let a
+   page use a public suffix as its site's id, so no passkey a browser made
+   has one, and one a vault holds for it was made by whoever wrote the entry.
+   An origin that isn't `http` or `https` is `malformed_request`, as for
+   every request. `site` is compared as the page named it, so one that isn't
+   in the form a host is read in (lower case, no trailing dot, an IDN host as
+   punycode) is never the host's or a parent of it.
+3. **The candidates**: the passkeys of the unlocked databases that set
+   `serve_passkeys`, in config order and then entry order, whose site id
+   equals `site` byte for byte (no subdomain or suffix matching: a passkey
+   is for the site it was made for) and whose credential id is on `allow` if
+   there is one. kpa reads a passkey's private key only for those whose
+   attributes answer, to know it can sign, and drops it at once. A
+   credential id found twice is one candidate, the first; a locked or
+   changed database has none. With none, the answer is `not_found`, with no
+   prompt.
+4. **The approval**, on screen only, by `passkeys.confirm_prompt` (§ 8), a
+   dmenu-style program given the choices on stdin, one per line, which prints
+   the one chosen. One candidate: `Approve sign-in to github.com as
+   "alice"?`, with the lines `Allow`, `Use another authenticator` and `Deny`.
+   Several: `Sign in to github.com with which account?`, with a line
+   `alice [personal]` for each, then `Use another authenticator` and `Deny`.
+   At most 20 accounts are listed, the first in config order and then entry
+   order: a longer list would be no use to choose from, and every line goes to
+   the program before it answers. A line equal to an earlier one is
+   numbered (`alice [personal] (2)`), so every line is distinct and none can
+   equal `Deny`; the answer is matched against the lines kpa wrote, never
+   parsed, and any other output, a failed exit or no output is a refusal.
+   The prompt data is `v`, `site`, and `accounts`, a list of `{"name",
+   "database"}` in the order of the lines. Names are escaped as every string
+   of the prompt data is, and cut to 40 bytes for an account's name and 24 for
+   a database's, limits chosen rather than measured; the site is shown
+   whole. `Use another authenticator` is `another_authenticator`, which tells
+   a client to leave the request to the browser, as if kpa had no passkey for
+   the site. The prompt shares the queue of every other
+   prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
+   of any database a candidate is in.
+5. **The signature**, in the unlock the passkey was found in: if the
+   database was locked since, or locked and unlocked again, the answer is
+   `refused` and nothing is signed. The assertion is the credential id, the
+   authenticator data (the SHA-256 of the site, the flags and a signature
+   counter of 0), the signature and the user handle. User presence and user
+   verification are set on every sign-in: kpa's basis is the unlocked
+   database and the approval. Backup eligibility and backup state are the
+   entry's (`KPEX_PASSKEY_FLAG_BE` and `KPEX_PASSKEY_FLAG_BS`, `1` or `true`
+   in any case sets one, a missing attribute sets it too, and a passkey is
+   only backed up if it can be). The signature is ASN.1 DER for ES256, the
+   raw 64 bytes for EdDSA, PKCS#1 v1.5 with SHA-256 for RS256, over the
+   authenticator data and the SHA-256 of the client data. The client data is
+   written by kpa, not the page: `{"type":"webauthn.get","challenge":"…",
+   "origin":"https://github.com","crossOrigin":false}`, with the challenge as
+   base64url and the origin as kpa checked it, so a site rejects an
+   assertion relayed from a page of another origin.
+
+`refused` is a deny, a prompt that was cancelled, timed out, or couldn't be
+run, and a lock before the signature. The answer carries no database and no
+detail. A refusal never signs, and the private key is parsed for each
+signature and zeroized when it is dropped.
+
 ## 8. Configuration
 
 | Setting | Where | Default | Meaning |
 | --- | --- | --- | --- |
 | `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
+| `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen (§ 7.5) |
+| `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The approval program, dmenu style (§ 7.5) |
+| `confirm_prompt_timeout` | `[passkeys]` | `prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
 
 ```toml
+[passkeys]
+confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAGE\""]
+
 [[database]]
 name = "personal"
 path = "~/vaults/personal.kdbx"
+serve_passkeys = true       # also sign in to sites with its passkeys
 
 [[database]]
 name = "work"
@@ -1059,10 +1179,14 @@ path = "~/vaults/work.kdbx"
 serve_logins = false        # never offered or filled in a browser
 ```
 
-An unknown key in `[[database]]` is a config error naming it: a misspelt
-`serve_logins` would otherwise serve the database it was meant to keep
-out. When every database sets `serve_logins = false`, kpa opens no browser
-socket. [`config.example.toml`](../config.example.toml) documents the key.
+An unknown key in `[[database]]` or `[passkeys]` is a config error naming it:
+a misspelt `serve_logins` would otherwise serve the database it was meant to
+keep out. `serve_logins` and `serve_passkeys` are apart: a database can serve
+either, both or neither. When every database sets `serve_logins = false` and
+none sets `serve_passkeys = true`, kpa opens no browser socket. Without
+`passkeys.confirm_prompt`, `kpa serve` refuses to start once a database sets
+`serve_passkeys`. [`config.example.toml`](../config.example.toml) documents
+the keys.
 
 ## 9. Installing
 
@@ -1268,9 +1392,10 @@ everything it can do to the fields the extension reads and fills.
   desktop while the display session is active and unlocked. No other
   response on any socket carries a secret.
 - **The extension reaches only what the socket speaks** (G-16.1): a site's
-  logins, a search, a fill and an unlock. It can't `list`, `copy` or `ssh_approve`,
-  and can't reach a database that opts out, even once a page has taken it
-  over.
+  logins, a search, a fill, an unlock and a passkey sign-in, which kpa signs
+  only after the user approves it on screen. It can't `list`, `copy` or
+  `ssh_approve`, and can't reach a database that opts out, even once a page
+  has taken it over.
 - **A page gets only what is filled into it**, after a pick on its own tab
   (G-16.2, G-16.3). It can't start a fill or list logins, and can't tell
   the extension is installed before the popup is opened on its tab, unless
@@ -1286,11 +1411,11 @@ everything it can do to the fields the extension reads and fills.
   nothing. A fill of an entry the user found by a search skips that rule and
   nothing else (§ 5.5).
 - **No prompt where nobody can see it** (G-12.6). An unlock from the popup
-  is asked on screen only, for a requester on the desktop while the display
-  session is active and unlocked.
+  and the approval of a passkey sign-in are asked on screen only, for a
+  requester on the desktop while the display session is active and unlocked.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
-  unlock prompt in flight. The answer's buffers in kpa and in the host are
-  zeroized.
+  unlock prompt and an approval prompt in flight. The answer's buffers in kpa
+  and in the host are zeroized.
 - **Nothing persisted** (G-4). The extension stores on disk only the
   badge's setting (§ 5.8) and keeps in memory, for five minutes, only the
   database and uuid of an entry picked for a username (§ 5.4), none of
@@ -1346,7 +1471,7 @@ subsystem.
 
 | Subsystem | Is | Uses |
 | --- | --- | --- |
-| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the host's relay, and `kpa browser register` | `databases`, `otp`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
+| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in, the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
 
 ```
 src/
@@ -1360,6 +1485,8 @@ src/
     search.rs           the search: its results and their order
     fill.rs             the fill
     unlock.rs           the unlock from the popup, and its message
+    passkeys/           the passkey sign-in: the site check, the client data, the candidates,
+                        the approval prompt and the flow
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register.rs         the host manifests, and the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
@@ -1393,16 +1520,25 @@ nix/
   through `Entry::fields()` like any reader: the `URL` and `KP2A_URL*`
   fields, the title and username, and which of username, password and seed
   an entry has (`otp::has_seed`, with `otp::code` making the code).
-- **`config`** has `serve_logins` on `[[database]]`, which refuses unknown
-  keys. It finds its default file, and expands `~/`, through `paths`, whose
-  `home_dir` and `config_dir` the browser directories use too.
+- **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, and
+  the `[passkeys]` table, which refuse unknown keys. It finds its default file,
+  and expands `~/`, through `paths`, whose `home_dir` and `config_dir` the
+  browser directories use too.
 - **`transport`** serves the control and the browser sockets: a front end
   gives it a `Handler`. `authz::may_receive_secret`, the gate `copy` and a
   fill share, is `authz`'s.
 - **`hardening`** holds the call that forbids core dumps, which both
   binaries make first.
 - **`prompt`**'s data needs no change: a question's data fields are its
-  asker's, and the unlock's `site` is the browser front end's.
+  asker's, and the unlock's `site` is the browser front end's. A question
+  can offer lines to pick among, and `ChoiceProgram` writes them to the
+  approval program's stdin and answers with the index of the line it
+  prints.
+- **`cancel`** has a token that is cancelled once any of several is, so an
+  approval prompt that lists the passkeys of several databases ends when
+  any of them locks.
+- **`passkeys`** finds the passkeys that answer a request, reading a private
+  key only for those, and signs: it knows nothing of browsers.
 - **Portability.** The socket, the host and the extension are OS-neutral.
   Who is asking goes through the request-origin seam
   ([`portability.md`](./portability.md)); the socket's path is
@@ -1453,6 +1589,13 @@ nix/
   rewritten, a manifest that is a link left alone while the others are
   written, no host on `PATH`, no browser installed, and one browser failing
   without stopping the others.
+- **Passkey sign-in**: the origin rules, the client data's exact bytes,
+  each algorithm's assertion checked against the public key, one candidate
+  and several, an allow list, the cap of 20 accounts, a deny, a timeout,
+  another authenticator, a program that prints a line kpa didn't offer or
+  fails to run, the gate, a lock while the prompt is up, a lock between the
+  approval and the signature, and the log lines
+  (`src/frontends/browser/passkeys/`, `tests/browser.rs`, `tests/log.rs`).
 - **Fuzzing**: `browser_request` drives the socket's decoder, and
   `browser_host_frames` the relay with arbitrary stdin bytes.
 - **The extension**: `node --test "extension/test/*.test.js"`, with Node's

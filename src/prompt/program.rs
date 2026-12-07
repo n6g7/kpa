@@ -1,6 +1,7 @@
 //! The external-program backends: [`SecretProgram`] runs a dmenu-style
 //! prompt program and reads what it prints; [`ConfirmProgram`] offers one
-//! `Allow` and `Deny` and reads which it chose.
+//! `Allow` and `Deny` and reads which it chose; [`ChoiceProgram`] offers the
+//! lines of its question and reads which one it chose.
 //!
 //! The prompt program's argv runs exactly as configured; what the prompt is
 //! about reaches it through the `KPA_PROMPT_MESSAGE` environment variable
@@ -119,6 +120,52 @@ impl Backend<ConfirmAnswer> for ConfirmProgram {
     }
 }
 
+/// Asks which of several lines to take by running a dmenu-style program, such
+/// as the passkey approval prompt (`passkeys.confirm_prompt`): the question's
+/// [`choices`](Question::choices) go to its stdin, one per line, and the line
+/// it prints is the answer, as that line's index. A line that is none of the
+/// choices, as when the program prints something of its own or a line kpa
+/// didn't offer, is [`PromptOutcome::Cancelled`]: the user picked nothing kpa
+/// can act on. Otherwise run as [`SecretProgram`] runs its own.
+pub struct ChoiceProgram {
+    argv: Vec<String>,
+}
+
+impl ChoiceProgram {
+    pub fn new(argv: Vec<String>) -> ChoiceProgram {
+        ChoiceProgram { argv }
+    }
+}
+
+impl Backend<usize> for ChoiceProgram {
+    fn is_queued(&self) -> bool {
+        true
+    }
+
+    fn show(
+        &self,
+        question: &Question,
+        deadline: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> std::io::Result<PromptOutcome<usize>> {
+        let mut lines = question.choices.join("\n");
+        lines.push('\n');
+        let outcome = run(
+            &self.argv,
+            question,
+            deadline,
+            cancel,
+            Some(lines.as_bytes()),
+        )?;
+        Ok(outcome.and_then(|printed| {
+            question
+                .choices
+                .iter()
+                .position(|choice| choice == printed.as_str())
+        }))
+    }
+}
+
 /// Runs `argv` with `question`'s message and data in its environment, and
 /// reads what it prints. The data is the question's with `v`, the version of
 /// this contract, added. `stdin`, when given, is written before anything is
@@ -160,8 +207,10 @@ fn run(
         .spawn()?;
 
     if let Some(bytes) = stdin {
-        // Choices are a few short lines — small enough that this never
-        // blocks waiting for the child to start reading.
+        // Their asker keeps the lines few and short: the passkey prompt has at
+        // most 22, of at most 72 bytes each, under 2 KiB, which a pipe holds
+        // many times over (64 KiB on Linux), so this never blocks waiting for
+        // the child to start reading.
         if let Some(mut child_stdin) = child.stdin.take() {
             let _ = child_stdin.write_all(bytes);
         }
@@ -338,6 +387,185 @@ mod tests {
             );
         }
         assert!(matches!(approval("exit 1"), Ok(PromptOutcome::Cancelled)));
+    }
+
+    /// Runs `script` as the choice prompt, offering `lines`.
+    fn pick(script: &str, lines: &[&str]) -> std::io::Result<PromptOutcome<usize>> {
+        let source = CancelSource::new();
+        ChoiceProgram::new(sh(script)).show(
+            &question("test message").with_choices(lines.iter().copied()),
+            None,
+            &source.token(),
+        )
+    }
+
+    /// The answer is the index of the line the program printed.
+    #[test]
+    fn a_choice_prompt_answers_with_the_index_of_the_line_it_printed() {
+        let _spawning = spawn_lock();
+        let lines = ["alice [personal]", "bob [personal]", "Use another", "Deny"];
+        for (script, expected) in [
+            ("sed -n 1p", 0),
+            ("sed -n 2p", 1),
+            ("sed -n 4p", 3),
+            ("echo 'bob [personal]'", 1),
+            ("printf 'Deny\\r\\n'", 3),
+            ("printf Deny", 3),
+        ] {
+            assert!(
+                matches!(pick(script, &lines), Ok(PromptOutcome::Answer(i)) if i == expected),
+                "{script}"
+            );
+        }
+    }
+
+    /// A line kpa didn't offer is no choice, however close it is to one. The
+    /// match is whole and exact.
+    #[test]
+    fn a_choice_prompt_takes_no_line_it_did_not_offer() {
+        let _spawning = spawn_lock();
+        let lines = ["alice [personal]", "Deny"];
+        for script in [
+            "echo mallory",
+            "echo deny",
+            "echo 'Deny '",
+            "echo ' Deny'",
+            "echo 'alice'",
+            "echo 'alice [personal] (2)'",
+            "printf 'alice [personal]\\nDeny\\n'",
+            "echo 1",
+            "true",
+            "echo ''",
+        ] {
+            assert!(
+                matches!(pick(script, &lines), Ok(PromptOutcome::Cancelled)),
+                "{script}"
+            );
+        }
+    }
+
+    /// A program that fails is a cancellation, whatever it printed first.
+    #[test]
+    fn a_choice_prompt_that_fails_is_a_cancellation() {
+        let _spawning = spawn_lock();
+        for script in ["exit 1", "echo Deny; exit 1"] {
+            assert!(
+                matches!(pick(script, &["Deny"]), Ok(PromptOutcome::Cancelled)),
+                "{script}"
+            );
+        }
+    }
+
+    /// The lines reach the program on its stdin, one each, in order.
+    #[test]
+    fn the_choices_reach_the_prompt_one_per_line() {
+        let _spawning = spawn_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seen = dir.path().join("stdin");
+        let script = format!("tee '{}' | sed -n 2p", seen.display());
+
+        let outcome = pick(&script, &["alice [personal]", "bob [work]", "Deny"]);
+
+        assert!(
+            matches!(outcome, Ok(PromptOutcome::Answer(1))),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&seen).expect("read"),
+            "alice [personal]\nbob [work]\nDeny\n"
+        );
+    }
+
+    /// The message and the data reach it as they do any program.
+    #[test]
+    fn a_choice_prompt_gets_the_message_and_the_data_too() {
+        let _spawning = spawn_lock();
+        let question = Question::new("Sign in?")
+            .with("site", "example.org")
+            .with_choices(["Allow", "Deny"]);
+        let source = CancelSource::new();
+        let script = format!(
+            "cat >/dev/null; [ \"${PROMPT_MESSAGE_ENV}\" = 'Sign in?' ] && \
+             case \"${PROMPT_DATA_ENV}\" in *'\"site\":\"example.org\"'*) echo Allow;; esac"
+        );
+
+        let outcome = ChoiceProgram::new(sh(&script)).show(&question, None, &source.token());
+
+        assert!(
+            matches!(outcome, Ok(PromptOutcome::Answer(0))),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn an_unanswered_choice_prompt_times_out_and_is_killed() {
+        let _spawning = spawn_lock();
+        let source = CancelSource::new();
+        let started = Instant::now();
+        let outcome = ChoiceProgram::new(sh("sleep 30; echo Deny")).show(
+            &question("test message").with_choices(["Deny"]),
+            Some(Instant::now() + Duration::from_millis(200)),
+            &source.token(),
+        );
+        assert!(matches!(outcome, Ok(PromptOutcome::TimedOut)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cancelling_the_token_interrupts_a_choice_prompt() {
+        let _spawning = spawn_lock();
+        let source = CancelSource::new();
+        let token = source.token();
+        let started = Instant::now();
+        let outcome = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                drop(source);
+            });
+            ChoiceProgram::new(sh("sleep 30; echo Deny")).show(
+                &question("test message").with_choices(["Deny"]),
+                None,
+                &token,
+            )
+        });
+        assert!(matches!(outcome, Ok(PromptOutcome::Interrupted)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_choice_prompt_with_an_empty_command_is_an_error() {
+        let source = CancelSource::new();
+        let outcome = ChoiceProgram::new(Vec::new()).show(
+            &question("test message").with_choices(["Deny"]),
+            None,
+            &source.token(),
+        );
+        assert!(outcome.is_err());
+    }
+
+    /// Through a prompt, the lines are sanitized and made distinct before the
+    /// program sees them, and the answer is matched against what it was shown.
+    #[test]
+    fn a_choice_prompt_matches_the_lines_as_it_showed_them() {
+        let _spawning = spawn_lock();
+        let prompt = Prompt::new(
+            Arc::new(PromptQueue::new()),
+            ChoiceProgram::new(sh("sed -n 2p")),
+            Duration::from_secs(60),
+        );
+        let source = CancelSource::new();
+        let hostile = "al\u{202e}ice [personal]";
+
+        let outcome = prompt.ask(
+            &question("Which?").with_choices([hostile, hostile, "Deny"]),
+            &source.token(),
+        );
+
+        // The second of two equal lines is numbered, and is the one chosen.
+        assert!(
+            matches!(outcome, Ok(PromptOutcome::Answer(1))),
+            "{outcome:?}"
+        );
     }
 
     #[test]

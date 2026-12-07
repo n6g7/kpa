@@ -29,6 +29,7 @@ fn config(name: &str) -> DatabaseConfig {
         path: PathBuf::new(),
         keyfile: None,
         serve_ssh_keys: false,
+        serve_passkeys: false,
         serve_logins: true,
         ssh_keys: Vec::new(),
     }

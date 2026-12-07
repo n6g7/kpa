@@ -164,6 +164,9 @@ impl Serialize for Response {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("passkeys", &report.passkeys)?;
                 map.serialize_entry("skipped", &report.skipped)?;
+                if !report.not_served.is_empty() {
+                    map.serialize_entry("not_served", &report.not_served)?;
+                }
                 if !report.locked.is_empty() {
                     map.serialize_entry("locked", &report.locked)?;
                 }
@@ -352,6 +355,7 @@ mod tests {
                 title: Some("Old forum".to_string()),
                 reason: "an algorithm kpa doesn't sign with".to_string(),
             }],
+            not_served: vec!["work".to_string()],
             locked: vec!["archive".to_string()],
         }));
         assert_eq!(
@@ -381,6 +385,7 @@ mod tests {
                     "title": "Old forum",
                     "reason": "an algorithm kpa doesn't sign with",
                 }],
+                "not_served": ["work"],
                 "locked": ["archive"],
             })
         );
@@ -464,6 +469,7 @@ mod tests {
                 title: None,
                 reason: "a site id that is an IP address".to_string(),
             }],
+            not_served: vec!["work".to_string()],
             locked: vec!["archive".to_string()],
         };
         let wire = serde_json::to_string(&Response::Passkeys(Ok(passkeys.clone()))).unwrap();

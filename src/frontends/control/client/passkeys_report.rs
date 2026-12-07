@@ -8,7 +8,7 @@
 
 use super::lock_report;
 use crate::frontends::control::proto::PasskeysReport;
-use crate::output::{Table, render_columns};
+use crate::output::{MAX_CELL_LEN, Table, escape_one_line, render_columns};
 
 /// A passkey whose site the user marked protected.
 const PROTECTED: &str = "(protected)";
@@ -51,6 +51,18 @@ pub fn render(report: &PasskeysReport, full: bool) -> String {
             table.row([&skipped.db, &entry, &skipped.reason]);
         }
         sections.push(format!("Skipped:\n{}", table.render()));
+    }
+
+    if !report.not_served.is_empty() {
+        let names: Vec<String> = report
+            .not_served
+            .iter()
+            .map(|db| escape_one_line(db, MAX_CELL_LEN))
+            .collect();
+        sections.push(format!(
+            "Not served, without serve_passkeys: {}\n",
+            names.join(", ")
+        ));
     }
 
     if !report.locked.is_empty() {
@@ -102,6 +114,7 @@ mod tests {
                 ),
                 skipped("work", None, "a site id that is an IP address"),
             ],
+            not_served: vec!["work".to_string(), "spare".to_string()],
             locked: vec!["archive".to_string(), "spare".to_string()],
         };
 
@@ -116,6 +129,8 @@ mod tests {
              DATABASE  ENTRY                                 REASON\n\
              personal  Old forum                             an algorithm kpa doesn't sign with\n\
              work      00000000-0000-0000-0000-000000000002  a site id that is an IP address\n\
+             \n\
+             Not served, without serve_passkeys: work, spare\n\
              \n\
              Locked, not scanned: archive, spare (`kpa unlock <database>` first)\n"
         );
@@ -170,6 +185,7 @@ mod tests {
         let report = PasskeysReport {
             passkeys: vec![passkey(hostile, Some(hostile), hostile)],
             skipped: vec![skipped(hostile, Some(hostile), hostile)],
+            not_served: vec![hostile.to_string()],
             locked: vec![hostile.to_string()],
         };
 

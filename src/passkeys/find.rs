@@ -16,6 +16,13 @@
 //! account. The entry's group, title, URL and tags play no part. Ids are read
 //! as base64url or standard base64, with or without padding.
 //!
+//! `KPEX_PASSKEY_FLAG_BE` and `KPEX_PASSKEY_FLAG_BS` say whether the passkey
+//! is backup-eligible and backed up, which a site sees in the flags of every
+//! sign-in. `1` or `true` (in any case) sets a flag, and a missing attribute
+//! sets it too: a passkey a client made without them is one that syncs. Any
+//! other value leaves it clear, and a passkey is only backed up if it is
+//! backup-eligible.
+//!
 //! An entry that holds a passkey is served unless it is skipped, for the first
 //! of these: its site id is not a host name in the form a page's host is read
 //! in (`host_name::is_canonical`: lower case, no trailing dot) or is an IP
@@ -34,6 +41,12 @@
 //! attributes alone, which are all shareable, what the entry is: no passkey, a
 //! [`Passkey`] or a [`Skipped`] entry. Only then is the private key, which only
 //! derives, revealed and parsed for what it signs with.
+//!
+//! [`answering`] takes the same two steps for a request for one site, and
+//! takes the second only for a passkey the first finds answers it: the site's
+//! id is the passkey's, byte for byte, and its credential id is on the
+//! request's allow list if there is one. So a request for one site reveals no
+//! private key of another's.
 
 use std::fmt;
 
@@ -42,7 +55,7 @@ use zeroize::Zeroizing;
 
 use super::Passkey;
 use super::decode;
-use super::key::{self, Algorithm};
+use super::key::{self, Algorithm, PrivateKey};
 use super::reason::SkipReason;
 use crate::databases::{Entry, Open, Secret, Value, fields};
 use crate::host_name;
@@ -104,15 +117,7 @@ impl fmt::Debug for Skipped {
 /// holds none is not reported at all.
 pub fn scan(open: &Open) -> Scan {
     let mut scan = Scan::default();
-    for entry in open.entries().filter(|entry| !entry.in_recycle_bin()) {
-        // Most entries of a vault hold no passkey: they are left before
-        // anything is collected from them.
-        if !entry
-            .fields()
-            .any(|field| field.key == fields::PASSKEY_RELYING_PARTY)
-        {
-            continue;
-        }
+    for entry in entries_to_read(open) {
         let (attributes, private_key) = fields_of(&entry);
         match read(entry.uuid(), &attributes, private_key.is_some()) {
             None => {}
@@ -120,7 +125,9 @@ pub fn scan(open: &Open) -> Scan {
             Some(Ok(passkey)) => {
                 let algorithm = private_key
                     .as_ref()
-                    .map_or(Err(SkipReason::KeyUnreadable), read_key);
+                    .map_or(Err(SkipReason::KeyUnreadable), |key| {
+                        read_key(key).map(|key| key.algorithm())
+                    });
                 match algorithm {
                     Ok(algorithm) => scan.found.push(Found { passkey, algorithm }),
                     Err(reason) => scan.skipped.push(Skipped {
@@ -133,6 +140,56 @@ pub fn scan(open: &Open) -> Scan {
         }
     }
     scan
+}
+
+/// The passkeys of `open` that answer a request for `site` with `allow` as the
+/// credential ids the site accepts, in entry order: those whose site id is
+/// `site`, byte for byte (no suffix or subdomain matching: a passkey is for
+/// the site it was made for), and whose credential id is on `allow` if it has
+/// any, and whose key kpa signs with. An entry whose attributes don't answer
+/// is passed over with its key untouched. The key of one that does is revealed
+/// and parsed, to know it signs, and dropped before this returns, so no other
+/// passkey's key is read for the request.
+pub fn answering(open: &Open<'_>, site: &str, allow: &[Vec<u8>]) -> Vec<Passkey> {
+    entries_to_read(open)
+        .filter_map(|entry| {
+            let (attributes, private_key) = fields_of(&entry);
+            let Some(Ok(passkey)) = read(entry.uuid(), &attributes, private_key.is_some()) else {
+                return None;
+            };
+            (answers(&passkey, site, allow) && read_key(&private_key?).is_ok()).then_some(passkey)
+        })
+        .collect()
+}
+
+/// Whether `passkey` is one a request for `site`, with `allow` as the
+/// credential ids the site accepts (none: any), is for.
+fn answers(passkey: &Passkey, site: &str, allow: &[Vec<u8>]) -> bool {
+    passkey.relying_party.as_str() == site
+        && (allow.is_empty()
+            || allow
+                .iter()
+                .any(|id| id.as_slice() == passkey.credential_id.as_slice()))
+}
+
+/// The private key of the passkey `entry` holds, parsed, for a signature.
+/// `None` if the entry has no key or it doesn't parse.
+pub(super) fn private_key(entry: &Entry<'_>) -> Option<PrivateKey> {
+    let (_, private_key) = fields_of(entry);
+    read_key(&private_key?).ok()
+}
+
+/// The current entries that may hold a passkey: not in the recycle bin, and
+/// with a site's id. Most entries of a vault hold no passkey: they are left
+/// before anything is collected from them.
+fn entries_to_read<'a>(open: &'a Open<'_>) -> impl Iterator<Item = Entry<'a>> {
+    open.entries()
+        .filter(|entry| !entry.in_recycle_bin())
+        .filter(|entry| {
+            entry
+                .fields()
+                .any(|field| field.key == fields::PASSKEY_RELYING_PARTY)
+        })
 }
 
 /// The entry's string fields that may be shared, for [`read`], and its private
@@ -156,13 +213,13 @@ fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Secret<'a,
     (attributes, private_key)
 }
 
-/// What the private key signs with, or why it can't be used. Reading a key is
-/// deriving from it: its text is parsed the way a signature would, and what is
-/// parsed is dropped.
-fn read_key(private_key: &Secret<'_, str>) -> Result<Algorithm, SkipReason> {
+/// The private key, parsed as a signature needs it, or why it can't be used.
+/// Reading a key is deriving from it: its text is parsed into the key that
+/// signs, which the caller drops, wiped, when it is done with it.
+fn read_key(private_key: &Secret<'_, str>) -> Result<PrivateKey, SkipReason> {
     #[allow(clippy::disallowed_methods)]
     let text = private_key.reveal();
-    key::algorithm(text)
+    key::parse(text)
 }
 
 /// What the entry `entry`, with the shareable string fields `attributes` and
@@ -171,8 +228,9 @@ fn read_key(private_key: &Secret<'_, str>) -> Result<Algorithm, SkipReason> {
 /// or private key (an attribute with no value is no attribute). Else the
 /// passkey, or why it can't be served: the first of a site id that isn't a host
 /// name, and a credential id or user handle that isn't base64 or is too long.
-/// The key is not read: it says what the passkey signs with, and may be wrong
-/// in ways this doesn't look for.
+/// The passkey has its ids decoded and its flags read. The key is not read: it
+/// says what the passkey signs with, and may be wrong in ways this doesn't look
+/// for.
 fn read(
     entry: Uuid,
     attributes: &[Attribute<'_>],
@@ -199,26 +257,25 @@ fn read(
         reason,
     };
 
-    let ids = check_site(relying_party.value)
-        .and_then(|()| {
-            check_id(
-                credential_id.value,
-                MAX_CREDENTIAL_ID_LEN,
-                SkipReason::CredentialIdNotBase64,
-                SkipReason::CredentialIdTooLong,
-            )
-        })
-        .and_then(|()| {
-            check_id(
-                user_handle.value,
-                MAX_USER_HANDLE_LEN,
-                SkipReason::UserHandleNotBase64,
-                SkipReason::UserHandleTooLong,
-            )
-        });
-    if let Err(reason) = ids {
-        return Some(Err(skipped(reason)));
-    }
+    let ids = check_site(relying_party.value).and_then(|()| {
+        let credential_id = decode_id(
+            credential_id.value,
+            MAX_CREDENTIAL_ID_LEN,
+            SkipReason::CredentialIdNotBase64,
+            SkipReason::CredentialIdTooLong,
+        )?;
+        let user_handle = decode_id(
+            user_handle.value,
+            MAX_USER_HANDLE_LEN,
+            SkipReason::UserHandleNotBase64,
+            SkipReason::UserHandleTooLong,
+        )?;
+        Ok((credential_id, user_handle))
+    });
+    let (credential_id, user_handle) = match ids {
+        Ok(ids) => ids,
+        Err(reason) => return Some(Err(skipped(reason))),
+    };
 
     // The passkey's own username, which the older name takes the place of,
     // then the entry's username, then its title: the first the user didn't
@@ -229,12 +286,17 @@ fn read(
         .find_map(shown)
         .map_or_else(|| entry.to_string(), str::to_owned);
 
+    let backup_eligible = flag(get(fields::PASSKEY_FLAG_BE));
     Some(Ok(Passkey {
         entry,
         title,
         account,
+        credential_id,
         relying_party: Zeroizing::new(relying_party.value.to_owned()),
         relying_party_protected: relying_party.protected,
+        user_handle,
+        backup_eligible,
+        backed_up: backup_eligible && flag(get(fields::PASSKEY_FLAG_BS)),
     }))
 }
 
@@ -263,19 +325,27 @@ fn check_site(relying_party: &str) -> Result<(), SkipReason> {
     }
 }
 
-/// Whether `text` is base64 of at most `max` bytes. The decoded bytes are not
-/// kept: the id is checked, and read again where it is used.
-fn check_id(
+/// The bytes of `text`, if it is base64 of at most `max` of them.
+fn decode_id(
     text: &str,
     max: usize,
     not_base64: SkipReason,
     too_long: SkipReason,
-) -> Result<(), SkipReason> {
+) -> Result<Zeroizing<Vec<u8>>, SkipReason> {
     let bytes = decode::bytes(text).ok_or(not_base64)?;
     if bytes.len() > max {
         return Err(too_long);
     }
-    Ok(())
+    Ok(bytes)
+}
+
+/// Whether a flag's attribute sets it: `1` or `true`, in any case. No
+/// attribute sets it too, as a passkey a client made without flags is one that
+/// syncs.
+fn flag(attribute: Option<&Attribute<'_>>) -> bool {
+    attribute.is_none_or(|attribute| {
+        attribute.value == "1" || attribute.value.eq_ignore_ascii_case("true")
+    })
 }
 
 #[cfg(test)]
@@ -760,6 +830,203 @@ mod tests {
             .collect();
         assert_eq!(titles, [Some("first"), Some("second")]);
         assert_eq!(scan.skipped.len(), 1);
+    }
+
+    /// The ids a passkey is read with are its own, decoded, in either
+    /// alphabet.
+    #[test]
+    fn a_passkey_keeps_its_decoded_ids() {
+        let passkey = found(entry_with_ids("-_--_w", "+/++/w=="));
+
+        assert_eq!(passkey.credential_id.as_slice(), [0xfb, 0xff, 0xbe, 0xff]);
+        assert_eq!(passkey.user_handle.as_slice(), [0xfb, 0xff, 0xbe, 0xff]);
+
+        let passkey = found(client_entry());
+        assert_eq!(passkey.credential_id.as_slice(), testing::CREDENTIAL_ID);
+        assert_eq!(passkey.user_handle.as_slice(), testing::USER_HANDLE);
+    }
+
+    /// The backup flags: `1` or `true` sets one, a missing attribute sets it
+    /// too, any other value clears it, and a passkey is only backed up if it
+    /// can be.
+    #[test]
+    fn the_backup_flags_are_read_from_both_spellings() {
+        let flags = |be: Option<&str>, bs: Option<&str>| {
+            let mut entry = passkey_entry("Site", "example.com", &es256_key());
+            if let Some(be) = be {
+                entry = entry.field("KPEX_PASSKEY_FLAG_BE", be);
+            }
+            if let Some(bs) = bs {
+                entry = entry.field("KPEX_PASSKEY_FLAG_BS", bs);
+            }
+            let passkey = found(entry);
+            (passkey.backup_eligible, passkey.backed_up)
+        };
+
+        for set in ["1", "true", "True", "TRUE"] {
+            assert_eq!(flags(Some(set), Some(set)), (true, true), "{set}");
+        }
+        for clear in ["0", "false", "no", "2", "yes", " 1", "tru"] {
+            assert_eq!(flags(Some(clear), Some("1")), (false, false), "BE {clear}");
+            assert_eq!(flags(Some("1"), Some(clear)), (true, false), "BS {clear}");
+        }
+        assert_eq!(flags(None, None), (true, true));
+        assert_eq!(flags(Some("1"), None), (true, true));
+        assert_eq!(flags(None, Some("0")), (true, false));
+        assert_eq!(flags(Some("0"), None), (false, false));
+    }
+
+    /// A flag the user marked protected is read all the same.
+    #[test]
+    fn a_protected_flag_is_read() {
+        let entry = passkey_entry("Site", "example.com", &es256_key())
+            .protected_field("KPEX_PASSKEY_FLAG_BE", "1")
+            .protected_field("KPEX_PASSKEY_FLAG_BS", "0");
+        let passkey = found(entry);
+        assert_eq!((passkey.backup_eligible, passkey.backed_up), (true, false));
+    }
+
+    fn answering_of(entries: Vec<TestEntry>, site: &str, allow: &[Vec<u8>]) -> Vec<String> {
+        let databases = Databases::with_entries_for_test(entries);
+        let open = databases.open("personal").expect("unlocked");
+        answering(&open, site, allow)
+            .into_iter()
+            .map(|passkey| passkey.title.expect("a title"))
+            .collect()
+    }
+
+    /// A passkey answers a request for its own site's id, byte for byte, and
+    /// for no other: not a subdomain, a parent, a sibling or a host that only
+    /// ends alike.
+    #[test]
+    fn only_the_site_a_passkey_was_made_for_is_answered() {
+        let entries = || {
+            [
+                "github.com",
+                "gist.github.com",
+                "evilgithub.com",
+                "github.com.evil.example",
+                "com",
+                "GitHub.com",
+            ]
+            .map(|site| passkey_entry(site, site, &es256_key()))
+            .to_vec()
+        };
+
+        for site in ["github.com", "gist.github.com", "evilgithub.com", "com"] {
+            assert_eq!(answering_of(entries(), site, &[]), [site], "{site}");
+        }
+        for site in [
+            "www.github.com",
+            "hub.com",
+            "github.co",
+            "GitHub.com",
+            "github.com.",
+            "",
+        ] {
+            assert!(answering_of(entries(), site, &[]).is_empty(), "{site}");
+        }
+    }
+
+    /// With an allow list, a passkey answers if its credential id is on it,
+    /// and without one, every passkey of the site does.
+    #[test]
+    fn the_allow_list_narrows_the_passkeys_of_a_site() {
+        let entries = || {
+            vec![
+                entry_with_ids(&id_text(b"first"), &id_text(b"handle")).field("Title", "first"),
+                entry_with_ids(&id_text(b"second"), &id_text(b"handle")).field("Title", "second"),
+                entry_with_ids(&id_text(b"third"), &id_text(b"handle")).field("Title", "third"),
+            ]
+        };
+        let answering = |allow: &[&[u8]]| {
+            let allow: Vec<Vec<u8>> = allow.iter().map(|id| id.to_vec()).collect();
+            answering_of(entries(), "example.com", &allow)
+        };
+
+        assert_eq!(answering(&[]), ["first", "second", "third"]);
+        assert_eq!(answering(&[b"second"]), ["second"]);
+        assert_eq!(answering(&[b"third", b"first"]), ["first", "third"]);
+        assert!(answering(&[b"other"]).is_empty());
+        assert!(answering(&[b"firs"]).is_empty(), "a prefix is not an id");
+        assert!(answering(&[b"first1"]).is_empty());
+    }
+
+    /// An allow list names the ids as bytes, whatever alphabet the entry
+    /// writes them in.
+    #[test]
+    fn an_id_on_the_allow_list_is_the_bytes_of_the_entrys() {
+        let entry = entry_with_ids("-_--_w==", "AA").field("Title", "site");
+        let answering =
+            |id: &[u8]| answering_of(vec![entry.clone()], "example.com", &[id.to_vec()]);
+
+        assert_eq!(answering(&[0xfb, 0xff, 0xbe, 0xff]), ["site"]);
+        assert!(answering(b"-_--_w==").is_empty());
+    }
+
+    /// What isn't served doesn't answer, and what only the key says
+    /// decides it: a passkey whose attributes answer but whose key doesn't
+    /// parse or isn't for an algorithm kpa signs with is passed over.
+    #[test]
+    fn a_passkey_that_cannot_sign_does_not_answer() {
+        let other_curve = testing::pem(&testing::other_curve_der(), Armour::Lines);
+        let small = testing::pem(&testing::rsa_der(1024), Armour::Lines);
+        let entries = vec![
+            passkey_entry("signs", "example.com", &es256_key()),
+            passkey_entry("garbage", "example.com", "not a key"),
+            passkey_entry("other curve", "example.com", &other_curve),
+            passkey_entry("small", "example.com", &small),
+            // Its ids are what is wrong: no passkey is read from it at all.
+            entry_with_ids("not base64!", &id_text(b"handle")).field("Title", "bad id"),
+            passkey_entry("in the bin", "example.com", &es256_key()).in_recycle_bin(),
+        ];
+
+        assert_eq!(answering_of(entries, "example.com", &[]), ["signs"]);
+    }
+
+    /// The key of a passkey for another site, or off the allow list, plays no
+    /// part, so what it holds is no matter: those that don't answer don't need
+    /// their keys to be good, and aren't reported as skipped either.
+    #[test]
+    fn the_passkeys_that_do_not_answer_are_passed_over_whatever_their_keys_are() {
+        let entries = vec![
+            passkey_entry("elsewhere", "other.example", "not a key"),
+            passkey_entry("elsewhere too", "another.example", &es256_key()),
+            entry_with_ids(&id_text(b"off the list"), &id_text(b"handle"))
+                .field("Title", "off the list")
+                .field("KPEX_PASSKEY_PRIVATE_KEY_PEM", "not a key"),
+            entry_with_ids(&id_text(b"wanted"), &id_text(b"handle")).field("Title", "wanted"),
+        ];
+        let mut with_garbage = entries.clone();
+        with_garbage.push(TestEntry::new("not a passkey").field("KPEX_PASSKEY_RELYING_PARTY", "x"));
+
+        assert_eq!(
+            answering_of(with_garbage, "example.com", &[b"wanted".to_vec()]),
+            ["wanted"]
+        );
+        // A scan of the same database still reports what it can't serve, so
+        // the entries were there to be read.
+        assert_eq!(scan_of(entries).skipped.len(), 2);
+    }
+
+    /// A site id the user marked protected answers all the same.
+    #[test]
+    fn a_protected_site_id_answers() {
+        let entry = TestEntry::new("hidden")
+            .protected_field("KPEX_PASSKEY_RELYING_PARTY", "secret.example")
+            .field("KPEX_PASSKEY_CREDENTIAL_ID", &id_text(b"id"))
+            .field("KPEX_PASSKEY_USER_HANDLE", &id_text(b"handle"))
+            .field("KPEX_PASSKEY_PRIVATE_KEY_PEM", &es256_key());
+        assert_eq!(answering_of(vec![entry], "secret.example", &[]), ["hidden"]);
+    }
+
+    /// The passkeys answer in entry order.
+    #[test]
+    fn the_passkeys_that_answer_come_in_entry_order() {
+        let entries = ["a", "b", "c"]
+            .map(|title| passkey_entry(title, "example.com", &es256_key()))
+            .to_vec();
+        assert_eq!(answering_of(entries, "example.com", &[]), ["a", "b", "c"]);
     }
 
     /// What a test failure or a log line shows of what a scan found is which

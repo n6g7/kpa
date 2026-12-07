@@ -5,12 +5,12 @@
 //! Threads: the main thread accepts on kpa's socket and spawns a thread per
 //! connection, capped, where a failed spawn drops that connection and nothing
 //! else; the agent socket, if a database serves SSH keys, and the browser
-//! socket, if a database serves logins, each have their own accept thread
-//! and per-connection threads; `auto_lock` has four (the logind watcher,
-//! the sleep inhibitor's, the loop that reacts to events, the idle tick); the
-//! tray has its service's thread and the loop that refreshes it; each
-//! clipboard offer has a serving thread and an expiry thread. The core has
-//! none: it is plain calls, so a test drives it from one.
+//! socket, if a database serves logins or passkeys, each have their own
+//! accept thread and per-connection threads; `auto_lock` has four (the logind
+//! watcher, the sleep inhibitor's, the loop that reacts to events, the idle
+//! tick); the tray has its service's thread and the loop that refreshes it;
+//! each clipboard offer has a serving thread and an expiry thread. The core
+//! has none: it is plain calls, so a test drives it from one.
 
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
@@ -28,17 +28,22 @@ use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::frontends::tray::{self, Tray};
 use crate::paths::Paths;
-use crate::prompt::{self, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram};
+use crate::prompt::{
+    self, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
+};
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and how the unlock and confirm
+/// What tests replace: the clipboard, and how the unlock, confirm and passkey
 /// prompts ask on screen.
 pub struct Backends {
     pub clipboard: Box<dyn clipboard::Backend>,
     pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
     pub confirm_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
+    /// The passkey approval prompt, whose answer is the index of the line the
+    /// user picked.
+    pub passkey_prompt: Arc<dyn prompt::Backend<usize>>,
 }
 
 impl Backends {
@@ -48,6 +53,7 @@ impl Backends {
             clipboard: Box::new(WaylandBackend),
             unlock_prompt: Arc::new(SecretProgram::new(config.prompt.clone())),
             confirm_prompt: Arc::new(ConfirmProgram::new(config.ssh_agent.confirm_prompt.clone())),
+            passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
         }
     }
 }
@@ -114,10 +120,16 @@ pub fn build(
         backends.unlock_prompt,
         &config,
     ));
+    let passkey_prompt = Arc::new(Prompt::new(
+        Arc::clone(&prompts),
+        backends.passkey_prompt,
+        config.passkeys_confirm_prompt_timeout(),
+    ));
     let browser = Arc::new(browser::Api::new(
         Arc::clone(&databases),
         display.clone(),
         Arc::clone(&screen_unlock),
+        passkey_prompt,
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
@@ -260,6 +272,7 @@ mod tests {
             clipboard: Box::new(backend),
             unlock_prompt: Arc::new(unlock_prompt),
             confirm_prompt: Arc::new(Scripted::<ConfirmAnswer>::new()),
+            passkey_prompt: Arc::new(Scripted::<usize>::new()),
         };
         (backends, offers)
     }

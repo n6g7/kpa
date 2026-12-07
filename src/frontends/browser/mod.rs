@@ -4,9 +4,10 @@
 //! extension needs, with a protocol version of its own ([`proto`]).
 //!
 //! What matches a page is [`matching`]'s decision, over the page's
-//! [`origin`]; [`Api`] answers each request against the databases. The
-//! native messaging host's relay is [`host`], and `kpa browser register`
-//! ([`cli`]) writes the host's manifests ([`register`]).
+//! [`origin`]; [`Api`] answers each request against the databases, and
+//! `passkeys` signs a page in with a passkey. The native messaging host's relay
+//! is [`host`], and `kpa browser register` ([`cli`]) writes the host's
+//! manifests ([`register`]).
 
 pub mod cli;
 pub mod host;
@@ -16,6 +17,7 @@ mod fill;
 mod logins;
 mod matching;
 mod origin;
+mod passkeys;
 mod register;
 mod search;
 #[cfg(test)]
@@ -48,6 +50,9 @@ pub struct Api {
     display: DisplayHandle,
     /// How the unlock prompt asks on screen.
     screen_unlock: Arc<Prompt<Zeroizing<String>>>,
+    /// How a passkey sign-in is approved on screen: the answer is the index of
+    /// the line the user picked.
+    passkey_prompt: Arc<Prompt<usize>>,
 }
 
 impl Api {
@@ -55,11 +60,13 @@ impl Api {
         databases: Arc<Databases>,
         display: DisplayHandle,
         screen_unlock: Arc<Prompt<Zeroizing<String>>>,
+        passkey_prompt: Arc<Prompt<usize>>,
     ) -> Api {
         Api {
             databases,
             display,
             screen_unlock,
+            passkey_prompt,
         }
     }
 
@@ -88,6 +95,15 @@ impl Api {
                     Response::Error(err)
                 }
             },
+            Request::PasskeySignIn(sign_in) => {
+                match self
+                    .gate(requester)
+                    .and_then(|()| self.passkey_sign_in(sign_in))
+                {
+                    Ok(signed) => Response::PasskeySignIn(signed),
+                    Err(err) => Response::Error(err),
+                }
+            }
             Request::Unlock(unlock) => match self.unlock(unlock, requester) {
                 Ok(()) => Response::Unlocked,
                 Err(err) => {
@@ -169,10 +185,14 @@ impl Handler for Api {
 mod tests {
     use uuid::Uuid;
 
-    use super::proto::{Field, FillRequest, LoginsRequest, SearchRequest};
-    use super::testing::{SESSION, fixture, origin, requester_in, site};
+    use super::proto::{Field, FillRequest, LoginsRequest, SearchRequest, SignInRequest};
+    use super::testing::{
+        SESSION, fixture, origin, passkey_entry, passkey_fixture, requester_in, site,
+    };
     use super::*;
     use crate::display_session::DisplaySession;
+    use crate::passkeys::Algorithm;
+    use crate::prompt::{PromptOutcome, Step};
 
     fn logins() -> Request {
         Request::Logins(LoginsRequest {
@@ -197,11 +217,29 @@ mod tests {
         })
     }
 
-    /// A fixture with one unlocked database and the uuid of its one entry.
+    fn sign_in() -> Request {
+        Request::PasskeySignIn(SignInRequest {
+            origin: origin("https://example.com"),
+            top_origin: origin("https://example.com"),
+            site: "example.com".to_string(),
+            allow: Vec::new(),
+            challenge: vec![1, 2, 3],
+        })
+    }
+
+    /// A fixture with one unlocked database that serves logins and passkeys,
+    /// holding a login and a passkey, and the uuid of the login. The approval
+    /// prompt has one step to take: another authenticator.
     fn unlocked() -> (testing::Fixture, Uuid) {
-        let fx = fixture(&[("personal", true)]);
-        fx.databases
-            .install_for_test("personal", vec![site("site", "example.com")]);
+        let fx = passkey_fixture(&[("personal", true)]);
+        fx.passkey_prompts.push(Step::new(PromptOutcome::Answer(1)));
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                site("site", "example.com"),
+                passkey_entry("alice", "example.com", "id", Algorithm::Es256),
+            ],
+        );
         let uuid = fx
             .databases
             .open("personal")
@@ -221,7 +259,7 @@ mod tests {
     fn only_a_desktop_requester_on_an_active_unlocked_display_session_is_answered() {
         let (fx, uuid) = unlocked();
         let (desktop, outside) = (requester_in(true), requester_in(false));
-        for request in [logins(), search(), fill(uuid)] {
+        for request in [logins(), search(), fill(uuid), sign_in()] {
             assert!(
                 !matches!(
                     fx.api.handle(&request, &desktop),
@@ -291,7 +329,7 @@ mod tests {
                 connection: &connection,
             })
         };
-        let line = br#"{"v":2,"op":"logins","origin":"https://example.com"}"#;
+        let line = br#"{"v":3,"op":"logins","origin":"https://example.com"}"#;
 
         let with = fx.api.answer(line, &requester_in(true), descriptor());
         let without = fx.api.answer(line, &requester_in(true), None);

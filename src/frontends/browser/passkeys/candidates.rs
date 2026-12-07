@@ -1,0 +1,273 @@
+//! Which passkeys can answer a sign-in, and where they are: the databases that
+//! serve passkeys and are unlocked, each asked through
+//! [`passkeys::answering`](crate::passkeys::answering).
+
+use crate::cancel::CancelToken;
+use crate::frontends::browser::Api;
+use crate::passkeys::{self, Passkey};
+
+/// The most accounts the approval prompt lists. A longer list is no use to
+/// choose from, and every line goes to the prompt program before it answers.
+/// Twenty is a number chosen, as many as a search answers with, not one derived
+/// from a measurement.
+pub(super) const MAX_ACCOUNTS: usize = 20;
+
+/// A passkey that can answer a sign-in, and where it is.
+#[derive(Debug)]
+pub(super) struct Candidate {
+    /// The database that holds it.
+    pub(super) db: String,
+    /// Cancelled when that database locks, which ends an approval that was for
+    /// this passkey, and tells a signature whose approval was for another
+    /// unlock that it is.
+    pub(super) unlock: CancelToken,
+    pub(super) passkey: Passkey,
+}
+
+impl Api {
+    /// The passkeys that can answer a sign-in to `site` with `allow` as the
+    /// credential ids the site accepts: those of the unlocked databases that
+    /// serve passkeys, in config order, then entry order, as
+    /// [`passkeys::answering`] finds them there, and at most [`MAX_ACCOUNTS`] of
+    /// them. A credential id found in two databases, or twice in one, is one
+    /// candidate, from the first. A database that is locked, or whose file
+    /// changed, has none.
+    ///
+    /// Each database is read under its own guard, which is dropped before this
+    /// returns: nothing holds the core's lock across an approval.
+    pub(super) fn candidates(&self, site: &str, allow: &[Vec<u8>]) -> Vec<Candidate> {
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for config in self
+            .databases
+            .configs()
+            .iter()
+            .filter(|config| config.serve_passkeys)
+        {
+            let Ok(open) = self.databases.open(&config.name) else {
+                continue;
+            };
+            let unlock = open.unlock_token();
+            for passkey in passkeys::answering(&open, site, allow) {
+                let held = candidates
+                    .iter()
+                    .any(|held| held.passkey.credential_id == passkey.credential_id);
+                if !held {
+                    candidates.push(Candidate {
+                        db: config.name.clone(),
+                        unlock: unlock.clone(),
+                        passkey,
+                    });
+                }
+            }
+        }
+        candidates.truncate(MAX_ACCOUNTS);
+        candidates
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::databases::testing::TestEntry;
+    use crate::frontends::browser::testing::{Fixture, passkey_entry, passkey_fixture};
+    use crate::passkeys::Algorithm;
+
+    fn accounts(candidates: &[Candidate]) -> Vec<(String, String)> {
+        candidates
+            .iter()
+            .map(|candidate| (candidate.db.clone(), candidate.passkey.account.clone()))
+            .collect()
+    }
+
+    fn named(db: &str, account: &str) -> (String, String) {
+        (db.to_string(), account.to_string())
+    }
+
+    /// `personal`, `work` and `private` in this order, `private` not serving
+    /// passkeys, each unlocked and holding `entries`.
+    fn fixture_with(
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+        private: Vec<TestEntry>,
+    ) -> Fixture {
+        let fx = passkey_fixture(&[("personal", true), ("work", true), ("private", false)]);
+        fx.databases.install_for_test("personal", personal);
+        fx.databases.install_for_test("work", work);
+        fx.databases.install_for_test("private", private);
+        fx
+    }
+
+    /// The passkeys of the databases that serve them come in config order,
+    /// then entry order, and a database that doesn't opt in has none.
+    #[test]
+    fn candidates_are_the_passkeys_of_the_databases_that_serve_them() {
+        let fx = fixture_with(
+            vec![
+                passkey_entry("p1", "example.org", "a", Algorithm::Es256),
+                passkey_entry("elsewhere", "other.example", "b", Algorithm::Es256),
+                passkey_entry("p2", "example.org", "c", Algorithm::Es256),
+            ],
+            vec![passkey_entry("w1", "example.org", "d", Algorithm::Es256)],
+            vec![passkey_entry(
+                "private",
+                "example.org",
+                "e",
+                Algorithm::Es256,
+            )],
+        );
+
+        let candidates = fx.api.candidates("example.org", &[]);
+
+        assert_eq!(
+            accounts(&candidates),
+            [
+                named("personal", "p1"),
+                named("personal", "p2"),
+                named("work", "w1")
+            ]
+        );
+    }
+
+    /// A passkey answers for its own site and no other, and for an allow list
+    /// only those on it.
+    #[test]
+    fn only_the_passkeys_that_answer_the_request_are_candidates() {
+        let fx = fixture_with(
+            vec![
+                passkey_entry("a", "example.org", "a", Algorithm::Es256),
+                passkey_entry("b", "example.org", "b", Algorithm::Es256),
+                passkey_entry("sub", "app.example.org", "c", Algorithm::Es256),
+            ],
+            vec![],
+            vec![],
+        );
+
+        assert_eq!(
+            accounts(&fx.api.candidates("app.example.org", &[])),
+            [named("personal", "sub")]
+        );
+        assert_eq!(
+            accounts(&fx.api.candidates("example.org", &[b"b".to_vec()])),
+            [named("personal", "b")]
+        );
+        assert!(fx.api.candidates("example.com", &[]).is_empty());
+        assert!(
+            fx.api
+                .candidates("example.org", &[b"other".to_vec()])
+                .is_empty()
+        );
+    }
+
+    /// One credential id in two databases, or twice in one, is one candidate:
+    /// the first.
+    #[test]
+    fn a_credential_id_is_one_candidate_from_the_first_database_that_has_it() {
+        let fx = fixture_with(
+            vec![
+                passkey_entry("first", "example.org", "same", Algorithm::Es256),
+                passkey_entry("copy", "example.org", "same", Algorithm::Es256),
+            ],
+            vec![
+                passkey_entry("work copy", "example.org", "same", Algorithm::Es256),
+                passkey_entry("work own", "example.org", "different", Algorithm::Es256),
+            ],
+            vec![],
+        );
+
+        assert_eq!(
+            accounts(&fx.api.candidates("example.org", &[])),
+            [named("personal", "first"), named("work", "work own")]
+        );
+    }
+
+    /// A locked database, one whose file changed and one that is
+    /// unconfigured have none, and the others are still read.
+    #[test]
+    fn a_locked_database_has_no_candidates() {
+        let fx = fixture_with(
+            vec![passkey_entry("p", "example.org", "a", Algorithm::Es256)],
+            vec![passkey_entry("w", "example.org", "b", Algorithm::Es256)],
+            vec![],
+        );
+        fx.databases.lock("personal").expect("configured");
+        assert_eq!(
+            accounts(&fx.api.candidates("example.org", &[])),
+            [named("work", "w")]
+        );
+
+        fx.databases.change_file_for_test("work");
+        assert!(fx.api.candidates("example.org", &[]).is_empty());
+    }
+
+    /// Each carries the token of its own database's unlock, which that
+    /// database's lock cancels and no other's does.
+    #[test]
+    fn a_candidate_carries_the_unlock_of_its_database() {
+        let fx = fixture_with(
+            vec![passkey_entry("p", "example.org", "a", Algorithm::Es256)],
+            vec![passkey_entry("w", "example.org", "b", Algorithm::Es256)],
+            vec![],
+        );
+        let candidates = fx.api.candidates("example.org", &[]);
+        assert!(candidates.iter().all(|c| !c.unlock.is_cancelled()));
+
+        fx.databases.lock("work").expect("configured");
+
+        assert!(!candidates[0].unlock.is_cancelled());
+        assert!(candidates[1].unlock.is_cancelled());
+    }
+
+    /// The first twenty, in config order and then entry order, and no more.
+    #[test]
+    fn at_most_twenty_accounts_are_listed() {
+        let entries = |db: &str, count: usize| {
+            (0..count)
+                .map(|n| {
+                    passkey_entry(
+                        &format!("{db}{n:02}"),
+                        "example.org",
+                        &format!("{db}{n}"),
+                        Algorithm::Es256,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let fx = fixture_with(entries("p", 15), entries("w", 15), vec![]);
+
+        let candidates = fx.api.candidates("example.org", &[]);
+
+        assert_eq!(candidates.len(), MAX_ACCOUNTS);
+        let mut expected: Vec<_> = (0..15)
+            .map(|n| named("personal", &format!("p{n:02}")))
+            .collect();
+        expected.extend((0..5).map(|n| named("work", &format!("w{n:02}"))));
+        assert_eq!(accounts(&candidates), expected);
+
+        // Twenty exactly are all listed.
+        let fx = fixture_with(entries("p", 20), vec![], vec![]);
+        assert_eq!(fx.api.candidates("example.org", &[]).len(), 20);
+        let fx = fixture_with(entries("p", 21), vec![], vec![]);
+        assert_eq!(fx.api.candidates("example.org", &[]).len(), 20);
+    }
+
+    /// A passkey whose entry is a login too, and one that isn't served, is
+    /// handled as `passkeys` handles it.
+    #[test]
+    fn a_passkey_that_cannot_sign_is_no_candidate() {
+        let fx = fixture_with(
+            vec![
+                passkey_entry("garbage", "example.org", "garbage", Algorithm::Es256)
+                    .field("KPEX_PASSKEY_PRIVATE_KEY_PEM", "not a key"),
+                passkey_entry("ok", "example.org", "ok", Algorithm::Es256)
+                    .field("Password", "hunter2"),
+            ],
+            vec![],
+            vec![],
+        );
+
+        assert_eq!(
+            accounts(&fx.api.candidates("example.org", &[])),
+            [named("personal", "ok")]
+        );
+    }
+}

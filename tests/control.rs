@@ -662,7 +662,7 @@ fn kpa_serve_binds_the_browser_socket() {
     );
     let answer = common::ask_line(
         &socket,
-        r#"{"v":2,"op":"logins","origin":"https://example.com"}"#,
+        r#"{"v":3,"op":"logins","origin":"https://example.com"}"#,
     );
     assert_eq!(answer["error"], "no_display", "{answer}");
 }
@@ -680,6 +680,66 @@ fn kpa_serve_has_no_browser_socket_when_every_database_opts_out() {
     // The JSON socket answering means startup is over.
     assert_eq!(daemon.run(&["status"])["ok"], true);
     assert!(!daemon.browser_socket().exists());
+}
+
+/// A database that serves passkeys and no logins is enough for the browser
+/// socket: it is bound, and answers.
+#[test]
+fn kpa_serve_binds_the_browser_socket_for_a_database_that_serves_only_passkeys() {
+    let config = format!(
+        "{}serve_logins = false\nserve_passkeys = true\n\n[passkeys]\nconfirm_prompt = [\"exit\"]\n",
+        config_toml("exit 1", &common::password_db().display().to_string())
+    );
+    // With no system bus to watch the display session on, the daemon has none,
+    // wherever the test runs: the gate turns the request away.
+    let no_bus = std::path::PathBuf::from("unix:path=/nonexistent/system_bus_socket");
+    let daemon = Daemon::spawn_config_with_env(
+        &config,
+        Stdio::null(),
+        &[("DBUS_SYSTEM_BUS_ADDRESS", no_bus.as_path())],
+    );
+
+    let socket = daemon.browser_socket();
+    wait_until_listening(
+        &socket,
+        "kpa serve did not create the browser socket in time",
+    );
+    let answer = common::ask_line(
+        &socket,
+        r#"{"v":3,"op":"passkey_sign_in","origin":"https://example.com","top_origin":"https://example.com","site":"example.com","allow":[],"challenge":"AQID"}"#,
+    );
+    assert_eq!(answer["v"], 3, "{answer}");
+    assert_eq!(answer["error"], "no_display", "{answer}");
+}
+
+/// A database that serves passkeys needs the approval program: without one
+/// `kpa serve` refuses to start, naming the setting.
+#[test]
+fn kpa_serve_refuses_to_start_without_an_approval_program_for_passkeys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config_path = dir.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "{}serve_passkeys = true\n",
+            config_toml("exit 1", &common::password_db().display().to_string())
+        ),
+    )
+    .expect("config");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+        .arg("serve")
+        .arg("--socket")
+        .arg(dir.path().join("sock"))
+        .arg("--config")
+        .arg(&config_path)
+        .env("XDG_RUNTIME_DIR", dir.path())
+        .output()
+        .expect("failed to run kpa serve");
+
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("passkeys.confirm_prompt"), "{stderr}");
 }
 
 /// A browser socket that can't be bound stops `kpa serve`, as the agent's
@@ -1112,7 +1172,9 @@ fn the_startup_block_says_why_a_socket_is_off() {
 
     let opted_out = log_of(spawn(Some(dir.path())));
     assert!(
-        opted_out.contains("Browser socket: off: every database sets serve_logins = false"),
+        opted_out.contains(
+            "Browser socket: off: every database sets serve_logins = false and none sets serve_passkeys = true"
+        ),
         "{opted_out}"
     );
 
@@ -1364,7 +1426,7 @@ mod passkeys {
         let other = common::password_db().display().to_string();
         InProcessDaemon::start(&format!(
             "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
-             [[database]]\nname = \"personal\"\npath = \"{passkeys}\"\n\n\
+             [[database]]\nname = \"personal\"\npath = \"{passkeys}\"\nserve_passkeys = true\n\n\
              [[database]]\nname = \"work\"\npath = \"{passkeys}\"\n\n\
              [[database]]\nname = \"archive\"\npath = \"{other}\"\n",
             password = common::PASSWORD,
@@ -1526,6 +1588,30 @@ mod passkeys {
                 assert!(!shown.contains(&encoded), "{id} in {shown}");
             }
         }
+    }
+
+    /// A database that doesn't set `serve_passkeys` is read all the same, and
+    /// named: what turning it on would serve. One that serves its passkeys isn't.
+    #[test]
+    fn a_database_that_does_not_serve_its_passkeys_is_named() {
+        let daemon = unlocked(&["personal", "work"]);
+
+        let all = daemon.run(&["passkeys"]);
+        assert_eq!(found_by_title(&all, "work").len(), 4, "{all}");
+        assert_eq!(all["not_served"], json!(["work"]), "{all}");
+
+        let named = daemon.run(&["passkeys", "--database", "personal"]);
+        assert!(named.get("not_served").is_none(), "{named}");
+        let work = daemon.run(&["passkeys", "--database", "work"]);
+        assert_eq!(work["not_served"], json!(["work"]), "{work}");
+
+        let text = stdout(&kpa(&daemon, &["passkeys"]));
+        assert!(
+            text.contains("\nNot served, without serve_passkeys: work\n"),
+            "{text}"
+        );
+        let served = stdout(&kpa(&daemon, &["passkeys", "--database", "personal"]));
+        assert!(!served.contains("Not served"), "{served}");
     }
 
     #[test]

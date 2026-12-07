@@ -12,6 +12,7 @@ use p256::pkcs8::spki::{AlgorithmIdentifierRef, ObjectIdentifier};
 use p256::pkcs8::{EncodePrivateKey as _, PrivateKeyInfoRef};
 use rsa::rand_core::{TryCryptoRng, TryRng};
 
+use super::Algorithm;
 use crate::databases::testing::TestEntry;
 
 /// The scalar of the P-256 key every test shares, and the seed of its Ed25519
@@ -193,6 +194,39 @@ pub(crate) fn pem(der: &[u8], armour: Armour) -> String {
         Armour::Indented => {
             let body: Vec<String> = lines.iter().map(|line| format!("    {line}")).collect();
             format!("    {begin}\n{}\n    {end}\n", body.join("\n"))
+        }
+    }
+}
+
+/// Whether `signature` is `message` signed with the key of `algorithm` that
+/// these helpers make (`es256_der`, `eddsa_der`, `rs256_der`), checked with its
+/// public half, as a site checks it: ASN.1 DER for ES256, the raw 64 bytes for
+/// EdDSA, PKCS#1 v1.5 with SHA-256 for RS256.
+pub(crate) fn verifies(algorithm: Algorithm, message: &[u8], signature: &[u8]) -> bool {
+    use signature::Verifier as _;
+
+    match algorithm {
+        Algorithm::Es256 => {
+            use p256::pkcs8::DecodePrivateKey as _;
+            let key = p256::ecdsa::SigningKey::from_pkcs8_der(&es256_der()).expect("a key");
+            p256::ecdsa::Signature::from_der(signature).is_ok_and(|signature| {
+                p256::ecdsa::VerifyingKey::from(&key)
+                    .verify(message, &signature)
+                    .is_ok()
+            })
+        }
+        Algorithm::EdDsa => {
+            use ed25519_dalek::pkcs8::DecodePrivateKey as _;
+            let key = SigningKey::from_pkcs8_der(&eddsa_der()).expect("a key");
+            ed25519_dalek::Signature::from_slice(signature)
+                .is_ok_and(|signature| key.verifying_key().verify(message, &signature).is_ok())
+        }
+        Algorithm::Rs256 => {
+            use rsa::pkcs8::DecodePrivateKey as _;
+            let key = rsa::PrivateKey::from_pkcs8_der(&rs256_der()).expect("a key");
+            let public = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(key.to_public_key());
+            rsa::pkcs1v15::Signature::try_from(signature)
+                .is_ok_and(|signature| public.verify(message, &signature).is_ok())
         }
     }
 }

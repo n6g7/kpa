@@ -1,17 +1,18 @@
 //! A passkey's private key as a KeePass client stores it: PKCS#8, as PEM text
 //! or as the bare base64 of it, in any line breaking. Which algorithm it signs
-//! with is read from the key itself.
+//! with is read from the key itself, and a parsed key signs.
 //!
 //! The key text comes out of `databases` only as a derive-only value, so this
 //! reads text a caller has revealed for it and keeps none of it: the copies of
-//! it made here are wiped when dropped. The parsed key is dropped too, and
-//! wiped as far as the crate it came from wipes it: `rsa` leaves copies of the
-//! primes it precomputes with (`docs/threat-model.md` NG-4).
+//! it made here are wiped when dropped. A parsed key is wiped when it is
+//! dropped, as far as the crate it came from wipes it: `rsa` leaves copies of
+//! the primes it precomputes with (`docs/threat-model.md` NG-4).
 
 use std::fmt;
 
 use p256::pkcs8::{AssociatedOid, PrivateKeyInfoRef};
 use rsa::traits::PublicKeyParts;
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::SkipReason;
@@ -53,11 +54,52 @@ impl fmt::Display for Algorithm {
     }
 }
 
-/// What the key in `text` signs with, after parsing it the way a signature
-/// would: a key that doesn't parse as its algorithm's own is unreadable, not a
-/// key of that algorithm. Or why it isn't one kpa signs with, one of the
-/// reasons that are about a key.
-pub(super) fn algorithm(text: &str) -> Result<Algorithm, SkipReason> {
+/// A passkey's private key, parsed. It has no `Debug` and no `Clone`, and is
+/// wiped when it is dropped.
+pub(super) enum PrivateKey {
+    Es256(p256::ecdsa::SigningKey),
+    EdDsa(ed25519_dalek::SigningKey),
+    Rs256(rsa::pkcs1v15::SigningKey<Sha256>),
+}
+
+impl PrivateKey {
+    pub(super) fn algorithm(&self) -> Algorithm {
+        match self {
+            PrivateKey::Es256(_) => Algorithm::Es256,
+            PrivateKey::EdDsa(_) => Algorithm::EdDsa,
+            PrivateKey::Rs256(_) => Algorithm::Rs256,
+        }
+    }
+
+    /// The signature over `message` the key's algorithm makes, as WebAuthn
+    /// carries it: ASN.1 DER for ES256, the raw 64 bytes for EdDSA, and
+    /// PKCS#1 v1.5 with SHA-256 for RS256. All three are deterministic, so no
+    /// random numbers are needed. `None` if the key can't sign. Whether it
+    /// may is not asked here.
+    pub(super) fn sign(&self, message: &[u8]) -> Option<Vec<u8>> {
+        use signature::{SignatureEncoding as _, Signer as _};
+
+        match self {
+            PrivateKey::Es256(key) => {
+                let signature: p256::ecdsa::Signature = key.try_sign(message).ok()?;
+                Some(signature.to_der().as_bytes().to_vec())
+            }
+            PrivateKey::EdDsa(key) => {
+                let signature: ed25519_dalek::Signature = key.try_sign(message).ok()?;
+                Some(signature.to_bytes().to_vec())
+            }
+            PrivateKey::Rs256(key) => {
+                let signature: rsa::pkcs1v15::Signature = key.try_sign(message).ok()?;
+                Some(signature.to_vec())
+            }
+        }
+    }
+}
+
+/// The key in `text`, parsed the way a signature needs it: a key that doesn't
+/// parse as its algorithm's own is unreadable, not a key of that algorithm. Or
+/// why it isn't one kpa signs with, one of the reasons that are about a key.
+pub(super) fn parse(text: &str) -> Result<PrivateKey, SkipReason> {
     let der = pkcs8(text)?;
     let info =
         PrivateKeyInfoRef::try_from(der.as_slice()).map_err(|_| SkipReason::KeyUnreadable)?;
@@ -67,18 +109,19 @@ pub(super) fn algorithm(text: &str) -> Result<Algorithm, SkipReason> {
         if info.algorithm.parameters_oid().ok() != Some(p256::NistP256::OID) {
             return Err(SkipReason::UnsupportedAlgorithm);
         }
-        p256::SecretKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
-        Ok(Algorithm::Es256)
+        let key = p256::SecretKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
+        Ok(PrivateKey::Es256(p256::ecdsa::SigningKey::from(key)))
     } else if oid == ed25519_dalek::pkcs8::ALGORITHM_OID {
-        ed25519_dalek::SigningKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
-        Ok(Algorithm::EdDsa)
+        let key =
+            ed25519_dalek::SigningKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
+        Ok(PrivateKey::EdDsa(key))
     } else if oid == rsa::pkcs1::ALGORITHM_OID {
         let key = rsa::PrivateKey::try_from(info).map_err(|_| SkipReason::KeyUnreadable)?;
         let bits = key.n().bit_width() as usize;
         if bits < MIN_RSA_BITS {
             return Err(SkipReason::RsaTooSmall(bits));
         }
-        Ok(Algorithm::Rs256)
+        Ok(PrivateKey::Rs256(rsa::pkcs1v15::SigningKey::new(key)))
     } else {
         Err(SkipReason::UnsupportedAlgorithm)
     }
@@ -107,6 +150,11 @@ fn pkcs8(text: &str) -> Result<Zeroizing<Vec<u8>>, SkipReason> {
 mod tests {
     use super::*;
     use crate::passkeys::testing::{self, Armour};
+
+    /// What the key in `text` signs with.
+    fn algorithm(text: &str) -> Result<Algorithm, SkipReason> {
+        parse(text).map(|key| key.algorithm())
+    }
 
     /// A key of each algorithm is read as it is written by a client: with its
     /// armour in 64-character lines, as the DER alone in the same lines, in one

@@ -168,7 +168,8 @@ ordinary fields.
                               "account":"alice","title":"GitHub","algorithm":"ES256"}],
                 "skipped":[{"db":"personal","entry":"…","title":"Old forum",
                             "reason":"an algorithm kpa doesn't sign with"}],
-                "locked":["work"]}
+                "not_served":["work"],
+                "locked":["archive"]}
 
 {"ok":false,"v":3,"error":"locked","db":"personal"}
 {"ok":false,"v":3,"error":"unlock_in_progress","db":"personal"}
@@ -281,7 +282,9 @@ keeps them out of the daemon's log.
 `passkeys` is `ssh_keys` for passkeys, read the same way: a request with no `db`
 covers every unlocked database, each passkey and skipped entry says which
 database it is in, `locked` names the databases such a request could not scan,
-and one that names a locked database fails with `locked`. Like `list`, it
+and one that names a locked database fails with `locked`. `not_served` names the
+databases whose passkeys are in the answer but that don't set `serve_passkeys`,
+which kpa therefore doesn't sign in with; it is left out when there are none. Like `list`, it
 returns titles to the caller and keeps them out of the daemon's log. Unlike
 `list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
 database unlocked.
