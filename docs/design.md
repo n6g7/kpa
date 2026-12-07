@@ -119,10 +119,10 @@ has every subsystem and what it uses.
 one lock, and knows nothing about a socket, a prompt, the clipboard, a display
 session, the SSH agent or the tray (§ The core). The front ends drive it, and
 only they unlock or lock; `ssh` and `passkeys` only read it, through a guard a
-front end hands them. What must die with a lock is owned by whoever made it and told through an
-observer (§ Locking), and a front end prompts, never the core (§ Unlocking).
-`daemon` is the one place that wires it together and lists what reacts to a
-lock.
+front end hands them. What must die with a lock is owned by whoever made it and
+told through an observer (§ Locking), and a front end prompts, never the core
+(§ Unlocking). `daemon` is the one place that wires it together and lists what
+reacts to a lock.
 
 `daemon::build` registers the observers in this order: what holds a secret
 (the clipboard offers, the approvals, the agent's keys), then the sleep hold,
@@ -530,7 +530,10 @@ entry's URL). For a passkey sign-in that was signed, or refused after a
 prompt was up: the site's id, which is the host the request asked to
 sign in to and not an entry's URL, the databases and the outcome, never the
 account's name, the entry's title or the credential id; a request handed back
-to the browser is logged at `debug` and without the site. For a signature: the
+to the browser is logged at `debug` and without the site. For an unlock of a
+database that serves passkeys: at `debug`, each entry the scan skipped, by its
+uuid, the database and the reason in kpa's own words, never its title or its
+site's id. For a signature: the
 key's fingerprint and the `name` its `[[database.ssh_key]]` override gives it,
 never the entry's title; its purpose, connection class, destination and, on a
 forwarded connection, forwarding host (each by fingerprint, led by the name the
@@ -585,9 +588,9 @@ expands to `$HOME`; `~user/` is refused, and other relative paths resolve
 against the daemon's working directory.
 
 **What a prompt program is given.** Every prompt kpa runs as a program
-(`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises and one
-the browser extension's popup or a passkey sign-in raises, `ssh_agent.confirm_prompt` and
-`passkeys.confirm_prompt`) runs with two environment variables, and never with
+(`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises
+and one the browser extension's popup or a passkey sign-in raises,
+`ssh_agent.confirm_prompt` and `passkeys.confirm_prompt`) runs with two environment variables, and never with
 anything in its argv:
 
 - `KPA_PROMPT_MESSAGE`: the question as one line of text.

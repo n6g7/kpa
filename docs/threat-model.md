@@ -75,6 +75,7 @@ graph LR
     serve <-->|"TB-6 D-Bus"| bus["tray host, logind,<br/>service manager"]
     serve -.->|"TB-7 must not cross"| disk["disk: swap, cores, logs"]
     serve -->|"public keys only"| cache["key cache"]
+    serve -->|"two hashes of each passkey"| pcache["passkey cache"]
     host["kpa-browser-host"] -->|"TB-9 browser socket"| serve
     ext["browser extension"] -->|"native messaging"| host
     ext <-->|"TB-10 fields read,<br/>values filled"| page["web page"]
@@ -376,11 +377,9 @@ for a channel and G-4 for anything persistent:
      also says what it was for and names the hosts its connection is bound
      to, which are not assets (§ 2).
   2. The key cache holds public keys under config database names, none of
-     A-1–A-3: no title, no comment, no attachment name. It is one of two
-     files kpa creates besides its sockets, mode `0600`. The other is the
-     passkey cache (`docs/browser.md` § 7.6): under config database names too,
-     for each passkey two SHA-256 hashes, of the site's id and of the credential
-     id, and nothing else, mode `0600`.
+     A-1–A-3: no title, no comment, no attachment name. It and the passkey
+     cache (`docs/browser.md` § 7.6) are the two files kpa creates besides its
+     sockets, mode `0600`.
   3. `kpa pick` writes nothing from a database to a file. Its list reaches
      `fzf` through a pipe, and `fzf` keeps no history of what is typed into
      it, whatever the user's `fzf` options say.
@@ -414,8 +413,8 @@ for a channel and G-4 for anything persistent:
      malformed requests are not activity.
   3. Locked means kpa has dropped that database and serves nothing from it
      but its public keys, which the agent lists from the key cache, and
-     whether it holds a passkey for a site, which the browser socket offers its
-     unlock by, from the passkey cache.
+     whether it holds a passkey for a site, which the browser socket reads
+     from the passkey cache to offer its unlock.
   4. A lock that races an unlock wins.
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
@@ -675,7 +674,7 @@ crashes while it holds the typed password can leave a core where that
 limit allows one (the home-manager unit sets it to zero). In scope: a core
 file of the daemon, a CLI process or the host; any file kpa creates other
 than its sockets, the key cache, the passkey cache and the host manifests
-`kpa browser register` writes; anything in the key cache beyond public keys; a
+`kpa browser register` writes; anything in the cache beyond public keys; a
 `kpa pick` whose `fzf` writes a history.
 
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  

@@ -1269,7 +1269,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
 | `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
 | `another_authenticator` | the user chose `Use another authenticator` in the approval prompt, or dismissed the unlock prompt that was the first thing asked (§ 7.5) |
-| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, an unlock the user chose didn't happen, or the database held no passkey for the site once unlocked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
+| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, an unlock didn't happen (it timed out, failed or was ended by a lock, or was dismissed after the user picked it from a choice; the lone password prompt dismissed is `another_authenticator`), the database held no passkey for the site once unlocked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
 
@@ -1495,8 +1495,11 @@ says that none are known, where no file says that nothing is.
 - **The scan parses each passkey's key**, so the cache lists only what kpa can
   sign with, and does it under the core's lock: an unlock of a database with
   many passkeys takes that much longer, and other requests wait for the core
-  while it runs. A file that can't be written is a `warn`, and the database is
-  unlocked and served all the same. `kpa passkeys` reads it too, for the count
+  while it runs. It logs each entry it skips at `debug`, by the entry's uuid,
+  the database and the reason in words of kpa's own (`passkey scan: skipped
+  entry <uuid> in "work": a site id that is an IP address`), never the entry's
+  title or its site's id. A file that can't be written is a `warn`, and the
+  database is unlocked and served all the same. `kpa passkeys` reads it too, for the count
   it gives of a locked database ([`protocol.md`](./protocol.md)).
 
 ## 8. Configuration
