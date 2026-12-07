@@ -2035,4 +2035,70 @@ mod passkeys {
         assert_eq!(answer["error"], "no_display", "{answer}");
         assert!(!setup.unlock_asked());
     }
+
+    /// A password prompt nobody answers in time is killed, and the sign-in is
+    /// refused: only a dismissal of the lone prompt hands the request back.
+    #[test]
+    fn an_unlock_prompt_nobody_answers_in_time_is_refused() {
+        let setup = Setup::locked_with(
+            "password_prompt_timeout = \"300ms\"\n",
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[],
+            "",
+            true,
+        );
+        setup.unlock_all();
+        setup.lock("personal");
+        setup.unlock_hold();
+        setup.answer("Allow");
+        let started = Instant::now();
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(setup.unlock_asked());
+        assert!(started.elapsed() < Duration::from_secs(10));
+        setup.wait_until_unlock_program_gone();
+        assert!(setup.daemon.databases.open("personal").is_err());
+        assert!(!setup.asked());
+    }
+
+    /// An unlock prompt that is waiting its turn behind another prompt is
+    /// never shown once its requester has left: when the first prompt ends,
+    /// the unlock program is not asked again, and the database stays locked.
+    #[test]
+    fn an_unlock_prompt_waiting_its_turn_is_never_shown_once_its_requester_leaves() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "example.org", "id-martin")],
+            &[],
+        );
+        setup.lock("personal");
+        setup.lock("work");
+        setup.unlock_hold();
+        setup.answer("Allow");
+
+        std::thread::scope(|scope| {
+            // `kpa unlock` holds the one place on screen for a prompt.
+            let unlocking = scope.spawn(|| setup.daemon.run(&["unlock", "work"]));
+            setup.wait_until_unlock_asked();
+            assert_eq!(setup.unlock_question().0, "Unlock work");
+
+            let requester = setup.start_sign_in(&https("github.com"), "github.com");
+            std::thread::sleep(Duration::from_millis(500));
+            drop(requester);
+            std::thread::sleep(Duration::from_millis(500));
+            setup.unlock_release();
+
+            let unlocked = unlocking.join().expect("the unlock");
+            assert_eq!(unlocked["ok"], true, "{unlocked}");
+        });
+        // Had the sign-in's prompt run, it would have said what it was for.
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(setup.unlock_question().0, "Unlock work");
+        assert!(setup.daemon.databases.open("personal").is_err());
+        assert!(setup.daemon.databases.open("work").is_ok());
+        assert!(!setup.asked());
+    }
 }

@@ -1996,10 +1996,14 @@ nix/
   and a prompt that can't run; a cache that lists a passkey the vault has
   lost, and one that lacks one; an unlock started by someone else after the
   offer, and one finished by someone else; the gate read once the unlock has
-  its token; and a requester that leaves while the unlock prompt is up (the
-  program is killed and the database stays locked), as the password is
-  typed (the database is unlocked and nothing more is asked), or before its
-  turn.
+  its token; a lock while the approval that follows an unlock is up, which
+  ends it; and a requester that leaves while the unlock prompt is up (the
+  program is killed and the database stays locked, and it is said to have
+  left, whatever the prompt came to), as the password is typed (the database
+  is unlocked and nothing more is asked), or before its turn, and one whose
+  prompt is waiting behind another and is never shown; an unlock nobody
+  answers in time; and a cache that can't be written (the warning, and the
+  unlock goes on).
 - **A requester leaving** (`src/transport/`, `tests/departure.rs`): a
   handler is told when its requester closes the connection, or its end for
   writing, and not before; bytes sent after the request are not a departure

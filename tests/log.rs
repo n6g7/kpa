@@ -600,3 +600,54 @@ fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_vault_or_the_cac
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
     }
 }
+
+/// A cache of hashes that can't be written is a warning, and no reason not to
+/// unlock: the database is served as any other, and nothing is known of it
+/// once it is locked, so a sign-in for it is the browser's.
+#[test]
+fn a_cache_that_cannot_be_written_is_a_warning_and_the_unlock_goes_on() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+
+    let setup = Setup::locked(
+        &[Passkey {
+            account: "ACCOUNT-OF-A-PASSKEY",
+            site: "github.com",
+            id: "ID-OF-A-PASSKEY",
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }],
+        &[],
+        &[],
+        "",
+        true,
+    );
+    // A file where the cache's directory should be.
+    let cache = setup
+        .daemon
+        .paths
+        .cache_dir
+        .clone()
+        .expect("the daemon's cache directory");
+    std::fs::create_dir_all(&cache).expect("the cache directory");
+    std::fs::write(cache.join("kpa"), b"in the way").expect("a file");
+
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        setup.lock("personal");
+        setup.answer("Allow");
+        assert_eq!(
+            setup.sign_in("https://github.com", "github.com", &[])["error"],
+            "not_found"
+        );
+    });
+
+    assert!(
+        log.contains(" WARN  passkey cache: failed to write \"personal\": "),
+        "{log}"
+    );
+    assert!(log.contains(" INFO  unlocked \"personal\""), "{log}");
+    assert!(!setup.cache_file("personal").exists());
+    for secret in ["ACCOUNT-OF-A-PASSKEY", "ID-OF-A-PASSKEY"] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}

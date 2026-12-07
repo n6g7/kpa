@@ -237,6 +237,19 @@ impl Setup {
         settings: &str,
         on_desktop: bool,
     ) -> Setup {
+        Setup::locked_with("", personal, work, private, settings, on_desktop)
+    }
+
+    /// Like `locked`, with `top_level` as more of the config's top level, where
+    /// the unlock prompt's timeout is.
+    pub fn locked_with(
+        top_level: &str,
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        settings: &str,
+        on_desktop: bool,
+    ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
         std::fs::create_dir(dir.path().join("unlock")).expect("the unlock program's directory");
@@ -265,7 +278,7 @@ impl Setup {
             )
         };
         let config = kpa::config::Config::parse(&format!(
-            "password_prompt = [\"/bin/sh\", \"-c\", {unlock_program:?}]\n\n\
+            "password_prompt = [\"/bin/sh\", \"-c\", {unlock_program:?}]\n{top_level}\n\
              [passkeys]\n{default_program}{settings}\n\n{}{}{}",
             database("personal", "serve_passkeys = true"),
             database("work", "serve_passkeys = true"),
