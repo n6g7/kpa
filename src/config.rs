@@ -1833,4 +1833,32 @@ socket = "/custom/sock"
         assert_eq!(PasskeyConfig::default_confirm(), Confirm::Always);
         assert_eq!(SshKeySettings::default().confirm, Confirm::Once);
     }
+
+    /// The override `config.example.toml` shows, with its comment marks taken
+    /// off, is one a database that serves passkeys accepts.
+    #[test]
+    fn the_passkey_override_in_the_example_config_parses_and_validates() {
+        let example = include_str!("../config.example.toml");
+        let block: Vec<&str> = example
+            .lines()
+            .skip_while(|line| !line.contains("[[database.passkey]]"))
+            .take(3)
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect();
+        assert_eq!(block.len(), 3, "the example has its three lines");
+
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
+            "work",
+            &block.join("\n"),
+        )))
+        .expect("the example's override parses");
+
+        config
+            .validate(Path::new("config.toml"))
+            .expect("the example's override validates");
+        assert_eq!(
+            config.databases[0].passkey_confirm("git.example.org"),
+            Confirm::Once
+        );
+    }
 }
