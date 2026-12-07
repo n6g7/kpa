@@ -87,6 +87,22 @@ impl Assertion {
 /// The 37 bytes of authenticator data for a sign-in with `passkey`: the
 /// SHA-256 of its site's id, the flags, and a counter of 0.
 fn authenticator_data(passkey: &Passkey) -> Vec<u8> {
+    // User present and user verified are set on every sign-in, because both
+    // are true of it:
+    //
+    // - User present tells the site a person took part in this very sign-in.
+    //   Nothing is signed until the user has approved it on screen, in a
+    //   prompt that names the site and the account, so each one has.
+    // - User verified tells the site the authenticator checked who the person
+    //   is, which sites that take a passkey as their only factor require.
+    //   kpa's check is the unlock: the user typed the database's master
+    //   password for this unlock, and it has been under kpa's lock policy
+    //   since. kpa doesn't ask for it again for each sign-in, and KeePass
+    //   clients set the flag on that same basis.
+    //
+    // So the flags claim what the unlock and the approval establish, and no
+    // more. Whether a sign-in may be signed is the caller's to decide, and
+    // this signs what it is asked to.
     let mut flags = USER_PRESENT | USER_VERIFIED;
     if passkey.backup_eligible {
         flags |= BACKUP_ELIGIBLE;
