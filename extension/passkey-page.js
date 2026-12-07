@@ -2,45 +2,53 @@
 // sign in with a passkey, and hands the request to the relay (passkey-relay.js)
 // to ask kpa. It runs in the page's own JavaScript world, at `document_start`
 // in every frame, before any script of the page's, for a user who has turned
-// on passkeys in the settings page (docs/browser.md § 6.1).
+// on passkeys in the settings page (docs/browser.md § 6.5).
 //
 // A request it takes is one for a passkey from a site's button: `publicKey`
-// and nothing else asked for, `mediation` absent, `optional` or `required`, in
-// a secure context whose frames, if it is in one, are all of its own origin,
-// with options in the form WebIDL reads without a conversion. Every other call
-// is the browser's own, with the arguments and the receiver the page gave: a
-// request for a passkey that waits (`conditional`) or for none (`silent`), one
-// for a password or a federated credential, one with an option of an odd
-// shape, and a call on anything but `navigator.credentials`.
+// and nothing else asked for, `mediation` absent, `optional` or `required`,
+// with options in the form WebIDL reads without a conversion, and extensions
+// kpa can answer without an output of its own. Every other call is the
+// browser's own, with the arguments and the receiver the page gave: a request
+// for a passkey that waits (`conditional`) or for none (`silent`), one for a
+// password or a federated credential, one with an option of an odd shape or an
+// extension kpa has no output for, and a call on anything but
+// `navigator.credentials`.
 //
 // It sends the relay what kpa needs of the request and nothing the page didn't
 // give: the challenge and the credential ids it accepts as base64url, and the
 // site's id (`rpId`) exactly as the page wrote it, which kpa compares byte for
 // byte. The origin is not in it. The background takes that from the browser.
+// Whether the document may ask at all (a sandboxed one, a frame of another
+// origin) is the relay's to say: a request it doesn't take is the browser's.
 //
 // What kpa answers decides the rest:
 // - an assertion becomes the `PublicKeyCredential` a browser would give;
-// - a refusal (a deny, a prompt that timed out) is a `NotAllowedError`, the
-//   error WebAuthn gives when the user declines;
+// - a refusal (a deny, a prompt that timed out, a page that is navigated away
+//   from) is a `NotAllowedError`, the error WebAuthn gives when the user
+//   declines;
 // - anything else, and a relay that takes nothing, leaves the request to the
-//   browser's own `get`, once the page has the focus again, which kpa's prompt
-//   had and Firefox wants back before it takes a request.
+//   browser's own `get`. If the page had the focus when it asked, it first
+//   waits a few seconds for it to come back, which kpa's prompt took and
+//   Firefox wants back before it takes a request.
 //
 // The page's `signal` and `timeout` end the request here and tell the relay,
 // which ends it in the background, in the host and in kpa. Once the browser's
 // own `get` has the request, they are its own again.
+//
+// What a page does to the built-ins after this script has run can break its own
+// sign-in and nothing more: the script keeps its own copy of the functions that
+// carry a request, and everything that keeps a request from signing for another
+// document is decided in worlds the page can't reach.
 (() => {
   const credentials = navigator.credentials;
   if (!window.isSecureContext || !credentials || typeof PublicKeyCredential !== 'function') {
     return;
   }
 
-  // What the page can't change after this point: the script keeps its own copy
-  // of everything it calls.
   const NativePromise = Promise;
   const { apply } = Reflect;
   const { stringify, parse } = JSON;
-  const { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf } = Object;
+  const { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, keys } = Object;
   const { isView } = ArrayBuffer;
   const byteLength = getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
   const abortedOf = getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted').get;
@@ -63,8 +71,12 @@
   const MIN_TIMEOUT_MS = 10 * 1000;
   const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 
+  // How long the browser's own `get` waits for the page to have the focus back
+  // after kpa's prompt, which is the longest a prompt takes to close.
+  const FOCUS_WAIT_MS = 5 * 1000;
+
   // The most of base64url the relay is sent: kpa takes a request of 64 KiB at
-  // most, whole, and refuses a longer one.
+  // most, whole, and refuses a longer one. (The relay checks it again.)
   const MAX_SENT = 48 * 1024;
 
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -136,33 +148,43 @@
     }
   };
 
-  // Whether this window and every window above it are of one origin: a frame
-  // another origin sits in is a request the browser weighs by its own rules.
-  function ofOneOrigin() {
-    try {
-      const { origin } = window.location;
-      if (origin === 'null') {
-        return false;
-      }
-      for (let frame = window; frame !== frame.parent;) {
-        frame = frame.parent;
-        if (frame.location.origin !== origin) {
-          return false;
-        }
-      }
-      return true;
-    } catch (e) {
-      // A window of another origin doesn't say its own.
-      return false;
-    }
-  }
-
   // The other kinds of credential a call can ask for besides a passkey.
   const OTHER_KINDS = ['password', 'federated', 'identity', 'otp', 'digital'];
 
-  // What a call asks of the relay, `{wire, signal, timeout}`, or null if the
-  // call is not one for a passkey from a site's button. It throws when the page's
-  // options do, as they would for the browser: the caller treats that as null.
+  // The extension inputs kpa answers without an output of its own: `uvm` and
+  // `credProps` have none to give, and a site that sends `appid` (to keep its
+  // old U2F keys working) is told with `appid: false` that the authenticator
+  // data carries the hash of the site's id (WebAuthn § 10.1). A site that asks
+  // for any other, `prf` and `largeBlob` among them, needs an output kpa can't
+  // make: its request is the browser's.
+  //
+  // The outputs for `extensions`, or null if there is an input kpa has no answer
+  // for.
+  function extensionOutputs(extensions) {
+    if (extensions === undefined || extensions === null) {
+      return {};
+    }
+    if (typeof extensions !== 'object') {
+      return null;
+    }
+    const outputs = {};
+    for (const name of keys(extensions)) {
+      const input = extensions[name];
+      if (input === undefined || name === 'uvm' || name === 'credProps') {
+        continue;
+      }
+      if (name !== 'appid' || typeof input !== 'string') {
+        return null;
+      }
+      outputs.appid = false;
+    }
+    return outputs;
+  }
+
+  // What a call asks of the relay, `{wire, signal, timeout, outputs}`, or null if
+  // the call is not one for a passkey from a site's button. It throws when the
+  // page's options do, as they would for the browser: the caller treats that as
+  // null.
   function readRequest(options) {
     if (options === null || typeof options !== 'object') {
       return null;
@@ -180,15 +202,19 @@
     if (signal !== undefined && !isSignal(signal)) {
       return null;
     }
-    const { challenge, rpId, allowCredentials, timeout } = publicKey;
+    const { challenge, rpId, allowCredentials, timeout, extensions } = publicKey;
     const challengeBytes = bytesOf(challenge);
     if (challengeBytes === null || (rpId !== undefined && typeof rpId !== 'string')) {
+      return null;
+    }
+    const outputs = extensionOutputs(extensions);
+    if (outputs === null) {
       return null;
     }
     if (timeout !== undefined && !(typeof timeout === 'number' && timeout >= 0 && timeout < Infinity)) {
       return null;
     }
-    const allow = [];
+    const ids = [];
     if (allowCredentials !== undefined) {
       if (!Array.isArray(allowCredentials)) {
         return null;
@@ -202,19 +228,20 @@
         if (id === null) {
           return null;
         }
-        allow.push(encode(id));
+        ids.push(id);
       }
     }
-    const wire = { challenge: encode(challengeBytes), allow };
-    if (rpId !== undefined) {
-      wire.rpId = rpId;
-    }
-    const sent = wire.challenge.length + allow.reduce((sum, id) => sum + id.length, 0)
+    // What base64url makes of the bytes, counted before they are encoded.
+    const sent = [challengeBytes, ...ids].reduce((sum, bytes) => sum + Math.ceil((bytes.length * 4) / 3), 0)
       + (rpId === undefined ? 0 : rpId.length);
     if (sent > MAX_SENT) {
       return null;
     }
-    return { wire, signal, timeout };
+    const wire = { challenge: encode(challengeBytes), allow: ids.map(encode) };
+    if (rpId !== undefined) {
+      wire.rpId = rpId;
+    }
+    return { wire, signal, timeout, outputs };
   }
 
   const notAllowed = () => new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError');
@@ -228,7 +255,7 @@
   // objects itself and no page can: the objects have the real prototypes, and
   // hold the values themselves, which the prototypes' accessors, being for the
   // browser's own objects, would refuse.
-  function credentialOf(assertion) {
+  function credentialOf(assertion, outputs) {
     const buffers = {};
     for (const name of ['credential_id', 'client_data', 'authenticator_data', 'signature', 'user_handle']) {
       const bytes = decode(assertion[name]);
@@ -255,7 +282,7 @@
         ...(userHandle !== null && { userHandle: assertion.user_handle }),
       },
       authenticatorAttachment: 'platform',
-      clientExtensionResults: {},
+      clientExtensionResults: { ...outputs },
       type: 'public-key',
     });
     return create(credentialPrototype, {
@@ -264,7 +291,7 @@
       response: field(response),
       type: field('public-key'),
       authenticatorAttachment: field('platform'),
-      getClientExtensionResults: field(() => ({})),
+      getClientExtensionResults: field(() => ({ ...outputs })),
       toJSON: field(json),
     });
   }
@@ -273,10 +300,14 @@
   let counter = 0;
 
   // The request with kpa, from the call to what the page gets.
-  function signIn(self, args, { wire, signal, timeout }) {
+  function signIn(self, args, { wire, signal, timeout, outputs }) {
     return new NativePromise((resolve, reject) => {
       const id = ++counter;
+      // Whether the page had the focus when it asked: a page that hadn't isn't
+      // waiting for it back.
+      const hadFocus = document.hasFocus();
       let timer = null;
+      let focusTimer = null;
 
       // Takes every hook of the request off.
       function release() {
@@ -286,6 +317,7 @@
           removeEventListener.call(signal, 'abort', onAbort);
         }
         cancelLater.call(window, timer);
+        cancelLater.call(window, focusTimer);
       }
 
       // The page's own end: the relay is told, so that kpa is.
@@ -315,12 +347,17 @@
         }
       }
 
+      // The browser's own `get`, once the page has the focus back, if it had it
+      // when it asked, and for no longer than `FOCUS_WAIT_MS`: a browser that
+      // refuses a call from a page without the focus says so, and a page that
+      // never gets it back is not left waiting.
       function whenFocused() {
         removeEventListener.call(window, ANSWER, onAnswer);
-        if (document.hasFocus()) {
+        if (!hadFocus || document.hasFocus()) {
           toBrowser();
         } else {
           addEventListener.call(window, 'focus', onFocus);
+          focusTimer = later.call(window, toBrowser, FOCUS_WAIT_MS);
         }
       }
 
@@ -335,7 +372,7 @@
           return;
         }
         if (answer.outcome === 'signed' && answer.assertion) {
-          const credential = credentialOf(answer.assertion);
+          const credential = credentialOf(answer.assertion, outputs);
           if (credential !== null) {
             release();
             resolve(credential);
@@ -378,7 +415,7 @@
       }
       let request = null;
       try {
-        request = ofOneOrigin() ? readRequest(args[0]) : null;
+        request = readRequest(args[0]);
       } catch (e) {
         request = null;
       }

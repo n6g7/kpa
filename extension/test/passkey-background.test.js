@@ -22,7 +22,7 @@ const ASSERTION = {
   signature: 'c2ln',
   user_handle: 'dXNlcg',
 };
-const SIGN_IN = { type: 'sign-in', challenge: 'AQID', allow: [] };
+const SIGN_IN = { challenge: 'AQID', allow: [] };
 
 // A background whose user has turned passkeys on, and the badge off, and allowed
 // the extension to look at every page, with tab 3 showing `PAGE`.
@@ -630,4 +630,87 @@ test('the content script\'s refresh and the popup\'s messages are as they were',
   await settle();
   background.chrome.ports[0].answer({ v: 3, ok: true, logins: [], locked: [] });
   assert.equal((await reply).ok, true);
+});
+
+test('a request that comes while the tab has one is answered `busy` before anything is asked of the browser', async () => {
+  const background = passkeys();
+  const asked = { permissions: 0, tabs: 0 };
+  const { contains } = background.chrome.permissions;
+  background.chrome.permissions.contains = (...args) => {
+    asked.permissions += 1;
+    return contains(...args);
+  };
+  const { get } = background.chrome.tabs;
+  background.chrome.tabs.get = (...args) => {
+    asked.tabs += 1;
+    return get(...args);
+  };
+  // All at once: the first has not been answered by anything when the rest come.
+  const relays = Array.from({ length: 30 }, () => {
+    const relay = background.connect(mainFrame());
+    relay.send(SIGN_IN);
+    return relay;
+  });
+  await settle();
+  assert.deepEqual(asked, { permissions: 1, tabs: 1 });
+  assert.deepEqual(relays.slice(1).map((relay) => relay.answers), Array(29).fill([{ v: 3, ok: false, error: 'busy' }]));
+  assert.equal(background.chrome.ports.length, 1);
+});
+
+test('a message that isn\'t in a sign-in\'s form is refused before the tab\'s place is taken', async () => {
+  const background = passkeys();
+  const bad = background.connect(mainFrame());
+  bad.send({ challenge: 1 });
+  const good = await relayAsks(background, mainFrame());
+  assert.deepEqual(bad.answers, [{ v: 3, ok: false, error: 'malformed_request' }]);
+  assert.deepEqual(good.answers, []);
+  assert.equal(background.chrome.ports.length, 1);
+});
+
+test('the place is given back when passkeys turn out to be off, or the page not one kpa serves', async () => {
+  const background = passkeys({ 3: 'file:///a.html' });
+  const first = await relayAsks(background, mainFrame(3, 'https://github.com/'));
+  assert.deepEqual(first.answers, [{ v: 3, ok: false, error: 'unsupported_page' }]);
+  background.chrome.tabs.get = async () => ({ id: 3, url: PAGE });
+  await relayAsks(background, mainFrame());
+  assert.equal(background.chrome.ports.length, 1, 'the tab isn\'t left busy');
+});
+
+test('only a change of passkeys\' setting in the local storage brings their scripts in line', async () => {
+  const background = passkeys();
+  let asked = 0;
+  const { contains } = background.chrome.permissions;
+  background.chrome.permissions.contains = (...args) => {
+    asked += 1;
+    return contains(...args);
+  };
+  const { onChanged } = background.chrome.storage;
+  onChanged.fire({ passkeys: { newValue: false } }, 'session');
+  onChanged.fire({ other: { newValue: true } }, 'local');
+  onChanged.fire({ passkeys: { newValue: false } }, 'sync');
+  await settle();
+  assert.equal(asked, 0);
+  assert.deepEqual(background.chrome.registered, []);
+  onChanged.fire({ passkeys: { newValue: true } }, 'local');
+  await settle();
+  assert.equal(asked, 1);
+  assert.deepEqual(registeredIds(background), ['kpa-passkey-page', 'kpa-passkey-relay']);
+});
+
+test('a setting turned off and a permission granted close together end as the last of them', async () => {
+  const background = loadBackground({ 3: PAGE });
+  background.chrome.settings.badge = false;
+  let release;
+  const late = new Promise((resolve) => { release = resolve; }).then(() => ({ passkeys: true }));
+  const { get } = background.chrome.storage.local;
+  background.chrome.storage.local.get = (key) => (key === 'passkeys' && release ? late : get(key));
+  background.chrome.granted = true;
+  background.chrome.permissions.onAdded.fire({ origins: SITES });
+  await settle();
+  background.chrome.settings.passkeys = false;
+  background.chrome.storage.onChanged.fire({ passkeys: { newValue: false } }, 'local');
+  release();
+  release = null;
+  await settle();
+  assert.deepEqual(registeredIds(background), []);
 });

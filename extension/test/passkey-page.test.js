@@ -22,14 +22,12 @@ const ASSERTION = {
 const bytes = (buffer) => [...new Uint8Array(buffer)];
 const text = (buffer) => Buffer.from(buffer).toString();
 
-// What a page that is `url`'s origin has, around a script that is loaded
-// into it: `parents` is the chain of windows above it, outermost last, each as
-// its origin or `'cross'` for a window whose origin the script can't read.
-function loadPage({ origin = 'https://github.com', secure = true, parents = [], focused = true } = {}) {
+// What a page has around a script that is loaded into it, a relay that takes
+// the requests or doesn't, and a clock the test moves.
+function loadPage({ secure = true, focused = true } = {}) {
   const window = new EventTarget();
   const clock = { now: 0, next: 0, timers: [] };
   window.isSecureContext = secure;
-  window.location = { origin };
   window.setTimeout = (fn, ms) => {
     clock.next += 1;
     clock.timers.push({ id: clock.next, fn, at: clock.now + ms });
@@ -38,23 +36,6 @@ function loadPage({ origin = 'https://github.com', secure = true, parents = [], 
   window.clearTimeout = (id) => {
     clock.timers = clock.timers.filter((timer) => timer.id !== id);
   };
-  let above = window;
-  window.parent = window;
-  for (const parentOrigin of parents) {
-    const frame = {};
-    Object.defineProperty(frame, 'location', {
-      get() {
-        if (parentOrigin === 'cross') {
-          throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError');
-        }
-        return { origin: parentOrigin };
-      },
-    });
-    frame.parent = frame;
-    above.parent = frame;
-    above = frame;
-  }
-
   // What the browser's own `get` is called with, and answers.
   const browser = { calls: [], answer: () => Promise.resolve('the browser\'s own') };
   class CredentialsContainer {
@@ -252,39 +233,6 @@ test('the replacement is where the browser\'s `get` was, and has its name and le
   assert.equal(Object.hasOwn(page.credentials, 'get'), false);
 });
 
-test('a frame of the page\'s own origin, however deep, is served', async () => {
-  for (const parents of [[], ['https://github.com'], ['https://github.com', 'https://github.com']]) {
-    const page = loadPage({ parents });
-    page.credentials.get(publicKey());
-    assert.equal(page.relay.requests.length, 1, JSON.stringify(parents));
-    assert.equal(page.browser.calls.length, 0);
-  }
-});
-
-test('a frame with an ancestor of another origin is the browser\'s, whether it is the top or one between', async () => {
-  for (const parents of [
-    ['cross'],
-    ['https://other.example'],
-    ['https://github.com:8443'],
-    ['http://github.com'],
-    ['cross', 'https://github.com'],
-    ['https://github.com', 'cross'],
-    ['https://github.com', 'https://other.example', 'https://github.com'],
-  ]) {
-    const page = loadPage({ parents });
-    await page.credentials.get(publicKey());
-    assert.equal(page.relay.requests.length, 0, JSON.stringify(parents));
-    assert.equal(page.browser.calls.length, 1, JSON.stringify(parents));
-  }
-});
-
-test('a window whose origin is opaque (a sandboxed frame) is the browser\'s', async () => {
-  const page = loadPage({ origin: 'null' });
-  await page.credentials.get(publicKey());
-  assert.equal(page.relay.requests.length, 0);
-  assert.equal(page.browser.calls.length, 1);
-});
-
 test('the request has the challenge, the ids it accepts and the site\'s id, and nothing else', async () => {
   const page = loadPage();
   page.credentials.get({
@@ -296,7 +244,7 @@ test('the request has the challenge, the ids it accepts and the site\'s id, and 
         { type: 'public-key', id: new Uint8Array([0xfb, 0xff]).buffer },
       ],
       userVerification: 'required',
-      extensions: { prf: {} },
+      extensions: { uvm: true },
       timeout: 60000,
     },
     mediation: 'required',
@@ -322,6 +270,72 @@ test('the challenge and the ids are the bytes a buffer or a view shows, at its o
   }));
   assert.equal(page.relay.requests[0].challenge, 'AQID');
   assert.deepEqual(page.relay.requests[0].allow, ['AQID', 'AQACAA', '']);
+});
+
+test('extensions kpa has no output for send the whole request to the browser, and the others are no reason to', async () => {
+  const left = [
+    { prf: { eval: { first: new Uint8Array(32) } } },
+    { largeBlob: { read: true } },
+    { credBlob: true },
+    { getCredBlob: true },
+    { hmacGetSecret: { salt1: new Uint8Array(32) } },
+    { devicePubKey: { attestation: 'none' } },
+    { somethingNew: true },
+    { uvm: true, prf: {} },
+    { appid: 'https://github.com/app-id.json', largeBlob: { read: true } },
+    { appid: 7 },
+    { appid: { not: 'text' } },
+    'prf',
+    7,
+    true,
+  ];
+  for (const extensions of left) {
+    const page = loadPage();
+    await page.credentials.get(publicKey({ extensions }));
+    assert.equal(page.relay.requests.length, 0, JSON.stringify(extensions));
+    assert.equal(page.browser.calls.length, 1, JSON.stringify(extensions));
+  }
+  const served = [
+    undefined,
+    null,
+    {},
+    { uvm: true },
+    { credProps: true },
+    { uvm: true, credProps: true },
+    { prf: undefined },
+    { appid: 'https://github.com/app-id.json' },
+    { appid: '' },
+  ];
+  for (const extensions of served) {
+    const page = loadPage();
+    page.credentials.get(publicKey({ extensions }));
+    assert.equal(page.relay.requests.length, 1, JSON.stringify(extensions));
+    assert.equal(page.browser.calls.length, 0, JSON.stringify(extensions));
+  }
+});
+
+test('an extension input is not sent to kpa, and its output is what WebAuthn gives for kpa\'s: nothing, or `appid: false`', async () => {
+  const outputs = [
+    [undefined, {}],
+    [{}, {}],
+    [{ uvm: true, credProps: true }, {}],
+    [{ appid: 'https://github.com/app-id.json' }, { appid: false }],
+    [{ appid: 'https://github.com/app-id.json', uvm: true }, { appid: false }],
+  ];
+  for (const [extensions, expected] of outputs) {
+    const page = loadPage();
+    const pending = page.credentials.get(publicKey({ extensions }));
+    assert.equal(JSON.stringify(page.relay.requests[0]).includes('app-id'), false, 'the input stays in the page');
+    assert.equal('extensions' in page.relay.requests[0], false);
+    page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+    const credential = await pending;
+    assert.deepEqual(JSON.parse(JSON.stringify(credential.getClientExtensionResults())), expected);
+    assert.deepEqual(JSON.parse(JSON.stringify(credential.toJSON().clientExtensionResults)), expected);
+    // The object is the caller's own each time.
+    const first = credential.getClientExtensionResults();
+    first.added = true;
+    assert.deepEqual(JSON.parse(JSON.stringify(credential.getClientExtensionResults())), expected);
+  }
 });
 
 test('the site\'s id goes exactly as the page gave it, and is left out when the page gave none', async () => {
@@ -501,9 +515,11 @@ test('a relay that takes nothing leaves the request to the browser at once, with
   assert.equal(page.browser.calls.length, 1);
 });
 
-test('after kpa had the request, the browser\'s own `get` waits for the page to have the focus', async () => {
-  const page = loadPage({ focused: false });
+test('after kpa had the request, the browser\'s own `get` waits for the page to have the focus back', async () => {
+  const page = loadPage();
   const pending = page.credentials.get(publicKey());
+  // kpa's prompt takes the focus.
+  page.lose();
   page.relay.answer({ outcome: 'browser' });
   await settle();
   assert.equal(page.browser.calls.length, 0, 'the prompt has the focus');
@@ -514,8 +530,9 @@ test('after kpa had the request, the browser\'s own `get` waits for the page to 
 });
 
 test('a focus the page doesn\'t have yet isn\'t one: only the window\'s own `focus` with the focus held ends the wait', async () => {
-  const page = loadPage({ focused: false });
+  const page = loadPage();
   const pending = page.credentials.get(publicKey());
+  page.lose();
   page.relay.answer({ outcome: 'browser' });
   await settle();
   page.window.dispatchEvent(new Event('focus'));
@@ -523,6 +540,30 @@ test('a focus the page doesn\'t have yet isn\'t one: only the window\'s own `foc
   assert.equal(page.browser.calls.length, 0);
   page.focus();
   await pending;
+  assert.equal(page.browser.calls.length, 1);
+});
+
+test('a page that didn\'t have the focus when it asked isn\'t made to wait for it: the browser says what it thinks', async () => {
+  const page = loadPage({ focused: false });
+  const pending = page.credentials.get(publicKey());
+  page.relay.answer({ outcome: 'browser' });
+  assert.equal(await pending, 'the browser\'s own');
+  assert.equal(page.browser.calls.length, 1);
+});
+
+test('the wait for the focus is bounded: five seconds, and the browser has the request', async () => {
+  const page = loadPage();
+  const pending = page.credentials.get(publicKey({ timeout: 600000 }));
+  page.lose();
+  page.relay.answer({ outcome: 'browser' });
+  await page.advance(4999);
+  assert.equal(page.browser.calls.length, 0);
+  await page.advance(1);
+  assert.equal(await pending, 'the browser\'s own');
+  assert.equal(page.browser.calls.length, 1);
+  assert.equal(page.timers(), 0, 'no timer of the script\'s is left');
+  // The focus that comes after is nobody's.
+  page.focus();
   assert.equal(page.browser.calls.length, 1);
 });
 
@@ -592,9 +633,10 @@ test('a signal already aborted rejects at once, asking no one', async () => {
 });
 
 test('an abort while the request waits for the focus ends it too, and the browser is not called', async () => {
-  const page = loadPage({ focused: false });
+  const page = loadPage();
   const controller = new AbortController();
   const pending = page.credentials.get({ ...publicKey(), signal: controller.signal });
+  page.lose();
   page.relay.answer({ outcome: 'browser' });
   await settle();
   controller.abort();
@@ -642,17 +684,6 @@ test('a timeout is kept between ten seconds and ten minutes, as a browser keeps 
   assert.deepEqual(await stateOf(second), {});
   await long.advance(1);
   await assert.rejects(second, { name: 'NotAllowedError' });
-});
-
-test('the timeout runs while the request waits for the focus, and the browser is not called after it', async () => {
-  const page = loadPage({ focused: false });
-  const pending = page.credentials.get(publicKey({ timeout: 20000 }));
-  const rejected = assert.rejects(pending, { name: 'NotAllowedError' });
-  page.relay.answer({ outcome: 'browser' });
-  await page.advance(20000);
-  await rejected;
-  page.focus();
-  assert.equal(page.browser.calls.length, 0);
 });
 
 test('an answer ends the timeout, and with none given there is no timer at all', async () => {

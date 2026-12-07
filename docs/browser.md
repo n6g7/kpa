@@ -146,9 +146,10 @@ under the field, and forms in frames of another origin (§ 6.2). In return:
   can't start a fill. With the badge on, a content script runs in every
   page and changes nothing in it (§ 5.8). With passkeys on, two scripts run
   in every page and replace `navigator.credentials.get` there: a page can
-  tell the extension is installed, and can start a passkey request, which
-  reaches kpa only for a site it holds a passkey for and then asks the user on
-  screen. A page still can't list or fill logins (§ 6.5).
+  tell the extension is installed, and can start a passkey request: it
+  reaches kpa, which signs only for a site it holds a passkey for and asks the
+  user on screen first, and hands any other site back to the browser. A page
+  still can't list or fill logins (§ 6.5).
 
 ## 4. Which entries match a page
 
@@ -780,7 +781,8 @@ or shortcut ────▶ popup
   popup's searches and, for a user who has turned on the badge, registers
   the content script and sets the icon's badge (§ 5.8). For a user who has
   turned on passkeys it also registers the page script and the relay, takes
-  the relay's connections and asks kpa for their sign-ins (§ 6.5).
+  the relay's connections and asks kpa for their sign-ins, in
+  `passkey-background.js` (§ 6.5).
 - **The find and fill scripts** run in the page the tab shows, in the
   extension's isolated world: they see and change the page's document,
   its fields included, but their JavaScript is apart from the page's, so
@@ -885,9 +887,13 @@ One source tree serves both browsers: the same scripts and popup, calling
 APIs both browsers have. Only the manifest differs, in the keys one
 browser reads and the other warns about. Chromium's names the background
 as a service worker and carries the `key` that fixes its id and its oldest
-version; Firefox's names the background's script and carries
+version; Firefox's names the background's scripts and carries
 `browser_specific_settings` (its id, its oldest version, Android's oldest
-version and its data collection, none). `extension/manifest.json` holds the rest: the
+version and its data collection, none). The background is two files that share
+one scope, `background.js` and `passkey-background.js`, which has passkeys'
+side: Firefox's manifest lists both, and Chromium's service worker has only
+`background.js`, which loads the second with `importScripts`, which Firefox's
+page doesn't have. `extension/manifest.json` holds the rest: the
 permissions, the optional host permissions, the icons, the toolbar action
 that opens `popup.html`, the settings page (`options_ui`, opened in a tab),
 and the `_execute_action` command that suggests the shortcut `Alt+K`.
@@ -948,23 +954,41 @@ page ──── navigator.credentials.get ────▶ page script   (the p
   the scripts and tells the relays in open pages to stop, so that their pages'
   requests are the browser's from then on. A page that was open when passkeys
   were turned on has the scripts at its next load, since the page script has to
-  be there before the page's own. Where the user keeps the extension to some
-  sites, the scripts run only there, and the other sites' passkey requests stay
+  be there before the page's own. The scripts run while the browser reports the
+  extension's two wildcard permissions as held. Where the user narrows the
+  extension's access in the browser, to some sites or to a click, what the
+  browser then reports decides: if it no longer says they are held, passkeys and
+  the badge stop, and every request is the browser's; if it still does, the
+  scripts run where the browser lets them, and the other sites' requests stay
   the browser's.
 - **The page script** (`passkey-page.js`) replaces `get` on the browser's
   `CredentialsContainer`, keeps the original and calls it for every request kpa
-  doesn't take. It holds its own copy of each function it calls, so that what a
-  page does to the built-ins after it can't change it, and holds nothing the
-  page couldn't: the page's own request, and the answer it gets.
-- **The relay** (`passkey-relay.js`) opens one connection to the background for
-  each request and holds it until the answer comes, so that a page that ends its
-  request ends it everywhere. It holds one request at a time. It passes on the
-  challenge, the credential ids and the site's id, and takes from kpa's answer
-  the assertion's five values or a refusal, and nothing else.
+  doesn't take. It reads the page's options, which only the page's world can,
+  and makes the credential the page is given. It keeps its own copy of the
+  functions that carry a request (events, timers, JSON, promises, the buffer and
+  signal accessors), but not of every built-in it touches. What a page does to
+  the built-ins after it can break the page's own sign-in and nothing more: the
+  origin never travels through the page's world, and what keeps a request from
+  signing for another document is decided in worlds the page can't reach, by
+  the relay, the background and kpa.
+- **The relay** (`passkey-relay.js`) decides whether a document may ask at all,
+  opens one connection to the background for each request and holds it until the
+  answer comes, so that a page that ends its request ends it everywhere. It
+  holds one request at a time. It passes on the challenge, the credential ids
+  and the site's id, in at most 48 KiB of them, and takes from kpa's answer the
+  assertion's five values or a refusal, and nothing else. It takes a request
+  only from a document the browser's own `get` would serve: a secure context,
+  whose own origin is the URL's (a sandboxed document's is opaque, whatever its
+  URL says), with no window of another origin above it, and whose permissions
+  policy, where the browser has one (`document.featurePolicy`), allows
+  `publickey-credentials-get`. Firefox has no such API and doesn't refuse its own
+  `get` for that policy, so a page of Firefox that turns it off is served. It
+  decides in its own world because the page can't reach it.
 - **The events.** The page script and the relay talk through events on the
   window, with JSON text as their data, which the page can see and send. That
   gives it nothing it couldn't have by calling `get` itself: the origin never
-  travels that way, and no account name crosses it.
+  travels that way, no account name crosses it, and the relay checks what comes
+  as it checks what the page script sends.
 
 Which calls the page script takes:
 
@@ -973,7 +997,8 @@ Which calls the page script takes:
 | `navigator.credentials.get` with `publicKey` and no other kind of credential, `mediation` absent, `optional` or `required` | Asks kpa through the relay |
 | `get` with `mediation: "conditional"` (a page that waits for a passkey) or `"silent"`, without `publicKey`, with a password or a federated credential, or called on anything but `navigator.credentials` | The browser's own, with the receiver and the arguments the page gave |
 | `get` with options in a shape the browser reads some other way: a challenge or an id that isn't a buffer, a site's id that isn't text, a timeout that isn't a number, an allowed credential of another type, a signal that isn't one, or more than a request to kpa can carry | The browser's own, which refuses or serves them by its rules |
-| A call from a frame, or from a frame with a frame above it, of another origin than the page's | The browser's own |
+| `get` with an extension input kpa has no output for: any but `uvm`, `credProps` and `appid` (`prf`, `largeBlob`, `credBlob`, `getCredBlob`, `hmacGetSecret` and `devicePubKey` among them) | The browser's own: a site that needs the output gets it from the browser's authenticators |
+| A call from a document the relay doesn't take: one whose origin is opaque, a frame with a frame of another origin above it, one whose permissions policy turns passkeys off where the browser has it, one that isn't a secure context | The relay takes nothing, and the page script calls the browser's own at once |
 | `navigator.credentials.create` and `store`, and everything of `PublicKeyCredential` | Not replaced |
 
 A page that isn't a secure context has no `navigator.credentials`, and the
@@ -985,8 +1010,15 @@ script replaces nothing there.
   never rewrites it. A page that wrote none is signing in for its own host, which
   the background names. `userVerification`, `extensions`, `hints` and the rest of
   the options are not sent: kpa sets user presence and user verification on every
-  sign-in and gives no extension output, so `getClientExtensionResults()` is
-  `{}`.
+  sign-in.
+- **Extensions.** kpa gives no extension output of its own. `uvm` and `credProps`
+  are ignored, since a site reads their outputs if they are there. A site that
+  sends `appid` to keep its old U2F keys working is answered `appid: false` in
+  `getClientExtensionResults()`, which tells it the authenticator data carries
+  the hash of the site's id, as kpa signs it (WebAuthn § 10.1: the output is
+  `true` only if the app id was used). Any other input is one kpa can't answer,
+  and the request is the browser's. `getClientExtensionResults()` is `{}` or
+  `{appid: false}`.
 - **The origin.** The background reads the frame's origin from the URL the
   browser gives for the sender of the relay's connection, and the top-level
   page's from the tab. The page can write neither. A frame of another origin than
@@ -1010,17 +1042,23 @@ script replaces nothing there.
   answer hands the request to the browser's own `get`, with the options the page
   gave: kpa had no passkey for the site, couldn't serve this request, couldn't
   be reached, speaks another version of the protocol, the user chose `Use
-  another authenticator`, or the tab was over its bound. The page script first
-  waits for the page to have the focus again: Firefox refuses a WebAuthn call
-  from a page without it, and kpa's prompt has just had it.
+  another authenticator`, or the tab was over its bound. If the page had the
+  focus when it asked, the page script first waits for it to come back, for five
+  seconds at most: Firefox refuses a WebAuthn call from a page without it, and
+  kpa's prompt has just had it. A page that hadn't it is left to the browser at
+  once, which says what it thinks.
 - **Ending a request.** The page's `signal` ends it, with the signal's reason
   as the error, an `AbortError` by default. The page's `timeout`, kept between
   10 seconds and 10 minutes as browsers keep it, ends it with `NotAllowedError`.
   Either tells the relay, which closes its connection; the background closes the
   native messaging connection, the host closes its connection to the browser
-  socket, and kpa ends the prompt (§ 7.2, § 7.3). The same happens when the page
-  navigates or its tab closes, and a prompt never outlives its page. Once the
-  browser's own `get` has the request, the signal and the timeout are its own.
+  socket, and kpa ends the prompt (§ 7.2, § 7.3). The same happens when the
+  page is navigated away from, which the relay hears as `pagehide`, since a
+  page the browser keeps for its Back button never closes its connection by
+  going; a page that is restored finds its request a `NotAllowedError`. It
+  happens when the tab closes too, so a prompt never outlives its page, and the
+  tab's next page can ask. Once the browser's own `get` has the request, the
+  signal and the timeout are its own.
 - **One request per tab at a time.** Each request starts the host and asks kpa,
   and a page can call `get` as fast as it likes. The background has one passkey
   request of a tab at kpa at a time, and starts the next no sooner than 500 ms
@@ -1651,7 +1689,8 @@ everything it can do to the fields the extension reads and fills.
   the icon and never to the page.
 - **A page can start a passkey request.** With passkeys on, a page
   can call `navigator.credentials.get` as often as it likes, and the extension
-  asks kpa for at most two requests a second of a tab. kpa signs only for a site
+  asks kpa for at most two requests a second of a tab, each answered
+  `not_found` unless kpa holds a passkey for the site. kpa signs only for a site
   it holds a passkey for and the user approves on screen, and the origin it signs
   for is the browser's, never the page's (§ 6.5). A page can tell the extension
   is installed: the scripts it replaces `get` with aren't the browser's own.
@@ -1694,8 +1733,10 @@ extension/
   manifest.json         what both browsers read
   manifest.chromium.json, manifest.firefox.json
                         the keys one browser reads alone, added at packaging
-  background.js         native ports, the tab's origin, injecting the scripts, the badge,
-                        passkey requests
+  background.js         native ports, the tab's origin, injecting the scripts, the badge
+  passkey-background.js
+                        passkeys in the background: registering the page script and the
+                        relay, and a relay's requests
   popup.html, popup.js  the list of logins, the search and the pick
   options.html, options.js
                         the settings page: the badge's switch and passkeys'
@@ -1843,12 +1884,16 @@ nix/
   the page script in a fake page (which calls go to the relay and which to the
   browser's own `get`, the receiver and arguments the browser gets, the request's
   bytes and the site's id as the page wrote it, options in a shape it reads
-  another way, the credential made of an answer, a refusal, an abort, a timeout,
-  the wait for the focus, frames of another origin), the relay (one connection
-  for each request, what it passes on and what it takes of an answer, a stop),
-  the background's side (which scripts are registered and when, who may ask, the
-  origins, the bound of one request per tab and 500 ms apart, the connection to
-  kpa closed with the relay's), and the three together; and the manifests
+  another way, the extensions it serves and their outputs, the credential made
+  of an answer, a refusal, an abort, a timeout, the bounded wait for the focus),
+  the relay (which documents it serves: secure, of an origin of their own, with
+  no window of another origin above them, allowed by their permissions policy;
+  the size it takes; one connection for each request, what it passes on and what
+  it takes of an answer, a page that goes, a stop), the background's side (which
+  scripts are registered and when, who may ask, the origins, the bound of one
+  request per tab and 500 ms apart, `busy` said before anything is asked of the
+  browser, the connection to kpa closed with the relay's), and the three
+  together; and the manifests
   (permissions, optional host permissions exactly `http` and `https`, no content
   script, each icon a PNG of the size it names).
   CI runs them in its `extension` job, which also builds both trees.
@@ -1891,8 +1936,14 @@ nix/
   `ArrayBuffer`, no own property to list, `toJSON`), that kpa was sent the
   page's request with the origin the browser gives the extension, that a frame
   of the page's origin is served while a frame of another origin, and a frame of
-  the page's own inside it, are left to the browser, and that a page that
-  aborts, and a tab that closes, end the request with kpa. In Firefox it runs
+  the page's own inside it, are left to the browser, that a sandboxed document
+  (served with a `Content-Security-Policy: sandbox` header, so that its origin is
+  opaque whatever its URL says) and, in Chromium, a page whose
+  `Permissions-Policy` turns passkeys off are left to the browser too, that a
+  frame asking while the page's own request waits is answered `busy` and is the
+  browser's, and that a page's abort, its timeout, a navigation away (to a page
+  of its origin and to one of another) and a closed tab each end the request
+  with kpa, the navigation freeing the tab for its next page. In Firefox it runs
   the opt-in too, from the settings page: the shipped tree starts with no host
   granted, and the switches are pressed with the keyboard, each in turn: the
   badge's content script is registered and run in the page already open, and
@@ -1923,10 +1974,15 @@ nix/
   the site: it issues the challenge and verifies the assertion against the
   passkey it holds, the origin, the hash of the site's id, the flags and the
   signature, and the approval prompt's message and data are checked), a deny
-  (`NotAllowedError`, and the site is given nothing to check), a site kpa holds
-  no passkey for (kpa raises no prompt, and the browser's own `get` is called
-  once), a closed tab that ends the prompt (kpa kills the prompt's
-  program, and nothing is signed), and the badge: the count on a login page, in its
+  (`NotAllowedError`, and the site is given nothing to check), the answer `Use
+  another authenticator` (the browser's own `get` is called, nothing is signed),
+  a site's id that isn't the page's (kpa answers `site_mismatch`, raises no
+  prompt, and the request is the browser's), a site kpa holds no passkey for
+  (kpa raises no prompt, and the browser's own `get` is called once), a page
+  navigated away from, to a page of its origin and to one of another, which ends
+  the prompt (kpa kills the program) and leaves the tab able to sign in again,
+  a closed tab that ends the prompt (kpa kills the prompt's program, and nothing
+  is signed), and the badge: the count on a login page, in its
   colours; none for a page without a login form, a site kpa has no login
   for, or a locked database, which raises no prompt until it is unlocked
   from the popup; a form that arrives late is found, and the badge goes

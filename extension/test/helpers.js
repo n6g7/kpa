@@ -7,8 +7,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function run(script, globals) {
-  const source = fs.readFileSync(path.join(__dirname, '..', script), 'utf8');
-  vm.runInNewContext(source, { URL, AbortController, ...globals }, { filename: script });
+  const context = vm.createContext({ URL, AbortController, ...globals });
+  const load = (file) => vm.runInContext(
+    fs.readFileSync(path.join(__dirname, '..', file), 'utf8'),
+    context,
+    { filename: file },
+  );
+  // Chromium's service worker loads more scripts into its scope with
+  // `importScripts`; Firefox's page lists them in its manifest. A script that
+  // asks for none of them is given none.
+  if (script === 'background.js') {
+    context.importScripts = load;
+  }
+  load(script);
 }
 
 // Values made inside the script's context have that context's prototypes;

@@ -58,6 +58,7 @@ async function load({ passkeysOn = true, focused = true } = {}) {
   const window = new EventTarget();
   window.isSecureContext = true;
   window.location = { origin: 'https://github.com' };
+  window.origin = 'https://github.com';
   window.parent = window;
   window.setTimeout = setTimeout;
   window.clearTimeout = clearTimeout;
@@ -99,12 +100,13 @@ async function load({ passkeysOn = true, focused = true } = {}) {
   };
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, '..', 'passkey-relay.js'), 'utf8'),
-    vm.createContext({ window, chrome, CustomEvent }),
+    vm.createContext({ window, chrome, CustomEvent, document: {} }),
   );
   return {
     background,
     browser,
     credentials,
+    window,
     PublicKeyCredential,
     // The host's port of the request under way, which kpa answers on.
     kpa: () => background.chrome.ports.at(-1),
@@ -223,4 +225,43 @@ test('a request a half second after the last waits for the gap, and is then answ
   assert.equal(page.background.chrome.ports.length, 2);
   page.kpa().answer(ASSERTION);
   assert.equal((await second).id, 'Y3JlZA');
+});
+
+test('a page that is navigated away from ends its request: the connection to kpa closes, and the tab can ask again', async () => {
+  const page = await load();
+  const pending = page.credentials.get(options());
+  pending.catch(() => {});
+  await settle();
+  const port = page.kpa();
+  assert.equal(port.disconnected, false);
+  page.window.dispatchEvent(new Event('pagehide'));
+  await assert.rejects(pending, { name: 'NotAllowedError' });
+  await settle();
+  assert.equal(port.disconnected, true, 'kpa\'s prompt ends');
+  // The tab's place is free: what the next request of the tab waits for is the
+  // half second since the first began.
+  assert.equal(page.background.chrome.ports.length, 1);
+  await page.background.advance(500);
+  const again = page.credentials.get(options());
+  await settle();
+  assert.equal(page.background.chrome.ports.length, 2, 'asked again');
+  page.kpa().answer(ASSERTION);
+  assert.equal((await again).id, 'Y3JlZA');
+});
+
+test('a request with the legacy appid goes to kpa, and the credential says the site\'s id was used', async () => {
+  const page = await load();
+  const pending = page.credentials.get(options({ extensions: { appid: 'https://github.com/app-id.json' } }));
+  await settle();
+  assert.equal(page.background.chrome.ports.length, 1);
+  assert.equal(JSON.stringify(page.kpa().posted).includes('app-id'), false);
+  page.kpa().answer(ASSERTION);
+  const credential = await pending;
+  assert.deepEqual(JSON.parse(JSON.stringify(credential.getClientExtensionResults())), { appid: false });
+});
+
+test('a request for an extension kpa has no output for is the browser\'s, and kpa hears nothing', async () => {
+  const page = await load();
+  assert.equal(await page.credentials.get(options({ extensions: { prf: { eval: { first: new Uint8Array(32) } } } })), 'the browser\'s own');
+  assert.equal(page.background.chrome.ports.length, 0);
 });

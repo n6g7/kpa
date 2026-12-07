@@ -7,11 +7,9 @@
 // content script (watch.js) tells it when a page's login form comes or goes,
 // and it shows how many logins kpa has for the tab's origin.
 //
-// And it takes a page's request to sign in with a passkey, for the user who has
-// turned that on in the settings page too: the relay (passkey-relay.js), a
-// content script of the page's, holds a connection to it for each request, and
-// it asks kpa for a sign-in for the page's origin, which it reads from the
-// browser. See "Passkeys" below.
+// A page's request to sign in with a passkey, for the user who has turned that
+// on in the settings page too, is taken in passkey-background.js, which shares
+// this script's page and its helpers.
 //
 // A `logins` answer says which `origin` it is for, and with a match carries
 // `page`: what the find script found in the tab's page (`{signup, fields}`), or
@@ -32,9 +30,9 @@
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
 // raise are `unsupported_page` (the tab isn't an http or https page),
 // `origin_changed` (a pick for a page that isn't the one listed), `fill_failed`
-// (the script couldn't write into the page), `host_unavailable` (the browser couldn't start or keep the host: it isn't
-// installed, or it exited without answering) and `busy` (a request for a
-// passkey while another of the tab's is under way). The host's own
+// (the script couldn't write into the page) and `host_unavailable` (the browser
+// couldn't start or keep the host: it isn't installed, or it exited without
+// answering). Passkeys' requests add `busy` (passkey-background.js). The host's own
 // `daemon_unreachable` and kpa's errors pass through as they come, a
 // `version_mismatch` with the extension's own version added as `extension_v`.
 
@@ -353,25 +351,21 @@ function unlock(tabId, db) {
   });
 }
 
-// The content scripts.
-//
-// Two features of the extension run a content script in pages, each while the
-// user has turned it on and the extension holds the optional host permissions
-// below: the badge, which registers one for every http and https page, and
-// passkeys, which register two (see "Passkeys"). The settings page keeps each
-// setting in `storage.local`, `badge` and `passkeys`, booleans, and asks the
-// browser for the permissions, or gives them back once both are off. Each can
-// change on its own: the user can take the permissions back, or allow them
-// again, in the browser's own settings. Nothing else is kept here between runs,
-// but the throttles on refreshes and on passkey requests below: the content
-// script holds whether its page has a login form, the browser the badge, kpa
-// the logins.
-//
 // The badge.
 //
-// The badge runs while the setting is on and the permissions are held. While it
+// Two features of the extension run content scripts in pages, each while the
+// user has turned it on and the extension holds the optional host permissions
+// below: the badge, and passkeys (passkey-background.js). The settings page
+// keeps each setting in `storage.local`, `badge` and `passkeys`, booleans, and
+// asks the browser for the permissions, or gives them back once both are off.
+// Each can change on its own: the user can take the permissions back, or allow
+// them again, in the browser's own settings.
+//
+// The badge runs while its setting is on and the permissions are held. While it
 // does, the content script is registered for every http and https page;
-// otherwise it isn't, and none of this runs.
+// otherwise it isn't, and none of this runs. Nothing else is kept here between
+// runs, but the throttle on refreshes below: the content script holds whether
+// its page has a login form, the browser the badge, kpa the logins.
 
 // What the settings page asks for, as in the manifest's
 // `optional_host_permissions`.
@@ -416,7 +410,6 @@ async function featureIsOn(setting, whenNotStored) {
 }
 
 const badgeIsOn = () => featureIsOn('badge', true);
-const passkeysAreOn = () => featureIsOn('passkeys', false);
 
 // The ids among `ids` of the content scripts the background has registered.
 async function registeredAmong(ids) {
@@ -457,42 +450,15 @@ async function stopWatching() {
   }
 }
 
-// Passkeys: the page script and its relay, registered for the pages to come
-// (see "Passkeys"), and unregistered with the relays in open pages told to stop.
-async function startPasskeys() {
-  const registered = await registeredAmong(PASSKEY_SCRIPTS.map((script) => script.id));
-  if (registered.length > 0) {
-    await chrome.scripting.unregisterContentScripts({ ids: registered });
-  }
-  await chrome.scripting.registerContentScripts(PASSKEY_SCRIPTS);
-}
-
-async function stopPasskeys() {
-  const registered = await registeredAmong(PASSKEY_SCRIPTS.map((script) => script.id));
-  if (registered.length === 0) {
-    return;
-  }
-  await chrome.scripting.unregisterContentScripts({ ids: registered });
-  for (const tab of await chrome.tabs.query({})) {
-    worked(chrome.tabs.sendMessage(tab.id, { type: 'stop-passkeys' }));
-  }
-}
-
-// Brings the content scripts in line with the settings and the permissions,
-// one change at a time, so changes close together end as the last of them.
+// Brings the content script in line with the setting and the permissions, one
+// change at a time, so changes close together end as the last of them.
 let syncing = Promise.resolve();
-function syncContentScripts() {
+function syncContentScript() {
   syncing = syncing.then(async () => {
-    for (const [isOn, start, stop] of [
-      [badgeIsOn, startWatching, stopWatching],
-      [passkeysAreOn, startPasskeys, stopPasskeys],
-    ]) {
-      try {
-        await ((await isOn()) ? start() : stop());
-      } catch (e) {
-        // Nothing to show for a failure here: no content script, no badge,
-        // and passkey requests are the browser's.
-      }
+    try {
+      await ((await badgeIsOn()) ? startWatching() : stopWatching());
+    } catch (e) {
+      // Nothing to show for a failure here: no content script, no badge.
     }
   });
   return syncing;
@@ -599,176 +565,6 @@ function endBadgeRun(tabId, run) {
   }
 }
 
-// Passkeys.
-//
-// A page's request to sign in with a passkey reaches kpa through two content
-// scripts of the extension's, registered while passkeys run (the setting is on
-// and the permissions are held): the page script (passkey-page.js), in the
-// page's own world, which replaces `navigator.credentials.get` and hands the
-// request to the relay (passkey-relay.js), which is in the extension's world
-// and holds one connection to this script for each request, until the answer
-// comes. They run in every frame of the pages kpa serves: those of https, and
-// those of http on `localhost` and the names under it, which browsers treat as
-// secure. Pages already open when passkeys are turned on get them at their next
-// load, since the page script has to be there before the page's own; turning
-// passkeys off tells the relays in open pages to stop, and their pages' requests
-// are the browser's from then on.
-//
-// A relay's connection carries one message, `{type: 'sign-in', challenge,
-// allow, rpId?}`, base64url for the challenge and the credential ids, and
-// `rpId` exactly as the page wrote it. The answer is kpa's, `{v, ok, ...}`, or
-// ours: an `unsupported_page` (the frame's or the tab's page isn't http or
-// https), a `site_mismatch` (the frame is of another origin than the tab's,
-// which kpa would answer the same), a `busy` or a `malformed_request`. The relay
-// takes from it the assertion or a refusal, and for any other answer the page
-// script leaves the request to the browser. A request that comes while passkeys
-// don't run, or from anything but a relay, is dropped with no answer: its
-// connection closes.
-//
-// The origins are the browser's: the frame's from the URL of the frame the
-// connection came from, the top-level page's from the tab. Both are sent to kpa,
-// which checks them against each other and against the site's id.
-//
-// When the relay closes its connection, the page having ended its request or
-// gone, the request's native messaging connection closes, which ends kpa's
-// prompt. So a prompt never outlives its page.
-//
-// Each request starts the host and asks kpa, and a page can ask as fast as it
-// likes, so a tab has one request at kpa at a time: one that comes while another
-// of the tab is held or at kpa is answered `busy` at once, and the next
-// is started no sooner than `PASSKEY_GAP_MS` after the one before it started,
-// and held until then, as a refresh of the badge is.
-
-const PASSKEY_SCRIPTS = [
-  { id: 'kpa-passkey-page', js: ['passkey-page.js'], world: 'MAIN' },
-  { id: 'kpa-passkey-relay', js: ['passkey-relay.js'], world: 'ISOLATED' },
-].map((script) => ({
-  ...script,
-  matches: ['https://*/*', 'http://localhost/*', 'http://*.localhost/*'],
-  allFrames: true,
-  runAt: 'document_start',
-}));
-
-const PASSKEY_GAP_MS = 500;
-
-// The tabs with a passkey request held or at kpa, or begun less than the gap
-// ago: whether the tab has one, and when the last began. Dropped once the tab
-// has neither, when the next request comes.
-const passkeyTabs = new Map();
-
-// The tab's place for a request, or null if it has one under way.
-function takePlace(tabId) {
-  for (const [id, place] of passkeyTabs) {
-    if (!place.busy && Date.now() - place.began >= PASSKEY_GAP_MS) {
-      passkeyTabs.delete(id);
-    }
-  }
-  const place = passkeyTabs.get(tabId) || { began: -Infinity };
-  if (place.busy) {
-    return null;
-  }
-  place.busy = true;
-  passkeyTabs.set(tabId, place);
-  return place;
-}
-
-// Whether a message is the one a relay sends.
-function isSignIn(message) {
-  return Boolean(message) && message.type === 'sign-in'
-    && typeof message.challenge === 'string'
-    && Array.isArray(message.allow) && message.allow.every((id) => typeof id === 'string')
-    && (message.rpId === undefined || typeof message.rpId === 'string');
-}
-
-// What kpa is asked for a relay's message, from a frame of the tab's page.
-function signInRequest(origin, message) {
-  return {
-    v: PROTOCOL_VERSION,
-    op: 'passkey_sign_in',
-    origin,
-    top_origin: origin,
-    // The site's id as the page named it, never rewritten: kpa compares it byte
-    // for byte with the origin's host.
-    site: message.rpId === undefined ? new URL(origin).hostname : message.rpId,
-    allow: message.allow,
-    challenge: message.challenge,
-  };
-}
-
-// The answer to a relay's message, or null if there is none to give: passkeys
-// don't run, or the request ended (`ended` aborted) before kpa answered.
-async function passkeyAnswer(sender, message, ended) {
-  if (!(await passkeysAreOn())) {
-    return null;
-  }
-  if (!isSignIn(message)) {
-    return failure('malformed_request');
-  }
-  const tabId = sender.tab.id;
-  const frameOrigin = originOfUrl(sender.url);
-  const topOrigin = await originOf(tabId);
-  if (frameOrigin === null || topOrigin === null) {
-    return failure('unsupported_page');
-  }
-  if (frameOrigin !== topOrigin) {
-    return failure('site_mismatch');
-  }
-  const place = takePlace(tabId);
-  if (place === null) {
-    return failure('busy');
-  }
-  try {
-    const wait = place.began + PASSKEY_GAP_MS - Date.now();
-    if (wait > 0) {
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-    if (ended.aborted) {
-      return null;
-    }
-    place.began = Date.now();
-    const answer = await askKpa(signInRequest(frameOrigin, message), ended);
-    return ended.aborted ? null : answer;
-  } finally {
-    place.busy = false;
-  }
-}
-
-// Whether a connection is a relay's, in a frame of a tab showing an http or
-// https page.
-function isRelay(port) {
-  const { sender } = port;
-  return port.name === 'passkey'
-    && Boolean(sender) && sender.id === chrome.runtime.id
-    && Boolean(sender.tab) && Number.isInteger(sender.frameId)
-    && /^https?:\/\//.test(sender.url || '');
-}
-
-function onRelayConnect(port) {
-  if (!isRelay(port)) {
-    port.disconnect();
-    return;
-  }
-  const ending = new AbortController();
-  port.onDisconnect.addListener(() => ending.abort());
-  let taken = false;
-  port.onMessage.addListener(async (message) => {
-    if (taken) {
-      return;
-    }
-    taken = true;
-    const answer = await passkeyAnswer(port.sender, message, ending.signal);
-    if (ending.signal.aborted) {
-      return;
-    }
-    if (answer === null) {
-      port.disconnect();
-    } else {
-      // The relay closes the connection once it has the answer.
-      port.postMessage(answer);
-    }
-  });
-}
-
 function handle(message) {
   switch (message.type) {
     case 'logins':
@@ -817,13 +613,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.runtime.onConnect.addListener(onRelayConnect);
-chrome.runtime.onStartup.addListener(syncContentScripts);
-chrome.runtime.onInstalled.addListener(syncContentScripts);
-chrome.permissions.onAdded.addListener(syncContentScripts);
-chrome.permissions.onRemoved.addListener(syncContentScripts);
+chrome.runtime.onStartup.addListener(syncContentScript);
+chrome.runtime.onInstalled.addListener(syncContentScript);
+chrome.permissions.onAdded.addListener(syncContentScript);
+chrome.permissions.onRemoved.addListener(syncContentScript);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && ('badge' in changes || 'passkeys' in changes)) {
-    syncContentScripts();
+  if (area === 'local' && 'badge' in changes) {
+    syncContentScript();
   }
 });
+
+// Passkeys' side of this script is in its own file. Chromium's service worker
+// loads it here; Firefox's manifest lists it after this one, in the same page.
+if (typeof importScripts === 'function') {
+  importScripts('passkey-background.js');
+}

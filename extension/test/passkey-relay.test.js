@@ -54,8 +54,39 @@ class FakeConnection {
   }
 }
 
-function loadRelay() {
+// The window the relay is in: `location` is its URL's origin, `origin` the
+// document's own, which is 'null' for a sandboxed one whatever its URL says;
+// `parents` is the windows above it, nearest first, each as its URL's origin or
+// 'cross' for one whose `location` this window can't read; `policy` is what
+// `document.featurePolicy.allowsFeature` says of passkeys, or none, for a
+// browser without the API.
+function loadRelay({
+  secure = true, location = 'https://github.com', origin = location, parents = [], policy,
+} = {}) {
   const window = new EventTarget();
+  window.isSecureContext = secure;
+  window.location = { origin: location };
+  window.origin = origin;
+  window.parent = window;
+  let above = window;
+  for (const parentOrigin of parents) {
+    const frame = {};
+    Object.defineProperty(frame, 'location', {
+      get() {
+        if (parentOrigin === 'cross') {
+          throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError');
+        }
+        return { origin: parentOrigin };
+      },
+    });
+    frame.parent = frame;
+    above.parent = frame;
+    above = frame;
+  }
+  const asked = [];
+  const document = policy === undefined
+    ? {}
+    : { featurePolicy: { allowsFeature: (feature) => { asked.push(feature); return policy; } } };
   const background = { connections: [], onConnect: () => {} };
   const messageListeners = [];
   const chrome = {
@@ -73,7 +104,7 @@ function loadRelay() {
       },
     },
   };
-  const context = vm.createContext({ window, chrome, CustomEvent });
+  const context = vm.createContext({ window, chrome, CustomEvent, document });
   const load = () => vm.runInContext(SOURCE, context, { filename: 'passkey-relay.js' });
   load();
 
@@ -95,9 +126,8 @@ function loadRelay() {
     // The background tells it a message, as from `sender`.
     tell: (message, sender = { id: EXTENSION_ID }) => messageListeners.forEach((fn) => fn(message, sender)),
     listeners: () => messageListeners.length,
-    load,
-    // What the script holds in its world: `globalThis.kpaPasskeyRelay`.
-    holds: () => vm.runInContext('typeof globalThis.kpaPasskeyRelay', context) !== 'undefined',
+    // What the relay asked the permissions policy about.
+    policyAsked: asked,
   };
 }
 
@@ -109,14 +139,14 @@ test('a request is one connection to the background, which carries the challenge
   assert.equal(relay.background.connections.length, 1);
   const [connection] = relay.background.connections;
   assert.equal(connection.name, 'passkey');
-  assert.deepEqual(connection.posted, [{ type: 'sign-in', challenge: 'AQID', allow: ['aWQx'], rpId: 'github.com' }]);
+  assert.deepEqual(connection.posted, [{ challenge: 'AQID', allow: ['aWQx'], rpId: 'github.com' }]);
   assert.deepEqual(relay.answers, []);
 });
 
 test('the site\'s id is left out when the page gave none, and passed as it is when it did', async () => {
   const relay = loadRelay();
   relay.send(REQUEST_1);
-  assert.deepEqual(relay.background.connections[0].posted, [{ type: 'sign-in', challenge: 'AQID', allow: ['aWQx'] }]);
+  assert.deepEqual(relay.background.connections[0].posted, [{ challenge: 'AQID', allow: ['aWQx'] }]);
   for (const rpId of ['GitHub.com', 'github.com.', '', ' x ']) {
     const other = loadRelay();
     other.send({ ...REQUEST_1, rpId });
@@ -135,7 +165,7 @@ test('whatever else the page puts in the request goes nowhere: the origin is the
     op: 'fill',
     v: 9,
   });
-  assert.deepEqual(Object.keys(relay.background.connections[0].posted[0]).sort(), ['allow', 'challenge', 'type']);
+  assert.deepEqual(Object.keys(relay.background.connections[0].posted[0]).sort(), ['allow', 'challenge']);
 });
 
 test('a request that isn\'t in the page script\'s form is not taken, and no connection is made', async () => {
@@ -309,7 +339,6 @@ test('told to stop, it ends its request to the browser, closes the connection an
   assert.equal(relay.send({ ...REQUEST_1, id: 2 }), false, 'not taken: the browser\'s from now on');
   assert.equal(relay.background.connections.length, 1);
   assert.equal(relay.listeners(), 0);
-  assert.equal(relay.holds(), false);
 });
 
 test('told to stop with nothing under way, it just stops', async () => {
@@ -331,18 +360,125 @@ test('only the extension\'s own `stop-passkeys` stops it: not the badge\'s `stop
   assert.deepEqual(relay.answers, []);
 });
 
-test('run twice in one page, it is one relay', async () => {
+test('the page ending, by navigation, ends its request: the connection closes and the page script is told it is refused', async () => {
   const relay = loadRelay();
-  assert.equal(relay.holds(), true);
-  relay.load();
-  assert.equal(relay.listeners(), 1);
   relay.send(REQUEST_1);
-  assert.equal(relay.background.connections.length, 1);
+  relay.window.dispatchEvent(new Event('pagehide'));
+  assert.equal(relay.background.connections[0].disconnected, true);
+  assert.deepEqual(relay.answers, [{ id: 1, outcome: 'refused' }]);
+  // What the connection does after that is nobody's.
+  relay.background.connections[0].hangUp();
+  assert.deepEqual(relay.answers, [{ id: 1, outcome: 'refused' }]);
+});
+
+test('a page the browser keeps and shows again, with no request under way, can ask again', async () => {
+  const relay = loadRelay();
+  relay.send(REQUEST_1);
+  relay.window.dispatchEvent(new Event('pagehide'));
+  relay.window.dispatchEvent(new Event('pageshow'));
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true);
+  assert.equal(relay.background.connections.length, 2);
+});
+
+test('a page that goes with nothing under way tells no one anything', async () => {
+  const relay = loadRelay();
+  relay.window.dispatchEvent(new Event('pagehide'));
+  assert.deepEqual(relay.answers, []);
+});
+
+test('a relay that was told to stop doesn\'t answer a page that goes', async () => {
+  const relay = loadRelay();
+  relay.tell({ type: 'stop-passkeys' });
+  relay.window.dispatchEvent(new Event('pagehide'));
+  assert.deepEqual(relay.answers, []);
+});
+
+test('it asks of a document what the browser asks of its own `get`: a request from one that is secure, of one origin and allowed is taken', async () => {
+  for (const options of [
+    {},
+    { parents: ['https://github.com'] },
+    { parents: ['https://github.com', 'https://github.com'] },
+    { policy: true },
+    { location: 'http://localhost:8080' },
+  ]) {
+    const relay = loadRelay(options);
+    assert.equal(relay.send(REQUEST_1), true, JSON.stringify(options));
+  }
+  const relay = loadRelay({ policy: true });
+  relay.send(REQUEST_1);
+  assert.deepEqual(relay.policyAsked, ['publickey-credentials-get']);
+});
+
+test('a document that isn\'t a secure context is not served', async () => {
+  const relay = loadRelay({ secure: false });
+  assert.equal(relay.send(REQUEST_1), false);
+  assert.equal(relay.background.connections.length, 0);
+});
+
+test('a document whose own origin is opaque, as a sandboxed one\'s is, is not served, however its URL reads', async () => {
+  // `location.origin` is the URL's origin; `window.origin` is the document's.
+  for (const options of [
+    { location: 'https://github.com', origin: 'null' },
+    { location: 'http://localhost:8080', origin: 'null' },
+    { location: 'https://github.com', origin: 'https://evil.example' },
+  ]) {
+    const relay = loadRelay(options);
+    assert.equal(relay.send(REQUEST_1), false, JSON.stringify(options));
+    assert.equal(relay.background.connections.length, 0);
+  }
+});
+
+test('a frame with an ancestor of another origin is not served, whether it is the top or one between', async () => {
+  for (const parents of [
+    ['cross'],
+    ['https://other.example'],
+    ['https://github.com:8443'],
+    ['http://github.com'],
+    ['cross', 'https://github.com'],
+    ['https://github.com', 'cross'],
+    ['https://github.com', 'https://other.example', 'https://github.com'],
+  ]) {
+    const relay = loadRelay({ parents });
+    assert.equal(relay.send(REQUEST_1), false, JSON.stringify(parents));
+    assert.equal(relay.background.connections.length, 0, JSON.stringify(parents));
+  }
+});
+
+test('a page whose permissions policy turns passkeys off is not served', async () => {
+  const relay = loadRelay({ policy: false });
+  assert.equal(relay.send(REQUEST_1), false);
+  assert.deepEqual(relay.policyAsked, ['publickey-credentials-get']);
+  assert.equal(relay.background.connections.length, 0);
+});
+
+test('a window that can\'t say what it is, or a policy that throws, is not served', async () => {
+  const relay = loadRelay({ policy: true });
+  relay.window.location = null;
+  assert.equal(relay.send(REQUEST_1), false);
+  const throwing = loadRelay({ policy: true });
+  throwing.window.isSecureContext = undefined;
+  assert.equal(throwing.send(REQUEST_1), false);
+});
+
+test('a request longer than kpa takes is not taken, wherever it is long', async () => {
+  const unit = 'A'.repeat(1024);
+  const cases = {
+    'a challenge': { ...REQUEST_1, challenge: unit.repeat(49) },
+    'ids that together are': { ...REQUEST_1, allow: Array.from({ length: 50 }, () => unit) },
+    'a site\'s id': { ...REQUEST_1, rpId: 'a'.repeat(49 * 1024) },
+    'all three together': { ...REQUEST_1, challenge: unit.repeat(20), allow: [unit.repeat(20)], rpId: 'a'.repeat(10 * 1024) },
+  };
+  for (const [what, request] of Object.entries(cases)) {
+    const relay = loadRelay();
+    assert.equal(relay.send(request), false, what);
+    assert.equal(relay.background.connections.length, 0, what);
+  }
+  const edge = loadRelay();
+  assert.equal(edge.send({ ...REQUEST_1, challenge: unit.repeat(48), allow: [] }), true, 'the most it takes');
 });
 
 test('it uses nothing of the page but its events, and never throws into it', async () => {
-  // The context holds no `document`, no `navigator` and no `location`: a script
-  // that reached for one would throw.
+  // The context holds no `navigator`: a script that reached for one would throw.
   const relay = loadRelay();
   relay.send(REQUEST_1);
   relay.background.connections[0].answer({ v: 3, ok: true, ...ASSERTION });

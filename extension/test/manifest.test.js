@@ -76,7 +76,7 @@ test('the keys one browser reads stay out of the shared manifest and the other\'
   assert.deepEqual(Object.keys(chromium).sort(), ['background', 'key', 'minimum_chrome_version']);
   assert.deepEqual(Object.keys(firefox).sort(), ['background', 'browser_specific_settings']);
   assert.deepEqual(chromium.background, { service_worker: 'background.js' });
-  assert.deepEqual(firefox.background, { scripts: ['background.js'] });
+  assert.deepEqual(firefox.background, { scripts: ['background.js', 'passkey-background.js'] });
 });
 
 test('Chromium: an RSA 2048 public key, and the version that has promises everywhere', () => {
