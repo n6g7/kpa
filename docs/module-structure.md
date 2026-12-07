@@ -13,9 +13,9 @@ exports.
 ## The subsystems
 
 Each row lists what the subsystem uses from the rest of kpa, besides `log`,
-`output`, `cancel` and `clock` (logging, terminal-safe text, cancel tokens,
-time that counts sleep), which any subsystem may use and which use nothing in
-kpa. Read together, the rows
+`output`, `cancel`, `clock` and `cache_file` (logging, terminal-safe text,
+cancel tokens, time that counts sleep, writing a cache file), which any
+subsystem may use and which use nothing in kpa. Read together, the rows
 are the dependency graph; there is no arrow between two front ends.
 
 | Subsystem | Is | Uses |
@@ -188,7 +188,7 @@ src/
     deadline.rs         reads and writes that end by one deadline
     departure.rs        Departure: a token cancelled once the requester closes the connection
   authn.rs  authz.rs  prompt/  config.rs  paths.rs  socket.rs
-  cancel.rs  clock.rs  log.rs  output/
+  cache_file.rs  cancel.rs  clock.rs  log.rs  output/
 tests/                  integration tests, each named for what it drives
                         (control.rs, databases.rs, logind.rs, ssh_agent_serve.rs, ...)
 fuzz/                   the fuzz targets, their own package
