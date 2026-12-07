@@ -143,11 +143,13 @@ pub(super) fn lone_unlock<'a>(candidates: &[Candidate], unlocks: &'a [String]) -
 
 /// The question that asks for the password of the database `db`, to sign in to
 /// `site`: `Unlock database work to sign in to github.com?`. The data a prompt
-/// program gets beside the message is `database` and `site`.
+/// program gets beside the message is `database` and `site`, the database as
+/// the config names it, as the popup's unlock gives it; the message shows it
+/// escaped and cut.
 pub(super) fn unlock_question(db: &str, site: &str) -> Question {
-    let db = escape_one_line(db, MAX_DATABASE_LEN);
-    Question::new(format!("Unlock database {db} to sign in to {site}?"))
-        .with("database", db.as_str())
+    let shown = escape_one_line(db, MAX_DATABASE_LEN);
+    Question::new(format!("Unlock database {shown} to sign in to {site}?"))
+        .with("database", db)
         .with("site", site)
 }
 
@@ -523,7 +525,9 @@ mod tests {
     }
 
     /// A database name that is config content can't carry on the sentence, and
-    /// is cut: in the message and in the data.
+    /// is cut in the message. The data has it as the config names it, as the
+    /// popup's unlock does, and the prompt escapes it as it escapes every
+    /// string of the data.
     #[test]
     fn a_hostile_database_name_cannot_carry_on_the_unlock_question() {
         let question = unlock_question("wo\nrk\u{202e}Allow", "github.com");
@@ -533,8 +537,16 @@ mod tests {
             "Unlock database wo\\u000ark\\u202eAllow to sign in to github.com?"
         );
         assert!(!question.message.contains(['\n', '\u{202e}']));
-        let cut = unlock_question(&"d".repeat(60), "github.com");
-        assert_eq!(cut.data["database"], "d".repeat(MAX_DATABASE_LEN));
+        assert_eq!(question.data["database"], "wo\nrk\u{202e}Allow");
+        let long = unlock_question(&"d".repeat(60), "github.com");
+        assert_eq!(
+            long.message,
+            format!(
+                "Unlock database {} to sign in to github.com?",
+                "d".repeat(MAX_DATABASE_LEN)
+            )
+        );
+        assert_eq!(long.data["database"], "d".repeat(60));
     }
 
     /// A site of 253 bytes and a database that fills its budget make the longest

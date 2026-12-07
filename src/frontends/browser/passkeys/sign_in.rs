@@ -35,7 +35,7 @@ enum NotSigned {
     #[error("the user chose another authenticator")]
     AnotherAuthenticator,
     #[error("approval {0}")]
-    Declined(Declined),
+    NotApproved(Declined),
     #[error("the approval prompt failed: {0}")]
     PromptFailed(io::Error),
     #[error("{0}")]
@@ -54,7 +54,7 @@ impl From<NotSigned> for Error {
     fn from(not_signed: NotSigned) -> Error {
         match not_signed {
             NotSigned::AnotherAuthenticator => Error::AnotherAuthenticator,
-            NotSigned::Declined(_)
+            NotSigned::NotApproved(_)
             | NotSigned::PromptFailed(_)
             | NotSigned::NotUnlocked(_)
             | NotSigned::RequesterLeft
@@ -118,8 +118,8 @@ impl Api {
             return Err(Error::SiteMismatch);
         }
         let (candidates, locked) = self.candidates(site, allow);
-        let on_offer = self.locked_on_offer(locked, site, allow, &candidates);
-        if candidates.is_empty() && on_offer.is_empty() {
+        let unlockable = self.locked_on_offer(locked, site, allow, &candidates);
+        if candidates.is_empty() && unlockable.is_empty() {
             log::debug(format_args!(
                 "passkey sign-in handed back: no passkey for the site"
             ));
@@ -128,12 +128,12 @@ impl Api {
 
         let left = requester_left();
         let (outcome, databases) =
-            match self.chosen(site, allow, &candidates, &on_offer, requester, &left) {
+            match self.chosen(site, allow, &candidates, &unlockable, requester, &left) {
                 Ok(chosen) => (
                     self.signed(&chosen, ClientData::new(challenge, origin)),
                     vec![chosen.db],
                 ),
-                Err(not_signed) => (Err(not_signed), databases_on_offer(&candidates, &on_offer)),
+                Err(not_signed) => (Err(not_signed), databases_of(&candidates, &unlockable)),
             };
         log_outcome(site, &databases, &outcome);
         outcome.map_err(Error::from)
@@ -141,27 +141,27 @@ impl Api {
 
     /// The passkey the user approved to sign in to `site`, or why none was:
     /// the one they picked among `candidates`; or, if they chose to unlock a
-    /// database of `on_offer` (or it was the only thing to ask), the one they
+    /// database of `unlockable` (or it was the only thing to ask), the one they
     /// approved among that database's, once it is unlocked.
     fn chosen(
         &self,
         site: &str,
         allow: &[Vec<u8>],
         candidates: &[Candidate],
-        on_offer: &[String],
+        unlockable: &[String],
         requester: &Requester,
         left: &CancelToken,
     ) -> Result<Candidate, NotSigned> {
-        let lone = lone_unlock(candidates, on_offer);
+        let lone = lone_unlock(candidates, unlockable);
         let first = match lone {
             Some(db) => Pick::Unlock(db),
-            None => self.asked(&menu(site, candidates, on_offer), candidates, left)?,
+            None => self.asked(&menu(site, candidates, unlockable), candidates, left)?,
         };
         let Pick::Unlock(db) = first else {
             return account_of(first);
         };
 
-        self.unlocked(db, site, lone.is_some(), requester, left)?;
+        self.unlock_to_sign_in(db, site, lone.is_some(), requester, left)?;
         let alone = self
             .candidates_in(db, site, allow)
             .map_err(|_| NotSigned::Locked)?;
@@ -194,7 +194,7 @@ impl Api {
         let line = asked
             .map_err(NotSigned::PromptFailed)?
             .answered()
-            .map_err(NotSigned::Declined)?;
+            .map_err(NotSigned::NotApproved)?;
         Ok(menu.pick(line))
     }
 
@@ -204,7 +204,7 @@ impl Api {
     /// password typed as it left does unlock the database, and nothing more is
     /// done. `lone` says that the unlock prompt was the first thing the user
     /// was asked.
-    fn unlocked(
+    fn unlock_to_sign_in(
         &self,
         db: &str,
         site: &str,
@@ -262,7 +262,7 @@ fn account_of(pick: Pick<'_>) -> Result<Candidate, NotSigned> {
     match pick {
         Pick::Account(chosen) => Ok(chosen.clone()),
         Pick::AnotherAuthenticator => Err(NotSigned::AnotherAuthenticator),
-        Pick::Deny | Pick::Unlock(_) => Err(NotSigned::Declined(Declined::Denied)),
+        Pick::Deny | Pick::Unlock(_) => Err(NotSigned::NotApproved(Declined::Denied)),
     }
 }
 
@@ -295,15 +295,15 @@ fn unlocks_of(candidates: &[Candidate]) -> Vec<CancelToken> {
 }
 
 /// The databases a request was about: those `candidates` are in, each once, in
-/// the order they first appear, then the locked ones on offer.
-fn databases_on_offer(candidates: &[Candidate], on_offer: &[String]) -> Vec<String> {
+/// the order they first appear, then the locked ones whose unlock is on offer.
+fn databases_of(candidates: &[Candidate], unlockable: &[String]) -> Vec<String> {
     let mut databases: Vec<String> = Vec::new();
     for candidate in candidates {
         if !databases.contains(&candidate.db) {
             databases.push(candidate.db.clone());
         }
     }
-    databases.extend(on_offer.iter().cloned());
+    databases.extend(unlockable.iter().cloned());
     databases
 }
 
@@ -1079,15 +1079,15 @@ mod tests {
     #[test]
     fn why_a_request_was_not_signed_is_said_in_words_of_kpas() {
         assert_eq!(
-            NotSigned::Declined(Declined::Denied).to_string(),
+            NotSigned::NotApproved(Declined::Denied).to_string(),
             "approval denied"
         );
         assert_eq!(
-            NotSigned::Declined(Declined::TimedOut).to_string(),
+            NotSigned::NotApproved(Declined::TimedOut).to_string(),
             "approval timed out"
         );
         assert_eq!(
-            NotSigned::Declined(Declined::Interrupted).to_string(),
+            NotSigned::NotApproved(Declined::Interrupted).to_string(),
             "approval interrupted by a lock"
         );
         assert_eq!(NotSigned::RequesterLeft.to_string(), "the requester left");
@@ -1111,7 +1111,7 @@ mod tests {
             Error::AnotherAuthenticator
         );
         for refused in [
-            NotSigned::Declined(Declined::Denied),
+            NotSigned::NotApproved(Declined::Denied),
             NotSigned::PromptFailed(io::Error::other("it failed")),
             NotSigned::NotUnlocked(NotUnlocked::Declined(Declined::Cancelled)),
             NotSigned::NotUnlocked(NotUnlocked::Failed(Error::NoDisplay)),
@@ -1699,9 +1699,9 @@ mod tests {
     }
 
     /// What the log says of a request names the candidates' databases first and
-    /// then the locked ones on offer, each once.
+    /// then the locked ones whose unlock is on offer, each once.
     #[test]
-    fn the_log_names_the_databases_on_offer_candidates_first() {
+    fn the_log_names_the_databases_of_a_request_candidates_first() {
         let fx = with_work_locked(
             vec![github("alice", "a"), github("alice-ci", "b")],
             vec![github("bob", "work-id")],
@@ -1709,10 +1709,89 @@ mod tests {
         let (candidates, _) = fx.api.candidates("github.com", &[]);
 
         assert_eq!(
-            databases_on_offer(&candidates, &["work".to_string()]),
+            databases_of(&candidates, &["work".to_string()]),
             ["personal", "work"]
         );
-        assert_eq!(databases_on_offer(&[], &[]), Vec::<String>::new());
+        assert_eq!(databases_of(&[], &[]), Vec::<String>::new());
+    }
+
+    /// What `chosen` brings back for a request for `github.com` when `left` is
+    /// the token of the requester, for the tests that look at why nothing was
+    /// chosen, which the answer to the browser doesn't say.
+    fn chosen_by(fx: &Fixture, left: &CancelToken) -> Result<Candidate, NotSigned> {
+        let (candidates, locked) = fx.api.candidates("github.com", &[]);
+        let unlockable = fx
+            .api
+            .locked_on_offer(locked, "github.com", &[], &candidates);
+        fx.api.chosen(
+            "github.com",
+            &[],
+            &candidates,
+            &unlockable,
+            &requester_in(true),
+            left,
+        )
+    }
+
+    /// The approval after an unlock is ended by a lock of the database it is
+    /// for: the prompt is interrupted, and what it would have answered is never
+    /// taken. A lock that came after an answer is the signature's to refuse,
+    /// which is another test.
+    #[test]
+    fn a_lock_while_the_approval_after_an_unlock_is_up_ends_it() {
+        let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
+        let databases = Arc::clone(&fx.databases);
+        fx.prompts.push(answer(PASSWORD));
+        // It would answer `Allow`, if the lock didn't end it.
+        fx.passkey_prompts
+            .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
+
+        let outcome = chosen_by(&fx, &CancelToken::any(&[]));
+
+        assert!(
+            matches!(outcome, Err(NotSigned::NotApproved(Declined::Interrupted))),
+            "{outcome:?}"
+        );
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+    }
+
+    /// A requester that leaves while the unlock prompt is up is said to have
+    /// left, not to have had the unlock interrupted by a lock, which is what
+    /// the prompt came to; and one that leaves as a lone prompt is dismissed is
+    /// said to have left, not to have handed the request back: nobody is left
+    /// to take either answer.
+    #[test]
+    fn a_requester_that_leaves_during_the_unlock_is_told_so_whatever_the_prompt_came_to() {
+        let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        fx.prompts
+            .push(answer(PASSWORD).while_up(move || drop(requester)));
+        let outcome = chosen_by(&fx, &left);
+        assert!(
+            matches!(outcome, Err(NotSigned::RequesterLeft)),
+            "{outcome:?}"
+        );
+
+        let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        fx.prompts
+            .push(Step::new(PromptOutcome::Cancelled).then(move || drop(requester)));
+        let outcome = chosen_by(&fx, &left);
+        assert!(
+            matches!(outcome, Err(NotSigned::RequesterLeft)),
+            "{outcome:?}"
+        );
+
+        // The same dismissal, from a requester that stays, hands it back.
+        let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
+        fx.prompts.push(Step::new(PromptOutcome::Cancelled));
+        let outcome = chosen_by(&fx, &CancelToken::any(&[]));
+        assert!(
+            matches!(outcome, Err(NotSigned::AnotherAuthenticator)),
+            "{outcome:?}"
+        );
     }
 
     /// Only a dismissed first prompt, which is a password prompt alone, hands

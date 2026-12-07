@@ -1399,26 +1399,27 @@ this order:
 6. **The unlock**, when the user picked an `Unlock` line or it was the one
    thing to ask: the unlock's four steps (§ 5.6), asking on screen with
    `password_prompt`: `Unlock database work to sign in to github.com?`, with
-   the data `{"v":1,"database":"work","site":"github.com"}`, the database cut
-   to 24 bytes and the site whole. The gate is read once the unlock has its
-   token, which is what keeps a prompt from being raised behind a screen lock.
-   The prompt ends after `password_prompt_timeout`, with a lock of the
-   database, and when the requester leaves. A password already typed when the
-   requester leaves unlocks the database all the same, since the user typed
-   it and its key derivation can't be called back, and the sign-in stops
+   the data `{"v":1,"database":"work","site":"github.com"}`, the database as
+   the config names it, as the popup's unlock gives it. The message shows the
+   database cut to 24 bytes, and the site whole. The gate is read once the
+   unlock has its token, which is what keeps a prompt from being raised behind
+   a screen lock. The prompt ends after `password_prompt_timeout`, with a lock
+   of the database, and when the requester leaves. A password already typed
+   when the requester leaves unlocks the database all the same, since the user
+   typed it and its key derivation can't be called back, and the sign-in stops
    there: nothing more is asked and nothing is signed. A database that is
    unlocked by now, because someone else did it since the offer, is not asked
-   for again, and one whose unlock someone else has started since is
-   `refused`. Answering the prompt with no output is an answer of no
-   password, as it is for every unlock, the way into a database that has a
-   keyfile and no password: it is not a dismissal, and a database that has a
-   password refuses it, which is `refused`. A dismissed prompt, which is the
-   program exiting with a failure, is `another_authenticator` when it was the
-   first question asked, a password prompt alone with no line that hands the
-   request back; it is `refused` when the user picked the unlock from a choice
-   that had one, as every other end is: a timeout, a lock, a wrong password, a
-   file that changed, a database that can't be opened, and a prompt that
-   couldn't be shown.
+   for again, and one whose unlock someone else has started since is `refused`.
+   Answering the prompt with no output is an answer of no password, as it is
+   for every unlock, the way into a database that has a keyfile and no
+   password: it is not a dismissal, and a database that has a password refuses
+   it, which is `refused`. A dismissed prompt, which is the program exiting
+   with a failure, is `another_authenticator` when it was the first question
+   asked, a password prompt alone with no line that hands the request back; it
+   is `refused` when the user picked the unlock from a choice that had one, as
+   every other end is: a timeout, a lock, a wrong password, a file that
+   changed, a database that can't be opened, and a prompt that couldn't be
+   shown.
 7. **After the unlock** the request goes on with that database's passkeys
    alone, read as in step 3. The account the first question listed, if it
    listed any, is dropped: the user said the account is in the database they
