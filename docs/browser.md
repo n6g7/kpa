@@ -922,13 +922,16 @@ JSON:
 - while it waits for kpa's answer, which for an `unlock` or a passkey
   sign-in lasts as long as the user takes, it watches its stdin for the
   browser closing it, as the browser does when the extension closes the
-  native messaging connection. It then closes its connection to the browser
-  socket, writes nothing and exits, which is how kpa learns that the
-  requester left (§ 7.3). Nothing is read from stdin for this: only its
+  native messaging connection, which the extension does once it has the
+  answer or when it gives the request up, so a hang-up before the answer is
+  the second. The host then closes its connection to the browser socket,
+  writes nothing and exits, which is how kpa learns that the requester left
+  (§ 7.3). Nothing is read from stdin for this: only its
   hang-up ends the wait, so a frame sent ahead is still read, in its turn,
   once the answer is back. A host driven by hand whose stdin closes right
   after its frame (`printf frame | kpa-browser-host`) exits without an
-  answer, since it is the browser having hung up;
+  answer, however quick kpa is, since it is the browser having hung up: a
+  tool that drives the host keeps stdin open until it has the answer;
 - an answer over 1 MiB, the most a browser takes from a host, is replaced
   by `too_large`;
 - an answer is read into one buffer that never grows, so no reallocation
@@ -1612,8 +1615,9 @@ nix/
   of exactly the cap, no daemon, a daemon that closes without answering, an
   answer of exactly 1 MiB and one byte over, stdin closed between frames
   and at every cut point inside one, stdin closed while it waits for kpa
-  (the connection is closed and nothing is written), frames sent ahead
-  not read while it waits, the buffer all zero after a wipe); and the real
+  (the connection is closed and nothing is written), a frame whose stdin
+  was closed with it not answered whatever kpa would have answered, frames
+  sent ahead not read while it waits, the buffer all zero after a wipe); and the real
   binary, started with Chromium's arguments, Firefox's, none and hostile
   ones, checking several frames, a clean exit when stdin closes, the
   connection closed and the exit when stdin closes while kpa takes its
@@ -1758,6 +1762,10 @@ nix/
     one exists. A Wayland or X11 session isn't exercised.
   - The host manifests are linked with `systemd.tmpfiles` and
     `environment.etc`, not through the home-manager module.
+  - The request from the test's shell goes through a helper that stands in
+    for a browser at the host's stdin. It keeps stdin open until it has the
+    answer, as a browser does, since a host whose stdin has closed gives its
+    request up; a Node test checks that against a host that does.
   - Both browsers in the VM name documents, so the fill's pinning is what is
     exercised; the origin check for a browser without `documentId` isn't,
     and the test says which path it ran.

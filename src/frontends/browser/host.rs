@@ -626,6 +626,29 @@ mod tests {
         assert!(waited < Duration::from_secs(2), "closed after {waited:?}");
     }
 
+    /// A browser that has closed stdin has given its frame up, so a frame whose
+    /// stdin was closed with it is not answered, though kpa would answer it
+    /// at once: the hang-up is seen before the answer, which makes this
+    /// the same however fast kpa is. A browser keeps stdin open until it has
+    /// its answer, and a tool that drives the host by hand has to too.
+    #[test]
+    fn a_frame_whose_stdin_was_closed_with_it_is_not_answered_even_by_a_quick_kpa() {
+        let daemon = Daemon::bind();
+        let served = daemon.answering(vec![br#"{"v":3,"ok":true}"#.to_vec()]);
+        let (stdin, mut browser) = io::pipe().expect("a pipe");
+        browser.write_all(&frame(b"{}")).expect("send the frame");
+        drop(browser);
+        let output = Written::default();
+
+        run(stdin, output.clone(), Some(&daemon.path)).expect("run");
+
+        assert_eq!(served.join().unwrap(), vec![b"{}".to_vec()]);
+        assert!(
+            output.bytes().is_empty(),
+            "the host answered a browser that left"
+        );
+    }
+
     /// Frames the browser sent ahead are waiting, not hung up on: the host
     /// doesn't read them while it waits, and answers them in turn.
     #[test]
