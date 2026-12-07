@@ -15,7 +15,7 @@
 //!
 //! [`HashCache`] keeps what a locked database's passkeys are, as hashes
 //! (`cache.rs`): the unlock of a database writes it, and `browser` and
-//! `control` read it. [`has_cached_answer`] is the pure test of what it holds.
+//! `control` read it, each with one question to ask of it.
 //!
 //! The private key is the entry's `KPEX_PASSKEY_PRIVATE_KEY_PEM` attribute,
 //! which `databases` hands out only as a derive-only value
@@ -43,7 +43,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use assertion::Assertion;
-pub use cache::{CachedPasskey, HashCache, has_cached_answer};
+pub use cache::HashCache;
 pub use find::{Found, Scan, Skipped, answering, scan};
 pub use key::Algorithm;
 pub use reason::SkipReason;

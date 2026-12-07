@@ -3,7 +3,6 @@
 
 use super::candidates::Candidate;
 use crate::frontends::browser::Api;
-use crate::passkeys::has_cached_answer;
 
 impl Api {
     /// The databases of `locked` to offer for a sign-in to `site` with `allow`
@@ -23,14 +22,12 @@ impl Api {
             .into_iter()
             .filter(|name| {
                 !self.databases.unlock_in_progress(name)
-                    && self.passkey_cache.read(name).is_some_and(|cached| {
-                        has_cached_answer(
-                            &cached,
-                            site,
-                            allow,
-                            candidates.iter().map(|candidate| &candidate.passkey),
-                        )
-                    })
+                    && self.passkey_cache.answers(
+                        name,
+                        site,
+                        allow,
+                        candidates.iter().map(|candidate| &candidate.passkey),
+                    )
             })
             .collect()
     }

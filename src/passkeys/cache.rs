@@ -48,7 +48,7 @@ pub struct HashCache {
 /// A passkey as the cache holds it: the hashes of its site's id and of its
 /// credential id, and nothing a person could read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct CachedPasskey {
+struct CachedPasskey {
     site: Digest32,
     credential_id: Digest32,
 }
@@ -93,11 +93,33 @@ impl HashCache {
         }
     }
 
+    /// Whether `database`'s file holds a passkey for `site`, with its
+    /// credential id on `allow` if that names any, that none of `served` is:
+    /// one that unlocking the database could add to what the user can pick
+    /// from. False where nothing is known of the database.
+    pub fn answers<'a>(
+        &self,
+        database: &str,
+        site: &str,
+        allow: &[Vec<u8>],
+        served: impl IntoIterator<Item = &'a Passkey>,
+    ) -> bool {
+        self.read(database)
+            .is_some_and(|cached| has_cached_answer(&cached, site, allow, served))
+    }
+
+    /// How many passkeys `database`'s file holds, which is how many its last
+    /// unlock found that kpa can sign with. `None` where nothing is known of
+    /// the database, which is not the same as `Some(0)`.
+    pub fn count(&self, database: &str) -> Option<usize> {
+        self.read(database).map(|cached| cached.len())
+    }
+
     /// What `database`'s file holds, a [`CachedPasskey`] for each line that is
     /// two digests, and nothing for any other. `None` where there is no file
     /// or no cache directory, which is not the same as `Some` of none. At most
     /// 4 MiB of the file are read.
-    pub fn read(&self, database: &str) -> Option<Vec<CachedPasskey>> {
+    fn read(&self, database: &str) -> Option<Vec<CachedPasskey>> {
         let file = std::fs::File::open(self.dir.as_ref()?.join(database)).ok()?;
         let mut contents = Vec::new();
         file.take(MAX_CACHE_LEN).read_to_end(&mut contents).ok()?;
@@ -155,7 +177,7 @@ impl Observer for HashCache {
 /// Whether `cached` holds a passkey for `site`, with its credential id on
 /// `allow` if that names any, that none of `served` is: one that a locked
 /// database could add to what the user can pick from. Pure.
-pub fn has_cached_answer<'a>(
+fn has_cached_answer<'a>(
     cached: &[CachedPasskey],
     site: &str,
     allow: &[Vec<u8>],
@@ -453,8 +475,8 @@ mod tests {
         assert_eq!(fx.lines("personal"), [hashes("example.org", "new")]);
     }
 
-    /// A database that doesn't serve passkeys gets no file, and an unlock
-    /// that follows a change of its config still doesn't write one.
+    /// A database that doesn't serve passkeys gets no file, and not even the
+    /// directory is made for it.
     #[test]
     fn a_database_that_does_not_serve_passkeys_gets_no_file() {
         let fx = Fixture::new();
@@ -469,7 +491,10 @@ mod tests {
     }
 
     /// A notification that is late, for an unlock a lock and a newer unlock
-    /// have followed, writes nothing: the newer unlock's file is the one.
+    /// have followed, writes nothing: the newer unlock's file is the one. The
+    /// file is marked after the newer unlock wrote it, so a late notification
+    /// that scanned and wrote again would show; the newer unlock's own
+    /// notification does write over the mark.
     #[test]
     fn a_late_notification_writes_nothing() {
         let fx = Fixture::new();
@@ -483,16 +508,35 @@ mod tests {
             "personal",
             vec![passkey("Second", "example.org", "second", "alice")],
         );
+        let second = fx.databases.open("personal").ok().unwrap().unlock_token();
+        assert_ne!(first, second);
+        std::fs::write(fx.file("personal"), b"marked\n").expect("mark the file");
 
         fx.cache.unlocked(&fx.databases, "personal", &first);
 
-        assert_eq!(fx.lines("personal"), [hashes("example.org", "second")]);
+        assert_eq!(fx.lines("personal"), ["marked"]);
 
-        // And one for a database that is locked by the time it is heard.
-        fx.databases.lock("personal").expect("configured");
-        let stale = CancelToken::any(&[]);
-        fx.cache.unlocked(&fx.databases, "personal", &stale);
+        fx.cache.unlocked(&fx.databases, "personal", &second);
+
         assert_eq!(fx.lines("personal"), [hashes("example.org", "second")]);
+    }
+
+    /// A notification for a database that is locked by the time it is heard
+    /// writes nothing either.
+    #[test]
+    fn a_notification_for_a_database_locked_since_writes_nothing() {
+        let fx = Fixture::new();
+        fx.databases.install_for_test(
+            "personal",
+            vec![passkey("First", "github.com", "first", "alice")],
+        );
+        let unlock = fx.databases.open("personal").ok().unwrap().unlock_token();
+        fx.databases.lock("personal").expect("configured");
+        std::fs::write(fx.file("personal"), b"marked\n").expect("mark the file");
+
+        fx.cache.unlocked(&fx.databases, "personal", &unlock);
+
+        assert_eq!(fx.lines("personal"), ["marked"]);
     }
 
     /// With no cache directory nothing is written and nothing is read.

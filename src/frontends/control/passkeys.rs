@@ -42,10 +42,7 @@ impl Api {
             .locked
             .iter()
             .filter(|name| self.serves_passkeys(name))
-            .filter_map(|name| {
-                let cached = self.passkey_cache.read(name)?;
-                Some((name.clone(), cached.len()))
-            })
+            .filter_map(|name| Some((name.clone(), self.passkey_cache.count(name)?)))
             .collect();
         Ok(report)
     }
