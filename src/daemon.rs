@@ -27,6 +27,7 @@ use crate::frontends::browser;
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::frontends::tray::{self, Tray};
+use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
     self, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
@@ -72,8 +73,8 @@ pub struct Daemon {
 /// Builds the core with its observers registered, in this order: what holds
 /// a secret (the clipboard offer, the approvals, the agent's keys), then
 /// `sleep_hold`, so that when a suspend's lock has let the sleep delay go,
-/// every offer has ended and every private key is gone, then the tray's,
-/// which holds nothing.
+/// every offer has ended and every private key is gone, then the passkey
+/// cache's and the tray's, which hold nothing.
 ///
 /// The tray comes beside the daemon, not in it: it runs once, on a thread of
 /// its own, and holds the receiving end of a channel, which a daemon shared
@@ -92,12 +93,14 @@ pub fn build(
         keys::cache_dir(&paths),
         config.ssh_agent.backoff,
     ));
+    let passkey_cache = Arc::new(HashCache::new(&paths));
     let (changed, wake) = mpsc::channel();
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(copies.clone());
     databases.observe(approvals.clone());
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
+    databases.observe(passkey_cache.clone());
     databases.observe(Arc::new(tray::Changed::new(changed)));
     let databases = Arc::new(databases);
 
@@ -133,6 +136,7 @@ pub fn build(
         display.clone(),
         Arc::clone(&screen_unlock),
         passkey_prompt,
+        passkey_cache,
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),

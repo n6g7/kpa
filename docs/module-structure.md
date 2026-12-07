@@ -145,14 +145,16 @@ src/
       search.rs         the `search` op: the entries a typed query finds, and whether each matches the page
       host.rs           kpa-browser-host's relay: frames in and out, one connection each
       fill.rs           the `fill` op: the values of the fields asked for
-      unlock.rs         the `unlock` op: begin, the gate, ask on screen, finish
+      unlock.rs         the `unlock` op, and the unlock on screen a passkey sign-in shares:
+                        begin, the gate, ask on screen, finish
       passkeys/         the `passkey_sign_in` op
         mod.rs          the module doc and its files
         site.rs         whether kpa serves a request, from the page's origin and the site it names
         client_data.rs  the client data kpa writes and signs
         candidates.rs   the passkeys that can answer, and where they are
-        prompts.rs      the approval question, and what each of its lines means
-        sign_in.rs      the flow: checks, candidates, approval, signature, the log line
+        locked.rs       which locked databases to offer, from the cache of hashes
+        prompts.rs      the approval and unlock questions, and what each line means
+        sign_in.rs      the flow: checks, candidates, approval, unlock, signature, the log line
       register.rs       the host manifests, and the browsers' directories for them
       cli.rs            kpa browser register: find the host on PATH, register, say what was done
     ssh_agent/          the agent socket: wire, bind, classify, authz, serve

@@ -184,9 +184,16 @@ impl Answer {
 
 /// What the approval program does: it writes what it was asked (the lines on
 /// its stdin, the message and the data) and its process id to files in `$D`,
-/// says it is up, waits for as long as `$D/wait` exists, and prints what
-/// `$D/answer` holds.
-const APPROVAL_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; cat "$D/answer""#;
+/// says it is up, waits for as long as `$D/wait` exists, and prints the first
+/// line of `$D/queue` and removes it, or what `$D/answer` holds once the queue
+/// is empty.
+const APPROVAL_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; if [ -s "$D/queue" ]; then head -n 1 "$D/queue" | tr -d '\n'; tail -n +2 "$D/queue" > "$D/queue.next"; mv "$D/queue.next" "$D/queue"; else cat "$D/answer"; fi"#;
+
+/// What the unlock program does: the same, then it exits with a failure if
+/// `$D/dismiss` exists, as a prompt the user dismisses does, and otherwise
+/// prints what `$D/answer` holds, which is the password until a test says
+/// otherwise.
+const UNLOCK_PROGRAM: &str = r#"printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; if [ -e "$D/dismiss" ]; then exit 1; fi; cat "$D/answer""#;
 
 /// An in-process daemon with the browser socket, and databases written to a
 /// temp directory: `personal` and `work`, which serve passkeys, and `private`,
@@ -232,6 +239,8 @@ impl Setup {
     ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
+        std::fs::create_dir(dir.path().join("unlock")).expect("the unlock program's directory");
+        std::fs::write(dir.path().join("unlock/answer"), super::PASSWORD).expect("the password");
         let path = |name: &str| dir.path().join(format!("{name}.kdbx"));
         write_passkeys_db(&path("personal"), personal);
         write_passkeys_db(&path("work"), work);
@@ -239,6 +248,10 @@ impl Setup {
         let program = format!(
             "D={}; {APPROVAL_PROGRAM}",
             dir.path().join("prompt").display()
+        );
+        let unlock_program = format!(
+            "D={}; {UNLOCK_PROGRAM}",
+            dir.path().join("unlock").display()
         );
         let default_program = if settings.contains("confirm_prompt =") {
             String::new()
@@ -252,7 +265,8 @@ impl Setup {
             )
         };
         let config = kpa::config::Config::parse(&format!(
-            "[passkeys]\n{default_program}{settings}\n\n{}{}{}",
+            "password_prompt = [\"/bin/sh\", \"-c\", {unlock_program:?}]\n\n\
+             [passkeys]\n{default_program}{settings}\n\n{}{}{}",
             database("personal", "serve_passkeys = true"),
             database("work", "serve_passkeys = true"),
             database("private", ""),
@@ -281,6 +295,13 @@ impl Setup {
     /// offered, or anything else.
     pub fn answer(&self, text: &str) {
         std::fs::write(self.file("answer"), text).expect("write the answer");
+    }
+
+    /// What the approval program prints for its next prompts, one line for
+    /// each, before it goes back to what [`Setup::answer`] says: for a request
+    /// that asks more than once.
+    pub fn answers(&self, lines: &[&str]) {
+        std::fs::write(self.file("queue"), lines.join("\n")).expect("write the queue");
     }
 
     /// Makes the approval program wait, with its prompt up, until
@@ -339,6 +360,110 @@ impl Setup {
         let lines = read("lines").lines().map(str::to_string).collect();
         let data = serde_json::from_str(&read("data")).expect("JSON data");
         (read("message"), lines, data)
+    }
+
+    fn unlock_file(&self, name: &str) -> PathBuf {
+        self.dir.path().join("unlock").join(name)
+    }
+
+    /// What the unlock program prints when it is asked, which is the password
+    /// until a test says otherwise: nothing at all, say.
+    pub fn unlock_answer(&self, text: &str) {
+        std::fs::write(self.unlock_file("answer"), text).expect("write the answer");
+    }
+
+    /// Makes the unlock program exit with a failure, as a prompt the user
+    /// dismisses does.
+    pub fn unlock_dismiss(&self) {
+        std::fs::write(self.unlock_file("dismiss"), "").expect("write the marker");
+    }
+
+    /// Makes the unlock program print its answer again.
+    pub fn unlock_accept(&self) {
+        let _ = std::fs::remove_file(self.unlock_file("dismiss"));
+    }
+
+    /// Makes the unlock program wait, with its prompt up, until
+    /// [`Setup::unlock_release`].
+    pub fn unlock_hold(&self) {
+        std::fs::write(self.unlock_file("wait"), "").expect("write the marker");
+    }
+
+    pub fn unlock_release(&self) {
+        let _ = std::fs::remove_file(self.unlock_file("wait"));
+    }
+
+    /// Whether the unlock program has been asked since the last
+    /// [`Setup::forget_unlock`].
+    pub fn unlock_asked(&self) -> bool {
+        self.unlock_file("up").exists()
+    }
+
+    pub fn forget_unlock(&self) {
+        let _ = std::fs::remove_file(self.unlock_file("up"));
+    }
+
+    /// Waits for the unlock program to be up. Panics instead of hanging.
+    pub fn wait_until_unlock_asked(&self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !self.unlock_asked() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the unlock program was never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Waits for the unlock program that was up to be gone: killed, or ended.
+    /// Panics instead of hanging.
+    pub fn wait_until_unlock_program_gone(&self) {
+        use rustix::process::{Pid, test_kill_process};
+
+        let pid =
+            std::fs::read_to_string(self.unlock_file("pid")).expect("the program wrote its pid");
+        let pid = Pid::from_raw(pid.trim().parse().expect("a pid")).expect("a pid");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while test_kill_process(pid).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the unlock program was never ended"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The question the unlock program was asked last: its message and the
+    /// JSON data.
+    pub fn unlock_question(&self) -> (String, Value) {
+        let read = |name: &str| std::fs::read_to_string(self.unlock_file(name)).expect("asked");
+        let data = serde_json::from_str(&read("data")).expect("JSON data");
+        (read("message"), data)
+    }
+
+    /// Where the daemon keeps what it knows of `database`'s passkeys while it
+    /// is locked.
+    pub fn cache_file(&self, database: &str) -> PathBuf {
+        self.daemon
+            .paths
+            .cache_dir
+            .as_ref()
+            .expect("the daemon has a cache directory")
+            .join("kpa/passkeys")
+            .join(database)
+    }
+
+    /// Replaces what `database`'s file holds, as a KeePass client saving it
+    /// would, without telling the daemon.
+    pub fn rewrite(&self, database: &str, passkeys: &[Passkey<'_>]) {
+        write_passkeys_db(&self.dir.path().join(format!("{database}.kdbx")), passkeys);
+    }
+
+    pub fn lock(&self, database: &str) {
+        self.daemon
+            .databases
+            .lock(database)
+            .expect("a configured database");
     }
 
     /// A `passkey_sign_in` for `site` from the page at `origin`, which is

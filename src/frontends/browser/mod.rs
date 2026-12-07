@@ -35,6 +35,7 @@ use crate::authz;
 use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::passkeys::HashCache;
 use crate::prompt::Prompt;
 use crate::transport::{Departure, Handler, PassedDescriptor};
 
@@ -53,6 +54,8 @@ pub struct Api {
     /// How a passkey sign-in is approved on screen: the answer is the index of
     /// the line the user picked.
     passkey_prompt: Arc<Prompt<usize>>,
+    /// What is known of the passkeys of a locked database.
+    passkey_cache: Arc<HashCache>,
 }
 
 impl Api {
@@ -61,12 +64,14 @@ impl Api {
         display: DisplayHandle,
         screen_unlock: Arc<Prompt<Zeroizing<String>>>,
         passkey_prompt: Arc<Prompt<usize>>,
+        passkey_cache: Arc<HashCache>,
     ) -> Api {
         Api {
             databases,
             display,
             screen_unlock,
             passkey_prompt,
+            passkey_cache,
         }
     }
 
@@ -75,7 +80,7 @@ impl Api {
     /// answered (`docs/browser.md` § 5.5): anything else is `no_display`,
     /// before anything is listed. The gate is read when the request arrives,
     /// as `copy`'s is; an `unlock` reads it once it has its token, which is
-    /// its own business.
+    /// its own business, and so does the unlock a `passkey_sign_in` raises.
     ///
     /// A `passkey_sign_in` ends when its requester leaves. An `unlock` doesn't:
     /// it outlives the popup that asked.
@@ -106,7 +111,7 @@ impl Api {
             Request::PasskeySignIn(sign_in) => {
                 match self
                     .gate(requester)
-                    .and_then(|()| self.passkey_sign_in(sign_in, || departure.token()))
+                    .and_then(|()| self.passkey_sign_in(sign_in, requester, || departure.token()))
                 {
                     Ok(signed) => Response::PasskeySignIn(signed),
                     Err(err) => Response::Error(err),

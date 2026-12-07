@@ -1483,19 +1483,19 @@ mod passkeys {
         assert!(!setup.asked());
     }
 
-    /// A locked database has nothing to offer, until it is unlocked again.
+    /// A locked database signs nothing until it is unlocked: its unlock is
+    /// asked for, and when the user declines, nothing is approved or signed.
+    /// Once it is unlocked the request is answered.
     #[test]
-    fn a_locked_database_offers_nothing() {
+    fn a_locked_database_signs_nothing_until_it_is_unlocked() {
         let setup = setup();
         setup.answer("Allow");
-        setup
-            .daemon
-            .databases
-            .lock("personal")
-            .expect("a configured database");
+        setup.lock("personal");
+        setup.unlock_dismiss();
 
         let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
-        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert_eq!(answer["error"], "another_authenticator", "{answer}");
+        assert!(setup.unlock_asked());
         assert!(!setup.asked());
 
         setup.daemon.unlock("personal");
@@ -1618,5 +1618,421 @@ mod passkeys {
         setup.answer("Deny");
         let answer = ask_line(&setup.socket.path, &line(json!({"waiting": true})));
         assert_eq!(answer["error"], "refused", "{answer}");
+    }
+
+    // Databases that are locked when the request comes, which kpa offers to
+    // unlock for the sign-in. `Setup::start` unlocks each database once, which
+    // is what leaves the cache of hashes that a locked database is offered by.
+
+    /// `sha256(text)` as 64 lowercase hex digits.
+    fn hash(text: &str) -> String {
+        Sha256::digest(text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// A locked database is offered, unlocked on screen with the password the
+    /// unlock program prints, and then its one passkey is approved and signs,
+    /// as an unlocked database's does. The unlock prompt says which database
+    /// and which site.
+    #[test]
+    fn a_locked_database_is_unlocked_on_demand_and_its_passkey_signs() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_signed(
+            &answer,
+            Algorithm::Es256,
+            "github.com",
+            "id-alice",
+            "user-handle-alice",
+            0x1d,
+        );
+        let (message, data) = setup.unlock_question();
+        assert_eq!(
+            message,
+            "Unlock database personal to sign in to github.com?"
+        );
+        assert_eq!(
+            data,
+            json!({"v": 1, "database": "personal", "site": "github.com"})
+        );
+        assert_eq!(
+            setup.question().0,
+            r#"Approve sign-in to github.com as "alice"?"#
+        );
+        assert!(setup.daemon.databases.open("personal").is_ok());
+    }
+
+    /// What kpa keeps of a database's passkeys while it is locked is two
+    /// hashes for each, in a file only the user reads, and nothing a person
+    /// could read: not the site, the account, the entry's title or the
+    /// credential id. The file is written by the unlock and a lock leaves it.
+    #[test]
+    fn the_unlock_leaves_two_hashes_for_each_passkey_in_a_private_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let setup = Setup::start(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "git.example.org", "id-ci"),
+            ],
+            &[],
+            &[passkey("secret", "private.example", "id-private")],
+        );
+
+        let file = setup.cache_file("personal");
+        let expected = format!(
+            "{} {}\n{} {}\n",
+            hash("github.com"),
+            hash("id-alice"),
+            hash("git.example.org"),
+            hash("id-ci")
+        );
+        assert_eq!(std::fs::read_to_string(&file).expect("the cache"), expected);
+        let mode = std::fs::metadata(&file).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let bytes = std::fs::read(&file).expect("the cache");
+        for named in [
+            "github.com",
+            "git.example.org",
+            "alice",
+            "Entry of",
+            "id-alice",
+            "id-ci",
+            "user-handle",
+            "BEGIN",
+        ] {
+            assert!(
+                !bytes.windows(named.len()).any(|w| w == named.as_bytes()),
+                "{named}"
+            );
+        }
+        // `work` serves passkeys and holds none: an empty file, which says so.
+        assert_eq!(std::fs::read(setup.cache_file("work")).expect("work"), b"");
+        // `private` doesn't serve them, so nothing is kept of it.
+        assert!(!setup.cache_file("private").exists());
+
+        setup.lock("personal");
+        assert_eq!(std::fs::read_to_string(&file).expect("kept"), expected);
+    }
+
+    /// A locked database beside an unlocked one is a line of the same prompt:
+    /// the account of the unlocked one signs, and nothing is unlocked.
+    #[test]
+    fn a_locked_database_beside_an_unlocked_one_is_a_line_of_the_account_prompt() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+        setup.lock("work");
+        setup.answer("alice [personal]");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, "Sign in to github.com with which account?");
+        assert_eq!(
+            lines,
+            [
+                "alice [personal]",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert_eq!(
+            data,
+            json!({
+                "v": 1,
+                "site": "github.com",
+                "accounts": [{"name": "alice", "database": "personal"}],
+                "unlock": ["work"],
+            })
+        );
+        assert!(!setup.unlock_asked());
+        assert!(setup.daemon.databases.open("work").is_err());
+    }
+
+    /// Picking the line that unlocks goes on with that database's passkeys
+    /// alone: the account of the unlocked database that was listed is dropped.
+    #[test]
+    fn picking_the_unlock_line_unlocks_and_goes_on_with_that_database_alone() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+        setup.lock("work");
+        setup.answers(&["Unlock work", "Allow"]);
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-martin");
+        assert_eq!(
+            setup.unlock_question().0,
+            "Unlock database work to sign in to github.com?"
+        );
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, r#"Approve sign-in to github.com as "a.martin"?"#);
+        assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
+        assert_eq!(
+            data["accounts"],
+            json!([{"name": "a.martin", "database": "work"}])
+        );
+        assert!(setup.daemon.databases.open("work").is_ok());
+    }
+
+    /// With every database locked each is a line, and only the one picked is
+    /// unlocked.
+    #[test]
+    fn with_every_database_locked_each_is_a_line_and_the_one_picked_is_unlocked() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+        setup.lock("personal");
+        setup.lock("work");
+        setup.answer("Deny");
+
+        let denied = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(denied["error"], "refused", "{denied}");
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, "Sign in to github.com with which account?");
+        assert_eq!(
+            lines,
+            [
+                "Unlock personal",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert_eq!(
+            data,
+            json!({"v": 1, "site": "github.com", "accounts": [], "unlock": ["personal", "work"]})
+        );
+
+        setup.answers(&["Unlock work", "Allow"]);
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-martin");
+        assert!(setup.daemon.databases.open("personal").is_err());
+        assert!(setup.daemon.databases.open("work").is_ok());
+    }
+
+    /// A database never unlocked has no cache, and nothing is known of it: no
+    /// unlock is offered, and the browser handles the request.
+    #[test]
+    fn a_database_with_no_cache_is_not_offered() {
+        let setup = Setup::locked(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[],
+            "",
+            true,
+        );
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert!(!setup.asked());
+        assert!(!setup.unlock_asked());
+    }
+
+    /// A passkey the vault no longer holds is still in the cache, so the unlock
+    /// is offered; the user types a password for nothing, the request is
+    /// refused, and the unlock has rewritten the cache so it doesn't happen
+    /// again.
+    #[test]
+    fn a_cache_that_lists_a_passkey_the_vault_no_longer_holds_is_refused_once() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.rewrite("personal", &[]);
+        setup.answer("Allow");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(setup.unlock_asked());
+        assert!(!setup.asked());
+        assert_eq!(
+            std::fs::read(setup.cache_file("personal")).expect("the cache"),
+            b""
+        );
+        let again = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(again["error"], "not_found", "{again}");
+    }
+
+    /// A passkey added since the last unlock isn't in the cache, so its
+    /// database isn't offered until the next unlock.
+    #[test]
+    fn a_passkey_added_since_the_last_unlock_is_not_offered() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.rewrite(
+            "personal",
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("new", "example.org", "id-new"),
+            ],
+        );
+
+        let answer = setup.sign_in(&https("example.org"), "example.org", &[]);
+
+        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert!(!setup.unlock_asked());
+    }
+
+    /// An unlock that `kpa unlock` is doing, with its prompt up, is not offered:
+    /// the request is `not_found`, and the other's prompt is not disturbed.
+    #[test]
+    fn a_database_whose_unlock_is_under_way_is_not_offered() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.unlock_hold();
+        setup.answer("Allow");
+
+        std::thread::scope(|scope| {
+            let unlocking = scope.spawn(|| setup.daemon.run(&["unlock", "personal"]));
+            setup.wait_until_unlock_asked();
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], "not_found", "{answer}");
+            assert!(!setup.asked());
+
+            setup.unlock_release();
+            let unlocked = unlocking.join().expect("the unlock");
+            assert_eq!(unlocked["ok"], true, "{unlocked}");
+        });
+    }
+
+    /// The first prompt of a request for a locked database alone is a password
+    /// prompt, with no line that hands the request back, so dismissing it does.
+    /// Anything else that ends it is a refusal, and no output at all is not a
+    /// dismissal but an answer of no password, which a database that has one
+    /// refuses: it is how a keyfile-only database is reached.
+    #[test]
+    fn dismissing_the_lone_unlock_prompt_hands_the_request_back() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.answer("Allow");
+
+        setup.unlock_dismiss();
+        let dismissed = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(dismissed["error"], "another_authenticator", "{dismissed}");
+        assert!(!setup.asked());
+        assert!(setup.daemon.databases.open("personal").is_err());
+
+        setup.unlock_accept();
+        for (output, why) in [("", "no output"), ("not the password", "a wrong password")] {
+            setup.unlock_answer(output);
+            let refused = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(refused["error"], "refused", "{why}: {refused}");
+            assert!(setup.daemon.databases.open("personal").is_err());
+        }
+        assert!(!setup.asked());
+    }
+
+    /// An unlock the user chose from the account prompt, which has a line that
+    /// hands the request back, is refused when its prompt is dismissed.
+    #[test]
+    fn dismissing_an_unlock_picked_from_the_account_prompt_is_a_refusal() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+        setup.lock("work");
+        setup.answer("Unlock work");
+        setup.unlock_dismiss();
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(setup.daemon.databases.open("work").is_err());
+    }
+
+    /// A requester that leaves while the unlock prompt is up ends it, as it
+    /// ends an approval: the program is killed, the database stays locked, and
+    /// the daemon goes on.
+    #[test]
+    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_ends_it() {
+        let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
+        setup.lock("personal");
+        setup.unlock_hold();
+        setup.answer("Allow");
+        let requester = setup.start_sign_in(&https("github.com"), "github.com");
+        setup.wait_until_unlock_asked();
+
+        let left = Instant::now();
+        drop(requester);
+        setup.wait_until_unlock_program_gone();
+
+        assert!(
+            left.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            left.elapsed()
+        );
+        assert!(setup.daemon.databases.open("personal").is_err());
+        assert!(!setup.asked());
+        // The queue is free for the next prompt, which is asked afresh.
+        setup.forget_unlock();
+        setup.unlock_release();
+        let next = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(next["ok"], true, "{next}");
+        assert!(setup.unlock_asked());
+    }
+
+    /// A lock of a database the account prompt lists, while it is up, ends it,
+    /// and no unlock is raised for the locked database it also offers.
+    #[test]
+    fn a_lock_while_the_account_prompt_with_an_unlock_line_is_up_ends_it() {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+        );
+        setup.lock("work");
+        setup.hold();
+        setup.answer("Unlock work");
+
+        let answer = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| setup.sign_in(&https("github.com"), "github.com", &[]));
+            setup.wait_until_asked();
+            setup.lock("personal");
+            asking.join().expect("the request thread")
+        });
+
+        assert_eq!(answer["error"], "refused", "{answer}");
+        assert!(!setup.unlock_asked());
+    }
+
+    /// The gate comes first for a locked database as for an unlocked one: a
+    /// requester off the desktop is `no_display`, and nothing is asked.
+    #[test]
+    fn off_the_desktop_a_locked_database_is_not_unlocked() {
+        let setup = Setup::configured(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[],
+            "",
+            false,
+        );
+        setup.lock("personal");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(answer["error"], "no_display", "{answer}");
+        assert!(!setup.unlock_asked());
     }
 }

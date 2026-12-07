@@ -11,6 +11,7 @@
 use super::Api;
 use super::proto::{Error, UnlockRequest};
 use crate::authn::Requester;
+use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
 use crate::prompt::{Declined, Question};
@@ -51,7 +52,7 @@ impl Api {
         ))
         .with("database", name)
         .with("site", site);
-        self.unlock_on_screen(name, requester, &question)
+        self.unlock_on_screen(name, requester, &question, &[])
             .map_err(|not_unlocked| match not_unlocked {
                 NotUnlocked::Declined(declined) => {
                     if declined == Declined::TimedOut {
@@ -67,12 +68,15 @@ impl Api {
 
     /// Unlocks the database `name`, asking for its password on screen with
     /// `question`: the core's four steps. One that is unlocked already is
-    /// unlocked. The prompt ends with a lock of `name`.
+    /// unlocked. The prompt ends with a lock of `name`, and when any of
+    /// `also_ends` is cancelled: the popup's has none, since it outlives the
+    /// popup, and a sign-in's ends with its requester.
     pub(super) fn unlock_on_screen(
         &self,
         name: &str,
         requester: &Requester,
         question: &Question,
+        also_ends: &[CancelToken],
     ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
         let unlocking = match self.databases.begin_unlock(name) {
@@ -89,7 +93,9 @@ impl Api {
         self.gate(requester).map_err(NotUnlocked::Failed)?;
 
         log::debug(format_args!("prompting for {name:?}"));
-        let password = match self.screen_unlock.ask(question, unlocking.unlock_token()) {
+        let mut ends = vec![unlocking.unlock_token().clone()];
+        ends.extend_from_slice(also_ends);
+        let password = match self.screen_unlock.ask(question, &CancelToken::any(&ends)) {
             Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
             Err(_) => {
                 return Err(NotUnlocked::Failed(Error::UnlockFailed {

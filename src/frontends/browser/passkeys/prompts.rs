@@ -1,6 +1,6 @@
-//! What the approval prompt asks and what each of its lines means: a pure
-//! decision from the site and the passkeys that can answer (`docs/browser.md`
-//! § 7.5).
+//! What the passkey prompts ask and what each line of them means: a pure
+//! decision from the site, the passkeys that can answer and the locked
+//! databases that could (`docs/browser.md` § 7.5).
 //!
 //! The question and the meaning of each of its lines are made together, so the
 //! two can't disagree: the answer is the index of a line, and [`Menu::pick`]
@@ -17,10 +17,12 @@ use crate::prompt::Question;
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
 /// counting the quote marks) an account's name takes of what the user reads,
-/// and a database's. The message is one line the prompt caps at 320 bytes: the
-/// worst, for a site of 253 bytes and an account that fills its budget, is 319
-/// (`the_worst_message_fits_the_prompt_cap`), so the site is always whole.
-/// Both are numbers chosen, not derived from a measurement.
+/// and a database's. The approval's message is one line the prompt caps at 320
+/// bytes: the worst, for a site of 253 bytes and an account that fills its
+/// budget, is 319 (`the_worst_message_fits_the_prompt_cap`), so the site is
+/// always whole. The unlock's is at most 309
+/// (`the_unlock_message_fits_the_prompt_cap`). Both are numbers chosen, not
+/// derived from a measurement.
 const MAX_ACCOUNT_LEN: usize = 40;
 const MAX_DATABASE_LEN: usize = 24;
 
@@ -33,6 +35,8 @@ const DENY: &str = "Deny";
 pub(super) enum Pick<'a> {
     /// Sign in with this passkey.
     Account(&'a Candidate),
+    /// Unlock this database, to sign in with a passkey it holds.
+    Unlock(&'a str),
     /// Hand the request back to the browser.
     AnotherAuthenticator,
     /// Don't sign in.
@@ -56,18 +60,21 @@ impl<'a> Menu<'a> {
 }
 
 /// The question about signing in to `site` with one of `candidates`, which
-/// are in the order their lines have.
+/// are in the order their lines have, or by unlocking one of `unlocks`, the
+/// locked databases on offer, which are in the order of theirs.
 ///
-/// With one, it is an approval: `Approve sign-in to github.com as "alice"?`,
-/// with the lines `Allow`, `Use another authenticator` and `Deny`. With
-/// several, the user chooses: `Sign in to github.com with which account?`,
-/// with a line for each account, `alice [personal]`, then the last two. The
-/// data a prompt program gets beside the message is `site` and `accounts`, the
-/// name and database of each, in the order of the lines. An approval is about
-/// the one database that holds the passkey, so it has `database` too, as the
-/// config names it, the way every other prompt about one database gives it; a
-/// choice has none, each account naming its own.
-pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
+/// With one candidate and no database, it is an approval: `Approve sign-in to
+/// github.com as "alice"?`, with the lines `Allow`, `Use another
+/// authenticator` and `Deny`. Otherwise the user chooses: `Sign in to
+/// github.com with which account?`, with a line for each account, `alice
+/// [personal]`, then one for each database, `Unlock work`, then the last two.
+/// The data a prompt program gets beside the message is `site`, `accounts`, the
+/// name and database of each, in the order of the lines, and `unlock`, the
+/// databases' names in the order of theirs, which is left out when there are
+/// none. An approval is about the one database that holds the passkey, so it
+/// has `database` too, as the config names it, the way every other prompt
+/// about one database gives it; a choice has none, each account naming its own.
+pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate], unlocks: &'a [String]) -> Menu<'a> {
     let accounts: Vec<_> = candidates
         .iter()
         .map(|candidate| {
@@ -77,13 +84,22 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
             })
         })
         .collect();
+    let databases: Vec<String> = unlocks
+        .iter()
+        .map(|db| escape_one_line(db, MAX_DATABASE_LEN))
+        .collect();
     let question = |message: String| {
-        Question::new(message)
+        let question = Question::new(message)
             .with("site", site)
-            .with("accounts", accounts.clone())
+            .with("accounts", accounts.clone());
+        if databases.is_empty() {
+            question
+        } else {
+            question.with("unlock", databases.clone())
+        }
     };
-    match candidates {
-        [only] => Menu {
+    match (candidates, unlocks) {
+        ([only], []) => Menu {
             question: question(format!(
                 "Approve sign-in to {site} as \"{}\"?",
                 quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
@@ -92,9 +108,9 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
             .with_choices([ALLOW, ANOTHER_AUTHENTICATOR, DENY]),
             picks: vec![Pick::Account(only), Pick::AnotherAuthenticator, Pick::Deny],
         },
-        several => Menu {
+        _ => Menu {
             question: question(format!("Sign in to {site} with which account?")).with_choices(
-                several
+                candidates
                     .iter()
                     .map(|candidate| {
                         format!(
@@ -103,15 +119,36 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
                             escape_one_line(&candidate.db, MAX_DATABASE_LEN)
                         )
                     })
+                    .chain(databases.iter().map(|db| format!("Unlock {db}")))
                     .chain([ANOTHER_AUTHENTICATOR.to_string(), DENY.to_string()]),
             ),
-            picks: several
+            picks: candidates
                 .iter()
                 .map(Pick::Account)
+                .chain(unlocks.iter().map(|db| Pick::Unlock(db)))
                 .chain([Pick::AnotherAuthenticator, Pick::Deny])
                 .collect(),
         },
     }
+}
+
+/// The database whose unlock is the first question, with no account to choose
+/// between and no other database to choose: `unlocks` is that one.
+pub(super) fn lone_unlock<'a>(candidates: &[Candidate], unlocks: &'a [String]) -> Option<&'a str> {
+    match (candidates, unlocks) {
+        ([], [only]) => Some(only),
+        _ => None,
+    }
+}
+
+/// The question that asks for the password of the database `db`, to sign in to
+/// `site`: `Unlock database work to sign in to github.com?`. The data a prompt
+/// program gets beside the message is `database` and `site`.
+pub(super) fn unlock_question(db: &str, site: &str) -> Question {
+    let db = escape_one_line(db, MAX_DATABASE_LEN);
+    Question::new(format!("Unlock database {db} to sign in to {site}?"))
+        .with("database", db.as_str())
+        .with("site", site)
 }
 
 #[cfg(test)]
@@ -135,7 +172,7 @@ mod tests {
         let source = CancelSource::new();
         let candidates = [candidate("personal", "alice", &source.token())];
 
-        let menu = menu("github.com", &candidates);
+        let menu = menu("github.com", &candidates, &[]);
 
         assert_eq!(
             menu.question.message,
@@ -168,7 +205,7 @@ mod tests {
             candidate("work", "a.martin", &token),
         ];
 
-        let menu = menu("github.com", &candidates);
+        let menu = menu("github.com", &candidates, &[]);
 
         assert_eq!(
             menu.question.message,
@@ -208,7 +245,7 @@ mod tests {
     fn a_line_out_of_range_is_a_deny() {
         let source = CancelSource::new();
         let candidates = [candidate("personal", "alice", &source.token())];
-        let menu = menu("github.com", &candidates);
+        let menu = menu("github.com", &candidates, &[]);
 
         for line in [3, 4, 100, usize::MAX] {
             assert!(matches!(menu.pick(line), Pick::Deny), "{line}");
@@ -226,7 +263,7 @@ mod tests {
             .map(|name| candidate("personal", name, &token))
             .collect();
 
-        let menu = menu("example.org", &candidates);
+        let menu = menu("example.org", &candidates, &[]);
 
         assert_eq!(menu.question.choices.len(), 22);
         for (line, name) in names.iter().enumerate() {
@@ -249,7 +286,7 @@ mod tests {
             candidate("work", hostile, &token),
         ];
 
-        let approval = menu("github.com", &one);
+        let approval = menu("github.com", &one, &[]);
         assert_eq!(
             approval.question.message,
             "Approve sign-in to github.com as \"al\\\"ice\\u202e\\u000aDeny? \\\\ and then som\"?"
@@ -265,7 +302,7 @@ mod tests {
         assert_eq!(data["database"], "per\tsonal\u{200b}");
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 
-        let choice = menu("github.com", &two);
+        let choice = menu("github.com", &two, &[]);
         for line in &choice.question.choices[..2] {
             assert!(!line.contains(['\n', '\t', '\u{202e}']), "{line}");
             assert!(
@@ -287,7 +324,7 @@ mod tests {
             candidate("personal", "Allow", &token),
         ];
 
-        let menu = menu("github.com", &candidates);
+        let menu = menu("github.com", &candidates, &[]);
 
         let lines = &menu.question.choices;
         assert_eq!(lines[0], "Deny [personal]");
@@ -308,10 +345,210 @@ mod tests {
         // as two, so the account takes its whole budget.
         let candidates = [candidate("personal", &"\"".repeat(60), &source.token())];
 
-        let message = menu(&site, &candidates).question.message;
+        let message = menu(&site, &candidates, &[]).question.message;
 
         assert!(message.contains(&site));
         assert_eq!(message.len(), 319, "{message}");
+        assert!(message.len() <= MAX_PROMPT_MESSAGE_LEN);
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn unlocked_database(pick: Pick<'_>) -> Option<&str> {
+        match pick {
+            Pick::Unlock(db) => Some(db),
+            _ => None,
+        }
+    }
+
+    /// An account and a locked database are a choice, even though there is one
+    /// account: a line for the account, one for the unlock, then the last two,
+    /// and the data says which databases are locked.
+    #[test]
+    fn an_account_and_a_locked_database_are_a_choice_with_an_unlock_line() {
+        let source = CancelSource::new();
+        let candidates = [candidate("personal", "alice", &source.token())];
+        let unlocks = names(&["work"]);
+
+        let menu = menu("github.com", &candidates, &unlocks);
+
+        assert_eq!(
+            menu.question.message,
+            "Sign in to github.com with which account?"
+        );
+        assert_eq!(
+            menu.question.choices,
+            [
+                "alice [personal]",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert_eq!(
+            Value::Object(menu.question.data.clone()),
+            json!({
+                "site": "github.com",
+                "accounts": [{"name": "alice", "database": "personal"}],
+                "unlock": ["work"],
+            })
+        );
+        assert_eq!(account_of(menu.pick(0)), Some("alice"));
+        assert_eq!(unlocked_database(menu.pick(1)), Some("work"));
+        assert!(matches!(menu.pick(2), Pick::AnotherAuthenticator));
+        assert!(matches!(menu.pick(3), Pick::Deny));
+        assert!(matches!(menu.pick(4), Pick::Deny));
+    }
+
+    /// With no account, several databases are a choice of unlocks alone, in
+    /// the order they are given, and the accounts in the data are none.
+    #[test]
+    fn several_locked_databases_are_a_choice_of_unlocks() {
+        let unlocks = names(&["work", "archive"]);
+
+        let menu = menu("github.com", &[], &unlocks);
+
+        assert_eq!(
+            menu.question.message,
+            "Sign in to github.com with which account?"
+        );
+        assert_eq!(
+            menu.question.choices,
+            [
+                "Unlock work",
+                "Unlock archive",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert_eq!(
+            Value::Object(menu.question.data.clone()),
+            json!({"site": "github.com", "accounts": [], "unlock": ["work", "archive"]})
+        );
+        assert_eq!(unlocked_database(menu.pick(0)), Some("work"));
+        assert_eq!(unlocked_database(menu.pick(1)), Some("archive"));
+        assert!(matches!(menu.pick(2), Pick::AnotherAuthenticator));
+        assert!(matches!(menu.pick(3), Pick::Deny));
+    }
+
+    /// With no database on offer the data has no `unlock`.
+    #[test]
+    fn the_data_has_no_unlock_without_a_locked_database() {
+        let source = CancelSource::new();
+        let candidates = [
+            candidate("personal", "alice", &source.token()),
+            candidate("work", "bob", &source.token()),
+        ];
+
+        let menu = menu("github.com", &candidates, &[]);
+
+        assert!(!menu.question.data.contains_key("unlock"));
+    }
+
+    /// An unlock line is `Unlock` and the database's name, escaped and cut as
+    /// every database name is, and no line is `Deny`.
+    #[test]
+    fn what_comes_from_the_config_in_an_unlock_line_is_escaped_and_cut() {
+        let hostile = names(&["wo\nrk\u{202e}", &"d".repeat(60)]);
+
+        let menu = menu("github.com", &[], &hostile);
+
+        let lines = &menu.question.choices;
+        assert_eq!(lines[0], "Unlock wo\\u000ark\\u202e");
+        assert_eq!(lines[1], format!("Unlock {}", "d".repeat(MAX_DATABASE_LEN)));
+        assert!(lines.iter().all(|line| !line.contains(['\n', '\u{202e}'])));
+        assert_eq!(
+            menu.question.data["unlock"],
+            json!(["wo\\u000ark\\u202e", "d".repeat(MAX_DATABASE_LEN)])
+        );
+        // The data's own text is the one the lines say.
+        assert!(matches!(menu.pick(0), Pick::Unlock("wo\nrk\u{202e}")));
+    }
+
+    /// An unlock line is never one of the last two, whatever the database is
+    /// called, and an account called `Unlock work` is no unlock line.
+    #[test]
+    fn an_unlock_line_is_never_one_of_the_other_lines() {
+        let source = CancelSource::new();
+        let candidates = [candidate("personal", "Unlock work", &source.token())];
+        let unlocks = names(&["Deny", "work"]);
+
+        let menu = menu("github.com", &candidates, &unlocks);
+
+        assert_eq!(
+            menu.question.choices,
+            [
+                "Unlock work [personal]",
+                "Unlock Deny",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert_eq!(account_of(menu.pick(0)), Some("Unlock work"));
+        assert_eq!(unlocked_database(menu.pick(2)), Some("work"));
+    }
+
+    /// The one database whose unlock is the first question is the only thing to
+    /// ask: no account, and one database. Nothing else is.
+    #[test]
+    fn only_one_locked_database_and_no_account_is_a_lone_unlock() {
+        let source = CancelSource::new();
+        let candidates = [candidate("personal", "alice", &source.token())];
+
+        assert_eq!(lone_unlock(&[], &names(&["work"])), Some("work"));
+        assert_eq!(lone_unlock(&[], &names(&["work", "archive"])), None);
+        assert_eq!(lone_unlock(&[], &[]), None);
+        assert_eq!(lone_unlock(&candidates, &names(&["work"])), None);
+        assert_eq!(lone_unlock(&candidates, &[]), None);
+    }
+
+    /// The unlock question names the database and the site, and says what the
+    /// password is for.
+    #[test]
+    fn the_unlock_question_names_the_database_and_the_site() {
+        let question = unlock_question("work", "github.com");
+
+        assert_eq!(
+            question.message,
+            "Unlock database work to sign in to github.com?"
+        );
+        assert!(question.choices.is_empty());
+        assert_eq!(
+            Value::Object(question.data),
+            json!({"database": "work", "site": "github.com"})
+        );
+    }
+
+    /// A database name that is config content can't carry on the sentence, and
+    /// is cut: in the message and in the data.
+    #[test]
+    fn a_hostile_database_name_cannot_carry_on_the_unlock_question() {
+        let question = unlock_question("wo\nrk\u{202e}Allow", "github.com");
+
+        assert_eq!(
+            question.message,
+            "Unlock database wo\\u000ark\\u202eAllow to sign in to github.com?"
+        );
+        assert!(!question.message.contains(['\n', '\u{202e}']));
+        let cut = unlock_question(&"d".repeat(60), "github.com");
+        assert_eq!(cut.data["database"], "d".repeat(MAX_DATABASE_LEN));
+    }
+
+    /// A site of 253 bytes and a database that fills its budget make the longest
+    /// unlock message, 309 bytes, under the prompt's cap: the site is never
+    /// cut.
+    #[test]
+    fn the_unlock_message_fits_the_prompt_cap() {
+        let site = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "a".repeat(61));
+        assert_eq!(site.len(), 253);
+
+        let message = unlock_question(&"d".repeat(60), &site).message;
+
+        assert!(message.contains(&site));
+        assert_eq!(message.len(), 309, "{message}");
         assert!(message.len() <= MAX_PROMPT_MESSAGE_LEN);
     }
 }

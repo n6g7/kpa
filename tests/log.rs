@@ -487,3 +487,116 @@ fn a_passkey_sign_in_whose_requester_left_is_logged_without_the_site() {
         assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
     }
 }
+
+/// What a database that serves passkeys leaves at its unlock, and a sign-in
+/// that unlocks one, say in the log: the skipped entry by its uuid and why, a
+/// signed sign-in by its site and database, a refusal with how the unlock
+/// ended, and a request handed back with no site. Never what the vault holds,
+/// or what the cache of hashes holds of it.
+#[test]
+fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_vault_or_the_cache_holds() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use sha2::{Digest, Sha256};
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let hash = |text: &str| -> String {
+        Sha256::digest(text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let setup = Setup::locked(
+        &[
+            passkey("ACCOUNT-OF-A-PASSKEY", "github.com", "ID-OF-A-PASSKEY"),
+            // A site id that is an address is skipped by the scan.
+            passkey(
+                "ACCOUNT-OF-A-SKIPPED-ONE",
+                "127.0.0.1",
+                "ID-OF-A-SKIPPED-ONE",
+            ),
+        ],
+        &[],
+        &[],
+        "",
+        true,
+    );
+    let origin = |site: &str| format!("https://{site}");
+    let log = capture_stderr(|| {
+        kpa::log::set_level(Level::Debug);
+        setup.unlock_all();
+        setup.lock("personal");
+        setup.answer("Allow");
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["ok"],
+            true
+        );
+
+        setup.lock("personal");
+        setup.unlock_dismiss();
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["error"],
+            "another_authenticator"
+        );
+        setup.unlock_accept();
+        setup.unlock_answer("not the password");
+        assert_eq!(
+            setup.sign_in(&origin("github.com"), "github.com", &[])["error"],
+            "refused"
+        );
+        kpa::log::set_level(Level::Info);
+    });
+
+    let skipped: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey scan: skipped"))
+        .collect();
+    assert!(!skipped.is_empty(), "{log}");
+    for line in &skipped {
+        assert!(
+            line.contains(" DEBUG passkey scan: skipped entry ")
+                && line.ends_with(" in \"personal\": a site id that is an IP address"),
+            "{log}"
+        );
+    }
+    assert!(
+        log.contains(
+            " INFO  passkey sign-in signed: github.com in \"personal\", approved on screen"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains(
+            " WARN  passkey sign-in refused: github.com in \"personal\", \
+             unlock failed: WrongCredentials { db: \"personal\" }"
+        ),
+        "{log}"
+    );
+    let handed_back: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in handed back"))
+        .collect();
+    assert_eq!(handed_back.len(), 1, "{log}");
+    assert!(
+        handed_back[0].contains(" DEBUG ") && !handed_back[0].contains("github.com"),
+        "{log}"
+    );
+    for secret in [
+        "ACCOUNT-OF-A-PASSKEY",
+        "ACCOUNT-OF-A-SKIPPED-ONE",
+        "ID-OF-A-PASSKEY",
+        "ID-OF-A-SKIPPED-ONE",
+        "127.0.0.1",
+        "Entry of",
+        "not the password",
+        &hash("github.com"),
+        &hash("ID-OF-A-PASSKEY"),
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}

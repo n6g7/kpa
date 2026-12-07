@@ -54,8 +54,10 @@ No operation on the control socket or the agent socket returns a secret to
 the caller (a signature is not the key), and none on any socket writes a
 database. `fill` on the browser socket returns the username, password or
 current code of one entry, to the extension's host (G-3.7). Besides its three
-sockets, the one file the daemon creates is a cache of the SSH keys' public
-halves, so they are listed while their database is locked. `kpa browser
+sockets, the files the daemon creates are two caches: one of the SSH keys'
+public halves, so they are listed while their database is locked, and one of
+two hashes of each passkey, so a sign-in can offer to unlock a locked database
+that holds one. `kpa browser
 register`, which the user runs, writes the host manifest a browser reads, in
 the browser's own directory. Besides its config, the databases
 and their keyfiles, the files it reads are the `known_hosts` files config
@@ -253,10 +255,10 @@ for a channel and G-4 for anything persistent:
   any file next to a database or keyfile, and never holds their fds beyond
   the read. No request on any socket, no tray action and no lock trigger
   can cause such a write, and the agent takes no key (G-15). Besides its
-  sockets, the one file the daemon creates is its own: the key cache, in its
-  cache directory (G-4). The one other file kpa writes is a host manifest,
-  which `kpa browser register` writes in a browser's own directory when the
-  user runs it, and nowhere else.
+  sockets, the files the daemon creates are its own: the key cache and the
+  passkey cache, in its cache directory (G-4). The one other file kpa writes
+  is a host manifest, which `kpa browser register` writes in a browser's own
+  directory when the user runs it, and nowhere else.
 - **G-2 No access across the uid boundary.** No other uid and no network
   peer can issue requests on any socket, read responses, receive a
   client's requests in kpa's place, or obtain A-1–A-3 or a signature from
@@ -374,8 +376,11 @@ for a channel and G-4 for anything persistent:
      also says what it was for and names the hosts its connection is bound
      to, which are not assets (§ 2).
   2. The key cache holds public keys under config database names, none of
-     A-1–A-3: no title, no comment, no attachment name. It is the one file
-     kpa creates besides its sockets, mode `0600`.
+     A-1–A-3: no title, no comment, no attachment name. It is one of two
+     files kpa creates besides its sockets, mode `0600`. The other is the
+     passkey cache (`docs/browser.md` § 7.6): under config database names too,
+     for each passkey two SHA-256 hashes, of the site's id and of the credential
+     id, and nothing else, mode `0600`.
   3. `kpa pick` writes nothing from a database to a file. Its list reaches
      `fzf` through a pipe, and `fzf` keeps no history of what is typed into
      it, whatever the user's `fzf` options say.
@@ -408,7 +413,9 @@ for a channel and G-4 for anything persistent:
      `search`, listing identities, a forwarded signature, and refused or
      malformed requests are not activity.
   3. Locked means kpa has dropped that database and serves nothing from it
-     but its public keys, which the agent lists from the key cache.
+     but its public keys, which the agent lists from the key cache, and
+     whether it holds a passkey for a site, which the browser socket offers its
+     unlock by, from the passkey cache.
   4. A lock that races an unlock wins.
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
@@ -667,8 +674,8 @@ dumpable again and which inherits the daemon's core-file limit: one that
 crashes while it holds the typed password can leave a core where that
 limit allows one (the home-manager unit sets it to zero). In scope: a core
 file of the daemon, a CLI process or the host; any file kpa creates other
-than its sockets, the key cache and the host manifests `kpa browser
-register` writes; anything in the cache beyond public keys; a
+than its sockets, the key cache, the passkey cache and the host manifests
+`kpa browser register` writes; anything in the key cache beyond public keys; a
 `kpa pick` whose `fzf` writes a history.
 
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  
