@@ -55,7 +55,11 @@ async function badge(tabId, when) {
 // opened next get them.
 async function registered() {
   for (let i = 0; i < 150; i++) {
-    const scripts = (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id).sort();
+    // The extension's own: the test's witness is registered beside them.
+    const scripts = (await chrome.scripting.getRegisteredContentScripts())
+      .map((script) => script.id)
+      .filter((id) => id.startsWith('kpa-'))
+      .sort();
     if (scripts.length >= 3) {
       return scripts;
     }
