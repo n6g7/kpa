@@ -1924,9 +1924,8 @@ nix/
   passkey it holds, the origin, the hash of the site's id, the flags and the
   signature, and the approval prompt's message and data are checked), a deny
   (`NotAllowedError`, and the site is given nothing to check), a site kpa holds
-  no passkey for (kpa raises no prompt, and the browser's own `get`, answered by
-  a security key the test gives the tab, signs in, which the site checks against
-  that key's), a closed tab that ends the prompt (kpa kills the prompt's
+  no passkey for (kpa raises no prompt, and the browser's own `get` is called
+  once), a closed tab that ends the prompt (kpa kills the prompt's
   program, and nothing is signed), and the badge: the count on a login page, in its
   colours; none for a page without a login form, a site kpa has no login
   for, or a locked database, which raises no prompt until it is unlocked
@@ -1953,6 +1952,12 @@ nix/
     hosts `http://*/*` and `https://*/*`, no declared content script, the
     settings page, no web-accessible resource, no `externally_connectable`
     key, and only the extension's own files.
+  - A witness script, which the test's hook registers in the page's own world
+    ahead of passkeys' page script, counts the calls of the browser's own
+    `get`: the page script keeps the witness as the browser's, and calls it for
+    a request it leaves to the browser. No security key answers that call, so it
+    waits. The check that a request kpa answers never reaches the browser's own
+    `get` is the same count.
   - The unlock prompt is a script that writes down what it was asked and
     answers with a throwaway password. The approval prompt of passkeys is a
     script too, which writes down what it was asked and answers `Allow`,

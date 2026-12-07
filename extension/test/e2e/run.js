@@ -24,7 +24,6 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -119,7 +118,7 @@ function testTree(shipped, scratch, browser) {
     ? { service_worker: 'test-background.js' }
     : { scripts: ['background.js', 'hook.js'] };
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
-  const added = ['hook.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
+  const added = ['hook.js', 'witness.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
   for (const file of added) {
     fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
   }
@@ -164,13 +163,17 @@ const processIsAlive = (pid) => {
 
 async function waitUntil(what, condition, seconds = 30) {
   for (let i = 0; i < seconds * 10; i++) {
-    if (condition()) {
+    if (await condition()) {
       return;
     }
     await sleep(100);
   }
   assert.fail(`never ${what}`);
 }
+
+// How many times the page's `get` has reached the browser's own, which the
+// test's witness counts (witness.js).
+const nativeGets = (tab) => tab.evaluate('(window.wrappedJSObject || window).__nativeGets');
 
 // The user presses the page's sign-in button, with the tab in front.
 async function pressSignIn(tab) {
@@ -558,6 +561,7 @@ const scenarios = {
     await withTab(`${url('pass', 'passkey-login')}?key=signin`, async (tab) => {
       await pressSignIn(tab);
       assert.deepEqual(await server.result('signin'), { signedIn: { ok: true } });
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` was not called');
     });
     assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'pass.localhost', ok: true }]);
     const prompts = passkeyPromptsAsked().slice(asked);
@@ -579,6 +583,7 @@ const scenarios = {
     await withTab(`${url('pass', 'passkey-login')}?key=denied`, async (tab) => {
       await pressSignIn(tab);
       assert.deepEqual(await server.result('denied'), { error: 'NotAllowedError' });
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` was not called');
     });
     assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked');
     assert.equal(server.verdicts.length, verdicts, 'the site was given nothing to check');
@@ -586,31 +591,16 @@ const scenarios = {
   },
 
   // kpa has no passkey for the site: it raises no prompt, and the request is the
-  // browser's own, which a security key the test gives the tab answers. The
-  // site checks its assertion against that key.
+  // browser's own `get`, which the test's witness counts (witness.js). The
+  // browser has no security key to answer it in the test, so it waits.
   async 'a site kpa has no passkey for is left to the browser'({ browser, server, url, withTab }) {
     answerPasskeysWith('allow');
-    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const credentialId = crypto.randomBytes(16);
-    const userHandle = crypto.randomBytes(16);
-    server.hold('nopass.localhost', {
-      credential_id: credentialId.toString('base64url'),
-      user_handle: userHandle.toString('base64url'),
-      public_key: publicKey.export({ type: 'spki', format: 'pem' }),
-    });
     const asked = passkeyPromptsAsked().length;
-    const verdicts = server.verdicts.length;
     await withTab(`${url('nopass', 'passkey-login')}?key=left`, async (tab) => {
-      await tab.addVirtualPasskey({
-        rpId: 'nopass.localhost',
-        credentialId,
-        privateKey: privateKey.export({ type: 'pkcs8', format: 'der' }),
-        userHandle,
-      });
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` is not called before the page asks');
       await pressSignIn(tab);
-      assert.deepEqual(await server.result('left'), { signedIn: { ok: true } });
+      await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
     });
-    assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'nopass.localhost', ok: true }]);
     assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
   },
 

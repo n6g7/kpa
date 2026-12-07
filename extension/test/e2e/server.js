@@ -7,8 +7,7 @@
 // And it is a site that signs users in with passkeys: `POST /passkey/challenge`
 // issues a challenge, and `POST /passkey/verify` checks the assertion a page
 // made of it against the passkey the site holds for the host it was asked on
-// (`passkeys`, by host; `hold` adds one). Each verdict is kept, in order, in
-// `verdicts`.
+// (`passkeys`, by host). Each verdict is kept, in order, in `verdicts`.
 
 const crypto = require('node:crypto');
 const http = require('node:http');
@@ -112,8 +111,6 @@ function startServer({ passkeys = {} } = {}) {
       result,
       events,
       verdicts,
-      // The site now holds this passkey for `host`.
-      hold: (host, passkey) => held.set(host, passkey),
     }));
   });
 }
