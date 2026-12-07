@@ -9,7 +9,13 @@
 //     ships;
 //   KPA_BIN: the `kpa` client, to list the databases' entries and lock one
 //     again;
-//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked.
+//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked;
+//   KPA_E2E_PASSKEY_PROMPT: the start of the names of the files of the approval
+//     prompt's program: what it was asked (`-asked`, `-asked.data`), what it is
+//     to answer (`-mode`: `allow`, `deny` or `hold`, which waits to be killed)
+//     and, when it holds, its process id (`-pid`);
+//   KPA_E2E_PASSKEYS: the passkey the databases hold, as the site checks it
+//     (nix/browser-e2e/databases.py).
 //
 // What a tab's page shows comes from the test's own server; what the popup
 // would send comes from the driver page of the test tree (driver.js); and
@@ -18,6 +24,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -63,6 +70,8 @@ const SHIPPED_FILES = [
   'manifest.json',
   'options.html',
   'options.js',
+  'passkey-page.js',
+  'passkey-relay.js',
   'popup.html',
   'popup.js',
   'watch.js',
@@ -132,6 +141,41 @@ function lastAsked() {
   const lines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n');
   const asked = required('KPA_E2E_ASKED');
   return { message: lines(asked).at(-1), data: JSON.parse(lines(`${asked}.data`).at(-1)) };
+}
+
+// The approval prompt of passkeys: the files its program writes and reads, and
+// what it was asked, as the question and its data.
+const passkeyPromptFile = (name) => `${required('KPA_E2E_PASSKEY_PROMPT')}-${name}`;
+const answerPasskeysWith = (mode) => fs.writeFileSync(passkeyPromptFile('mode'), mode);
+const fileLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+const passkeyPromptsAsked = () => {
+  const data = fileLines(passkeyPromptFile('asked.data'));
+  return fileLines(passkeyPromptFile('asked')).map((message, i) => ({ message, data: JSON.parse(data[i]) }));
+};
+
+const processIsAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
+
+async function waitUntil(what, condition, seconds = 30) {
+  for (let i = 0; i < seconds * 10; i++) {
+    if (condition()) {
+      return;
+    }
+    await sleep(100);
+  }
+  assert.fail(`never ${what}`);
+}
+
+// The user presses the page's sign-in button, with the tab in front.
+async function pressSignIn(tab) {
+  await tab.focus();
+  await tab.evaluate("void document.getElementById('signin').click()");
 }
 
 let messages = 0;
@@ -502,6 +546,101 @@ const scenarios = {
     // Back as it was, for the next browser.
     kpa('lock', 'work');
   },
+
+  // Passkeys. A page's "sign in with a passkey" button asks the browser for a
+  // passkey for its own host. The page script takes the request, kpa asks on
+  // screen, and the page gets an assertion that its server checks against the
+  // passkey it holds: the server is the second opinion on what kpa signed.
+  async 'a passkey sign-in from a page\'s button'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('pass', 'passkey-login')}?key=signin`, async (tab) => {
+      await pressSignIn(tab);
+      assert.deepEqual(await server.result('signin'), { signedIn: { ok: true } });
+    });
+    assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'pass.localhost', ok: true }]);
+    const prompts = passkeyPromptsAsked().slice(asked);
+    assert.equal(prompts.length, 1, 'kpa asked once');
+    assert.equal(prompts[0].message, 'Approve sign-in to pass.localhost as "alice"?');
+    assert.deepEqual(prompts[0].data, {
+      v: 1,
+      site: 'pass.localhost',
+      accounts: [{ name: 'alice', database: 'personal' }],
+    });
+  },
+
+  // A deny is the error WebAuthn gives for a user who declines, and the site is
+  // never given an assertion.
+  async 'a passkey sign-in that is denied'({ browser, server, url, withTab }) {
+    answerPasskeysWith('deny');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('pass', 'passkey-login')}?key=denied`, async (tab) => {
+      await pressSignIn(tab);
+      assert.deepEqual(await server.result('denied'), { error: 'NotAllowedError' });
+    });
+    assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked');
+    assert.equal(server.verdicts.length, verdicts, 'the site was given nothing to check');
+    answerPasskeysWith('allow');
+  },
+
+  // kpa has no passkey for the site: it raises no prompt, and the request is the
+  // browser's own, which a security key the test gives the tab answers. The
+  // site checks its assertion against that key.
+  async 'a site kpa has no passkey for is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const credentialId = crypto.randomBytes(16);
+    const userHandle = crypto.randomBytes(16);
+    server.hold('nopass.localhost', {
+      credential_id: credentialId.toString('base64url'),
+      user_handle: userHandle.toString('base64url'),
+      public_key: publicKey.export({ type: 'spki', format: 'pem' }),
+    });
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('nopass', 'passkey-login')}?key=left`, async (tab) => {
+      await tab.addVirtualPasskey({
+        rpId: 'nopass.localhost',
+        credentialId,
+        privateKey: privateKey.export({ type: 'pkcs8', format: 'der' }),
+        userHandle,
+      });
+      await pressSignIn(tab);
+      assert.deepEqual(await server.result('left'), { signedIn: { ok: true } });
+    });
+    assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'nopass.localhost', ok: true }]);
+    assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+  },
+
+  // A tab that closes while the prompt is up ends the prompt: kpa kills the
+  // program, and nothing is signed.
+  async 'a closed tab ends the prompt'({ browser, server, url }) {
+    answerPasskeysWith('hold');
+    fs.rmSync(passkeyPromptFile('pid'), { force: true });
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    const tab = await browser.visit(`${url('pass', 'passkey-login')}?key=closed`);
+    try {
+      await pressSignIn(tab);
+      await waitUntil('asked for the passkey', () => passkeyPromptsAsked().length > asked);
+      await waitUntil('wrote its process id', () => fileLines(passkeyPromptFile('pid')).length > 0);
+    } catch (error) {
+      await tab.close();
+      answerPasskeysWith('allow');
+      throw error;
+    }
+    const pid = Number(fileLines(passkeyPromptFile('pid'))[0]);
+    assert.equal(processIsAlive(pid), true, 'the prompt is up while the tab is open');
+    await tab.close();
+    try {
+      await waitUntil('killed the prompt', () => !processIsAlive(pid));
+    } finally {
+      answerPasskeysWith('allow');
+    }
+    assert.equal(server.verdicts.length, verdicts, 'nothing was signed');
+  },
 };
 
 async function runBrowser(browser, server, hosts) {
@@ -509,7 +648,10 @@ async function runBrowser(browser, server, hosts) {
   // The background registers the content script as the extension starts; the
   // pages opened from here on get it.
   const started = `http://${hosts.shop}:${server.port}/page/login.html`;
-  assert.deepEqual(await drive(browser, server, started, { registered: '1' }), ['kpa-watch']);
+  assert.deepEqual(
+    await drive(browser, server, started, { registered: '1' }),
+    ['kpa-passkey-page', 'kpa-passkey-relay', 'kpa-watch'],
+  );
   const url = (host, page) => `http://${hosts[host]}:${server.port}/page/${page}.html`;
   const withTab = async (pageUrl, use) => {
     const tab = await browser.visit(pageUrl);
@@ -536,9 +678,14 @@ async function runBrowser(browser, server, hosts) {
 
 async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-e2e-'));
-  const server = await startServer();
+  const server = await startServer({ passkeys: JSON.parse(fs.readFileSync(required('KPA_E2E_PASSKEYS'), 'utf8')) });
   const hosts = {
-    shop: 'shop.localhost', secure: 'secure.localhost', work: 'work.localhost', inn: 'inn.localhost',
+    shop: 'shop.localhost',
+    secure: 'secure.localhost',
+    work: 'work.localhost',
+    inn: 'inn.localhost',
+    pass: 'pass.localhost',
+    nopass: 'nopass.localhost',
   };
   const pageBase = `http://${hosts.shop}:${server.port}`;
   const starts = [

@@ -34,8 +34,10 @@
 #   its host permissions stand in for the tab access a click grants and for
 #   the user allowing the badge's hosts in the settings page, which a browser
 #   asks in a prompt this test can't answer.
-# - The unlock prompt. It is a script that writes down what it was asked and
-#   answers with the throwaway password, not a program that draws a window.
+# - The unlock prompt and the approval prompt of passkeys. Each is a script that
+#   writes down what it was asked, and answers with the throwaway password or, as
+#   the test says, with the line that allows, the line that denies, or none until
+#   it is killed. Neither draws a window.
 # - The sites. Pages on `*.localhost` names, which a browser resolves to the
 #   machine itself, over plain HTTP.
 let
@@ -68,13 +70,37 @@ let
     printf %s ${password}
   '';
 
+  # The approval prompt of passkeys: it writes down what it was asked, and
+  # answers as the test says in a file. `allow` and `deny` choose that line; `hold`
+  # writes its process id and waits to be killed, as a prompt does while a user is
+  # deciding.
+  passkeyPrompt = writeShellScript "kpa-e2e-passkey-prompt" ''
+    export PATH=${lib.makeBinPath [ coreutils ]}
+    files="$XDG_RUNTIME_DIR/kpa-e2e-passkey"
+    cat > /dev/null
+    printf '%s\n' "$KPA_PROMPT_MESSAGE" >> "$files-asked"
+    printf '%s\n' "$KPA_PROMPT_DATA" >> "$files-asked.data"
+    case "$(cat "$files-mode" 2>/dev/null || echo allow)" in
+      deny) printf Deny ;;
+      hold)
+        echo $$ > "$files-pid"
+        exec sleep 600
+        ;;
+      *) printf Allow ;;
+    esac
+  '';
+
   config = writeText "kpa-e2e.toml" ''
     password_prompt = ["${prompt}"]
     password_prompt_timeout = "300s"
 
+    [passkeys]
+    confirm_prompt = ["${passkeyPrompt}"]
+
     [[database]]
     name = "personal"
     path = "${databases}/personal.kdbx"
+    serve_passkeys = true
 
     [[database]]
     name = "work"
@@ -91,6 +117,8 @@ let
     export KPA_TREE_FIREFOX=${extension.firefox}
     export KPA_BIN=${kpa}/bin/kpa
     export KPA_E2E_ASKED="$XDG_RUNTIME_DIR/kpa-e2e-asked"
+    export KPA_E2E_PASSKEY_PROMPT="$XDG_RUNTIME_DIR/kpa-e2e-passkey"
+    export KPA_E2E_PASSKEYS=${databases}/passkeys.json
     exec ${nodejs}/bin/node ${src}/e2e/run.js
   '';
 

@@ -12,3 +12,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handle(message).then(sendResponse);
   return true;
 });
+
+// The user has turned passkeys on in the settings page, which the test's
+// manifest can't: the hosts it grants stand in for the permission the switch
+// asks for, and this for the setting it stores.
+chrome.storage.local.set({ passkeys: true });

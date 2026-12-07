@@ -96,6 +96,37 @@ async function startChromium({ binary, tree, profile }) {
         evaluate,
         // Brings the tab to the front, so its window gets the focus back.
         focus: () => tab.send('Page.bringToFront'),
+        // Gives the tab a security key of its own, one that holds this
+        // passkey (the values are Buffers, the private key as PKCS#8), so that
+        // the browser's own `get` has something to answer with.
+        addVirtualPasskey: async ({ rpId, credentialId, privateKey, userHandle }) => {
+          await tab.send('WebAuthn.enable');
+          const { result } = await tab.send('WebAuthn.addVirtualAuthenticator', {
+            options: {
+              protocol: 'ctap2',
+              ctap2Version: 'ctap2_1',
+              transport: 'usb',
+              hasResidentKey: true,
+              hasUserVerification: true,
+              isUserVerified: true,
+              automaticPresenceSimulation: true,
+            },
+          });
+          const added = await tab.send('WebAuthn.addCredential', {
+            authenticatorId: result.authenticatorId,
+            credential: {
+              credentialId: credentialId.toString('base64'),
+              isResidentCredential: true,
+              rpId,
+              privateKey: privateKey.toString('base64'),
+              userHandle: userHandle.toString('base64'),
+              signCount: 0,
+            },
+          });
+          if (added.error) {
+            throw new Error(`WebAuthn.addCredential: ${added.error.message}`);
+          }
+        },
         close: async () => {
           tab.close();
           await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`);

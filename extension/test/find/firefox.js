@@ -123,15 +123,43 @@ async function startFirefox({ binary, tree, profile, pageBase, prefs = [] }) {
         },
         // Brings the tab to the front, so its window gets the focus back.
         focus: select,
+        // Gives the tab a security key of its own, one that holds this
+        // passkey (the values are Buffers, the private key as PKCS#8), so that
+        // the browser's own `get` has something to answer with.
+        addVirtualPasskey: async ({ rpId, credentialId, privateKey, userHandle }) => {
+          await select();
+          const { value: authenticatorId } = await marionette.call('WebAuthn:AddVirtualAuthenticator', {
+            protocol: 'ctap2',
+            transport: 'usb',
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserConsenting: true,
+            isUserVerified: true,
+          });
+          await marionette.call('WebAuthn:AddCredential', {
+            authenticatorId,
+            credentialId: credentialId.toString('base64url'),
+            isResidentCredential: true,
+            rpId,
+            privateKey: privateKey.toString('base64url'),
+            userHandle: userHandle.toString('base64url'),
+            signCount: 0,
+          });
+        },
         // Presses each key in turn, as the user's own keystrokes (WebDriver's
-        // key codes), in the tab.
+        // key codes), in the tab. A list of keys is held together, as Shift
+        // and Tab are: pressed in order, released in reverse.
         press: async (...keys) => {
           await select();
+          const down = (key) => ({ type: 'keyDown', value: key });
+          const up = (key) => ({ type: 'keyUp', value: key });
           await marionette.call('WebDriver:PerformActions', {
             actions: [{
               type: 'key',
               id: 'keyboard',
-              actions: keys.flatMap((key) => [{ type: 'keyDown', value: key }, { type: 'keyUp', value: key }]),
+              actions: keys.flatMap((key) => (Array.isArray(key)
+                ? [...key.map(down), ...[...key].reverse().map(up)]
+                : [down(key), up(key)])),
             }],
           });
         },

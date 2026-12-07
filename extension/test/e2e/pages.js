@@ -26,6 +26,41 @@ const pages = {
   'login-late': `<p>Nothing to sign in to yet.</p><script>
     document.addEventListener('click', () => document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(form(LOGIN))}), { once: true });
   </script>`,
+  // A site's "sign in with a passkey" button: it gets a challenge from the
+  // server, asks the browser for a passkey for its own host, and gives the
+  // server what it got to check, as a site does. It reports the server's verdict,
+  // or the error the browser gave, under the `key` of its URL.
+  'passkey-login': `<button id="signin">Sign in with a passkey</button><script>
+    const key = new URLSearchParams(location.search).get('key');
+    const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const decode = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+    const report = (value) => fetch('/result?page=' + encodeURIComponent(key), { method: 'POST', body: JSON.stringify(value) });
+    document.getElementById('signin').addEventListener('click', async () => {
+      const issued = await (await fetch('/passkey/challenge', { method: 'POST' })).json();
+      let credential;
+      try {
+        credential = await navigator.credentials.get({
+          publicKey: { challenge: decode(issued.challenge), rpId: location.hostname, timeout: 120000 },
+        });
+      } catch (error) {
+        await report({ error: error.name });
+        return;
+      }
+      const verdict = await (await fetch('/passkey/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: issued.id,
+          rawId: encode(credential.rawId),
+          clientDataJSON: encode(credential.response.clientDataJSON),
+          authenticatorData: encode(credential.response.authenticatorData),
+          signature: encode(credential.response.signature),
+          userHandle: credential.response.userHandle && encode(credential.response.userHandle),
+        }),
+      })).json();
+      await report({ signedIn: verdict });
+    });
+  </script>`,
   // A login form of the page's own, and a frame of another origin (an IP
   // address is another host to a browser) with a form that reports to the
   // server any field that is changed.

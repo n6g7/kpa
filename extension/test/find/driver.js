@@ -13,7 +13,9 @@
 // `until=gone`, that there is no content script to answer any more (the tab is
 // then named by `tab`, its id, which every answer carries). With
 // `mode=registered` it waits for the background to have registered the content
-// script, for `wait` seconds (10 by default), and reports that.
+// script, for `wait` seconds (10 by default), and reports that; with `ids`, a
+// comma-separated list that may be empty, the content scripts of exactly those
+// ids.
 
 const OUTLINE = ['outline-width', 'outline-style', 'outline-color', 'outline-offset'];
 
@@ -164,13 +166,13 @@ async function gone(tabId) {
   throw new Error('the content script is still answering');
 }
 
-// Waits for the background to have registered the content script, for up to
-// `seconds`.
-async function registered(seconds) {
+// Waits for the background to have registered the content scripts, for up to
+// `seconds`: some, or, given `ids`, exactly those.
+async function registered(seconds, ids) {
   for (let i = 0; i < seconds * 10; i++) {
-    const scripts = await chrome.scripting.getRegisteredContentScripts();
-    if (scripts.length > 0) {
-      return scripts.map((script) => script.id);
+    const found = (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id).sort();
+    if (ids === null ? found.length > 0 : JSON.stringify(found) === JSON.stringify(ids)) {
+      return found;
     }
     await sleep(100);
   }
@@ -181,7 +183,9 @@ async function run() {
   const params = new URLSearchParams(location.search);
   const pageUrl = params.get('url');
   if (params.get('mode') === 'registered') {
-    return { registered: await registered(Number(params.get('wait') || 10)) };
+    // `ids` is a list of ids, as text, which may be empty.
+    const ids = params.has('ids') ? params.get('ids').split(',').filter(Boolean).sort() : null;
+    return { registered: await registered(Number(params.get('wait') || 10), ids) };
   }
   // The tab is named by its id where the extension can no longer see tabs'
   // URLs, as after the user took the hosts back.
