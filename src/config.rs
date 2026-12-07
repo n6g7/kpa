@@ -11,8 +11,11 @@ use serde::Deserialize;
 use crate::log::Level;
 use crate::paths::Paths;
 
-/// Top-level config, `$XDG_CONFIG_HOME/kpa/config.toml`.
+/// Top-level config, `$XDG_CONFIG_HOME/kpa/config.toml`. An unknown key is an
+/// error naming the keys there are: a setting under a name kpa doesn't read
+/// would otherwise stay at its default.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     /// Lock each database after this much time with no successful `list`
     /// of it and no unlock that installed it (`list` of all databases counts
@@ -25,7 +28,7 @@ pub struct Config {
     #[serde(with = "humantime_serde", default = "default_idle_timeout")]
     pub idle_timeout: Duration,
 
-    /// argv for the passphrase prompt, by default
+    /// argv for the password prompt, by default
     /// `["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]`.
     /// Swappable per decision #9 in the design doc — `pinentry-qt` is the
     /// long-term answer but fiddly, so this stays a plain argv rather than
@@ -33,14 +36,16 @@ pub struct Config {
     /// Runs exactly as configured: `prompt::SecretProgram` passes what the
     /// prompt is about through the `KPA_PROMPT_MESSAGE` environment
     /// variable instead of touching the argv.
-    #[serde(default = "default_prompt")]
-    pub prompt: Vec<String>,
+    #[serde(default = "default_password_prompt")]
+    pub password_prompt: Vec<String>,
 
-    /// How long a prompt may stay open unanswered. Past this the prompt is
-    /// killed and the unlock fails with `prompt_cancelled`, so a prompt
-    /// raised where nobody is looking doesn't wait there indefinitely.
-    #[serde(with = "humantime_serde", default = "default_prompt_timeout")]
-    pub prompt_timeout: Duration,
+    /// How long the password prompt may stay open unanswered. Past this the
+    /// prompt is killed and the unlock fails with `prompt_cancelled`, so a
+    /// prompt raised where nobody is looking doesn't wait there indefinitely.
+    /// The SSH agent's confirm prompt and the passkeys' approval prompt wait
+    /// this long too unless they have a timeout of their own.
+    #[serde(with = "humantime_serde", default = "default_password_prompt_timeout")]
+    pub password_prompt_timeout: Duration,
 
     /// How long a copied secret stays on the clipboard before kpa drops
     /// its own clipboard offer (see § Clipboard).
@@ -132,7 +137,7 @@ pub struct SshAgentConfig {
 
     /// How long the confirm prompt may stay open unanswered before it is
     /// killed and the signature refused. `None` (unset) means the
-    /// top-level `prompt_timeout`, as [`Config::confirm_prompt_timeout`]
+    /// top-level `password_prompt_timeout`, as [`Config::ssh_agent_confirm_prompt_timeout`]
     /// resolves it.
     #[serde(with = "humantime_serde", default)]
     pub confirm_prompt_timeout: Option<Duration>,
@@ -195,7 +200,7 @@ pub struct PasskeysConfig {
 
     /// How long the approval prompt may stay open unanswered before it is
     /// killed and the sign-in refused. `None` (unset) means the top-level
-    /// `prompt_timeout`, as [`Config::passkeys_confirm_prompt_timeout`]
+    /// `password_prompt_timeout`, as [`Config::passkeys_confirm_prompt_timeout`]
     /// resolves it.
     #[serde(with = "humantime_serde", default)]
     pub confirm_prompt_timeout: Option<Duration>,
@@ -329,7 +334,7 @@ fn default_idle_timeout() -> Duration {
     Duration::from_secs(30 * 60)
 }
 
-fn default_prompt_timeout() -> Duration {
+fn default_password_prompt_timeout() -> Duration {
     Duration::from_secs(60)
 }
 
@@ -337,7 +342,7 @@ fn default_clipboard_timeout() -> Duration {
     Duration::from_secs(30)
 }
 
-fn default_prompt() -> Vec<String> {
+fn default_password_prompt() -> Vec<String> {
     vec![
         "sh".to_string(),
         "-c".to_string(),
@@ -367,20 +372,20 @@ fn default_known_hosts() -> Vec<PathBuf> {
 
 impl Config {
     /// How long the SSH agent's confirm prompt may stay open:
-    /// `ssh_agent.confirm_prompt_timeout` if set, `prompt_timeout`
+    /// `ssh_agent.confirm_prompt_timeout` if set, `password_prompt_timeout`
     /// otherwise.
-    pub fn confirm_prompt_timeout(&self) -> Duration {
+    pub fn ssh_agent_confirm_prompt_timeout(&self) -> Duration {
         self.ssh_agent
             .confirm_prompt_timeout
-            .unwrap_or(self.prompt_timeout)
+            .unwrap_or(self.password_prompt_timeout)
     }
 
     /// How long the passkey approval prompt may stay open:
-    /// `passkeys.confirm_prompt_timeout` if set, `prompt_timeout` otherwise.
+    /// `passkeys.confirm_prompt_timeout` if set, `password_prompt_timeout` otherwise.
     pub fn passkeys_confirm_prompt_timeout(&self) -> Duration {
         self.passkeys
             .confirm_prompt_timeout
-            .unwrap_or(self.prompt_timeout)
+            .unwrap_or(self.password_prompt_timeout)
     }
 
     /// Find, read, parse and resolve the config: `path` if given (from
@@ -640,8 +645,8 @@ mod tests {
         // really "does the design doc's own example parse".
         let input = r#"
             idle_timeout = "30m"
-            prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-            prompt_timeout = "60s"         # an unanswered prompt is killed after this
+            password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
+            password_prompt_timeout = "60s"         # an unanswered prompt is killed after this
             clipboard_timeout = "30s"
             log_level = "info"             # error | warn | info | debug
 
@@ -659,14 +664,14 @@ mod tests {
 
         assert_eq!(config.idle_timeout, Duration::from_secs(30 * 60));
         assert_eq!(
-            config.prompt,
+            config.password_prompt,
             vec![
                 "sh",
                 "-c",
                 "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""
             ]
         );
-        assert_eq!(config.prompt_timeout, Duration::from_secs(60));
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(60));
         assert_eq!(config.clipboard_timeout, Duration::from_secs(30));
 
         assert_eq!(config.databases.len(), 2);
@@ -689,43 +694,56 @@ mod tests {
     fn parses_short_human_durations() {
         let input = r#"
             idle_timeout = "10s"
-            prompt_timeout = "2m"
+            password_prompt_timeout = "2m"
             clipboard_timeout = "5s"
         "#;
 
         let config = Config::parse(input).expect("valid config should parse");
         assert_eq!(config.idle_timeout, Duration::from_secs(10));
-        assert_eq!(config.prompt_timeout, Duration::from_secs(120));
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(120));
         assert_eq!(config.clipboard_timeout, Duration::from_secs(5));
         assert!(config.databases.is_empty());
     }
 
-    /// Without its own timeout, the confirm prompt uses `prompt_timeout`.
+    /// Without its own timeout, the SSH agent's confirm prompt uses
+    /// `password_prompt_timeout`.
     #[test]
-    fn the_confirm_prompt_timeout_falls_back_to_prompt_timeout() {
-        let config = Config::parse("prompt_timeout = \"2m\"\n").expect("valid config");
+    fn the_ssh_agent_confirm_prompt_timeout_falls_back_to_password_prompt_timeout() {
+        let config = Config::parse("password_prompt_timeout = \"2m\"\n").expect("valid config");
         assert_eq!(config.ssh_agent.confirm_prompt_timeout, None);
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(120));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(120)
+        );
 
         let default = Config::parse("").expect("valid config");
-        assert_eq!(default.confirm_prompt_timeout(), default.prompt_timeout);
+        assert_eq!(
+            default.ssh_agent_confirm_prompt_timeout(),
+            default.password_prompt_timeout
+        );
     }
 
-    /// Set, it overrides `prompt_timeout` for the confirm prompt only, and
-    /// parses as `prompt_timeout` does.
+    /// Set, it overrides `password_prompt_timeout` for the SSH agent's confirm
+    /// prompt only, and parses as `password_prompt_timeout` does.
     #[test]
-    fn the_confirm_prompt_timeout_overrides_prompt_timeout() {
+    fn the_ssh_agent_confirm_prompt_timeout_overrides_password_prompt_timeout() {
         let config = Config::parse(
-            "prompt_timeout = \"2m\"\n\n\
+            "password_prompt_timeout = \"2m\"\n\n\
              [ssh_agent]\nconfirm_prompt_timeout = \"15s\"\n",
         )
         .expect("valid config");
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(15));
-        assert_eq!(config.prompt_timeout, Duration::from_secs(120));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(15)
+        );
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(120));
 
         let config = Config::parse("[ssh_agent]\nconfirm_prompt_timeout = \"1m 30s\"\n")
             .expect("valid config");
-        assert_eq!(config.confirm_prompt_timeout(), Duration::from_secs(90));
+        assert_eq!(
+            config.ssh_agent_confirm_prompt_timeout(),
+            Duration::from_secs(90)
+        );
         assert!(Config::parse("[ssh_agent]\nconfirm_prompt_timeout = \"soon\"\n").is_err());
     }
 
@@ -736,10 +754,10 @@ mod tests {
         let config = Config::parse("").expect("empty config should parse");
 
         assert_eq!(config.idle_timeout, Duration::from_secs(30 * 60));
-        assert_eq!(config.prompt_timeout, Duration::from_secs(60));
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(60));
         assert_eq!(config.clipboard_timeout, Duration::from_secs(30));
         assert_eq!(
-            config.prompt,
+            config.password_prompt,
             vec![
                 "sh",
                 "-c",
@@ -758,6 +776,32 @@ mod tests {
         let config = Config::parse("[ssh_agent]\nretry_window = \"30s\"\n").expect("valid config");
         assert_eq!(config.ssh_agent.retry_window, Duration::from_secs(30));
         assert!(Config::parse("[ssh_agent]\nretry_window = \"soon\"\n").is_err());
+    }
+
+    /// A config that still says `prompt` or `prompt_timeout` is refused, and
+    /// the error names what to write instead.
+    #[test]
+    fn the_old_names_of_the_password_prompt_are_refused_naming_the_new_ones() {
+        for old in ["prompt = [\"fuzzel\"]\n", "prompt_timeout = \"30s\"\n"] {
+            let err = Config::parse(old).expect_err("an old name is refused");
+            let message = err.to_string();
+            assert!(message.contains("unknown field"), "{message}");
+            assert!(message.contains("`password_prompt`"), "{message}");
+            assert!(message.contains("`password_prompt_timeout`"), "{message}");
+        }
+        let config =
+            Config::parse("password_prompt = [\"fuzzel\"]\npassword_prompt_timeout = \"30s\"\n")
+                .expect("the new names");
+        assert_eq!(config.password_prompt, ["fuzzel"]);
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(30));
+    }
+
+    /// Any key kpa doesn't read is refused, so a typo can't leave a setting at
+    /// its default.
+    #[test]
+    fn an_unknown_top_level_key_is_an_error_naming_it() {
+        let err = Config::parse("idle_timeot = \"5m\"\n").expect_err("a misspelt key");
+        assert!(err.to_string().contains("idle_timeot"), "{err}");
     }
 
     #[test]
@@ -931,8 +975,8 @@ mod tests {
         let input = r#"
             idle_timeout = "30m"
             clipboard_timeout = "30s"
-            prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-            prompt_timeout = "60s"
+            password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
+            password_prompt_timeout = "60s"
 
             [ssh_agent]
             confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAGE\""]
@@ -1287,19 +1331,19 @@ socket = "/custom/sock"
         assert!(err.to_string().contains("confirm_promt"), "{err}");
     }
 
-    /// Without its own timeout, the approval prompt uses `prompt_timeout`;
+    /// Without its own timeout, the approval prompt uses `password_prompt_timeout`;
     /// set, it overrides it for that prompt only. The SSH agent's timeout is
     /// a different setting.
     #[test]
-    fn the_passkeys_confirm_prompt_timeout_falls_back_to_prompt_timeout() {
-        let config = Config::parse("prompt_timeout = \"2m\"\n").expect("valid config");
+    fn the_passkeys_confirm_prompt_timeout_falls_back_to_password_prompt_timeout() {
+        let config = Config::parse("password_prompt_timeout = \"2m\"\n").expect("valid config");
         assert_eq!(
             config.passkeys_confirm_prompt_timeout(),
             Duration::from_secs(120)
         );
 
         let config = Config::parse(
-            "prompt_timeout = \"2m\"\n\n\
+            "password_prompt_timeout = \"2m\"\n\n\
              [ssh_agent]\nconfirm_prompt_timeout = \"5s\"\n\n\
              [passkeys]\nconfirm_prompt_timeout = \"15s\"\n",
         )
@@ -1308,7 +1352,7 @@ socket = "/custom/sock"
             config.passkeys_confirm_prompt_timeout(),
             Duration::from_secs(15)
         );
-        assert_eq!(config.prompt_timeout, Duration::from_secs(120));
+        assert_eq!(config.password_prompt_timeout, Duration::from_secs(120));
         assert!(Config::parse("[passkeys]\nconfirm_prompt_timeout = \"soon\"\n").is_err());
     }
 

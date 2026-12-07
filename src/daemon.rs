@@ -35,12 +35,13 @@ use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and how the unlock, confirm and passkey
+/// What tests replace: the clipboard, and how the unlock, SSH agent and passkey
 /// prompts ask on screen.
 pub struct Backends {
     pub clipboard: Box<dyn clipboard::Backend>,
     pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
-    pub confirm_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
+    /// The SSH agent's confirm prompt, which answers `Allow` or `Deny`.
+    pub ssh_agent_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
     /// The passkey approval prompt, whose answer is the index of the line the
     /// user picked.
     pub passkey_prompt: Arc<dyn prompt::Backend<usize>>,
@@ -51,8 +52,10 @@ impl Backends {
     pub fn real(config: &Config) -> Backends {
         Backends {
             clipboard: Box::new(WaylandBackend),
-            unlock_prompt: Arc::new(SecretProgram::new(config.prompt.clone())),
-            confirm_prompt: Arc::new(ConfirmProgram::new(config.ssh_agent.confirm_prompt.clone())),
+            unlock_prompt: Arc::new(SecretProgram::new(config.password_prompt.clone())),
+            ssh_agent_prompt: Arc::new(ConfirmProgram::new(
+                config.ssh_agent.confirm_prompt.clone(),
+            )),
             passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
         }
     }
@@ -103,7 +106,7 @@ pub fn build(
     let screen_unlock = Arc::new(Prompt::new(
         Arc::clone(&prompts),
         Arc::clone(&backends.unlock_prompt),
-        config.prompt_timeout,
+        config.password_prompt_timeout,
     ));
     let tray = Tray::new(
         Arc::clone(&databases),
@@ -139,8 +142,8 @@ pub fn build(
         screen_unlock,
         Prompt::new(
             prompts,
-            backends.confirm_prompt,
-            config.confirm_prompt_timeout(),
+            backends.ssh_agent_prompt,
+            config.ssh_agent_confirm_prompt_timeout(),
         ),
         known_hosts,
     ));
@@ -271,7 +274,7 @@ mod tests {
         let backends = Backends {
             clipboard: Box::new(backend),
             unlock_prompt: Arc::new(unlock_prompt),
-            confirm_prompt: Arc::new(Scripted::<ConfirmAnswer>::new()),
+            ssh_agent_prompt: Arc::new(Scripted::<ConfirmAnswer>::new()),
             passkey_prompt: Arc::new(Scripted::<usize>::new()),
         };
         (backends, offers)

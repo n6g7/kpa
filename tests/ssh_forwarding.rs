@@ -183,7 +183,7 @@ impl Rig {
         let prompt_data = dir.path().join("prompt_data");
         let config = format!(
             "idle_timeout = \"{idle_timeout}\"\n\
-             prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+             password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
              [ssh_agent]\n\
              confirm_prompt = [\"/bin/sh\", \"-c\", \"echo \\\"$KPA_PROMPT_MESSAGE\\\" >> '{log}'; echo \\\"$KPA_PROMPT_DATA\\\" >> '{data}'; head -n1\"]\n\n\
              [[database]]\n\

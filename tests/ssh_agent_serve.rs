@@ -10,12 +10,12 @@ use std::process::Command;
 use common::{InProcessDaemon, SshAgent, start_ssh_agent};
 
 /// A config with one database, `personal`, pointed at `db_path`, serving
-/// SSH keys. `prompt` always answers with `common::PASSWORD` — these tests
+/// SSH keys. `password_prompt` always answers with `common::PASSWORD` — these tests
 /// aren't about the unlock prompt itself — and the confirm prompt always
 /// answers `Allow`.
 fn config(db_path: &Path) -> String {
     format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"head -n1\"]\n\n\
          [[database]]\n\
@@ -219,7 +219,7 @@ fn config_with_cancelling_unlock(
     approvals: &Path,
 ) -> String {
     format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"if [ -e '{flag}' ]; then echo x >> '{unlocks}'; exit 1; fi; printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"if [ -e '{flag}' ]; then echo x >> '{unlocks}'; exit 1; fi; printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"echo x >> '{approvals}'; head -n1\"]\n\n\
          [[database]]\n\
@@ -327,7 +327,7 @@ fn config_with_override(
     confirm: &str,
 ) -> String {
     format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"echo x >> '{counter}'; head -n1\"]\n\n\
          [[database]]\n\
@@ -396,7 +396,7 @@ fn confirm_never_never_prompts() {
     let marker_dir = tempfile::tempdir().expect("tempdir");
     let marker = marker_dir.path().join("prompted");
     let daemon = InProcessDaemon::start(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"touch '{marker}'; exit 1\"]\n\n\
          [[database]]\n\
@@ -486,7 +486,7 @@ fn locking_kills_an_open_approval_prompt() {
     let marker_dir = tempfile::tempdir().expect("tempdir");
     let marker = marker_dir.path().join("prompt-up");
     let daemon = InProcessDaemon::start(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"touch '{marker}'; sleep 30; printf Allow\"]\n\n\
          [[database]]\n\
@@ -696,7 +696,7 @@ mod raw {
 /// "once"`.
 fn config_counting_prompts(db_path: &Path, counter: &Path) -> String {
     format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"echo x >> '{counter}'; head -n1\"]\n\n\
          [[database]]\n\
@@ -718,7 +718,7 @@ fn the_prompt_programs_get_the_data_behind_their_message() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (unlock_data, confirm_data) = (dir.path().join("unlock"), dir.path().join("confirm"));
     let daemon = InProcessDaemon::start(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf %s \\\"$KPA_PROMPT_DATA\\\" > '{unlock_data}'; printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf %s \\\"$KPA_PROMPT_DATA\\\" > '{unlock_data}'; printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"printf %s \\\"$KPA_PROMPT_DATA\\\" > '{confirm_data}'; head -n1\"]\n\n\
          [[database]]\n\
@@ -772,7 +772,7 @@ fn the_confirm_prompt_gets_the_chain_of_forwarding_hosts() {
     let dir = tempfile::tempdir().expect("tempdir");
     let confirm_data = dir.path().join("confirm");
     let daemon = InProcessDaemon::start(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
          [ssh_agent]\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"printf %s \\\"$KPA_PROMPT_DATA\\\" > '{confirm_data}'; head -n1\"]\n\n\
          [[database]]\n\

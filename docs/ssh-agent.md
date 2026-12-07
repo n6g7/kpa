@@ -446,7 +446,7 @@ A signature for a served key whose database is locked runs the normal
 A signature that needs both asks for them one after the other: the unlock,
 and when it is answered, the approval (§ 6.7).
 
-The unlock is the one `kpa unlock` runs: the same `prompt`, in the same
+The unlock is the one `kpa unlock` runs: the same `password_prompt`, in the same
 queue. A `kpa unlock` typed while a signature's unlock prompt is up gets
 `unlock_in_progress`, as it does for any unlock already prompting.
 
@@ -457,7 +457,7 @@ database personal to use key "github" to log in to git@github.com?" for
 one bound to a destination. A key without a `name` override is named
 `<database> <fingerprint>` there, since the vault is locked and its entry
 titles are unknown. Answering it approves nothing: the confirm prompt follows
-it for a key that needs one (§ 6.7). `prompt` runs exactly as configured; kpa
+it for a key that needs one (§ 6.7). `password_prompt` runs exactly as configured; kpa
 sets `KPA_PROMPT_MESSAGE` in its environment instead, so a prompt program that
 reads it — directly, or through a wrapper script — can show the reason. The
 pieces the message is made of, such as the key and the destination, are in
@@ -465,14 +465,14 @@ pieces the message is made of, such as the key and the destination, are in
 ([`design.md`](./design.md), "Configuration and logging"):
 
 ```toml
-prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
+password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
 ```
 
 A wrapper puts the message right back into its own argv, so it's visible
 to other uids via `/proc/<pid>/cmdline` either way. Only a program that
 reads the variable itself avoids that (threat model T-24).
 
-**Timeouts and cancels.** Prompts time out after `prompt_timeout`, the
+**Timeouts and cancels.** Prompts time out after `password_prompt_timeout`, the
 confirm prompt after `ssh_agent.confirm_prompt_timeout` if that is set,
 and a lock kills an open prompt ([`headless.md`](./headless.md) § 6). On top of
 that, cancelling or timing out an unlock or confirm prompt raised by a
@@ -510,7 +510,7 @@ An unlock prompt raised by a signature is not an approval: when the key
 needs one, the confirm prompt follows the unlock (§ 6.6).
 
 **The confirm prompt.** `ssh_agent.confirm_prompt` is an argv with the same
-contract as `prompt`, in dmenu style:
+contract as `password_prompt`, in dmenu style:
 
 - kpa writes the choices, `Allow` and `Deny`, on stdin and reads the chosen
   line from stdout.
@@ -527,7 +527,7 @@ contract as `prompt`, in dmenu style:
 - It is required once any database has `serve_ssh_keys = true`. Without it,
   `kpa serve` refuses to start.
 
-The message, delivered the same way `prompt`'s is (`KPA_PROMPT_MESSAGE`, with
+The message, delivered the same way `password_prompt`'s is (`KPA_PROMPT_MESSAGE`, with
 the pieces it is made of in `KPA_PROMPT_DATA`, see
 [`design.md`](./design.md), "Configuration and logging"), is one question, "Approve use of key (name) to (purpose)?":
 
@@ -840,7 +840,7 @@ failed to recognize would make it a remote password-guessing oracle.
 | `serve_ssh_keys` | `[[database]]` | `false` | Serve this database's SSH keys (§ 6.4) |
 | `socket` | `[ssh_agent]` | `$XDG_RUNTIME_DIR/kpa/ssh-agent` | The agent socket |
 | `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in | The approval program, dmenu style (§ 6.7) |
-| `confirm_prompt_timeout` | `[ssh_agent]` | `prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the signature refused |
+| `confirm_prompt_timeout` | `[ssh_agent]` | `password_prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the signature refused |
 | `backoff` | `[ssh_agent]` | `"2m"` | How long a cancelled prompt holds back prompts for its database (§ 6.6) |
 | `retry_window` | `[ssh_agent]` | `"1m"` | How long an approval of a `confirm = "always"` key from `ssh_approve` stays usable for the retry (§ 6.8) |
 | `known_hosts` | `[ssh_agent]` | `["~/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts"]` | The `known_hosts` files that name hosts, in order (§ 6.2). Absolute or under `~/`; a missing file is skipped; `[]` names nothing |
@@ -862,8 +862,8 @@ override; the two below are the exceptions.
 ```toml
 idle_timeout = "30m"
 clipboard_timeout = "30s"
-prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-prompt_timeout = "60s"
+password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
+password_prompt_timeout = "60s"
 
 [ssh_agent]
 confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAGE\""]
@@ -911,7 +911,7 @@ services.kpa = {
   enable = true;
   sshAgent.enable = true;
   settings = {
-    prompt = [ "sh" "-c" ''exec fuzzel --dmenu --password --prompt "$KPA_PROMPT_MESSAGE"'' ];
+    password_prompt = [ "sh" "-c" ''exec fuzzel --dmenu --password --prompt "$KPA_PROMPT_MESSAGE"'' ];
     ssh_agent.confirm_prompt = [ "sh" "-c" ''exec fuzzel --dmenu --prompt "$KPA_PROMPT_MESSAGE"'' ];
     database = [
       {

@@ -424,12 +424,12 @@ fn a_lock_ends_the_prompt_in_flight() {
     assert_eq!(daemon.run(&["status"])["databases"][0]["locked"], true);
 }
 
-/// A prompt nobody answers ends after `prompt_timeout`, and the unlock
+/// A prompt nobody answers ends after `password_prompt_timeout`, and the unlock
 /// fails as if it had been dismissed.
 #[test]
 fn an_unanswered_prompt_times_out() {
     let config = format!(
-        "prompt_timeout = \"1s\"\n{}",
+        "password_prompt_timeout = \"1s\"\n{}",
         config_toml(
             &format!("sleep 30; printf %s '{}'", common::PASSWORD),
             &common::password_db().display().to_string(),
@@ -490,7 +490,7 @@ fn two_concurrent_unlocks_of_different_databases_show_one_prompt_at_a_time() {
     );
     let db = common::password_db().display().to_string();
     let config = format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"{script}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"{script}\"]\n\n\
          [[database]]\nname = \"a\"\npath = \"{db}\"\n\n\
          [[database]]\nname = \"b\"\npath = \"{db}\"\n"
     );
@@ -1425,7 +1425,7 @@ mod passkeys {
         let passkeys = common::passkeys_db().display().to_string();
         let other = common::password_db().display().to_string();
         InProcessDaemon::start(&format!(
-            "prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
+            "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
              [[database]]\nname = \"personal\"\npath = \"{passkeys}\"\nserve_passkeys = true\n\n\
              [[database]]\nname = \"work\"\npath = \"{passkeys}\"\n\n\
              [[database]]\nname = \"archive\"\npath = \"{other}\"\n",

@@ -69,8 +69,8 @@ let
   '';
 
   config = writeText "kpa-e2e.toml" ''
-    prompt = ["${prompt}"]
-    prompt_timeout = "300s"
+    password_prompt = ["${prompt}"]
+    password_prompt_timeout = "300s"
 
     [[database]]
     name = "personal"

@@ -148,11 +148,11 @@ pub fn ssh_fixture_fingerprint(title: &str) -> String {
 }
 
 /// A config whose one database is `db_path` under the name `"personal"`,
-/// and whose `prompt` runs `prompt_script` under `sh -c`, standing in for a
+/// and whose `password_prompt` runs `prompt_script` under `sh -c`, standing in for a
 /// real dmenu-style prompt.
 pub fn config_toml(prompt_script: &str, db_path: &str) -> String {
     format!(
-        "prompt = [\"/bin/sh\", \"-c\", \"{prompt_script}\"]\n\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"{prompt_script}\"]\n\n\
          [[database]]\n\
          name = \"personal\"\n\
          path = \"{db_path}\"\n",

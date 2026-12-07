@@ -49,7 +49,7 @@ pub struct Api {
     prompts: Arc<PromptQueue>,
     /// How the unlock prompt asks on screen.
     screen_unlock: Arc<dyn prompt::Backend<Zeroizing<String>>>,
-    prompt_timeout: Duration,
+    password_prompt_timeout: Duration,
     clipboard_timeout: Duration,
     retry_window: Duration,
 }
@@ -71,7 +71,7 @@ impl Api {
             copies,
             prompts,
             screen_unlock,
-            prompt_timeout: config.prompt_timeout,
+            password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,
             retry_window: config.ssh_agent.retry_window,
         }

@@ -64,7 +64,7 @@ one clause.
     your own can't be built outside the crate (`CancelToken` and `prompt`
     are private), and kpa's own test doubles are `cfg(test)`, out of a
     harness crate's reach. The rig that works is `Backends::real` with
-    `prompt` and `ssh_agent.confirm_prompt` set to `sh -c` scripts, a
+    `password_prompt` and `ssh_agent.confirm_prompt` set to `sh -c` scripts, a
     private session bus with a mock `org.freedesktop.systemd1` whose
     `Environment` names a compositor, and a mock data-control compositor in
     `<run>`. `tests/common/mod.rs` isn't a library: name the calls a harness

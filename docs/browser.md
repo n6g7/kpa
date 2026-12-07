@@ -598,7 +598,7 @@ scheme, port or path, escaped as every string of the prompt data is. A
 database that is unlocked already answers at once.
 
 The prompt ends as any unlock prompt does: answered, after
-`prompt_timeout`, or by a lock. It doesn't end when its requester leaves:
+`password_prompt_timeout`, or by a lock. It doesn't end when its requester leaves:
 kpa doesn't watch the connection of an `unlock` (§ 7.3), so the popup
 closing, or the host's connection with it, leaves the prompt up, and an
 answer still unlocks the database. `unlock_in_progress` comes before the gate,
@@ -1196,7 +1196,7 @@ signature and zeroized when it is dropped.
 | `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
 | `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen (§ 7.5) |
 | `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The approval program, dmenu style (§ 7.5) |
-| `confirm_prompt_timeout` | `[passkeys]` | `prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
+| `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
 
 ```toml
 [passkeys]

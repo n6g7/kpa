@@ -80,7 +80,7 @@ fn setup_on_desktop(on_desktop: bool) -> Setup {
         password = common::PASSWORD,
     );
     let config = kpa::config::Config::parse(&format!(
-        "prompt = [\"/bin/sh\", \"-c\", {prompt:?}]\n{}{}{}",
+        "password_prompt = [\"/bin/sh\", \"-c\", {prompt:?}]\n{}{}{}",
         config("personal", ""),
         config("work", ""),
         config("private", "serve_logins = false"),

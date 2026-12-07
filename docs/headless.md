@@ -112,7 +112,7 @@ one a screen prompt shows, such as `Unlock personal`, escaped the same way)
 with echo off, reads one line, and puts the terminal's modes back. It
 behaves like a screen prompt:
 
-- any lock ends it (§ 6), and `prompt_timeout` applies;
+- any lock ends it (§ 6), and `password_prompt_timeout` applies;
 - the requester closing its connection ends it too, as `prompt_cancelled`,
   and so does the terminal hanging up;
 - it doesn't wait in the prompt queue, since it doesn't take the screen,
@@ -233,7 +233,7 @@ the same synced vault. kpa adds no channel for it.
 Some prompts are raised where nobody may be looking, so each of these holds
 for a prompt on a terminal as for one on screen (§ 4).
 
-- **Timeout.** A prompt left unanswered for `prompt_timeout` (default 60 s)
+- **Timeout.** A prompt left unanswered for `password_prompt_timeout` (default 60 s)
   is ended, and the unlock fails with `prompt_cancelled`. A screen prompt is
   killed; a terminal prompt stops reading and puts the terminal back.
 - **A lock ends an open prompt.** Any lock (screen lock, suspend, explicit)

@@ -149,7 +149,7 @@ kpa (see §9).
   process isolation between uids.
 - **ASM-2** — `$XDG_RUNTIME_DIR` is per-user, owned by the user, mode
   `0700`, and on a non-persistent filesystem.
-- **ASM-3** — The config file, the prompt programs it names (`prompt`, or
+- **ASM-3** — The config file, the prompt programs it names (`password_prompt`, or
   the built-in default, and `ssh_agent.confirm_prompt`), the `fzf` that
   `kpa pick` runs, the `kpa-browser-host` a host manifest names, every
   `$PATH` directory searched to find them, the paths
@@ -413,7 +413,7 @@ for a channel and G-4 for anything persistent:
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
      approvals and pending requests, the agent's private keys.
-  6. A prompt ends `prompt_timeout` after it takes the screen (a prompt
+  6. A prompt ends `password_prompt_timeout` after it takes the screen (a prompt
      waiting for the screen waits first for those ahead of it, each bounded
      the same way; a confirm prompt, `ssh_agent.confirm_prompt_timeout` if
      that is set), and a terminal
@@ -1085,7 +1085,7 @@ off the preview a user's `fzf` options may name, which would put each line
 on a program's command line.
 Residual: a prompt program that only takes its text as an argument needs
 a wrapper that copies it onto a command line (the built-in default
-`prompt` is one), and for as long as such a prompt is up, other uids can
+`password_prompt` is one), and for as long as such a prompt is up, other uids can
 read what the wrapper copied in the process list (NG-5, ASM-6). A `name`
 in config keeps the entry's title out of it. In scope: kpa itself putting
 a message, its data, or anything from a vault, in a child's argv, the
