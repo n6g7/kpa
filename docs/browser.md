@@ -1516,7 +1516,8 @@ says that none are known, where no file says that nothing is.
   (step 7); one added is known from the next unlock on.
 - **With no file**, as for a database no unlock has left one for, or no cache
   directory (neither `$XDG_CACHE_HOME` nor `$HOME` is set), nothing is known of
-  the database: it isn't offered. A line that isn't two digests is
+  the database: it isn't offered. An unlock scans the database all the same,
+  for the lines it logs, and writes nothing. A line that isn't two digests is
   dropped, and at most 4 MiB of a file are read, which is 32,000 passkeys.
 - **Who can read it** is the user and what runs as them. What it gives away
   is a way to test a guessed site against it, and the number of passkeys:
@@ -1531,7 +1532,9 @@ says that none are known, where no file says that nothing is.
   while it runs. It logs each entry it skips at `debug`, by the entry's uuid,
   the database and the reason in words of kpa's own (`passkey scan: skipped
   entry <uuid> in "work": a site id that is an IP address`), never the entry's
-  title or its site's id. A file that can't be written is a `warn`, and the
+  title or its site's id. It says which of the database's
+  `[[database.passkey]]` overrides (§ 8) found no passkey, as a `warn` at each
+  unlock. A file that can't be written is a `warn`, and the
   database is unlocked and served all the same. `kpa passkeys` reads it too, for the count
   it gives of a locked database ([`protocol.md`](./protocol.md)).
 
@@ -1588,7 +1591,11 @@ has to be left to the browser by removing its override, or, for `"once"`, after
 the database locks. Databases that don't set `serve_passkeys` can't have
 overrides. A `relying_party` given twice in one database, one that isn't a host
 name in lower case, and overrides under a database that doesn't set
-`serve_passkeys` are config errors naming the database.
+`serve_passkeys` are config errors naming the database. An override that
+matches no passkey kpa can sign with in its database is a warning in the log
+at each unlock of it, since a database may not have been unlocked on this
+machine yet: `passkey scan: [[database.passkey]] for "git.example.org" in
+"personal" matches no passkey kpa can sign with`.
 
 ## 9. Installing
 

@@ -497,6 +497,126 @@ fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so(
     }
 }
 
+/// An override that matches no passkey kpa can sign with is a warning at each
+/// unlock of its database: the site as the config names it and the database,
+/// nothing of the vault. One that matches isn't, and neither is a database that
+/// has none.
+#[test]
+fn an_override_that_matches_no_passkey_is_a_warning_at_each_unlock() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use kpa::config::Confirm;
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let setup = Setup::locked_confirming(
+        &[
+            passkey("ACCOUNT-OF-A-PASSKEY", "github.com", "ID-OF-A-PASSKEY"),
+            // Not a host name in lower case: kpa can't sign with it.
+            passkey("ACCOUNT-OF-A-SKIPPED", "Skipped.Example", "ID-OF-A-SKIPPED"),
+        ],
+        &[passkey("ACCOUNT-AT-WORK", "work.example", "ID-AT-WORK")],
+        &[],
+        &[
+            ("personal", "github.com", Confirm::Never),
+            ("personal", "git.example.org", Confirm::Once),
+            ("personal", "skipped.example", Confirm::Never),
+            ("work", "work.example", Confirm::Once),
+        ],
+    );
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        setup.lock("personal");
+        setup.daemon.unlock("personal");
+    });
+
+    let warnings: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("[[database.passkey]]"))
+        .collect();
+    // Two unlocks of `personal`, and two of its overrides match nothing.
+    assert_eq!(warnings.len(), 4, "{log}");
+    for site in ["git.example.org", "skipped.example"] {
+        let line = format!(
+            " WARN  passkey scan: [[database.passkey]] for \"{site}\" in \"personal\" matches \
+             no passkey kpa can sign with"
+        );
+        assert_eq!(
+            warnings.iter().filter(|w| w.ends_with(&line)).count(),
+            2,
+            "{site}: {log}"
+        );
+    }
+    for secret in [
+        "ACCOUNT-OF-A-PASSKEY",
+        "ACCOUNT-OF-A-SKIPPED",
+        "ACCOUNT-AT-WORK",
+        "ID-OF-A-PASSKEY",
+        "ID-OF-A-SKIPPED",
+        "ID-AT-WORK",
+        "Skipped.Example",
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
+/// With no cache directory nothing is written, and the warning is said all the
+/// same: the scan that finds it is not the cache's to skip.
+#[test]
+fn without_a_cache_directory_an_override_that_matches_nothing_is_still_a_warning() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use common::passkeys::{Algorithm, Passkey, write_passkeys_db};
+    use kpa::databases::{Begin, Databases};
+    use kpa::passkeys::HashCache;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("personal.kdbx");
+    write_passkeys_db(
+        &path,
+        &[Passkey {
+            account: "alice",
+            site: "github.com",
+            id: "id-alice",
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }],
+    );
+    let config = kpa::config::Config::parse(&format!(
+        "[[database]]\nname = \"personal\"\npath = {:?}\nserve_passkeys = true\n\n\
+         [[database.passkey]]\nrelying_party = \"github.com\"\n\n\
+         [[database.passkey]]\nrelying_party = \"git.example.org\"\n",
+        path.display().to_string()
+    ))
+    .expect("valid config");
+    let mut databases = Databases::new(config.databases, Duration::from_secs(3600));
+    databases.observe(Arc::new(HashCache::new(&kpa::paths::Paths::default())));
+
+    let log = capture_stderr(|| {
+        let Ok(Begin::Started(unlocking)) = databases.begin_unlock("personal") else {
+            panic!("expected to start an unlock");
+        };
+        unlocking
+            .finish(Some(&Zeroizing::new(common::PASSWORD.to_string())))
+            .expect("unlocked");
+    });
+
+    assert!(
+        log.contains(
+            " WARN  passkey scan: [[database.passkey]] for \"git.example.org\" in \"personal\" \
+             matches no passkey kpa can sign with"
+        ),
+        "{log}"
+    );
+    assert!(!log.contains("\"github.com\""), "{log}");
+}
+
 /// What the capture holds so far: stderr is the capture's file while a body
 /// runs, and reading it again from `/proc` shows what has been written to it.
 fn logged_so_far() -> String {

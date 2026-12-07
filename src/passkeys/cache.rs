@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-use super::{Passkey, scan};
+use super::{Found, Passkey, scan};
 use crate::cache_file;
 use crate::cancel::CancelToken;
 use crate::databases::{Databases, Observer};
@@ -133,22 +133,21 @@ impl HashCache {
 }
 
 impl Observer for HashCache {
-    /// Scans the database that unlocked, if it serves passkeys, and writes its
-    /// file once the core's guard is released. A lock since, or a newer unlock,
-    /// makes this notification late and writes nothing: the newer unlock's own
-    /// notification does. A failed write is logged and the database is served
-    /// all the same.
+    /// Scans the database that unlocked, if it serves passkeys, says what the
+    /// scan skipped and which of the database's `[[database.passkey]]`
+    /// overrides found no passkey, and writes the file once the core's guard is
+    /// released: the scan is made where there is nowhere to write. A lock since,
+    /// or a newer unlock, makes this notification late and says and writes
+    /// nothing: the newer unlock's own notification does. A failed write is
+    /// logged and the database is served all the same.
     fn unlocked(&self, databases: &Databases, db: &str, unlock: &CancelToken) {
-        let Some(dir) = &self.dir else {
-            return;
-        };
-        if !databases
+        let Some(config) = databases
             .configs()
             .iter()
-            .any(|config| config.name == db && config.serve_passkeys)
-        {
+            .find(|config| config.name == db && config.serve_passkeys)
+        else {
             return;
-        }
+        };
         let Ok(open) = databases.open(db) else {
             return;
         };
@@ -163,6 +162,19 @@ impl Observer for HashCache {
                 skipped.entry, skipped.reason
             ));
         }
+        let sites = config
+            .passkeys
+            .iter()
+            .map(|passkey| passkey.relying_party.as_str());
+        for site in unmatched(sites, &scan.found) {
+            log::warn(format_args!(
+                "passkey scan: [[database.passkey]] for {site:?} in {db:?} matches no passkey \
+                 kpa can sign with"
+            ));
+        }
+        let Some(dir) = &self.dir else {
+            return;
+        };
         let mut body = String::new();
         for found in &scan.found {
             body.push_str(&CachedPasskey::of(&found.passkey).line());
@@ -172,6 +184,20 @@ impl Observer for HashCache {
             log::warn(format_args!("passkey cache: failed to write {db:?}: {err}"));
         }
     }
+}
+
+/// The sites of `overrides`, a database's `[[database.passkey]]` overrides,
+/// that none of `found` is a passkey for, in their order: an override that does
+/// nothing, since it is matched byte for byte against the site a passkey stores.
+/// A passkey kpa can't sign with isn't in `found`, so it doesn't count. Pure.
+fn unmatched<'a>(overrides: impl Iterator<Item = &'a str>, found: &[Found]) -> Vec<&'a str> {
+    overrides
+        .filter(|site| {
+            !found
+                .iter()
+                .any(|found| found.passkey.relying_party.as_str() == *site)
+        })
+        .collect()
 }
 
 /// Whether `cached` holds a passkey for `site`, with its credential id on
@@ -758,5 +784,48 @@ mod tests {
         assert_eq!(unhex(b"zz"), None);
         assert_eq!(unhex(&[b'0'; 63]), None);
         assert_eq!(unhex(&[b'0'; 65]), None);
+    }
+
+    /// An override is unmatched unless a passkey kpa can sign with is for exactly
+    /// its site: not a subdomain's, not another case, not a parent's, and not one
+    /// that is skipped.
+    #[test]
+    fn an_override_is_unmatched_unless_a_passkey_kpa_can_sign_with_is_for_its_site() {
+        let fx = Fixture::new();
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                passkey("Entry", "github.com", "id-ok", "alice"),
+                passkey_with_key("Garbage", "garbage.example", "id-bad", "alice", "not a key"),
+                passkey("Not a host", "Upper.Example", "id-upper", "alice"),
+                passkey("Subdomain", "app.example.org", "id-sub", "alice"),
+            ],
+        );
+        let found = scan(&fx.databases.open("personal").expect("unlocked")).found;
+
+        assert_eq!(
+            unmatched(
+                [
+                    "github.com",
+                    "garbage.example",
+                    "upper.example",
+                    "example.org",
+                    "app.example.org",
+                    "git.example.org",
+                    "hub.com",
+                ]
+                .into_iter(),
+                &found
+            ),
+            [
+                "garbage.example",
+                "upper.example",
+                "example.org",
+                "git.example.org",
+                "hub.com"
+            ]
+        );
+        assert!(unmatched(std::iter::empty(), &found).is_empty());
+        assert_eq!(unmatched(["github.com"].into_iter(), &[]), ["github.com"]);
     }
 }
