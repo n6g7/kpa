@@ -67,19 +67,12 @@ pub fn render(report: &PasskeysReport, full: bool) -> String {
     }
 
     if !report.locked.is_empty() {
-        let names: Vec<String> = report
-            .locked
-            .iter()
-            .map(|db| {
-                let name = escape_one_line(db, MAX_CELL_LEN);
-                match report.at_last_unlock.get(db) {
-                    Some(1) => format!("{name} (1 passkey at its last unlock)"),
-                    Some(count) => format!("{name} ({count} passkeys at its last unlock)"),
-                    None => name,
-                }
+        sections.push(lock_report::not_scanned_with(&report.locked, |db| {
+            report.at_last_unlock.get(db).map(|count| match count {
+                1 => "1 passkey at its last unlock".to_string(),
+                count => format!("{count} passkeys at its last unlock"),
             })
-            .collect();
-        sections.push(lock_report::not_scanned_named(&names));
+        }));
     }
     sections.join("\n")
 }
