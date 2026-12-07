@@ -36,7 +36,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `host_name`, `paths` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `host_name`, `paths` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
 | `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
@@ -151,9 +151,10 @@ src/
         mod.rs          the module doc and its files
         site.rs         whether kpa serves a request, from the page's origin and the site it names
         client_data.rs  the client data kpa writes and signs
-        candidates.rs   the passkeys that can answer, and where they are
+        candidates.rs   the passkeys that can answer, where they are, and what decides whether each asks
+        approvals.rs    the passkeys approved under `confirm = "once"`, and the observer that drops them
         locked.rs       which locked databases to offer, from the cache of hashes
-        prompts.rs      the approval and unlock questions, and what each line means
+        prompts.rs      the approval and unlock questions, what each line means, and whether anything is asked
         sign_in.rs      the flow: checks, candidates, approval, unlock, signature, the log line
       register.rs       the host manifests, and the browsers' directories for them
       cli.rs            kpa browser register: find the host on PATH, register, say what was done

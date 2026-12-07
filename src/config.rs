@@ -3,6 +3,7 @@
 //! expanding `~` in its paths; `main.rs`'s `serve` calls it once at startup,
 //! and `daemon` hands each part of the result to what uses it.
 
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -378,6 +379,17 @@ pub enum Confirm {
     Once,
     /// No use asks.
     Never,
+}
+
+/// The word the config spells it with.
+impl fmt::Display for Confirm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Confirm::Always => "always",
+            Confirm::Once => "once",
+            Confirm::Never => "never",
+        })
+    }
 }
 
 fn default_idle_timeout() -> Duration {

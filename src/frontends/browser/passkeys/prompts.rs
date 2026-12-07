@@ -1,6 +1,7 @@
 //! What the passkey prompts ask and what each line of them means: a pure
 //! decision from the site, the passkeys that can answer and the locked
-//! databases that could (`docs/browser.md` § 7.5).
+//! databases that could (`docs/browser.md` § 7.5), and whether anything is
+//! asked at all.
 //!
 //! The question and the meaning of each of its lines are made together, so the
 //! two can't disagree: the answer is the index of a line, and [`Menu::pick`]
@@ -141,6 +142,20 @@ pub(super) fn lone_unlock<'a>(candidates: &[Candidate], unlocks: &'a [String]) -
     }
 }
 
+/// The passkey a sign-in goes on with when nobody is asked: the only thing on
+/// offer, with its site's `confirm` not asking for it (`Candidate::asks`). With
+/// a choice to make, several passkeys or a locked database beside one, the user
+/// is asked whatever each `confirm` says: choosing is the question.
+pub(super) fn without_asking<'a>(
+    candidates: &'a [Candidate],
+    unlocks: &[String],
+) -> Option<&'a Candidate> {
+    match (candidates, unlocks) {
+        ([only], []) if !only.asks() => Some(only),
+        _ => None,
+    }
+}
+
 /// The question that asks for the password of the database `db`, to sign in to
 /// `site`: `Unlock database work to sign in to github.com?`. The data a prompt
 /// program gets beside the message is `database` and `site`, the database as
@@ -160,6 +175,7 @@ mod tests {
     use super::super::testing::candidate;
     use super::*;
     use crate::cancel::CancelSource;
+    use crate::config::Confirm;
     use crate::prompt::MAX_PROMPT_MESSAGE_LEN;
 
     fn account_of(pick: Pick<'_>) -> Option<&str> {
@@ -562,5 +578,71 @@ mod tests {
         assert!(message.contains(&site));
         assert_eq!(message.len(), 309, "{message}");
         assert!(message.len() <= MAX_PROMPT_MESSAGE_LEN);
+    }
+
+    /// The candidate `account` of `personal` whose site's `confirm` is
+    /// `confirm`, and that is `approved_earlier`.
+    fn confirming(
+        account: &str,
+        confirm: Confirm,
+        approved_earlier: bool,
+        unlock: &crate::cancel::CancelToken,
+    ) -> Candidate {
+        Candidate {
+            confirm,
+            approved_earlier,
+            ..candidate("personal", account, unlock)
+        }
+    }
+
+    /// Nobody is asked only when one passkey is all there is, and its
+    /// `confirm` doesn't ask: with no passkey, or a choice between several, or
+    /// with a locked database beside one, whatever each `confirm` says, there is
+    /// a question.
+    #[test]
+    fn nobody_is_asked_only_for_one_passkey_whose_confirm_does_not_ask() {
+        let source = CancelSource::new();
+        let token = source.token();
+        let one_locked = ["work".to_string()];
+        let two_locked = ["work".to_string(), "private".to_string()];
+        for (confirm, approved_earlier, quiet) in [
+            (Confirm::Always, false, false),
+            (Confirm::Always, true, false),
+            (Confirm::Once, false, false),
+            (Confirm::Once, true, true),
+            (Confirm::Never, false, true),
+            (Confirm::Never, true, true),
+        ] {
+            let passkey = || confirming("alice", confirm, approved_earlier, &token);
+            let name = format!("{confirm}, approved earlier: {approved_earlier}");
+
+            // One passkey and nothing to unlock.
+            assert_eq!(
+                without_asking(&[passkey()], &[]).map(|c| c.passkey.account.as_str()),
+                quiet.then_some("alice"),
+                "{name}"
+            );
+            // A choice, whatever each one's `confirm`: several passkeys, a
+            // locked database beside one, and nothing to sign with.
+            assert!(
+                without_asking(&[passkey(), passkey()], &[]).is_none(),
+                "{name}"
+            );
+            assert!(
+                without_asking(&[passkey()], &one_locked).is_none(),
+                "{name}"
+            );
+            assert!(
+                without_asking(&[passkey()], &two_locked).is_none(),
+                "{name}"
+            );
+            assert!(
+                without_asking(&[passkey(), passkey()], &one_locked).is_none(),
+                "{name}"
+            );
+        }
+        assert!(without_asking(&[], &[]).is_none());
+        assert!(without_asking(&[], &one_locked).is_none());
+        assert!(without_asking(&[], &two_locked).is_none());
     }
 }

@@ -825,6 +825,7 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
 mod passkeys {
     use std::time::{Duration, Instant};
 
+    use kpa::config::Confirm;
     use kpa::display_session::DisplaySession;
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
@@ -2102,5 +2103,354 @@ mod passkeys {
         assert!(setup.daemon.databases.open("personal").is_err());
         assert!(setup.daemon.databases.open("work").is_ok());
         assert!(!setup.asked());
+    }
+
+    // `confirm`: whether a sign-in with one passkey asks (`docs/browser.md` § 8).
+
+    /// A daemon with `passkeys` in `personal` and the site's `confirms` as
+    /// `[[database.passkey]]` overrides, every database unlocked.
+    fn confirming(passkeys: &[Passkey<'_>], confirms: &[(&str, &str, Confirm)]) -> Setup {
+        let setup = Setup::locked_confirming(passkeys, &[], &[], confirms);
+        setup.unlock_all();
+        setup
+    }
+
+    /// A site whose `confirm` is `"never"` is signed in with no prompt, with
+    /// the same five parts and a signature that verifies for each algorithm.
+    #[test]
+    fn a_site_that_never_asks_is_signed_in_with_no_prompt_for_each_algorithm() {
+        let setup = confirming(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                Passkey {
+                    algorithm: Algorithm::EdDsa,
+                    ..passkey("alice-ci", "git.example.org", "id-ci")
+                },
+                Passkey {
+                    algorithm: Algorithm::Rs256,
+                    ..passkey("carol", "mail.example.net", "id-carol")
+                },
+            ],
+            &[
+                ("personal", "github.com", Confirm::Never),
+                ("personal", "git.example.org", Confirm::Never),
+                ("personal", "mail.example.net", Confirm::Never),
+            ],
+        );
+
+        for (site, algorithm, id, user_handle) in [
+            (
+                "github.com",
+                Algorithm::Es256,
+                "id-alice",
+                "user-handle-alice",
+            ),
+            (
+                "git.example.org",
+                Algorithm::EdDsa,
+                "id-ci",
+                "user-handle-alice-ci",
+            ),
+            (
+                "mail.example.net",
+                Algorithm::Rs256,
+                "id-carol",
+                "user-handle-carol",
+            ),
+        ] {
+            let answer = setup.sign_in(&https(site), site, &[]);
+
+            assert_signed(&answer, algorithm, site, id, user_handle, 0x1d);
+            assert_eq!(answer["v"], 3);
+        }
+        assert!(!setup.asked());
+    }
+
+    /// `"always"`, which is also what a site with no override gets, asks for
+    /// every sign-in.
+    #[test]
+    fn a_site_that_always_asks_asks_every_time() {
+        for confirms in [
+            vec![],
+            vec![("personal", "github.com", Confirm::Always)],
+            vec![("personal", "other.example", Confirm::Never)],
+        ] {
+            let setup = confirming(&[passkey("alice", "github.com", "id-alice")], &confirms);
+            setup.answer("Allow");
+
+            for _ in 0..2 {
+                setup.forget();
+                let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+                assert_eq!(answer["ok"], true, "{answer}");
+                assert!(setup.asked());
+            }
+        }
+    }
+
+    /// `"once"` asks for the first sign-in and then signs in with no prompt,
+    /// until the database locks. A sign-in that was not approved keeps nothing.
+    #[test]
+    fn a_site_that_asks_once_asks_until_it_is_approved_and_then_signs_with_no_prompt() {
+        let setup = confirming(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("carol", "example.org", "id-carol"),
+            ],
+            &[("personal", "github.com", Confirm::Once)],
+        );
+        let sign_in = |site: &str| setup.sign_in(&https(site), site, &[]);
+
+        for refused in ["Deny", "Use another authenticator"] {
+            setup.answer(refused);
+            setup.forget();
+            let answer = sign_in("github.com");
+            assert_ne!(answer["ok"], true, "{answer}");
+            assert!(setup.asked());
+        }
+
+        setup.answer("Allow");
+        setup.forget();
+        let first = sign_in("github.com");
+        assert_signed(
+            &first,
+            Algorithm::Es256,
+            "github.com",
+            "id-alice",
+            "user-handle-alice",
+            0x1d,
+        );
+        assert!(setup.asked());
+
+        setup.forget();
+        for _ in 0..2 {
+            let again = sign_in("github.com");
+            assert_signed(
+                &again,
+                Algorithm::Es256,
+                "github.com",
+                "id-alice",
+                "user-handle-alice",
+                0x1d,
+            );
+        }
+        assert!(!setup.asked());
+
+        // Another site, with no override, is not affected.
+        let other = sign_in("example.org");
+        assert_eq!(other["ok"], true, "{other}");
+        assert!(setup.asked());
+    }
+
+    /// An approval is for one passkey, and a pick from the account prompt is
+    /// one.
+    #[test]
+    fn an_account_picked_under_once_is_kept_and_the_site_s_other_account_still_asks() {
+        let setup = confirming(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "github.com", "id-ci"),
+            ],
+            &[("personal", "github.com", Confirm::Once)],
+        );
+        setup.answer("alice [personal]");
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        assert_eq!(
+            setup.question().0,
+            "Sign in to github.com with which account?"
+        );
+
+        setup.forget();
+        let alone = setup.sign_in(&https("github.com"), "github.com", &[b"id-alice"]);
+        assert_eq!(Answer::of(&alone).credential_id, b"id-alice");
+        assert!(!setup.asked());
+
+        setup.answer("Allow");
+        let other = setup.sign_in(&https("github.com"), "github.com", &[b"id-ci"]);
+        assert_eq!(Answer::of(&other).credential_id, b"id-ci");
+        assert!(setup.asked());
+    }
+
+    /// The approval ends with the lock of its database: after an unlock the
+    /// sign-in asks again, and another database's lock leaves it.
+    #[test]
+    fn an_approval_under_once_ends_with_the_lock_of_its_database() {
+        let setup = confirming(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[("personal", "github.com", Confirm::Once)],
+        );
+        setup.answer("Allow");
+        let sign_in = || setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(sign_in()["ok"], true);
+
+        setup.forget();
+        setup.lock("work");
+        assert_eq!(sign_in()["ok"], true);
+        assert!(!setup.asked());
+
+        setup.lock("personal");
+        setup.daemon.unlock("personal");
+        assert_eq!(sign_in()["ok"], true);
+        assert!(setup.asked());
+
+        setup.forget();
+        assert_eq!(sign_in()["ok"], true);
+        assert!(!setup.asked());
+    }
+
+    /// Two accounts are a choice, and a choice is asked whatever each passkey's
+    /// `confirm`; an allow list that leaves one leaves a passkey that is alone.
+    #[test]
+    fn two_accounts_are_asked_even_where_the_site_never_asks() {
+        let setup = confirming(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "github.com", "id-ci"),
+            ],
+            &[("personal", "github.com", Confirm::Never)],
+        );
+        setup.answer("alice-ci [personal]");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-ci");
+        assert_eq!(
+            setup.question().0,
+            "Sign in to github.com with which account?"
+        );
+
+        setup.forget();
+        let alone = setup.sign_in(&https("github.com"), "github.com", &[b"id-ci"]);
+        assert_eq!(Answer::of(&alone).credential_id, b"id-ci");
+        assert!(!setup.asked());
+    }
+
+    /// A passkey that never asks, beside a locked database that holds another
+    /// for the site, is a choice with an unlock line.
+    #[test]
+    fn a_locked_database_beside_a_site_that_never_asks_is_a_line_of_the_prompt() {
+        let setup = Setup::locked_confirming(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+            &[("personal", "github.com", Confirm::Never)],
+        );
+        setup.unlock_all();
+        setup.lock("work");
+        setup.answer("alice [personal]");
+
+        let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        let (_, lines, _) = setup.question();
+        assert_eq!(
+            lines,
+            [
+                "alice [personal]",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+    }
+
+    /// After an unlock on demand `confirm` applies as for an unlocked database:
+    /// `"never"` is signed with as soon as the password is typed, with the
+    /// password prompt the only one, and `"once"` and `"always"` ask next.
+    #[test]
+    fn after_an_unlock_on_demand_confirm_applies_as_for_an_unlocked_database() {
+        for (confirm, asks) in [
+            (Confirm::Never, false),
+            (Confirm::Once, true),
+            (Confirm::Always, true),
+        ] {
+            let setup = confirming(
+                &[passkey("alice", "github.com", "id-alice")],
+                &[("personal", "github.com", confirm)],
+            );
+            setup.lock("personal");
+            setup.answer("Allow");
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(Answer::of(&answer).credential_id, b"id-alice", "{confirm}");
+            assert!(setup.unlock_asked(), "{confirm}");
+            assert_eq!(setup.asked(), asks, "{confirm}");
+        }
+    }
+
+    /// The gate is read first, for a site that never asks as for any other: with
+    /// the screen locked, the session inactive or none, nothing is signed.
+    #[test]
+    fn a_site_that_never_asks_is_not_signed_in_without_an_active_unlocked_session() {
+        let setup = confirming(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[("personal", "github.com", Confirm::Never)],
+        );
+        for session in [
+            DisplaySession::Locked {
+                id: "test".to_string(),
+                active: true,
+            },
+            DisplaySession::Unlocked {
+                id: "test".to_string(),
+                active: false,
+            },
+            DisplaySession::None,
+        ] {
+            setup.daemon.set_display(session.clone());
+
+            let answer = setup.sign_in(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(answer["error"], "no_display", "{session:?}: {answer}");
+        }
+        assert!(!setup.asked());
+    }
+
+    /// A sign-in that asks nothing doesn't reset the idle timer, and one that
+    /// does ask does.
+    #[test]
+    fn only_a_sign_in_that_asked_resets_the_idle_timer() {
+        let at = kpa::clock::Moment::now() + Duration::from_secs(60);
+        let idle_left = |setup: &Setup| {
+            setup
+                .daemon
+                .databases
+                .open("personal")
+                .unwrap_or_else(|_| panic!("personal is unlocked"))
+                .idle_left(at)
+        };
+
+        let never = confirming(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[("personal", "github.com", Confirm::Never)],
+        );
+        let before = idle_left(&never);
+        std::thread::sleep(Duration::from_millis(5));
+        let signed = never.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(signed["ok"], true, "{signed}");
+        assert_eq!(idle_left(&never), before);
+
+        let once = confirming(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[("personal", "github.com", Confirm::Once)],
+        );
+        once.answer("Allow");
+        let before = idle_left(&once);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(
+            once.sign_in(&https("github.com"), "github.com", &[])["ok"],
+            true
+        );
+        let asked = idle_left(&once);
+        assert!(asked > before);
+        std::thread::sleep(Duration::from_millis(5));
+        once.forget();
+        assert_eq!(
+            once.sign_in(&https("github.com"), "github.com", &[])["ok"],
+            true
+        );
+        assert!(!once.asked());
+        assert_eq!(idle_left(&once), asked);
     }
 }

@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
-use super::Api;
 use super::origin::Origin;
+use super::{Api, PasskeyApprovals};
 use crate::authn::Requester;
-use crate::config::DatabaseConfig;
-use crate::databases::Databases;
+use crate::config::{Confirm, DatabaseConfig, PasskeyConfig};
 use crate::databases::fields;
-use crate::databases::testing::TestEntry;
+use crate::databases::testing::{PASSWORD, TestEntry};
+use crate::databases::{Begin, Databases};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
@@ -48,6 +48,31 @@ impl Fixture {
         self.databases.install_for_test(name, entries);
         self.databases.lock(name).expect("a configured database");
     }
+
+    /// The database `name` unlocked from its file, which is a real database
+    /// that [`PASSWORD`] opens and holds `entries`: another unlock of the file
+    /// ([`Fixture::unlock`]) finds the same entries, with the same uuids, as an
+    /// unlock of a database does.
+    pub(super) fn unlock_file_holding(&self, name: &str, entries: Vec<TestEntry>) {
+        self.databases.write_for_test(name, entries);
+        self.unlock(name);
+    }
+
+    /// An unlock of the locked database `name` from its file.
+    pub(super) fn unlock(&self, name: &str) {
+        unlock_from_file(&self.databases, name);
+    }
+}
+
+/// An unlock of the locked database `name` from its file, which
+/// [`PASSWORD`] opens.
+pub(super) fn unlock_from_file(databases: &Databases, name: &str) {
+    let Ok(Begin::Started(unlocking)) = databases.begin_unlock(name) else {
+        panic!("expected to start an unlock of {name}");
+    };
+    unlocking
+        .finish(Some(&Zeroizing::new(PASSWORD.to_string())))
+        .expect("unlocked");
 }
 
 /// A database named `name` that serves what `serve_logins` and
@@ -90,13 +115,36 @@ pub(super) fn passkey_fixture_without_a_cache_directory(databases: &[(&str, bool
 }
 
 fn passkey_fixture_of(databases: &[(&str, bool)], with_a_cache_directory: bool) -> Fixture {
-    fixture_of(
-        databases
-            .iter()
-            .map(|(name, serve)| config(name, true, *serve))
-            .collect(),
-        with_a_cache_directory,
-    )
+    fixture_of(passkey_configs(databases), with_a_cache_directory)
+}
+
+fn passkey_configs(databases: &[(&str, bool)]) -> Vec<DatabaseConfig> {
+    databases
+        .iter()
+        .map(|(name, serve)| config(name, true, *serve))
+        .collect()
+}
+
+/// Like [`passkey_fixture`], with `[[database.passkey]]` overrides: for each
+/// `(database, site, confirm)`, the passkeys of `site` in `database` are
+/// approved as `confirm` says.
+pub(super) fn passkey_fixture_confirming(
+    databases: &[(&str, bool)],
+    confirms: &[(&str, &str, Confirm)],
+) -> Fixture {
+    let mut configs = passkey_configs(databases);
+    for (database, site, confirm) in confirms {
+        configs
+            .iter_mut()
+            .find(|config| config.name == *database)
+            .expect("a configured database")
+            .passkeys
+            .push(PasskeyConfig {
+                relying_party: site.to_string(),
+                confirm: *confirm,
+            });
+    }
+    fixture_of(configs, true)
 }
 
 fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fixture {
@@ -106,6 +154,8 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
         ..Paths::default()
     }));
     let mut databases = Databases::for_test(configs, Duration::from_secs(3600));
+    let approvals = Arc::new(PasskeyApprovals::new());
+    databases.observe(approvals.clone());
     databases.observe(cache.clone());
     let databases = Arc::new(databases);
     let (display, handle) = display_session::channel();
@@ -133,6 +183,7 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
             screen_unlock,
             passkey_prompt,
             cache,
+            approvals,
         ),
         databases,
         display: Arc::new(display),

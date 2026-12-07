@@ -1,8 +1,12 @@
 //! Which passkeys can answer a sign-in, and where they are: the databases that
 //! serve passkeys and are unlocked, each asked through
-//! [`passkeys::answering`](crate::passkeys::answering).
+//! [`passkeys::answering`](crate::passkeys::answering). Each candidate also
+//! carries the two facts that decide whether signing in with it asks the user,
+//! read when its database is: what its site's `confirm` says, and whether the
+//! user approved it earlier in this unlock.
 
 use crate::cancel::CancelToken;
+use crate::config::Confirm;
 use crate::databases::OpenError;
 use crate::frontends::browser::Api;
 use crate::passkeys::{self, Passkey};
@@ -23,6 +27,25 @@ pub(super) struct Candidate {
     /// unlock that it is.
     pub(super) unlock: CancelToken,
     pub(super) passkey: Passkey,
+    /// What its site's `[[database.passkey]]` in `db` says, `"always"` if none
+    /// does.
+    pub(super) confirm: Confirm,
+    /// Whether the user approved it earlier in the unlock it was found in.
+    /// Only a passkey whose `confirm` is `"once"` is ever approved that way.
+    pub(super) approved_earlier: bool,
+}
+
+impl Candidate {
+    /// Whether signing in with it, when it is the only thing to choose, asks
+    /// the user: always for `"always"`, until it is approved for `"once"`,
+    /// never for `"never"`.
+    pub(super) fn asks(&self) -> bool {
+        match self.confirm {
+            Confirm::Always => true,
+            Confirm::Once => !self.approved_earlier,
+            Confirm::Never => false,
+        }
+    }
 }
 
 impl Api {
@@ -67,15 +90,24 @@ impl Api {
     }
 
     /// The passkeys of the database `db` that can answer, as [`Api::candidates`]
-    /// finds them there, each with the token of the unlock they were found in:
-    /// a credential id found twice is one candidate, and at most
-    /// [`MAX_ACCOUNTS`]. `Err` if the database can't be read.
+    /// finds them there, each with the token of the unlock they were found in,
+    /// what `db`'s config says of `site`'s `confirm`, and whether the user
+    /// approved it in that unlock: a credential id found twice is one
+    /// candidate, and at most [`MAX_ACCOUNTS`]. `Err` if the database can't be
+    /// read.
     pub(super) fn candidates_in(
         &self,
         db: &str,
         site: &str,
         allow: &[Vec<u8>],
     ) -> Result<Vec<Candidate>, OpenError> {
+        let confirm = self
+            .databases
+            .configs()
+            .iter()
+            .find(|config| config.name == db)
+            .ok_or(OpenError::UnknownDb)?
+            .passkey_confirm(site);
         let open = self.databases.open(db)?;
         let unlock = open.unlock_token();
         let mut found: Vec<Candidate> = Vec::new();
@@ -84,7 +116,9 @@ impl Api {
                 found.push(Candidate {
                     db: db.to_string(),
                     unlock: unlock.clone(),
+                    approved_earlier: self.passkey_approvals.holds(&open, &passkey),
                     passkey,
+                    confirm,
                 });
             }
         }
@@ -105,7 +139,9 @@ fn holds(candidates: &[Candidate], passkey: &Passkey) -> bool {
 mod tests {
     use super::*;
     use crate::databases::testing::TestEntry;
-    use crate::frontends::browser::testing::{Fixture, passkey_entry, passkey_fixture};
+    use crate::frontends::browser::testing::{
+        Fixture, passkey_entry, passkey_fixture, passkey_fixture_confirming,
+    };
     use crate::passkeys::Algorithm;
 
     /// The candidates of `fx`'s databases, without the names of those that
@@ -389,5 +425,145 @@ mod tests {
             .candidates_in("personal", "example.org", &[])
             .expect("read");
         assert_eq!(found.len(), MAX_ACCOUNTS);
+    }
+
+    /// A passkey asks unless its `confirm` says otherwise: `"always"` every
+    /// time, `"once"` until it is approved, `"never"` not at all.
+    #[test]
+    fn a_candidate_asks_as_its_confirm_says() {
+        let source = crate::cancel::CancelSource::new();
+        for (confirm, approved_earlier, asks) in [
+            (Confirm::Always, false, true),
+            (Confirm::Always, true, true),
+            (Confirm::Once, false, true),
+            (Confirm::Once, true, false),
+            (Confirm::Never, false, false),
+            (Confirm::Never, true, false),
+        ] {
+            let candidate = Candidate {
+                confirm,
+                approved_earlier,
+                ..crate::frontends::browser::passkeys::testing::candidate(
+                    "personal",
+                    "alice",
+                    &source.token(),
+                )
+            };
+            assert_eq!(
+                candidate.asks(),
+                asks,
+                "{confirm}, approved earlier: {approved_earlier}"
+            );
+        }
+    }
+
+    /// Each candidate carries what its own database's config says of its site,
+    /// and nothing of another database's; a site that has no override is
+    /// `"always"`.
+    #[test]
+    fn a_candidate_carries_the_confirm_of_its_own_database() {
+        let fx = passkey_fixture_confirming(
+            &[("personal", true), ("work", true), ("private", false)],
+            &[
+                ("personal", "example.org", Confirm::Never),
+                ("work", "example.org", Confirm::Once),
+                ("work", "other.example", Confirm::Never),
+            ],
+        );
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                passkey_entry("p", "example.org", "a", Algorithm::Es256),
+                passkey_entry("q", "other.example", "b", Algorithm::Es256),
+            ],
+        );
+        fx.databases.install_for_test(
+            "work",
+            vec![
+                passkey_entry("w", "example.org", "c", Algorithm::Es256),
+                passkey_entry("x", "other.example", "d", Algorithm::Es256),
+            ],
+        );
+        fx.databases.install_for_test("private", vec![]);
+
+        let confirms = |site: &str| {
+            candidates_of(&fx, site, &[])
+                .iter()
+                .map(|candidate| {
+                    (
+                        candidate.db.clone(),
+                        candidate.passkey.account.clone(),
+                        candidate.confirm,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            confirms("example.org"),
+            [
+                ("personal".to_string(), "p".to_string(), Confirm::Never),
+                ("work".to_string(), "w".to_string(), Confirm::Once),
+            ]
+        );
+        assert_eq!(
+            confirms("other.example"),
+            [
+                ("personal".to_string(), "q".to_string(), Confirm::Always),
+                ("work".to_string(), "x".to_string(), Confirm::Never),
+            ]
+        );
+        let found = fx
+            .api
+            .candidates_in("work", "example.org", &[])
+            .expect("read");
+        assert_eq!(found[0].confirm, Confirm::Once);
+    }
+
+    /// A candidate is `approved_earlier` when the approvals hold its passkey
+    /// for the unlock it was found in, and not otherwise.
+    #[test]
+    fn a_candidate_says_whether_the_user_approved_it_earlier_in_its_unlock() {
+        let fx = passkey_fixture(&[("personal", true), ("work", true)]);
+        fx.unlock_file_holding(
+            "personal",
+            vec![
+                passkey_entry("a", "example.org", "id-a", Algorithm::Es256),
+                passkey_entry("b", "example.org", "id-b", Algorithm::Es256),
+            ],
+        );
+        fx.databases.install_for_test("work", vec![]);
+        let approved = |fx: &Fixture| -> Vec<(String, bool)> {
+            candidates_of(fx, "example.org", &[])
+                .iter()
+                .map(|candidate| {
+                    (
+                        candidate.passkey.account.clone(),
+                        candidate.approved_earlier,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            approved(&fx),
+            [("a".to_string(), false), ("b".to_string(), false)]
+        );
+
+        let first = candidates_of(&fx, "example.org", &[]).remove(0);
+        {
+            let open = fx.databases.open("personal").expect("unlocked");
+            fx.api.passkey_approvals.grant(&open, &first.passkey);
+        }
+        assert_eq!(
+            approved(&fx),
+            [("a".to_string(), true), ("b".to_string(), false)]
+        );
+
+        fx.databases.lock("personal").expect("configured");
+        fx.unlock("personal");
+        assert_eq!(
+            approved(&fx),
+            [("a".to_string(), false), ("b".to_string(), false)]
+        );
     }
 }

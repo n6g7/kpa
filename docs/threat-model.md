@@ -25,7 +25,7 @@ files decrypted in memory. It has five front ends:
 | --- | --- |
 | Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
-| Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen (`passkey_sign_in`). It exists when a database serves logins or passkeys |
+| Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
 | Tray | A status icon on the session bus: lock state, and a menu to lock and unlock |
 | Lock triggers | logind on the system bus (screen lock, suspend), an idle timer per database, and a vault file that changed on disk |
 
@@ -552,7 +552,7 @@ for a channel and G-4 for anything persistent:
      the logins that match an origin, a search of the logins by a typed
      query, a fill of one of them, an unlock of a database that serves
      logins and a passkey sign-in, which kpa signs only after the user
-     approves it on screen. A search answers at most 20 entries, with no title or
+     approves it on screen, unless its site's `confirm` says otherwise. A search answers at most 20 entries, with no title or
      username that is protected, and none of a database that opts out. It can't `list`
      every entry, `copy`, approve an SSH signature or reach a database that opts
      out, even once a page has taken it over. It can't open a socket

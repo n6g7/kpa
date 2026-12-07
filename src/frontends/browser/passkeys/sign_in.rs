@@ -1,31 +1,58 @@
 //! The sign-in flow, after the gate (`docs/browser.md` § 7.5): the request is
 //! checked, the passkeys that can answer are found, the locked databases that
 //! could are offered, the user approves one on screen (unlocking a database
-//! first, if that is what they chose), it signs, and a line is logged.
+//! first, if that is what they chose) unless the site's `confirm` says there
+//! is nothing to ask, it signs, and a line is logged.
 //!
 //! Each step decides or does one thing, and none repeats another's. Asking only
 //! asks: it brings back which passkey the user approved, or why none was. The
 //! flow is two stages in a straight line: a first question, and if its answer
 //! was an unlock, the unlock and a second question about that database's
-//! passkeys alone. Signing has no authorization in it: the check that the
+//! passkeys alone; each stage first decides whether it has a question at all
+//! (`without_asking`). Signing has no authorization in it: the check that the
 //! approval is still good, which is that the unlock the passkey was found in
 //! is still the database's, is this flow's, made in the same hold of the
-//! database as the signature. No guard of a database is held across a prompt.
+//! database as the signature, and so is what an answered sign-in leaves in the
+//! database's state. No guard of a database is held across a prompt.
 
 use std::io;
 
 use super::candidates::Candidate;
 use super::client_data::ClientData;
-use super::prompts::{Menu, Pick, lone_unlock, menu, unlock_question};
+use super::prompts::{Menu, Pick, lone_unlock, menu, unlock_question, without_asking};
 use super::site;
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
+use crate::config::Confirm;
+use crate::databases::Open;
 use crate::frontends::browser::Api;
 use crate::frontends::browser::proto::{Error, SignInRequest, SignedIn};
 use crate::frontends::browser::unlock::NotUnlocked;
 use crate::log;
 use crate::passkeys::Assertion;
 use crate::prompt::Declined;
+
+/// The passkey a sign-in goes ahead with, and whether the user was asked
+/// about it.
+#[derive(Debug)]
+struct Approved {
+    candidate: Candidate,
+    /// The user answered a prompt about this sign-in: the approval, or the
+    /// choice of an account. Only then is it activity for its database, and a
+    /// `confirm = "once"` kept; a sign-in that asked nothing is neither.
+    on_screen: bool,
+}
+
+impl Approved {
+    /// How the sign-in was approved, in the words of the log line.
+    fn words(&self) -> String {
+        if self.on_screen {
+            "approved on screen".to_string()
+        } else {
+            format!("not asked (confirm = \"{}\")", self.candidate.confirm)
+        }
+    }
+}
 
 /// Why a request that had passkeys to answer it was not signed, as the log
 /// line says it. All but the user's choice of another authenticator are a
@@ -75,29 +102,35 @@ impl Api {
     /// - otherwise the user is asked which passkey signs, or whether to unlock
     ///   the one locked database that could, and the answer is the assertion
     ///   if they approved a passkey that is still good, `another_authenticator`
-    ///   if they asked for another, and `refused` for any other end.
+    ///   if they asked for another, and `refused` for any other end. Nobody is
+    ///   asked when one passkey is all there is to sign with and its site's
+    ///   `confirm` doesn't ask for it (`without_asking`): it is signed with at
+    ///   once.
     ///
     /// A locked database is offered when its cache of hashes holds a passkey
     /// for the site that no candidate is already (`locked_on_offer`). Picking
     /// one unlocks it on screen, and the request goes on with that database's
-    /// passkeys alone.
+    /// passkeys alone, which `confirm` decides about as it does for an unlocked
+    /// database: the unlock approved nothing.
     ///
     /// `requester_left` makes the token that is cancelled when the requester
     /// leaves, which ends the prompt, and nothing is signed for a requester
     /// that has: nobody is left to take the answer. It is called once, just
     /// before the first prompt is raised, and not at all for a request answered
-    /// without one: watching a requester costs a thread, and most requests a
-    /// client sends are for sites that have no passkey here. The unlock's
-    /// prompt ends with it too, but a password already typed unlocks the
-    /// database all the same.
+    /// without one, a sign-in that asks nothing included: watching a requester
+    /// costs a thread, and most requests a client sends are for sites that have
+    /// no passkey here. The unlock's prompt ends with it too, but a password
+    /// already typed unlocks the database all the same.
     ///
-    /// A sign-in the user approved counts as activity for its database. A
-    /// refusal doesn't. One sign-in that was signed, and one refused after a
-    /// prompt was up, are logged with the site's id and the databases; a
-    /// request handed back to the browser, and one whose requester left, are
-    /// logged at `debug` and without the site: a client is expected to send
-    /// kpa the passkey requests of every site, and the log is no record of
-    /// them.
+    /// A sign-in the user approved on screen counts as activity for its
+    /// database, and with `confirm = "once"` is kept for its passkey until the
+    /// database locks. A refusal, and a sign-in that asked nothing, do neither.
+    /// One sign-in that was signed, and one refused after a prompt was up, are
+    /// logged with the site's id and the databases, and how a signed one was
+    /// approved; a request handed back to the browser, and one whose requester
+    /// left, are logged at `debug` and without the site: a client is expected
+    /// to send kpa the passkey requests of every site, and the log is no record
+    /// of them.
     pub(in crate::frontends::browser) fn passkey_sign_in(
         &self,
         request: &SignInRequest,
@@ -126,23 +159,34 @@ impl Api {
             return Err(Error::NoPasskey);
         }
 
-        let left = requester_left();
-        let (outcome, databases) =
-            match self.chosen(site, allow, &candidates, &unlockable, requester, &left) {
-                Ok(chosen) => (
-                    self.signed(&chosen, ClientData::new(challenge, origin)),
-                    vec![chosen.db],
-                ),
-                Err(not_signed) => (Err(not_signed), databases_of(&candidates, &unlockable)),
-            };
-        log_outcome(site, &databases, &outcome);
+        let approved = match self.chosen(
+            site,
+            allow,
+            &candidates,
+            &unlockable,
+            requester,
+            requester_left,
+        ) {
+            Ok(approved) => approved,
+            Err(not_signed) => {
+                log_not_signed(site, &databases_of(&candidates, &unlockable), &not_signed);
+                return Err(not_signed.into());
+            }
+        };
+        let outcome = self.signed(&approved, ClientData::new(challenge, origin));
+        log_signed(site, &approved, &outcome);
         outcome.map_err(Error::from)
     }
 
-    /// The passkey the user approved to sign in to `site`, or why none was:
-    /// the one they picked among `candidates`; or, if they chose to unlock a
-    /// database of `unlockable` (or it was the only thing to ask), the one they
-    /// approved among that database's, once it is unlocked.
+    /// The passkey to sign in to `site` with, and whether the user was asked
+    /// about it, or why there is none: the only one, if its site's `confirm`
+    /// doesn't ask; else the one they picked among `candidates`; or, if they
+    /// chose to unlock a database of `unlockable` (or it was the only thing to
+    /// ask), the one that is alone in that database once it is unlocked, if its
+    /// `confirm` doesn't ask, and else the one they approved among its.
+    ///
+    /// Calls `requester_left` once, just before the first prompt: never for a
+    /// sign-in that asks nothing.
     fn chosen(
         &self,
         site: &str,
@@ -150,26 +194,39 @@ impl Api {
         candidates: &[Candidate],
         unlockable: &[String],
         requester: &Requester,
-        left: &CancelToken,
-    ) -> Result<Candidate, NotSigned> {
+        requester_left: impl FnOnce() -> CancelToken,
+    ) -> Result<Approved, NotSigned> {
+        if let Some(only) = without_asking(candidates, unlockable) {
+            return Ok(Approved {
+                candidate: only.clone(),
+                on_screen: false,
+            });
+        }
+        let left = requester_left();
         let lone = lone_unlock(candidates, unlockable);
         let first = match lone {
             Some(db) => Pick::Unlock(db),
-            None => self.asked(&menu(site, candidates, unlockable), candidates, left)?,
+            None => self.asked(&menu(site, candidates, unlockable), candidates, &left)?,
         };
         let Pick::Unlock(db) = first else {
-            return account_of(first);
+            return approved_by(first);
         };
 
-        self.unlock_to_sign_in(db, site, lone.is_some(), requester, left)?;
+        self.unlock_to_sign_in(db, site, lone.is_some(), requester, &left)?;
         let alone = self
             .candidates_in(db, site, allow)
             .map_err(|_| NotSigned::Locked)?;
         if alone.is_empty() {
             return Err(NotSigned::NothingOnceUnlocked);
         }
-        let second = self.asked(&menu(site, &alone, &[]), &alone, left)?;
-        account_of(second)
+        if let Some(only) = without_asking(&alone, &[]) {
+            return Ok(Approved {
+                candidate: only.clone(),
+                on_screen: false,
+            });
+        }
+        let second = self.asked(&menu(site, &alone, &[]), &alone, &left)?;
+        approved_by(second)
     }
 
     /// Asks the user `menu` and brings back what they picked, or why they
@@ -224,17 +281,19 @@ impl Api {
         unlocked.map_err(|not_unlocked| unlock_ended(not_unlocked, lone))
     }
 
-    /// Signs in with the passkey the user approved, if the unlock it was found
+    /// Signs in with the passkey that was approved, if the unlock it was found
     /// in is still its database's. The token of that unlock is read under the
-    /// same hold of the database as the signature, so a lock after the approval
+    /// same hold of the database as the signature, so a lock after the decision
     /// is seen, and so is one followed by an unlock, whose token is another.
-    /// An answered sign-in is activity for the database.
-    fn signed(&self, chosen: &Candidate, client_data: ClientData) -> Result<SignedIn, NotSigned> {
+    /// What an answered sign-in leaves in the database's state is left in this
+    /// hold too, once there is an assertion: a failed signature leaves nothing.
+    fn signed(&self, approved: &Approved, client_data: ClientData) -> Result<SignedIn, NotSigned> {
+        let Approved { candidate, .. } = approved;
         let mut open = self
             .databases
-            .open(&chosen.db)
+            .open(&candidate.db)
             .map_err(|_| NotSigned::Locked)?;
-        if chosen.unlock.is_cancelled() {
+        if candidate.unlock.is_cancelled() {
             return Err(NotSigned::Locked);
         }
         let Assertion {
@@ -242,9 +301,9 @@ impl Api {
             authenticator_data,
             signature,
             user_handle,
-        } = Assertion::sign(&open, &chosen.passkey, &client_data.hash)
+        } = Assertion::sign(&open, &candidate.passkey, &client_data.hash)
             .ok_or(NotSigned::SigningFailed)?;
-        open.touch();
+        self.record_approval(&mut open, approved);
         Ok(SignedIn {
             credential_id,
             client_data: client_data.json,
@@ -253,14 +312,32 @@ impl Api {
             user_handle,
         })
     }
+
+    /// What a sign-in the user answered leaves in the state of the database it
+    /// signed in: activity, and with `confirm = "once"` the approval, kept for
+    /// the passkey until the lock that ends `open`'s unlock. A sign-in that
+    /// asked nothing leaves neither.
+    fn record_approval(&self, open: &mut Open<'_>, approved: &Approved) {
+        if !approved.on_screen {
+            return;
+        }
+        open.touch();
+        if approved.candidate.confirm == Confirm::Once {
+            self.passkey_approvals
+                .grant(open, &approved.candidate.passkey);
+        }
+    }
 }
 
-/// The passkey a pick is, or why it is none. A pick that is an unlock is
-/// none: the one menu this reads has no line for one, and a line it doesn't
-/// have is a denial, as an out-of-range one is.
-fn account_of(pick: Pick<'_>) -> Result<Candidate, NotSigned> {
+/// The passkey a pick approves, or why it approves none. A pick that is an
+/// unlock is none: the one menu this reads has no line for one, and a line it
+/// doesn't have is a denial, as an out-of-range one is.
+fn approved_by(pick: Pick<'_>) -> Result<Approved, NotSigned> {
     match pick {
-        Pick::Account(chosen) => Ok(chosen.clone()),
+        Pick::Account(chosen) => Ok(Approved {
+            candidate: chosen.clone(),
+            on_screen: true,
+        }),
         Pick::AnotherAuthenticator => Err(NotSigned::AnotherAuthenticator),
         Pick::Deny | Pick::Unlock(_) => Err(NotSigned::NotApproved(Declined::Denied)),
     }
@@ -307,37 +384,50 @@ fn databases_of(candidates: &[Candidate], unlockable: &[String]) -> Vec<String> 
     databases
 }
 
-/// The line for a request that had passkeys to answer it: `info` for a
-/// sign-in, `warn` for one that was refused, and `debug`, without the site, for
-/// the user's choice of another authenticator, which hands the request back to
-/// the browser, and for a requester that left, which nobody decided. Never the
-/// account, the entry's title or the credential id.
-/// `databases` are the ones the request was about: the chosen passkey's, or
-/// all of those on offer, candidates' and locked, when none was chosen.
-fn log_outcome(site: &str, databases: &[String], outcome: &Result<SignedIn, NotSigned>) {
-    let named = || {
-        databases
-            .iter()
-            .map(|name| format!("{name:?}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    match outcome {
-        Ok(_) => log::info(format_args!(
-            "passkey sign-in signed: {site} in {}, approved on screen",
-            named()
-        )),
-        Err(NotSigned::AnotherAuthenticator) => log::debug(format_args!(
+/// The line for a request that had passkeys to answer it and was not signed:
+/// `warn` for one that was refused, and `debug`, without the site, for the
+/// user's choice of another authenticator, which hands the request back to the
+/// browser, and for a requester that left, which nobody decided. Never the
+/// account, the entry's title or the credential id. `databases` are the ones
+/// the request was about: the chosen passkey's, or all of those on offer,
+/// candidates' and locked, when none was chosen.
+fn log_not_signed(site: &str, databases: &[String], not_signed: &NotSigned) {
+    match not_signed {
+        NotSigned::AnotherAuthenticator => log::debug(format_args!(
             "passkey sign-in handed back: the user chose another authenticator"
         )),
-        Err(NotSigned::RequesterLeft) => {
+        NotSigned::RequesterLeft => {
             log::debug(format_args!("passkey sign-in ended: its requester left"))
         }
-        Err(refused) => log::warn(format_args!(
+        refused => log::warn(format_args!(
             "passkey sign-in refused: {site} in {}, {refused}",
-            named()
+            named(databases)
         )),
     }
+}
+
+/// The line for a request whose passkey was chosen: `info` for a sign-in, with
+/// how it was approved, which for one that asked nothing is the `confirm` that
+/// said so, and as `log_not_signed` says for one the signature then refused.
+fn log_signed(site: &str, approved: &Approved, outcome: &Result<SignedIn, NotSigned>) {
+    let db = std::slice::from_ref(&approved.candidate.db);
+    match outcome {
+        Ok(_) => log::info(format_args!(
+            "passkey sign-in signed: {site} in {}, {}",
+            named(db),
+            approved.words()
+        )),
+        Err(not_signed) => log_not_signed(site, db, not_signed),
+    }
+}
+
+/// `databases` as the log names them: each quoted, comma-separated.
+fn named(databases: &[String]) -> String {
+    databases
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -358,12 +448,14 @@ mod tests {
     use crate::display_session::DisplaySession;
     use crate::frontends::browser::proto::{Request, Response};
     use crate::frontends::browser::testing::{
-        Fixture, SESSION, origin, passkey_entry, passkey_fixture, requester_in,
+        Fixture, SESSION, origin, passkey_entry, passkey_fixture_confirming, requester_in,
+        unlock_from_file,
     };
     use crate::passkeys::Algorithm;
     use crate::passkeys::testing::verifies;
     use crate::prompt::{PromptOutcome, Question, Step};
     use crate::transport::Departure;
+    use uuid::Uuid;
 
     const CLIENT_DATA: &str = r#"{"type":"webauthn.get","challenge":"AQID","origin":"https://github.com","crossOrigin":false}"#;
 
@@ -394,7 +486,21 @@ mod tests {
         work: Vec<TestEntry>,
         private: Vec<TestEntry>,
     ) -> Fixture {
-        let fx = passkey_fixture(&[("personal", true), ("work", true), ("private", false)]);
+        fixture_confirming(&[], personal, work, private)
+    }
+
+    /// Like [`fixture_with`], with the passkeys of each `(database, site,
+    /// confirm)` approved as `confirm` says.
+    fn fixture_confirming(
+        confirms: &[(&str, &str, Confirm)],
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+        private: Vec<TestEntry>,
+    ) -> Fixture {
+        let fx = passkey_fixture_confirming(
+            &[("personal", true), ("work", true), ("private", false)],
+            confirms,
+        );
         fx.databases.install_for_test("personal", personal);
         fx.databases.install_for_test("work", work);
         fx.databases.install_for_test("private", private);
@@ -1131,7 +1237,17 @@ mod tests {
     /// `personal`, unlocked and holding `personal`, and `work`, locked and
     /// holding `work`, with the cache an unlock of it left.
     fn with_work_locked(personal: Vec<TestEntry>, work: Vec<TestEntry>) -> Fixture {
-        let fx = fixture_with(personal, vec![], vec![]);
+        with_work_locked_confirming(&[], personal, work)
+    }
+
+    /// Like [`with_work_locked`], with the passkeys of each `(database, site,
+    /// confirm)` approved as `confirm` says.
+    fn with_work_locked_confirming(
+        confirms: &[(&str, &str, Confirm)],
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+    ) -> Fixture {
+        let fx = fixture_confirming(confirms, personal, vec![], vec![]);
         fx.lock_holding("work", work);
         fx
     }
@@ -1729,7 +1845,7 @@ mod tests {
     /// What `chosen` brings back for a request for `github.com` when `left` is
     /// the token of the requester, for the tests that look at why nothing was
     /// chosen, which the answer to the browser doesn't say.
-    fn chosen_by(fx: &Fixture, left: &CancelToken) -> Result<Candidate, NotSigned> {
+    fn chosen_by(fx: &Fixture, left: CancelToken) -> Result<Approved, NotSigned> {
         let (candidates, locked) = fx.api.candidates("github.com", &[]);
         let unlockable = fx
             .api
@@ -1740,7 +1856,7 @@ mod tests {
             &candidates,
             &unlockable,
             &requester_in(true),
-            left,
+            || left,
         )
     }
 
@@ -1757,7 +1873,7 @@ mod tests {
         fx.passkey_prompts
             .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
 
-        let outcome = chosen_by(&fx, &CancelToken::any(&[]));
+        let outcome = chosen_by(&fx, CancelToken::any(&[]));
 
         assert!(
             matches!(outcome, Err(NotSigned::NotApproved(Declined::Interrupted))),
@@ -1778,7 +1894,7 @@ mod tests {
         let left = requester.token();
         fx.prompts
             .push(answer(PASSWORD).while_up(move || drop(requester)));
-        let outcome = chosen_by(&fx, &left);
+        let outcome = chosen_by(&fx, left);
         assert!(
             matches!(outcome, Err(NotSigned::RequesterLeft)),
             "{outcome:?}"
@@ -1789,7 +1905,7 @@ mod tests {
         let left = requester.token();
         fx.prompts
             .push(Step::new(PromptOutcome::Cancelled).then(move || drop(requester)));
-        let outcome = chosen_by(&fx, &left);
+        let outcome = chosen_by(&fx, left);
         assert!(
             matches!(outcome, Err(NotSigned::RequesterLeft)),
             "{outcome:?}"
@@ -1798,7 +1914,7 @@ mod tests {
         // The same dismissal, from a requester that stays, hands it back.
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         fx.prompts.push(Step::new(PromptOutcome::Cancelled));
-        let outcome = chosen_by(&fx, &CancelToken::any(&[]));
+        let outcome = chosen_by(&fx, CancelToken::any(&[]));
         assert!(
             matches!(outcome, Err(NotSigned::AnotherAuthenticator)),
             "{outcome:?}"
@@ -1833,5 +1949,650 @@ mod tests {
                 NotSigned::NotUnlocked(_)
             ));
         }
+    }
+
+    // `confirm`: whether a sign-in with one passkey asks (`docs/browser.md` § 8).
+
+    /// `personal`, whose passkeys for `github.com` are approved as `confirm`
+    /// says, and which holds `entries`.
+    fn confirming(confirm: Confirm, entries: Vec<TestEntry>) -> Fixture {
+        fixture_confirming(
+            &[("personal", "github.com", confirm)],
+            entries,
+            vec![],
+            vec![],
+        )
+    }
+
+    /// Like [`confirming`], with `personal` unlocked from its file, so that
+    /// another unlock of it ([`Fixture::unlock`]) finds the same passkeys.
+    fn confirming_from_its_file(confirm: Confirm, entries: Vec<TestEntry>) -> Fixture {
+        let fx = passkey_fixture_confirming(
+            &[("personal", true), ("work", true), ("private", false)],
+            &[("personal", "github.com", confirm)],
+        );
+        fx.unlock_file_holding("personal", entries);
+        fx.databases.install_for_test("work", vec![]);
+        fx
+    }
+
+    /// A lock of `personal`, then an unlock of its file.
+    fn lock_and_unlock_again(fx: &Fixture) {
+        fx.databases.lock("personal").expect("configured");
+        fx.unlock("personal");
+    }
+
+    /// Whatever `confirm` says, a request answered with an assertion has the
+    /// five parts and a signature that verifies, and `"never"` signs without
+    /// asking.
+    #[test]
+    fn a_site_that_never_asks_is_signed_in_with_no_prompt_for_each_algorithm() {
+        for algorithm in [Algorithm::Es256, Algorithm::EdDsa, Algorithm::Rs256] {
+            let fx = confirming(
+                Confirm::Never,
+                vec![passkey_entry("alice", "github.com", "the-id", algorithm)],
+            );
+
+            let signed = sign_in(&fx, &request()).expect("signed");
+
+            assert!(fx.passkey_prompts.shown().is_empty());
+            assert_eq!(signed.client_data, CLIENT_DATA.as_bytes());
+            assert_eq!(signed.credential_id, b"the-id");
+            assert_eq!(signed.user_handle, b"user-handle");
+            assert_eq!(
+                signed.authenticator_data[..32],
+                Sha256::digest(b"github.com")[..]
+            );
+            assert!(
+                verifies(algorithm, &signed_bytes(&signed), &signed.signature),
+                "{algorithm}"
+            );
+        }
+    }
+
+    /// `"always"`, set or not, asks every time.
+    #[test]
+    fn a_site_that_always_asks_asks_every_time() {
+        for fx in [
+            fixture_with(vec![github("alice", "id")], vec![], vec![]),
+            confirming(Confirm::Always, vec![github("alice", "id")]),
+        ] {
+            fx.passkey_prompts.push(picked(0));
+            fx.passkey_prompts.push(picked(0));
+
+            sign_in(&fx, &request()).expect("signed");
+            sign_in(&fx, &request()).expect("signed again");
+
+            assert_eq!(fx.passkey_prompts.shown().len(), 2);
+        }
+    }
+
+    /// `"once"` asks the first time, and then the approval holds.
+    #[test]
+    fn a_site_that_asks_once_asks_the_first_time_and_signs_with_no_prompt_after() {
+        let fx = confirming(Confirm::Once, vec![github("alice", "id")]);
+        fx.passkey_prompts.push(picked(0));
+
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        let signed = sign_in(&fx, &request()).expect("signed with no prompt");
+        sign_in(&fx, &request()).expect("signed with no prompt again");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+        assert!(verifies(
+            Algorithm::Es256,
+            &signed_bytes(&signed),
+            &signed.signature
+        ));
+    }
+
+    /// Only an `Allow` is an approval: a refusal, another authenticator and a
+    /// prompt that failed keep nothing, and the next sign-in asks.
+    #[test]
+    fn a_site_that_asks_once_keeps_nothing_of_an_approval_that_was_not_given() {
+        let fx = confirming(Confirm::Once, vec![github("alice", "id")]);
+        for step in [
+            picked(2),
+            picked(1),
+            Step::new(PromptOutcome::TimedOut),
+            Step::fails(),
+        ] {
+            fx.passkey_prompts.push(step);
+            assert!(sign_in(&fx, &request()).is_err());
+        }
+        assert_eq!(fx.passkey_prompts.shown().len(), 4);
+
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 5);
+
+        sign_in(&fx, &request()).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 5);
+    }
+
+    /// An approval is for the passkey approved, not for the site's others, and
+    /// not for another site.
+    #[test]
+    fn an_approval_under_once_is_for_one_passkey_of_one_site() {
+        let fx = fixture_confirming(
+            &[
+                ("personal", "github.com", Confirm::Once),
+                ("personal", "example.org", Confirm::Once),
+            ],
+            vec![
+                github("alice", "id-a"),
+                github("alice-ci", "id-b"),
+                passkey_entry("carol", "example.org", "id-c", Algorithm::Es256),
+            ],
+            vec![],
+            vec![],
+        );
+        let only = |site: &str, id: &[u8]| {
+            request_at(
+                &format!("https://{site}"),
+                &format!("https://{site}"),
+                site,
+                &[id],
+            )
+        };
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &only("github.com", b"id-a")).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        sign_in(&fx, &only("github.com", b"id-a")).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        // Another passkey of the site asks, and so does another site's.
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &only("github.com", b"id-b")).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &only("example.org", b"id-c")).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 3);
+    }
+
+    /// A site with no override of its own is `"always"`, whatever another
+    /// site's override says.
+    #[test]
+    fn a_site_that_has_no_override_asks_every_time() {
+        let fx = fixture_confirming(
+            &[("personal", "github.com", Confirm::Never)],
+            vec![passkey_entry(
+                "carol",
+                "example.org",
+                "id-c",
+                Algorithm::Es256,
+            )],
+            vec![],
+            vec![],
+        );
+        let example = request_at(
+            "https://example.org",
+            "https://example.org",
+            "example.org",
+            &[],
+        );
+        fx.passkey_prompts.push(picked(0));
+        fx.passkey_prompts.push(picked(0));
+
+        sign_in(&fx, &example).expect("signed");
+        sign_in(&fx, &example).expect("signed");
+
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+    }
+
+    /// A pick from the account prompt is an approval too: with `"once"` it is
+    /// kept for the passkey picked, and for it alone.
+    #[test]
+    fn an_account_picked_from_the_prompt_is_kept_under_once() {
+        let fx = confirming(
+            Confirm::Once,
+            vec![github("alice", "id-a"), github("alice-ci", "id-b")],
+        );
+        let only = |id: &[u8]| {
+            request_at(
+                "https://github.com",
+                "https://github.com",
+                "github.com",
+                &[id],
+            )
+        };
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(
+            fx.passkey_prompts.shown(),
+            ["Sign in to github.com with which account?"]
+        );
+
+        sign_in(&fx, &only(b"id-a")).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &only(b"id-b")).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+    }
+
+    /// The approval ends with the lock of its database: after a lock and an
+    /// unlock of the same file, whose passkey is the same one, the sign-in
+    /// asks. A lock of another database leaves it.
+    #[test]
+    fn an_approval_under_once_ends_with_the_lock_of_its_database() {
+        let fx = confirming_from_its_file(Confirm::Once, vec![github("alice", "id")]);
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        sign_in(&fx, &request()).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        fx.databases.lock("work").expect("configured");
+        sign_in(&fx, &request()).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        lock_and_unlock_again(&fx);
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+        sign_in(&fx, &request()).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+    }
+
+    /// A lock and an unlock after the user answered, before the signature, refuse
+    /// the sign-in, and the approval is not kept in the unlock it was not given
+    /// in: the next sign-in asks.
+    #[test]
+    fn an_approval_that_comes_as_its_database_is_locked_and_unlocked_is_not_kept() {
+        let fx = confirming_from_its_file(Confirm::Once, vec![github("alice", "id")]);
+        let databases = Arc::clone(&fx.databases);
+        fx.passkey_prompts.push(picked(0).then(move || {
+            databases.lock("personal").expect("configured");
+            unlock_from_file(&databases, "personal");
+        }));
+        assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
+        assert!(!fx.api.candidates("github.com", &[]).0[0].approved_earlier);
+
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 2);
+    }
+
+    /// Several passkeys are a choice, and a choice is always asked, whatever
+    /// each one's `confirm` says, and with `"once"` whether or not one of them
+    /// was approved.
+    #[test]
+    fn several_passkeys_are_asked_whatever_their_confirm() {
+        for confirm in [Confirm::Never, Confirm::Once, Confirm::Always] {
+            let fx = confirming(
+                confirm,
+                vec![github("alice", "id-a"), github("alice-ci", "id-b")],
+            );
+            fx.passkey_prompts.push(picked(0));
+            fx.passkey_prompts.push(picked(1));
+
+            sign_in(&fx, &request()).expect("signed");
+            sign_in(&fx, &request()).expect("signed");
+
+            assert_eq!(
+                fx.passkey_prompts.shown(),
+                [
+                    "Sign in to github.com with which account?",
+                    "Sign in to github.com with which account?"
+                ],
+                "{confirm}"
+            );
+        }
+    }
+
+    /// A passkey approved under `"once"` beside another is still a choice: the
+    /// approval is for signing in with it alone, and the user is asked which.
+    #[test]
+    fn an_approved_passkey_beside_another_is_still_asked_about() {
+        let fx = confirming(
+            Confirm::Once,
+            vec![github("alice", "id-a"), github("alice-ci", "id-b")],
+        );
+        let only_a = request_at(
+            "https://github.com",
+            "https://github.com",
+            "github.com",
+            &[b"id-a"],
+        );
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &only_a).expect("signed");
+        sign_in(&fx, &only_a).expect("signed with no prompt");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+
+        fx.passkey_prompts.push(picked(1));
+        let signed = sign_in(&fx, &request()).expect("signed");
+
+        assert_eq!(signed.credential_id, b"id-b");
+        assert_eq!(
+            fx.passkey_prompts.shown()[1],
+            "Sign in to github.com with which account?"
+        );
+    }
+
+    /// An allow list that leaves one passkey leaves a passkey that is alone,
+    /// and its `confirm` applies.
+    #[test]
+    fn an_allow_list_that_leaves_one_passkey_leaves_its_confirm_to_apply() {
+        let fx = confirming(
+            Confirm::Never,
+            vec![github("alice", "id-a"), github("alice-ci", "id-b")],
+        );
+        let allowing = request_at(
+            "https://github.com",
+            "https://github.com",
+            "github.com",
+            &[b"id-b"],
+        );
+
+        let signed = sign_in(&fx, &allowing).expect("signed with no prompt");
+
+        assert_eq!(signed.credential_id, b"id-b");
+        assert!(fx.passkey_prompts.shown().is_empty());
+    }
+
+    /// A locked database on offer is a choice too: it makes a passkey whose
+    /// site never asks go to the account prompt, which has the unlock line.
+    #[test]
+    fn a_locked_database_on_offer_makes_a_site_that_never_asks_ask() {
+        let fx = with_work_locked_confirming(
+            &[("personal", "github.com", Confirm::Never)],
+            vec![github("alice", "id")],
+            vec![github("bob", "work-id")],
+        );
+        fx.passkey_prompts.push(picked(0));
+
+        let signed = sign_in(&fx, &request()).expect("signed");
+
+        assert_eq!(signed.credential_id, b"id");
+        let question = &fx.passkey_prompts.shown_questions()[0];
+        assert_eq!(
+            question.choices,
+            [
+                "alice [personal]",
+                "Unlock work",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+        assert!(is_locked(&fx, "work"));
+    }
+
+    /// After an unlock on demand `confirm` applies as for an unlocked database:
+    /// the unlock approved nothing, so `"never"` signs as soon as the password
+    /// is typed and `"once"` and `"always"` ask.
+    #[test]
+    fn after_an_unlock_on_demand_confirm_applies_as_for_an_unlocked_database() {
+        for (confirm, asks) in [
+            (Confirm::Never, false),
+            (Confirm::Once, true),
+            (Confirm::Always, true),
+        ] {
+            let fx = with_work_locked_confirming(
+                &[("work", "github.com", confirm)],
+                vec![],
+                vec![github("alice", "work-id")],
+            );
+            fx.prompts.push(answer(PASSWORD));
+            if asks {
+                fx.passkey_prompts.push(picked(0));
+            }
+
+            let signed = sign_in(&fx, &request()).expect("signed");
+
+            assert_eq!(signed.credential_id, b"work-id", "{confirm}");
+            assert_eq!(
+                fx.prompts.shown(),
+                ["Unlock database work to sign in to github.com?"]
+            );
+            assert_eq!(
+                fx.passkey_prompts.shown(),
+                if asks {
+                    vec![r#"Approve sign-in to github.com as "alice"?"#]
+                } else {
+                    vec![]
+                },
+                "{confirm}"
+            );
+            assert!(!is_locked(&fx, "work"));
+        }
+    }
+
+    /// The approval given after an unlock on demand is kept for the unlock it
+    /// was given in, under `"once"`.
+    #[test]
+    fn the_approval_after_an_unlock_on_demand_is_kept_under_once() {
+        let fx = with_work_locked_confirming(
+            &[("work", "github.com", Confirm::Once)],
+            vec![],
+            vec![github("alice", "work-id")],
+        );
+        fx.prompts.push(answer(PASSWORD));
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+
+        sign_in(&fx, &request()).expect("signed with no prompt");
+
+        assert_eq!(fx.prompts.shown().len(), 1);
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+    }
+
+    /// A dismissed unlock prompt that was the first question is still
+    /// `another_authenticator` whatever the site's `confirm` says, and one
+    /// dismissed after the user picked its line is still a refusal.
+    #[test]
+    fn dismissing_an_unlock_is_the_same_whatever_confirm_says() {
+        for confirm in [Confirm::Always, Confirm::Once, Confirm::Never] {
+            let fx = with_work_locked_confirming(
+                &[("work", "github.com", confirm)],
+                vec![],
+                vec![github("alice", "work-id")],
+            );
+            fx.prompts.push(Step::new(PromptOutcome::Cancelled));
+            assert_eq!(
+                sign_in(&fx, &request()).err(),
+                Some(Error::AnotherAuthenticator),
+                "{confirm}"
+            );
+            assert!(fx.passkey_prompts.shown().is_empty());
+
+            let fx = with_work_locked_confirming(
+                &[
+                    ("personal", "github.com", confirm),
+                    ("work", "github.com", confirm),
+                ],
+                vec![github("alice", "id")],
+                vec![github("bob", "work-id")],
+            );
+            fx.passkey_prompts.push(picked(1));
+            fx.prompts.push(Step::new(PromptOutcome::Cancelled));
+            assert_eq!(
+                sign_in(&fx, &request()).err(),
+                Some(Error::Refused),
+                "{confirm}"
+            );
+        }
+    }
+
+    /// A sign-in the user was asked about is activity; one that asked nothing
+    /// is not, whether `"never"`, or `"once"` and approved already.
+    #[test]
+    fn only_a_sign_in_that_asked_is_activity() {
+        let at = Moment::now() + Duration::from_secs(60);
+
+        let fx = confirming(Confirm::Never, vec![github("alice", "id")]);
+        let before = idle_left(&fx, at);
+        std::thread::sleep(Duration::from_millis(5));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(idle_left(&fx, at), before);
+
+        let fx = confirming(Confirm::Once, vec![github("alice", "id")]);
+        let before = idle_left(&fx, at);
+        std::thread::sleep(Duration::from_millis(5));
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        let asked = idle_left(&fx, at);
+        assert!(asked > before);
+        std::thread::sleep(Duration::from_millis(5));
+        sign_in(&fx, &request()).expect("signed with no prompt");
+        assert_eq!(idle_left(&fx, at), asked);
+    }
+
+    /// A requester is watched only for a prompt to end, and a sign-in that
+    /// asks nothing has none: the token is never made, whether the site never
+    /// asks or has been approved already, and so a requester that has left is
+    /// signed for all the same.
+    #[test]
+    fn a_sign_in_that_asks_nothing_watches_no_requester() {
+        let asked_for = std::cell::Cell::new(0);
+        let watch = || {
+            asked_for.set(asked_for.get() + 1);
+            CancelToken::any(&[])
+        };
+
+        let never = confirming(Confirm::Never, vec![github("alice", "id")]);
+        assert!(
+            never
+                .api
+                .passkey_sign_in(&request(), &requester_in(true), watch)
+                .is_ok()
+        );
+        assert_eq!(asked_for.get(), 0);
+
+        let once = confirming(Confirm::Once, vec![github("alice", "id")]);
+        once.passkey_prompts.push(picked(0));
+        assert!(
+            once.api
+                .passkey_sign_in(&request(), &requester_in(true), watch)
+                .is_ok()
+        );
+        assert_eq!(asked_for.get(), 1);
+        assert!(
+            once.api
+                .passkey_sign_in(&request(), &requester_in(true), watch)
+                .is_ok()
+        );
+        assert_eq!(asked_for.get(), 1);
+    }
+
+    /// The gate comes first, for a site that never asks as for any: a request
+    /// off the desktop is `no_display`, and nothing is signed.
+    #[test]
+    fn a_site_that_never_asks_is_not_signed_for_a_requester_off_the_desktop() {
+        let fx = confirming(Confirm::Never, vec![github("alice", "id")]);
+        let (_requester, connection) = UnixStream::pair().expect("a pair");
+        let departure = Departure::new(&connection);
+
+        let response = fx.api.handle(
+            &Request::PasskeySignIn(request()),
+            &requester_in(false),
+            &departure,
+        );
+
+        assert_eq!(response, Response::Error(Error::NoDisplay));
+        assert!(fx.passkey_prompts.shown().is_empty());
+    }
+
+    /// A silent decision is checked at the signature like any other: a lock
+    /// between the two refuses it.
+    #[test]
+    fn a_lock_between_a_silent_decision_and_the_signature_refuses_it() {
+        let fx = confirming(Confirm::Never, vec![github("alice", "id")]);
+        let approved = chosen_by(&fx, CancelToken::any(&[])).expect("chosen");
+        assert!(!approved.on_screen);
+
+        fx.databases.lock("personal").expect("configured");
+
+        let outcome = fx.api.signed(&approved, client_data());
+        assert!(matches!(outcome, Err(NotSigned::Locked)));
+    }
+
+    fn client_data() -> ClientData {
+        ClientData::new(&[1, 2, 3], &origin("https://github.com"))
+    }
+
+    /// The first passkey of `fx`'s `github.com` as an approval with `confirm`
+    /// and `on_screen`.
+    fn approval(fx: &Fixture, confirm: Confirm, on_screen: bool) -> Approved {
+        let mut candidate = fx.api.candidates("github.com", &[]).0.remove(0);
+        candidate.confirm = confirm;
+        Approved {
+            candidate,
+            on_screen,
+        }
+    }
+
+    fn is_kept(fx: &Fixture, approved: &Approved) -> bool {
+        let open = fx.databases.open("personal").expect("unlocked");
+        fx.api
+            .passkey_approvals
+            .holds(&open, &approved.candidate.passkey)
+    }
+
+    /// What a signed sign-in leaves: an answered one is activity, and kept if
+    /// its `confirm` is `"once"`; one that asked nothing leaves nothing; and a
+    /// signature that failed leaves nothing either.
+    #[test]
+    fn what_a_signed_sign_in_leaves_in_the_database() {
+        let at = Moment::now() + Duration::from_secs(60);
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let before = idle_left(&fx, at);
+
+        for (confirm, on_screen, kept, activity) in [
+            (Confirm::Once, false, false, false),
+            (Confirm::Never, false, false, false),
+            (Confirm::Always, true, false, true),
+            (Confirm::Never, true, false, true),
+            (Confirm::Once, true, true, true),
+        ] {
+            let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+            let approved = approval(&fx, confirm, on_screen);
+            let before = idle_left(&fx, at);
+            std::thread::sleep(Duration::from_millis(5));
+
+            fx.api.signed(&approved, client_data()).expect("signed");
+
+            assert_eq!(
+                is_kept(&fx, &approved),
+                kept,
+                "{confirm} on screen: {on_screen}"
+            );
+            assert_eq!(
+                idle_left(&fx, at) > before,
+                activity,
+                "{confirm} on screen: {on_screen}"
+            );
+        }
+
+        // A passkey whose entry is gone can't sign: nothing is kept or touched.
+        std::thread::sleep(Duration::from_millis(5));
+        let mut approved = approval(&fx, Confirm::Once, true);
+        approved.candidate.passkey.entry = Uuid::new_v4();
+        let outcome = fx.api.signed(&approved, client_data());
+        assert!(matches!(outcome, Err(NotSigned::SigningFailed)));
+        assert!(!is_kept(&fx, &approved));
+        assert_eq!(idle_left(&fx, at), before);
+    }
+
+    /// The log says how a sign-in was approved, in words that are the config's
+    /// and nothing of the vault's.
+    #[test]
+    fn the_log_says_how_a_sign_in_was_approved() {
+        let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
+        let approval = |confirm, on_screen| approval(&fx, confirm, on_screen);
+
+        assert_eq!(
+            approval(Confirm::Always, true).words(),
+            "approved on screen"
+        );
+        assert_eq!(approval(Confirm::Once, true).words(), "approved on screen");
+        assert_eq!(
+            approval(Confirm::Never, false).words(),
+            r#"not asked (confirm = "never")"#
+        );
+        assert_eq!(
+            approval(Confirm::Once, false).words(),
+            r#"not asked (confirm = "once")"#
+        );
     }
 }

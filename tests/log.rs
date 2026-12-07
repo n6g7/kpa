@@ -425,6 +425,78 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
     }
 }
 
+/// A passkey sign-in that asked nothing is logged at `info` with the setting
+/// that said so, and one the user approved says it was approved on screen, a
+/// `"once"` one included. Never the account, the entry's title, a credential
+/// id or a user handle.
+#[test]
+fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use kpa::config::Confirm;
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let passkeys = [
+        passkey("ACCOUNT-NEVER", "never.example", "ID-NEVER"),
+        passkey("ACCOUNT-ONCE", "once.example", "ID-ONCE"),
+    ];
+    let setup = Setup::locked_confirming(
+        &passkeys,
+        &[],
+        &[],
+        &[
+            ("personal", "never.example", Confirm::Never),
+            ("personal", "once.example", Confirm::Once),
+        ],
+    );
+    let origin = |site: &str| format!("https://{site}");
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        setup.answer("Allow");
+        for site in ["never.example", "once.example", "once.example"] {
+            assert_eq!(setup.sign_in(&origin(site), site, &[])["ok"], true);
+        }
+    });
+
+    let signed: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in signed"))
+        .collect();
+    assert_eq!(signed.len(), 3, "{log}");
+    for (line, words) in signed.iter().zip([
+        "never.example in \"personal\", not asked (confirm = \"never\")",
+        "once.example in \"personal\", approved on screen",
+        "once.example in \"personal\", not asked (confirm = \"once\")",
+    ]) {
+        assert!(line.contains(" INFO  "), "{line}");
+        assert!(
+            line.ends_with(&format!("passkey sign-in signed: {words}")),
+            "{line}"
+        );
+    }
+    for secret in [
+        "ACCOUNT-NEVER",
+        "ACCOUNT-ONCE",
+        "Entry of",
+        "ID-NEVER",
+        "ID-ONCE",
+        "user-handle",
+        &URL_SAFE_NO_PAD.encode("ID-NEVER"),
+        &URL_SAFE_NO_PAD.encode("ID-ONCE"),
+        &URL_SAFE_NO_PAD.encode(passkeys[0].user_handle()),
+        &URL_SAFE_NO_PAD.encode(passkeys[1].user_handle()),
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
 /// What the capture holds so far: stderr is the capture's file while a body
 /// runs, and reading it again from `/proc` shows what has been written to it.
 fn logged_so_far() -> String {

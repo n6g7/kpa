@@ -16,9 +16,10 @@ leaves only for a requester on the desktop, while the display session is
 active and unlocked, and a fill asks nothing more of the user than a
 `copy` does. A locked database is unlocked on demand, on screen. The same
 socket signs a page in to a site with a passkey a database holds, once the
-user has approved it on screen, and unlocks a locked database that holds one
-first (§ 7.5). The extension sends that request for a user who turns passkeys
-on in its settings (§ 6.5).
+user has approved it on screen unless the site's `confirm` says otherwise
+(§ 8), and unlocks a locked database that holds one first (§ 7.5). The
+extension sends that request for a user who turns passkeys on in its settings
+(§ 6.5).
 
 ## 1. Overview
 
@@ -57,7 +58,8 @@ on in its settings (§ 6.5).
 - **Optional passkey sign-in.** With the second switch of the settings turned
   on, the extension takes a page's request to sign in with a passkey from a
   site's button. kpa signs it for a site it holds a passkey for, once the user
-  approves it on screen, and offers to unlock a locked database that holds one.
+  approves it on screen unless the site's `confirm` says otherwise (§ 8), and
+  offers to unlock a locked database that holds one.
   Every other request stays the browser's (§ 6.5).
 - **Every database serves logins unless it opts out** with
   `serve_logins = false` (§ 8).
@@ -640,8 +642,12 @@ does.
 - kpa keeps nothing per fill, so a lock has nothing of the browser front
   end's to end but an unlock prompt and an approval prompt (§ 7.5).
 - A passkey sign-in counts as activity for its database when the user
-  approved it on screen and it was signed. A refusal, a request handed back
-  to the browser and an approval that wasn't answered don't.
+  approved it on screen and it was signed: they answered the approval or
+  picked an account. A sign-in that asked nothing doesn't (a site whose
+  `confirm` is `"never"`, or `"once"` and approved already; § 8), nor does a
+  refusal, a request handed back to the browser or an approval that wasn't
+  answered: nothing that can reach the socket keeps a database unlocked
+  without a person answering.
 - A fill is logged at `info` as a copy is: the fields, the entry's title
   and the database (`filled username, password of "Shop" from "personal"`),
   the entry's uuid standing in for a protected title. The site isn't
@@ -654,8 +660,10 @@ does.
 - A passkey sign-in that was signed is logged at `info`, and one refused
   after a prompt was up at `warn`, each with the site's id, the databases and
   how it ended (`passkey sign-in signed: github.com in "personal", approved on
-  screen`). The databases are the one that signed, or all that were on offer,
-  the unlocked ones and the locked ones, when none did; a refusal says how an
+  screen`, or, where the site's `confirm` didn't ask, `passkey sign-in signed:
+  github.com in "personal", not asked (confirm = "never")`). The databases are
+  the one that signed, or all that were on offer, the unlocked ones and the
+  locked ones, when none did; a refusal says how an
   unlock ended as the popup's failure is logged (`unlock timed out`, `unlock
   failed: WrongCredentials { db: "work" }`), or that the database held no
   passkey for the site once unlocked. The site is the one thing of a sign-in
@@ -1162,8 +1170,11 @@ others don't, so a requester that closes its connection ends none of them:
 an `unlock`'s prompt outlives its requester, and an answer still unlocks the
 database. A
 requester kpa can't watch, for want of a descriptor or a thread, counts as
-having left: its `passkey_sign_in` is refused with no prompt, and a `warn`
-says why. So a `passkey_sign_in` driven by hand through a tool that closes
+having left: a `passkey_sign_in` that would raise a prompt is refused with no
+prompt, and a `warn` says why. One that raises none (a site whose `confirm`
+doesn't ask, § 7.5 step 5) doesn't watch its requester, since there is no
+prompt to end: it is signed for a requester that has left, whose answer goes
+nowhere. So a `passkey_sign_in` driven by hand through a tool that closes
 its end for writing at the end of its input (`socat` reading from a pipe)
 is refused at once: the tool has to keep its input open until it has the
 answer.
@@ -1183,7 +1194,8 @@ reasons:
 - **It is all the extension can reach.** The host relays without reading (§
   7.2), so whatever the socket answers, the extension can ask: on the browser
   socket, a site's logins, a search, a fill, an unlock and a passkey sign-in,
-  which kpa signs only once the user has approved it on screen. A search
+  which kpa signs only once the user has approved it on screen, or the site's
+  `confirm` doesn't ask for that (§ 7.5). A search
   answers at most 20 entries of the unlocked databases that serve logins for a
   typed query, with what the popup shows of each: no title or username the user
   marked protected, no URL of theirs but its host when it matches the page, and
@@ -1362,9 +1374,13 @@ this order:
 5. **The approval**, on screen only, by `passkeys.confirm_prompt` (§ 8), a
    dmenu-style program given the choices on stdin, one per line, which prints
    the one chosen. What is asked first depends on what there is:
-   - One candidate and nothing on offer: `Approve sign-in to github.com as
-     "alice"?`, with the lines `Allow`, `Use another authenticator` and
-     `Deny`.
+   - One candidate and nothing on offer: it depends on its site's `confirm`
+     (§ 8). With `"always"`, or `"once"` when the user hasn't approved this
+     passkey since its database was unlocked, kpa asks `Approve sign-in to
+     github.com as "alice"?`, with the lines `Allow`, `Use another
+     authenticator` and `Deny`. With `"never"`, or `"once"` and approved
+     already, it asks nothing and goes to step 8, and watches no requester
+     (§ 7.3), since there is no prompt to end.
    - One locked database and no candidate: no choice to make, so the first
      question is its unlock prompt (step 6).
    - Otherwise a choice: `Sign in to github.com with which account?`, with a
@@ -1372,6 +1388,15 @@ this order:
      database on offer, then `Use another authenticator` and `Deny`. A
      locked database's line names it, since kpa can't name an account it
      can't read.
+
+   A choice is always asked, whatever the passkeys' `confirm`: choosing is the
+   question. So a site that is `"never"` asks while another of its passkeys is
+   in a locked database that is on offer, and while two accounts can answer. An
+   account picked is approved, and with `"once"` the approval is kept for that
+   passkey until its database locks. A sign-in that asks nothing has no
+   `Use another authenticator` line, since no prompt shows one: for a site
+   whose passkey is on a hardware key or a phone too, the override has to go
+   for the browser to be asked (§ 8).
 
    At most 20 accounts are listed, the first in config order and then entry
    order: a longer list would be no use to choose from, and every line goes to
@@ -1423,19 +1448,27 @@ this order:
 7. **After the unlock** the request goes on with that database's passkeys
    alone, read as in step 3. The account the first question listed, if it
    listed any, is dropped: the user said the account is in the database they
-   unlocked. One passkey is an approval and several are a choice, asked as in
-   step 5, with no `Unlock` line. The unlock approved nothing. A database that
+   unlocked. One passkey is an approval, or goes to step 8 with no question
+   where its `confirm` doesn't ask, and several are a choice, asked as in
+   step 5, with no `Unlock` line. The unlock approved nothing: a `"once"`
+   passkey asks, since nothing of it was approved in an unlock that has just
+   begun, and a `"never"` passkey is signed with as soon as the password is
+   typed. A database that
    holds none for the site, as when its cache listed a passkey the vault has
    lost, is `refused`: the user typed a password for it, and the browser's own
    dialog after that would be a second surprise. The unlock rewrote the cache,
    so the next request doesn't offer it again.
 8. **The signature**, in the unlock the passkey was found in: if the
    database was locked since, or locked and unlocked again, the answer is
-   `refused` and nothing is signed. The assertion is the credential id, the
+   `refused` and nothing is signed. A sign-in the user approved on screen
+   counts as activity (§ 5.7) and, with `confirm = "once"`, is kept for that
+   passkey in the same hold of the database that signs, so an approval can't be
+   kept in an unlock it wasn't given in. The assertion is the credential id, the
    authenticator data (the SHA-256 of the site, the flags and a signature
    counter of 0), the signature and the user handle. User presence and user
    verification are set on every sign-in: kpa's basis is the unlocked
-   database and the approval. Backup eligibility and backup state are the
+   database and the approval, or the site's `confirm` where it asks for none.
+   Backup eligibility and backup state are the
    entry's (`KPEX_PASSKEY_FLAG_BE` and `KPEX_PASSKEY_FLAG_BS`, `1` or `true`
    in any case sets one, a missing attribute sets it too, and a passkey is
    only backed up if it can be). The signature is ASN.1 DER for ES256, the
@@ -1507,9 +1540,11 @@ says that none are known, where no file says that nothing is.
 | Setting | Where | Default | Meaning |
 | --- | --- | --- | --- |
 | `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
-| `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen (§ 7.5) |
+| `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen unless a site's `confirm` says otherwise (§ 7.5) |
 | `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The approval program, dmenu style (§ 7.5) |
 | `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
+| `relying_party` | `[[database.passkey]]` | required | The site's id the override is for, as `kpa passkeys` prints it: in lower case, as a page's host is. Matched byte for byte, and within this database only |
+| `confirm` | `[[database.passkey]]` | `"always"` | When a sign-in with the site's passkeys in this database asks: `"always"`, `"once"` or `"never"` |
 
 ```toml
 [passkeys]
@@ -1520,21 +1555,40 @@ name = "personal"
 path = "~/vaults/personal.kdbx"
 serve_passkeys = true       # also sign in to sites with its passkeys
 
+  [[database.passkey]]
+  relying_party = "git.example.org"
+  confirm = "once"          # one approval per unlock, then it signs in at once
+
 [[database]]
 name = "work"
 path = "~/vaults/work.kdbx"
 serve_logins = false        # never offered or filled in a browser
 ```
 
-An unknown key in `[[database]]` or `[passkeys]` is a config error naming it:
-a misspelt `serve_logins` would otherwise serve the database it was meant to
-keep out. `serve_logins` and `serve_passkeys` are apart: a database can serve
-either, both or neither. When every database sets `serve_logins = false` and
-none sets `serve_passkeys = true`, kpa opens no browser socket. Without
-`passkeys.confirm_prompt`, `kpa serve` refuses to start once a database sets
-`serve_passkeys`. The unlock a sign-in raises for a locked database asks with
-`password_prompt` and ends after `password_prompt_timeout`, as every unlock
-does. [`config.example.toml`](../config.example.toml) documents the keys.
+An unknown key in `[[database]]`, `[[database.passkey]]` or `[passkeys]` is a
+config error naming it: a misspelt `serve_logins` would otherwise serve the
+database it was meant to keep out. `serve_logins` and `serve_passkeys` are
+apart: a database can serve either, both or neither. When every database sets
+`serve_logins = false` and none sets `serve_passkeys = true`, kpa opens no
+browser socket. Without `passkeys.confirm_prompt`, `kpa serve` refuses to start
+once a database sets `serve_passkeys`. The unlock a sign-in raises for a locked
+database asks with `password_prompt` and ends after `password_prompt_timeout`,
+as every unlock does. [`config.example.toml`](../config.example.toml) documents
+the keys.
+
+`"always"`: every sign-in asks. `"once"`: the first sign-in with a passkey after
+each unlock asks, and the approval holds until the database locks; it is for
+that passkey, not for the site's other accounts. `"never"`: no sign-in with it
+asks. Where there is a choice to make (several accounts, or a locked database
+on offer beside one) kpa asks whatever `confirm` says, so the setting changes
+something only where one passkey can answer. A sign-in that asks nothing is
+signed with at once and doesn't reset the database's idle timer. It also has no
+`Use another authenticator` line: a site whose passkey is on a hardware key too
+has to be left to the browser by removing its override, or, for `"once"`, after
+the database locks. Databases that don't set `serve_passkeys` can't have
+overrides. A `relying_party` given twice in one database, one that isn't a host
+name in lower case, and overrides under a database that doesn't set
+`serve_passkeys` are config errors naming the database.
 
 ## 9. Installing
 
@@ -1715,7 +1769,9 @@ installed. kpa doesn't support them.
 | Turning the badge off, or taking the permissions back in the browser | The content script stops and every badge goes |
 | Turning on `Sign in with passkeys from kpa` in the extension's settings | The browser asks to allow the extension to read and change every site, unless the badge has that access already. Pages that are open take effect when they next load |
 | Pressing a site's "sign in with a passkey" button, for a site kpa holds a passkey for | kpa asks on screen, `Approve sign-in to example.com as "alice"?`. Allow signs the page in; Deny is the error a declined request gets |
-| The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
+| The same, for a site with `confirm = "once"`, after its first approval in this unlock | The page is signed in with no prompt, until the database locks |
+| The same, for a site with `confirm = "never"` | The page is signed in with no prompt. kpa asks only if the site has another account in an unlocked database, or a passkey in a locked one |
+| The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above, unless the site's `confirm` says it needs none. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
 | The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
 | Turning passkeys off, or taking the permissions back in the browser | The scripts are unregistered, and the pages that are open leave their requests to the browser |
 | An `http` page of a site saved as `https` | No login is offered |
@@ -1747,7 +1803,8 @@ everything it can do to the fields the extension reads and fills.
   response on any socket carries a secret.
 - **The extension reaches only what the socket speaks** (G-16.1): a site's
   logins, a search, a fill, an unlock and a passkey sign-in, which kpa signs
-  only after the user approves it on screen. It can't `list`, `copy` or
+  only after the user approves it on screen, unless the site's `confirm` says
+  otherwise (§ 8). It can't `list`, `copy` or
   `ssh_approve`, and can't reach a database that opts out, even once a page
   has taken it over.
 - **A page gets only what is filled into it**, after a pick on its own tab
@@ -1770,8 +1827,9 @@ everything it can do to the fields the extension reads and fills.
   on screen only, for a requester on the desktop while the display session is
   active and unlocked.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
-  unlock prompt and an approval prompt in flight. The answer's buffers in kpa
-  and in the host are zeroized.
+  unlock prompt and an approval prompt in flight, and the approvals kept under
+  `confirm = "once"` (§ 8). The answer's buffers in kpa and in the host are
+  zeroized.
 - **Nothing persisted** (G-4). The extension stores on disk only the
   badge's setting (§ 5.8) and passkeys' (§ 6.5) and keeps in memory, for five
   minutes, only the
@@ -1818,8 +1876,9 @@ everything it can do to the fields the extension reads and fills.
   can call `navigator.credentials.get` as often as it likes, and the extension
   asks kpa for at most two requests a second of a tab, each answered
   `not_found` unless kpa holds a passkey for the site. kpa signs only for a site
-  it holds a passkey for and the user approves on screen, and the origin it signs
-  for is the browser's, never the page's (§ 6.5). A page can tell the extension
+  it holds a passkey for, and asks the user on screen unless the site's
+  `confirm` says otherwise (§ 8); the origin it signs for is the browser's,
+  never the page's (§ 6.5). A page can tell the extension
   is installed: the scripts it replaces `get` with aren't the browser's own.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
@@ -1837,7 +1896,7 @@ subsystem.
 
 | Subsystem | Is | Uses |
 | --- | --- | --- |
-| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
+| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `config`, `paths` |
 
 ```
 src/
@@ -1853,7 +1912,9 @@ src/
     unlock.rs           the unlock from the popup and its message, and the unlock on screen a
                         passkey sign-in shares
     passkeys/           the passkey sign-in: the site check, the client data, the candidates,
-                        the locked databases on offer, the prompts and the flow
+                        the locked databases on offer, the prompts, the flow, and
+                        `approvals.rs`, the `"once"` approvals and the observer that drops
+                        them
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register.rs         the host manifests, and the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
@@ -1894,10 +1955,19 @@ nix/
   an entry has (`otp::has_seed`, with `otp::code` making the code).
   `Databases::unlock_in_progress` says whether an unlock holds a database's
   claim, so that a sign-in doesn't offer a database someone is unlocking.
-- **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, and
-  the `[passkeys]` table, which refuse unknown keys. It finds its default file,
-  and expands `~/`, through `paths`, whose `home_dir` and `config_dir` the
-  browser directories use too.
+- **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, the
+  `[passkeys]` table and `[[database.passkey]]` with `Confirm`, the word it
+  and an SSH key's `confirm` share, which refuse unknown keys.
+  `DatabaseConfig::passkey_confirm` is the one place that says how a site's
+  passkeys in a database are approved. It finds its default file, and expands
+  `~/`, through `paths`, whose `home_dir` and `config_dir` the browser
+  directories use too, and checks a `relying_party` is a host name in lower
+  case through `host_name`.
+- **Lock state.** The `"once"` approvals are `PasskeyApprovals`, an observer of
+  the core that `daemon` registers with the others that hold what must die with
+  a lock; each is tagged with the token of the unlock it was given in, so one
+  for an old unlock reads as none. The cache of hashes is `passkeys`' observer,
+  which hears an unlock.
 - **`transport`** serves the control and the browser sockets: a front end
   gives it a `Handler`, and a handler that works long, as a sign-in does while
   the user is asked, can ask a `Departure` for a token that is cancelled once
@@ -1987,6 +2057,20 @@ nix/
   leaves, one that waits for the user and is answered, a requester watched
   only when there is a prompt to end, and the log lines
   (`src/frontends/browser/passkeys/`, `tests/browser.rs`, `tests/log.rs`).
+  And for `confirm`: each value (`"never"` signs with no prompt for each
+  algorithm, `"always"` asks every time, `"once"` asks until the user approves
+  and then signs with no prompt, a refusal and another authenticator keep
+  nothing, an approval is for one passkey of one site, an account picked from
+  the prompt keeps it, a lock of its database ends it and another database's
+  doesn't, an approval that comes as its database is locked and unlocked is not
+  kept); a choice asked whatever each passkey's `confirm` (two accounts, a
+  locked database on offer beside a site that never asks, an allow list that
+  leaves one); `confirm` after an unlock on demand and a dismissed unlock for
+  each value; that a sign-in that asked nothing is no activity and watches no
+  requester, and is turned away at the gate; a lock between a silent decision
+  and the signature; what a signed sign-in leaves in the database (activity, a
+  kept approval, nothing for a failed signature); and the log lines of a
+  sign-in that asked nothing.
   And for a locked database: the cache of hashes (what an unlock writes and
   what it leaves out, its mode, its replacement, a late notification, no
   cache directory, a failed write, what a file that is not a cache reads as
