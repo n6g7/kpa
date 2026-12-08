@@ -237,6 +237,12 @@ in
           # socket (`$XDG_RUNTIME_DIR/kpa/sock`) and any prompt program that
           # keeps a lock file or cache there — not a safe default even
           # though the vault itself is only ever read.
+          #
+          # `ProtectSystem = "strict"` leaves nothing writable that the unit
+          # doesn't name, and an unlock writes the SSH keys' public halves,
+          # which the agent lists while their database is locked, to
+          # `$XDG_CACHE_HOME/kpa/ssh-keys`. `CacheDirectory` makes
+          # `$XDG_CACHE_HOME/kpa` writable, and creates it.
           LimitCORE = lib.mkDefault 0;
           NoNewPrivileges = lib.mkDefault true;
           RestrictAddressFamilies = lib.mkDefault "AF_UNIX";
@@ -244,6 +250,7 @@ in
           SystemCallFilter = lib.mkDefault "@system-service";
           SystemCallArchitectures = lib.mkDefault "native";
           ProtectSystem = lib.mkDefault "strict";
+          CacheDirectory = lib.mkDefault "kpa";
           PrivateTmp = lib.mkDefault true;
           RestrictNamespaces = lib.mkDefault true;
           LockPersonality = lib.mkDefault true;
