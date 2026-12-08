@@ -151,8 +151,9 @@ under the field, and forms in frames of another origin (§ 6.2). In return:
   page and changes nothing in it (§ 5.8). With passkeys on, two scripts run
   in every page and replace `navigator.credentials.get` there: a page can
   tell the extension is installed, and can start a passkey request: it
-  reaches kpa, which signs only for a site it holds a passkey for and asks the
-  user on screen first, and hands any other site back to the browser. A page
+  reaches kpa, which signs only for a site it holds a passkey for, asks the
+  user on screen first unless the site's `confirm` says otherwise (§ 8), and
+  hands any other site back to the browser. A page
   still can't list or fill logins (§ 6.5).
 
 ## 4. Which entries match a page
@@ -1458,17 +1459,18 @@ this order:
    lost, is `refused`: the user typed a password for it, and the browser's own
    dialog after that would be a second surprise. The unlock rewrote the cache,
    so the next request doesn't offer it again.
-8. **The signature**, in the unlock the passkey was found in: if the
-   database was locked since, or locked and unlocked again, the answer is
-   `refused` and nothing is signed. A sign-in the user approved on screen
+8. **The signature**, in the unlock the passkey was found in, for a sign-in
+   that asked nothing as for one the user approved: if the database was locked
+   since, or locked and unlocked again, the answer is `refused` and nothing is
+   signed. A sign-in the user approved on screen
    counts as activity (§ 5.7) and, with `confirm = "once"`, is kept for that
    passkey in the same hold of the database that signs, so an approval can't be
    kept in an unlock it wasn't given in. The assertion is the credential id, the
    authenticator data (the SHA-256 of the site, the flags and a signature
    counter of 0), the signature and the user handle. User presence and user
    verification are set on every sign-in: kpa's basis is the unlocked
-   database and the approval, or the site's `confirm` where it asks for none.
-   Backup eligibility and backup state are the
+   database and the user's approval on screen, or, where the site's `confirm`
+   asks for none, that setting. Backup eligibility and backup state are the
    entry's (`KPEX_PASSKEY_FLAG_BE` and `KPEX_PASSKEY_FLAG_BS`, `1` or `true`
    in any case sets one, a missing attribute sets it too, and a passkey is
    only backed up if it can be). The signature is ASN.1 DER for ES256, the
@@ -1588,8 +1590,19 @@ something only where one passkey can answer. A sign-in that asks nothing is
 signed with at once and doesn't reset the database's idle timer. It also has no
 `Use another authenticator` line: a site whose passkey is on a hardware key too
 has to be left to the browser by removing its override, or, for `"once"`, after
-the database locks. Databases that don't set `serve_passkeys` can't have
-overrides. A `relying_party` given twice in one database, one that isn't a host
+the database locks.
+
+An override is for a site's id, and a page may name a parent domain of its host
+as its site (§ 7.5 step 2), so `confirm = "never"` for `github.com` also covers
+a request from a page on `gist.github.com`, or on any other host under it:
+whoever serves such a page gets an assertion with no prompt. The same
+credential in two databases is one candidate, from the first database that
+serves it, and that database's `confirm` decides; while it is locked, the other
+copy is the candidate and its own `confirm` applies, which can be `"never"`
+where the first said `"always"`.
+
+Databases that don't set `serve_passkeys` can't have overrides. A
+`relying_party` given twice in one database, one that isn't a host
 name in lower case, and overrides under a database that doesn't set
 `serve_passkeys` are config errors naming the database. An override that
 matches no passkey kpa can sign with in its database is a warning in the log
@@ -1922,8 +1935,7 @@ src/
                         passkey sign-in shares
     passkeys/           the passkey sign-in: the site check, the client data, the candidates,
                         the locked databases on offer, the prompts, the flow, and
-                        `approvals.rs`, the `"once"` approvals and the observer that drops
-                        them
+                        `approvals.rs`, the `"once"` approvals, which a lock ends
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register.rs         the host manifests, and the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
@@ -1972,11 +1984,10 @@ nix/
   `~/`, through `paths`, whose `home_dir` and `config_dir` the browser
   directories use too, and checks a `relying_party` is a host name in lower
   case through `host_name`.
-- **Lock state.** The `"once"` approvals are `PasskeyApprovals`, an observer of
-  the core that `daemon` registers with the others that hold what must die with
-  a lock; each is tagged with the token of the unlock it was given in, so one
-  for an old unlock reads as none. The cache of hashes is `passkeys`' observer,
-  which hears an unlock.
+- **Lock state.** The `"once"` approvals are `PasskeyApprovals`, each tagged
+  with the token of the unlock it was given in: a lock ends that unlock, so an
+  approval of it reads as none in the next. The cache of hashes is `passkeys`'
+  observer, which hears an unlock.
 - **`transport`** serves the control and the browser sockets: a front end
   gives it a `Handler`, and a handler that works long, as a sign-in does while
   the user is asked, can ask a `Departure` for a token that is cancelled once

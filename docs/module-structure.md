@@ -152,7 +152,7 @@ src/
         site.rs         whether kpa serves a request, from the page's origin and the site it names
         client_data.rs  the client data kpa writes and signs
         candidates.rs   the passkeys that can answer, where they are, and what decides whether each asks
-        approvals.rs    the passkeys approved under `confirm = "once"`, and the observer that drops them
+        approvals.rs    the passkeys approved under `confirm = "once"`, which a lock ends
         locked.rs       which locked databases to offer, from the cache of hashes
         prompts.rs      the approval and unlock questions, what each line means, and whether anything is asked
         sign_in.rs      the flow: checks, candidates, approval, unlock, signature, the log line

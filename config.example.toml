@@ -95,13 +95,13 @@ password_prompt_timeout = "60s"
 # `serve_logins = false` (docs/browser.md). A database offers its passkeys
 # only when it sets `serve_passkeys = true`: kpa then signs a page in to a
 # site with one when the browser socket is asked to, after the user approves
-# it on screen. A locked database that holds one for the site is offered for
-# unlock, with `password_prompt`; kpa knows that from two hashes of each
-# passkey that the database's last unlock left in its cache directory. When
-# every database sets `serve_logins = false` and none sets
-# `serve_passkeys = true`, kpa opens no browser socket. A key kpa doesn't
-# read, at the top level or in a table, is a config error naming the keys
-# there are.
+# it on screen unless the site's `confirm` says otherwise (below). A locked
+# database that holds one for the site is offered for unlock, with
+# `password_prompt`; kpa knows that from two hashes of each passkey that the
+# database's last unlock left in its cache directory. When every database
+# sets `serve_logins = false` and none sets `serve_passkeys = true`, kpa opens
+# no browser socket. A key kpa doesn't read, at the top level or in a table, is
+# a config error naming the keys there are.
 #
 # The approval prompt is a dmenu-style program like the SSH agent's, offered
 # the choices on stdin, one per line, and printing the one chosen; any other

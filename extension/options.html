@@ -44,7 +44,7 @@
       <input type="checkbox" id="passkeys">
       <span>Sign in with passkeys from kpa</span>
     </label>
-    <p class="note">This lets the extension run a script in every page you open, before the page's own, and take the page's requests to sign in with a passkey. Each of those requests goes to kpa, with the page's address and the name of the site. kpa signs only for a site it holds a passkey for, and asks you on screen before it does; for any other site it hands the request back to your browser, as it does a request from a frame of another site or one that needs more than a signature. A page can tell the extension is installed. Pages that are open now take effect when they next load. Your browser asks you to allow the extension to read and change every site, which this switch and the one above share: it is given back once both are off.</p>
+    <p class="note">This lets the extension run a script in every page you open, before the page's own, and take the page's requests to sign in with a passkey. Each of those requests goes to kpa, with the page's address and the name of the site. kpa signs only for a site it holds a passkey for, and asks you on screen first, unless you have set that site not to ask in kpa's config; for any other site it hands the request back to your browser, as it does a request from a frame of another site or one that needs more than a signature. A page can tell the extension is installed. Pages that are open now take effect when they next load. Your browser asks you to allow the extension to read and change every site, which this switch and the one above share: it is given back once both are off.</p>
     <p id="status" role="status"></p>
   </main>
   <script src="options.js"></script>

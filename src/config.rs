@@ -107,8 +107,8 @@ pub struct DatabaseConfig {
     pub serve_logins: bool,
 
     /// Sign pages in to sites with this database's passkeys, over the browser
-    /// socket and after an approval on screen (`docs/browser.md` § 8). Off
-    /// unless the database opts in.
+    /// socket and after an approval on screen unless a site's `confirm` says
+    /// otherwise (`docs/browser.md` § 8). Off unless the database opts in.
     #[serde(default)]
     pub serve_passkeys: bool,
 
