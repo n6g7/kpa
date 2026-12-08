@@ -2358,6 +2358,34 @@ mod tests {
         }
     }
 
+    /// What an unlock on demand leaves is a decision that says whether the user
+    /// was asked about the passkey, and the log says it in the words of the
+    /// `confirm`: the password approved nothing, so only `"never"` is not asked.
+    #[test]
+    fn after_an_unlock_on_demand_the_decision_says_whether_the_user_was_asked() {
+        for (confirm, on_screen, words) in [
+            (Confirm::Never, false, r#"not asked (confirm = "never")"#),
+            (Confirm::Once, true, "approved on screen"),
+            (Confirm::Always, true, "approved on screen"),
+        ] {
+            let fx = with_work_locked_confirming(
+                &[("work", "github.com", confirm)],
+                vec![],
+                vec![github("alice", "work-id")],
+            );
+            fx.prompts.push(answer(PASSWORD));
+            if on_screen {
+                fx.passkey_prompts.push(picked(0));
+            }
+
+            let approved = chosen_by(&fx, CancelToken::any(&[])).expect("chosen");
+
+            assert_eq!(approved.on_screen, on_screen, "{confirm}");
+            assert_eq!(approved.words(), words, "{confirm}");
+            assert_eq!(approved.candidate.db, "work");
+        }
+    }
+
     /// The approval given after an unlock on demand is kept for the unlock it
     /// was given in, under `"once"`.
     #[test]
@@ -2494,7 +2522,10 @@ mod tests {
     }
 
     /// A silent decision is checked at the signature like any other: a lock
-    /// between the two refuses it.
+    /// between the two refuses it, and so does a lock followed by an unlock,
+    /// which leaves a database that can be read, and an unlock the decision was
+    /// not made in. The decision under an approval `"once"` kept is one of
+    /// them: the approval ended with the lock, and the new unlock has none.
     #[test]
     fn a_lock_between_a_silent_decision_and_the_signature_refuses_it() {
         let fx = confirming(Confirm::Never, vec![github("alice", "id")]);
@@ -2505,6 +2536,29 @@ mod tests {
 
         let outcome = fx.api.signed(&approved, client_data());
         assert!(matches!(outcome, Err(NotSigned::Locked)));
+    }
+
+    #[test]
+    fn a_lock_and_an_unlock_between_a_silent_decision_and_the_signature_refuse_it() {
+        for confirm in [Confirm::Never, Confirm::Once] {
+            let fx = confirming_from_its_file(confirm, vec![github("alice", "id")]);
+            if confirm == Confirm::Once {
+                fx.passkey_prompts.push(picked(0));
+                sign_in(&fx, &request()).expect("approved the first time");
+            }
+            let approved = chosen_by(&fx, CancelToken::any(&[])).expect("chosen");
+            assert!(!approved.on_screen, "{confirm}");
+
+            lock_and_unlock_again(&fx);
+
+            let outcome = fx.api.signed(&approved, client_data());
+            assert!(
+                matches!(outcome, Err(NotSigned::Locked)),
+                "{confirm}: {outcome:?}"
+            );
+            // The new unlock holds no approval, and nothing was signed in it.
+            assert!(!fx.api.candidates("github.com", &[]).0[0].approved_earlier);
+        }
     }
 
     fn client_data() -> ClientData {

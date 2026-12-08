@@ -427,8 +427,9 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
 
 /// A passkey sign-in that asked nothing is logged at `info` with the setting
 /// that said so, and one the user approved says it was approved on screen, a
-/// `"once"` one included. Never the account, the entry's title, a credential
-/// id or a user handle.
+/// `"once"` one included. So does one that asked nothing after an unlock the
+/// sign-in raised: the password approved nothing, and `"never"` says so. Never
+/// the account, the entry's title, a credential id or a user handle.
 #[test]
 fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so() {
     use base64::Engine as _;
@@ -449,11 +450,12 @@ fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so(
     ];
     let setup = Setup::locked_confirming(
         &passkeys,
-        &[],
+        &[passkey("ACCOUNT-WORK", "work.example", "ID-WORK")],
         &[],
         &[
             ("personal", "never.example", Confirm::Never),
             ("personal", "once.example", Confirm::Once),
+            ("work", "work.example", Confirm::Never),
         ],
     );
     let origin = |site: &str| format!("https://{site}");
@@ -463,17 +465,24 @@ fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so(
         for site in ["never.example", "once.example", "once.example"] {
             assert_eq!(setup.sign_in(&origin(site), site, &[])["ok"], true);
         }
+        // Locked, `work` is unlocked on demand, and then signed with at once.
+        setup.lock("work");
+        assert_eq!(
+            setup.sign_in(&origin("work.example"), "work.example", &[])["ok"],
+            true
+        );
     });
 
     let signed: Vec<&str> = log
         .lines()
         .filter(|line| line.contains("passkey sign-in signed"))
         .collect();
-    assert_eq!(signed.len(), 3, "{log}");
+    assert_eq!(signed.len(), 4, "{log}");
     for (line, words) in signed.iter().zip([
         "never.example in \"personal\", not asked (confirm = \"never\")",
         "once.example in \"personal\", approved on screen",
         "once.example in \"personal\", not asked (confirm = \"once\")",
+        "work.example in \"work\", not asked (confirm = \"never\")",
     ]) {
         assert!(line.contains(" INFO  "), "{line}");
         assert!(
@@ -484,9 +493,11 @@ fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so(
     for secret in [
         "ACCOUNT-NEVER",
         "ACCOUNT-ONCE",
+        "ACCOUNT-WORK",
         "Entry of",
         "ID-NEVER",
         "ID-ONCE",
+        "ID-WORK",
         "user-handle",
         &URL_SAFE_NO_PAD.encode("ID-NEVER"),
         &URL_SAFE_NO_PAD.encode("ID-ONCE"),
