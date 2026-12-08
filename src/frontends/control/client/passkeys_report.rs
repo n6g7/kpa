@@ -7,19 +7,24 @@
 //! escapes them, and so does the sentence that names the databases not read,
 //! with how many passkeys each held at its last unlock where kpa kept that
 //! (`docs/threat-model.md` T-13). A block's lines are built from
-//! `escape_one_line`.
+//! `escape_one_line`, and its site from `quoted`, which escapes what a TOML
+//! string needs.
 
 use std::fmt::Write as _;
 
 use super::lock_report;
 use crate::frontends::control::proto::{PasskeysReport, WirePasskey};
-use crate::output::{MAX_CELL_LEN, Table, escape_one_line, render_columns};
+use crate::output::{MAX_CELL_LEN, Table, escape_one_line, quoted, render_columns};
 
 /// A passkey whose site the user marked protected.
 const PROTECTED: &str = "(protected)";
 
 /// A passkey or a skipped entry without a title.
 const UNTITLED: &str = "(untitled)";
+
+/// The most bytes a host name has, which is what a site the scan found is, so
+/// a block never cuts one: pasted, it would match no passkey.
+const MAX_SITE_LEN: usize = 253;
 
 /// The table's columns, in order: what a passkey is, by site, account and
 /// database, and with `full` the entry's title, the key's algorithm and how a
@@ -142,7 +147,7 @@ fn blocks(report: &PasskeysReport) -> String {
                 "\n[[database.passkey]]\n\
                  relying_party = \"{}\"\n\
                  confirm = \"{}\"   # \"always\", \"once\" or \"never\"\n",
-                one_line(passkey.site.as_deref().unwrap_or_default()),
+                quoted(passkey.site.as_deref().unwrap_or_default(), MAX_SITE_LEN),
                 passkey.confirm,
             );
         }
@@ -471,5 +476,37 @@ mod tests {
             // its own.
             assert!(text.lines().all(|line| !line.starts_with('y')), "{text}");
         }
+    }
+
+    /// A host name has up to 253 bytes, and a block names it whole: cut, it
+    /// would match no passkey once pasted.
+    #[test]
+    fn a_site_of_the_longest_host_name_is_in_its_block_whole() {
+        let site = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "a".repeat(61));
+        assert_eq!(site.len(), 253);
+        let report = PasskeysReport {
+            passkeys: vec![confirming(
+                passkey("personal", Some(&site), "alice"),
+                Confirm::Never,
+            )],
+            ..PasskeysReport::default()
+        };
+
+        let printed = render(&report, true, false);
+
+        assert!(
+            printed.contains(&format!("relying_party = \"{site}\"\n")),
+            "{printed}"
+        );
+        let pasted = format!(
+            "[passkeys]\nconfirm_prompt = [\"x\"]\n\n\
+             [[database]]\nname = \"personal\"\npath = \"/p.kdbx\"\nserve_passkeys = true\n\n\
+             {printed}"
+        );
+        let config = Config::parse(&pasted).expect("the block parses");
+        config
+            .validate(std::path::Path::new("config.toml"))
+            .expect("the block validates");
+        assert_eq!(config.databases[0].passkey_confirm(&site), Confirm::Never);
     }
 }

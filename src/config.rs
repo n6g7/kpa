@@ -232,7 +232,7 @@ pub struct PasskeyConfig {
 }
 
 impl PasskeyConfig {
-    pub fn default_confirm() -> Confirm {
+    fn default_confirm() -> Confirm {
         Confirm::Always
     }
 }

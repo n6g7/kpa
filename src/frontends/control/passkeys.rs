@@ -4,7 +4,6 @@
 
 use super::Api;
 use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, WireSkippedPasskey};
-use crate::config::PasskeyConfig;
 
 impl Api {
     /// Scans the unlocked databases for passkeys, as `ssh_keys` scans them for
@@ -24,16 +23,15 @@ impl Api {
                 .databases
                 .configs()
                 .iter()
-                .find(|config| config.name == name);
+                .find(|config| config.name == name)
+                .expect("`read_covered` reads configured databases");
             report
                 .passkeys
                 .extend(scan.found.into_iter().map(|found| WirePasskey {
                     db: name.to_string(),
                     entry: found.passkey.entry,
                     site: found.passkey.shown_relying_party().map(str::to_owned),
-                    confirm: config.map_or_else(PasskeyConfig::default_confirm, |config| {
-                        config.passkey_confirm(found.passkey.relying_party())
-                    }),
+                    confirm: config.passkey_confirm(found.passkey.relying_party()),
                     account: found.passkey.account,
                     title: found.passkey.title,
                     algorithm: found.algorithm.to_string(),
