@@ -580,7 +580,7 @@ prompts are about, each absent when it doesn't apply:
 | Member | What it is |
 | --- | --- |
 | `v` | Always `1`. A change a consumer can't ignore bumps it; a new member doesn't. |
-| `database` | The database the prompt is about. |
+| `database` | The database the prompt is about. A passkey sign-in has it when one passkey asks for approval, the database that holds it; a choice among several accounts has none, each account in `accounts` naming its own. |
 | `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. For a passkey sign-in, the site's id the page asked to sign in to, which is the page's host or one of its parent domains. |
 | `accounts` | The passkeys a sign-in can use, as a list of `{"name", "database"}` in the order of the prompt's lines (one element for a prompt that asks to approve one). |
 | `key` | The key a signature asks to use: `name`, `fingerprint` and `type` (its algorithm, `ssh-ed25519` for one). |

@@ -1006,6 +1006,7 @@ mod passkeys {
             data,
             json!({
                 "v": 1,
+                "database": "personal",
                 "site": "github.com",
                 "accounts": [{"name": "alice", "database": "personal"}],
             })
@@ -1173,6 +1174,7 @@ mod passkeys {
                     {"name": "a.martin", "database": "work"},
                 ])
             );
+            assert!(data.get("database").is_none(), "each account names its own");
         }
     }
 

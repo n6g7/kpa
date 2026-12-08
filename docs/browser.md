@@ -1348,16 +1348,18 @@ this order:
    equal `Deny`; the answer is matched against the lines kpa wrote, never
    parsed, and any other output, a failed exit or no output is a refusal.
    The prompt data is `v`, `site`, and `accounts`, a list of `{"name",
-   "database"}` in the order of the lines. Names are escaped as every string
-   of the prompt data is, and cut to 40 bytes for an account's name and 24 for
-   a database's, limits chosen rather than measured; the site is shown
-   whole. `Use another authenticator` is `another_authenticator`, which tells
-   a client to leave the request to the browser, as if kpa had no passkey for
-   the site. The prompt shares the queue of every other
-   prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
-   of any database a candidate is in, and when the requester leaves (§ 7.3):
-   no one is left to take an answer. An approval that comes as the requester
-   leaves isn't taken.
+   "database"}` in the order of the lines. With one account, the approval, it
+   has `database` too, the database's name as the config gives it, the way
+   every prompt about one database does; a choice among several has none, each
+   account naming its own. Names are escaped as every string of the prompt data
+   is, and cut to 40 bytes for an account's name and 24 for a database's in
+   `accounts`, limits chosen rather than measured; the site is shown whole.
+   `Use another authenticator` is `another_authenticator`, which tells a client
+   to leave the request to the browser, as if kpa had no passkey for the site.
+   The prompt shares the queue of every other prompt, ends after
+   `passkeys.confirm_prompt_timeout`, and ends with a lock of any database a
+   candidate is in, and when the requester leaves (§ 7.3): no one is left to
+   take an answer. An approval that comes as the requester leaves isn't taken.
 5. **The signature**, in the unlock the passkey was found in: if the
    database was locked since, or locked and unlocked again, the answer is
    `refused` and nothing is signed. The assertion is the credential id, the

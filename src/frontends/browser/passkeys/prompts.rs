@@ -63,7 +63,10 @@ impl<'a> Menu<'a> {
 /// several, the user chooses: `Sign in to github.com with which account?`,
 /// with a line for each account, `alice [personal]`, then the last two. The
 /// data a prompt program gets beside the message is `site` and `accounts`, the
-/// name and database of each, in the order of the lines.
+/// name and database of each, in the order of the lines. An approval is about
+/// the one database that holds the passkey, so it has `database` too, as the
+/// config names it, the way every other prompt about one database gives it; a
+/// choice has none, each account naming its own.
 pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
     let accounts: Vec<_> = candidates
         .iter()
@@ -85,6 +88,7 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate]) -> Menu<'a> {
                 "Approve sign-in to {site} as \"{}\"?",
                 quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
             ))
+            .with("database", only.db.as_str())
             .with_choices([ALLOW, ANOTHER_AUTHENTICATOR, DENY]),
             picks: vec![Pick::Account(only), Pick::AnotherAuthenticator, Pick::Deny],
         },
@@ -144,6 +148,7 @@ mod tests {
         assert_eq!(
             Value::Object(menu.question.data.clone()),
             json!({
+                "database": "personal",
                 "site": "github.com",
                 "accounts": [{"name": "alice", "database": "personal"}],
             })
@@ -194,6 +199,8 @@ mod tests {
         assert_eq!(picked, [Some("alice"), Some("alice-ci"), Some("a.martin")]);
         assert!(matches!(menu.pick(3), Pick::AnotherAuthenticator));
         assert!(matches!(menu.pick(4), Pick::Deny));
+        // Each account names its own database: the prompt has none of its own.
+        assert!(!menu.question.data.contains_key("database"));
     }
 
     /// A line the question doesn't have is not a way to a signature.
@@ -253,6 +260,9 @@ mod tests {
             data["accounts"][0]["database"], "per\\u0009sonal\\u200b",
             "the data escapes"
         );
+        // The database as the config names it: the prompt escapes every string
+        // of its data when it asks, as it does for the unlock prompts' database.
+        assert_eq!(data["database"], "per\tsonal\u{200b}");
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 
         let choice = menu("github.com", &two);
