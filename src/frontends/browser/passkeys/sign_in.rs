@@ -351,6 +351,7 @@ mod tests {
             assert_eq!(
                 serde_json::Value::Object(question.data.clone()),
                 json!({
+                    "database": "personal",
                     "site": "github.com",
                     "accounts": [{"name": "alice", "database": "personal"}],
                 })

@@ -3,9 +3,16 @@
 // It also takes the result of a message the driver page sent
 // (`POST /result?page=<id>`) and the events a watched frame reports
 // (`POST /event?frame=<field>:<event>`).
+//
+// And it is a site that signs users in with passkeys: `POST /passkey/challenge`
+// issues a challenge, and `POST /passkey/verify` checks the assertion a page
+// made of it against the passkey the site holds for the host it was asked on
+// (`passkeys`, by host). Each verdict is kept, in order, in `verdicts`.
 
+const crypto = require('node:crypto');
 const http = require('node:http');
 const { pages, frames } = require('./pages');
+const { verifyAssertion } = require('./passkeys');
 
 // Every page lays out the same in every browser: fixed-size fields and a
 // font the test environment pins.
@@ -19,10 +26,14 @@ const layout = (body) => `<!doctype html>
 </style>
 ${body}`;
 
-function startServer() {
+function startServer({ passkeys = {} } = {}) {
   const results = new Map();
   const waiting = new Map();
   const events = [];
+  const held = new Map(Object.entries(passkeys));
+  const issued = new Map();
+  let challenges = 0;
+  const verdicts = [];
   const server = http.createServer((request, response) => {
     if (request.method === 'POST' && request.url.startsWith('/result?page=')) {
       const id = decodeURIComponent(request.url.slice('/result?page='.length));
@@ -40,7 +51,37 @@ function startServer() {
       response.writeHead(204).end();
       return;
     }
-    const [, kind, name] = /^\/(page|frame)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url) || [];
+    if (request.method === 'POST' && request.url === '/passkey/challenge') {
+      const challenge = crypto.randomBytes(32).toString('base64url');
+      const id = String(++challenges);
+      issued.set(id, challenge);
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id, challenge }));
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/passkey/verify') {
+      let body = '';
+      request.on('data', (chunk) => { body += chunk; });
+      request.on('end', () => {
+        const assertion = JSON.parse(body);
+        const host = request.headers.host.split(':')[0];
+        const passkey = held.get(host);
+        const challenge = issued.get(assertion.id);
+        issued.delete(assertion.id);
+        let verdict;
+        try {
+          verdict = !passkey || challenge === undefined
+            ? { ok: false, why: 'no passkey held for the host, or no such challenge' }
+            : verifyAssertion({ assertion, challenge, origin: `http://${request.headers.host}`, rpId: host, passkey });
+        } catch (error) {
+          verdict = { ok: false, why: String(error) };
+        }
+        verdicts.push({ host, ...verdict });
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(verdict));
+      });
+      return;
+    }
+    // The path alone: a page can take parameters.
+    const [, kind, name] = /^\/(page|frame)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url.split('?')[0]) || [];
     const body = kind === 'page' ? pages[name] : frames[name];
     if (body === undefined) {
       response.writeHead(404).end();
@@ -64,7 +105,13 @@ function startServer() {
     }
   });
   return new Promise((resolve) => {
-    server.listen(0, () => resolve({ server, port: server.address().port, result, events }));
+    server.listen(0, () => resolve({
+      server,
+      port: server.address().port,
+      result,
+      events,
+      verdicts,
+    }));
   });
 }
 

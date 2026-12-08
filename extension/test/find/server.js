@@ -4,6 +4,7 @@
 
 const http = require('node:http');
 const { pages, frames } = require('./pages');
+const { passkeyPages } = require('./passkey-pages');
 
 // Every page lays out the same in every browser: fixed-size fields and a
 // font the test environment pins.
@@ -29,14 +30,29 @@ ${body}
 
 // Also takes the driver page's result for a test page: `POST /result?page=`,
 // and counts the requests the test extension's background says it made to kpa:
-// `GET /asked`.
+// `GET /asked`. For a passkey sign-in, which the test extension's background
+// answers itself, it records each request (`GET /passkey-asked?request=`, the
+// request as JSON) and each one the background ended before answering
+// (`GET /passkey-ended`); the pages that ask are served at `/passkey/<name>`.
 function startServer() {
   const results = new Map();
   const waiting = new Map();
   let asked = 0;
+  const passkeyRequests = [];
+  let passkeysEnded = 0;
   const server = http.createServer((request, response) => {
     if (request.url === '/asked') {
       asked += 1;
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.url.startsWith('/passkey-asked?request=')) {
+      passkeyRequests.push(JSON.parse(decodeURIComponent(request.url.slice('/passkey-asked?request='.length))));
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.url === '/passkey-ended') {
+      passkeysEnded += 1;
       response.writeHead(204).end();
       return;
     }
@@ -51,8 +67,15 @@ function startServer() {
       });
       return;
     }
-    const [, kind, name] = /^\/(page|frame)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url) || [];
-    const body = kind === 'page' ? pages[name] && pages[name].body : frames[name];
+    // The path alone: a page can take parameters.
+    const [, kind, name] = /^\/(page|frame|passkey)\/([a-z0-9-]+)(?:\.html)?$/.exec(request.url.split('?')[0]) || [];
+    const bodies = {
+      page: pages[name] && pages[name].body,
+      frame: frames[name],
+      passkey: passkeyPages[name] && passkeyPages[name].body,
+    };
+    const body = bodies[kind];
+    const headers = kind === 'passkey' && passkeyPages[name] ? passkeyPages[name].headers : {};
     if (body === undefined) {
       response.writeHead(404).end();
       return;
@@ -61,13 +84,13 @@ function startServer() {
     // embeds it has loaded.
     const delay = kind === 'frame' && name.startsWith('slow-') ? 1000 : 0;
     setTimeout(() => {
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(layout(body));
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(layout(body));
     }, delay);
   });
   // The result the driver page posted for `page`, which is then forgotten, so
   // the same page can be run again in another browser.
-  const result = (page) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), 15000);
+  const result = (page, seconds = 15) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the driver page posted nothing')), seconds * 1000);
     const done = () => {
       clearTimeout(timer);
       resolve(results.get(page));
@@ -81,7 +104,14 @@ function startServer() {
     }
   });
   return new Promise((resolve) => {
-    server.listen(0, () => resolve({ server, port: server.address().port, result, asked: () => asked }));
+    server.listen(0, () => resolve({
+      server,
+      port: server.address().port,
+      result,
+      asked: () => asked,
+      passkeyRequests,
+      passkeysEnded: () => passkeysEnded,
+    }));
   });
 }
 

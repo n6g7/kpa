@@ -9,7 +9,13 @@
 //     ships;
 //   KPA_BIN: the `kpa` client, to list the databases' entries and lock one
 //     again;
-//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked.
+//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked;
+//   KPA_E2E_PASSKEY_PROMPT: the start of the names of the files of the approval
+//     prompt's program: what it was asked (`-asked`, `-asked.data`), what it is
+//     to answer (`-mode`: `allow`, `deny` or `hold`, which waits to be killed)
+//     and, when it holds, its process id (`-pid`);
+//   KPA_E2E_PASSKEYS: the passkey the databases hold, as the site checks it
+//     (nix/browser-e2e/databases.py).
 //
 // What a tab's page shows comes from the test's own server; what the popup
 // would send comes from the driver page of the test tree (driver.js); and
@@ -63,6 +69,9 @@ const SHIPPED_FILES = [
   'manifest.json',
   'options.html',
   'options.js',
+  'passkey-background.js',
+  'passkey-page.js',
+  'passkey-relay.js',
   'popup.html',
   'popup.js',
   'watch.js',
@@ -108,9 +117,9 @@ function testTree(shipped, scratch, browser) {
   manifest.web_accessible_resources = [{ resources: ['driver.html', 'driver.js'], matches: ['http://*.localhost/*'] }];
   manifest.background = browser === 'chromium'
     ? { service_worker: 'test-background.js' }
-    : { scripts: ['background.js', 'hook.js'] };
+    : { scripts: ['background.js', 'passkey-background.js', 'hook.js'] };
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
-  const added = ['hook.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
+  const added = ['hook.js', 'witness.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
   for (const file of added) {
     fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
   }
@@ -132,6 +141,59 @@ function lastAsked() {
   const lines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n');
   const asked = required('KPA_E2E_ASKED');
   return { message: lines(asked).at(-1), data: JSON.parse(lines(`${asked}.data`).at(-1)) };
+}
+
+// The approval prompt of passkeys: the files its program writes and reads, and
+// what it was asked, as the question and its data.
+const passkeyPromptFile = (name) => `${required('KPA_E2E_PASSKEY_PROMPT')}-${name}`;
+const answerPasskeysWith = (mode) => fs.writeFileSync(passkeyPromptFile('mode'), mode);
+const fileLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+const passkeyPromptsAsked = () => {
+  const data = fileLines(passkeyPromptFile('asked.data'));
+  return fileLines(passkeyPromptFile('asked')).map((message, i) => ({ message, data: JSON.parse(data[i]) }));
+};
+
+const processIsAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
+
+async function waitUntil(what, condition, seconds = 30) {
+  for (let i = 0; i < seconds * 10; i++) {
+    if (await condition()) {
+      return;
+    }
+    await sleep(100);
+  }
+  assert.fail(`never ${what}`);
+}
+
+// How many times the page's `get` has reached the browser's own, which the
+// test's witness counts (witness.js).
+const nativeGets = (tab) => tab.evaluate('(window.wrappedJSObject || window).__nativeGets');
+
+// Moves the tab to `target`, as a link or a script of the page does, and waits
+// for the page there.
+async function navigate(tab, target) {
+  await tab.evaluate(`void (location.href = ${JSON.stringify(target)})`);
+  await waitUntil('loaded the page', async () => {
+    try {
+      return (await tab.evaluate(`location.href === ${JSON.stringify(target)} && document.readyState === 'complete'`)) === true;
+    } catch (error) {
+      // The tab is between documents.
+      return false;
+    }
+  });
+}
+
+// The user presses the page's sign-in button, with the tab in front.
+async function pressSignIn(tab) {
+  await tab.focus();
+  await tab.evaluate("void document.getElementById('signin').click()");
 }
 
 let messages = 0;
@@ -502,6 +564,152 @@ const scenarios = {
     // Back as it was, for the next browser.
     kpa('lock', 'work');
   },
+
+  // Passkeys. A page's "sign in with a passkey" button asks the browser for a
+  // passkey for its own host. The page script takes the request, kpa asks on
+  // screen, and the page gets an assertion that its server checks against the
+  // passkey it holds: the server is the second opinion on what kpa signed.
+  async 'a passkey sign-in from a page\'s button'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('pass', 'passkey-login')}?key=signin`, async (tab) => {
+      await pressSignIn(tab);
+      assert.deepEqual(await server.result('signin'), { signedIn: { ok: true } });
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` was not called');
+    });
+    assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'pass.localhost', ok: true }]);
+    const prompts = passkeyPromptsAsked().slice(asked);
+    assert.equal(prompts.length, 1, 'kpa asked once');
+    assert.equal(prompts[0].message, 'Approve sign-in to pass.localhost as "alice"?');
+    assert.deepEqual(prompts[0].data, {
+      v: 1,
+      database: 'personal',
+      site: 'pass.localhost',
+      accounts: [{ name: 'alice', database: 'personal' }],
+    });
+  },
+
+  // A deny is the error WebAuthn gives for a user who declines, and the site is
+  // never given an assertion.
+  async 'a passkey sign-in that is denied'({ browser, server, url, withTab }) {
+    answerPasskeysWith('deny');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('pass', 'passkey-login')}?key=denied`, async (tab) => {
+      await pressSignIn(tab);
+      assert.deepEqual(await server.result('denied'), { error: 'NotAllowedError' });
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` was not called');
+    });
+    assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked');
+    assert.equal(server.verdicts.length, verdicts, 'the site was given nothing to check');
+    answerPasskeysWith('allow');
+  },
+
+  // kpa has no passkey for the site: it raises no prompt, and the request is the
+  // browser's own `get`, which the test's witness counts (witness.js). The
+  // browser has no security key to answer it in the test, so it waits.
+  async 'a site kpa has no passkey for is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    await withTab(`${url('nopass', 'passkey-login')}?key=left`, async (tab) => {
+      assert.equal(await nativeGets(tab), 0, 'the browser\'s own `get` is not called before the page asks');
+      await pressSignIn(tab);
+      await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
+    });
+    assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+  },
+
+  // The user's answer `Use another authenticator` is the browser's own `get`,
+  // as kpa having no passkey is: nothing is signed.
+  async 'a sign-in answered with another authenticator is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('another');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    try {
+      await withTab(`${url('pass', 'passkey-login')}?key=another`, async (tab) => {
+        await pressSignIn(tab);
+        await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
+      });
+    } finally {
+      answerPasskeysWith('allow');
+    }
+    assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked');
+    assert.equal(server.verdicts.length, verdicts, 'nothing was signed');
+  },
+
+  // A site's id that isn't the page's host or a parent domain of it is one kpa
+  // doesn't serve: it answers `site_mismatch`, raises no prompt, and the request
+  // is the browser's own.
+  async 'a site id that is not the page\'s is left to the browser'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    await withTab(`${url('pass', 'passkey-login')}?key=mismatch&site=example.com`, async (tab) => {
+      await pressSignIn(tab);
+      await waitUntil('reached the browser\'s own `get`', async () => (await nativeGets(tab)) === 1);
+    });
+    assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+  },
+
+  // A page that is navigated away from, to a page of its own origin and to one
+  // of another, ends the prompt, as a browser ends its own: kpa kills the
+  // program, and the tab's next page can sign in. (A page the browser keeps for
+  // its Back button doesn't go, and has to end its request all the same.)
+  async 'a page navigated away from ends the prompt, and the tab can sign in again'({ browser, server, url }) {
+    for (const [name, between] of [['same', null], ['cross', url('nopass', 'passkey-login')]]) {
+      answerPasskeysWith('hold');
+      fs.rmSync(passkeyPromptFile('pid'), { force: true });
+      const verdicts = server.verdicts.length;
+      const tab = await browser.visit(`${url('pass', 'passkey-login')}?key=held-${name}`);
+      try {
+        try {
+          await pressSignIn(tab);
+          await waitUntil('wrote its process id', () => fileLines(passkeyPromptFile('pid')).length > 0);
+        } finally {
+          answerPasskeysWith('allow');
+        }
+        const pid = Number(fileLines(passkeyPromptFile('pid'))[0]);
+        assert.equal(processIsAlive(pid), true, `${name}: the prompt is up while the page is`);
+        await navigate(tab, `${between || url('pass', 'passkey-login')}?key=moved-${name}`);
+        await waitUntil('killed the prompt', () => !processIsAlive(pid));
+        assert.equal(server.verdicts.length, verdicts, `${name}: nothing was signed`);
+        // The tab's next page signs in.
+        await navigate(tab, `${url('pass', 'passkey-login')}?key=next-${name}`);
+        await pressSignIn(tab);
+        assert.deepEqual(await server.result(`next-${name}`), { signedIn: { ok: true } }, name);
+      } finally {
+        await tab.close();
+      }
+    }
+  },
+
+  // A tab that closes while the prompt is up ends the prompt: kpa kills the
+  // program, and nothing is signed.
+  async 'a closed tab ends the prompt'({ browser, server, url }) {
+    answerPasskeysWith('hold');
+    fs.rmSync(passkeyPromptFile('pid'), { force: true });
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    const tab = await browser.visit(`${url('pass', 'passkey-login')}?key=closed`);
+    try {
+      await pressSignIn(tab);
+      await waitUntil('asked for the passkey', () => passkeyPromptsAsked().length > asked);
+      await waitUntil('wrote its process id', () => fileLines(passkeyPromptFile('pid')).length > 0);
+    } catch (error) {
+      await tab.close();
+      answerPasskeysWith('allow');
+      throw error;
+    }
+    const pid = Number(fileLines(passkeyPromptFile('pid'))[0]);
+    assert.equal(processIsAlive(pid), true, 'the prompt is up while the tab is open');
+    await tab.close();
+    try {
+      await waitUntil('killed the prompt', () => !processIsAlive(pid));
+    } finally {
+      answerPasskeysWith('allow');
+    }
+    assert.equal(server.verdicts.length, verdicts, 'nothing was signed');
+  },
 };
 
 async function runBrowser(browser, server, hosts) {
@@ -509,7 +717,10 @@ async function runBrowser(browser, server, hosts) {
   // The background registers the content script as the extension starts; the
   // pages opened from here on get it.
   const started = `http://${hosts.shop}:${server.port}/page/login.html`;
-  assert.deepEqual(await drive(browser, server, started, { registered: '1' }), ['kpa-watch']);
+  assert.deepEqual(
+    await drive(browser, server, started, { registered: '1' }),
+    ['kpa-passkey-page', 'kpa-passkey-relay', 'kpa-watch'],
+  );
   const url = (host, page) => `http://${hosts[host]}:${server.port}/page/${page}.html`;
   const withTab = async (pageUrl, use) => {
     const tab = await browser.visit(pageUrl);
@@ -536,9 +747,14 @@ async function runBrowser(browser, server, hosts) {
 
 async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-e2e-'));
-  const server = await startServer();
+  const server = await startServer({ passkeys: JSON.parse(fs.readFileSync(required('KPA_E2E_PASSKEYS'), 'utf8')) });
   const hosts = {
-    shop: 'shop.localhost', secure: 'secure.localhost', work: 'work.localhost', inn: 'inn.localhost',
+    shop: 'shop.localhost',
+    secure: 'secure.localhost',
+    work: 'work.localhost',
+    inn: 'inn.localhost',
+    pass: 'pass.localhost',
+    nopass: 'nopass.localhost',
   };
   const pageBase = `http://${hosts.shop}:${server.port}`;
   const starts = [

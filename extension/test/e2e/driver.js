@@ -50,13 +50,18 @@ async function badge(tabId, when) {
   return shown;
 }
 
-// Waits for the background to have registered the content script, which it
-// does once the extension starts, so that the pages opened next get it.
+// Waits for the background to have registered the badge's content script and
+// passkeys' two, which it does once the extension starts, so that the pages
+// opened next get them.
 async function registered() {
   for (let i = 0; i < 150; i++) {
-    const scripts = await chrome.scripting.getRegisteredContentScripts();
-    if (scripts.length > 0) {
-      return scripts.map((script) => script.id);
+    // The extension's own: the test's witness is registered beside them.
+    const scripts = (await chrome.scripting.getRegisteredContentScripts())
+      .map((script) => script.id)
+      .filter((id) => id.startsWith('kpa-'))
+      .sort();
+    if (scripts.length >= 3) {
+      return scripts;
     }
     await sleep(100);
   }

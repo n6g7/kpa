@@ -12,3 +12,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handle(message).then(sendResponse);
   return true;
 });
+
+// The witness (witness.js), which counts the calls of the browser's own `get`,
+// is registered where passkeys' page script will be, and first, so that the
+// page script keeps it as the browser's `get`. A background started again finds
+// it registered already.
+chrome.scripting.registerContentScripts([{
+  id: 'a-witness',
+  js: ['witness.js'],
+  world: 'MAIN',
+  matches: ['https://*/*', 'http://localhost/*', 'http://*.localhost/*'],
+  allFrames: true,
+  runAt: 'document_start',
+}]).catch(() => {});
+
+// The user has turned passkeys on in the settings page, which the test's
+// manifest can't: the hosts it grants stand in for the permission the switch
+// asks for, and this for the setting it stores.
+chrome.storage.local.set({ passkeys: true });

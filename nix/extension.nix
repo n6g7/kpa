@@ -44,6 +44,9 @@ let
       ../extension/options.html
       ../extension/options.js
       ../extension/watch.js
+      ../extension/passkey-background.js
+      ../extension/passkey-page.js
+      ../extension/passkey-relay.js
       ../extension/icons
     ];
   };
@@ -53,6 +56,7 @@ let
     runCommand "kpa-extension-${browser}-${version}" { nativeBuildInputs = [ jq ]; } ''
       mkdir $out
       cp ${src}/background.js ${src}/finder.js ${src}/find.js ${src}/fill.js ${src}/watch.js $out/
+      cp ${src}/passkey-background.js ${src}/passkey-page.js ${src}/passkey-relay.js $out/
       cp ${src}/popup.html ${src}/popup.js ${src}/options.html ${src}/options.js $out/
       cp -r ${src}/icons $out/
       jq --slurp --arg version ${lib.escapeShellArg version} \

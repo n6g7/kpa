@@ -7,6 +7,10 @@
 // content script (watch.js) tells it when a page's login form comes or goes,
 // and it shows how many logins kpa has for the tab's origin.
 //
+// A page's request to sign in with a passkey, for the user who has turned that
+// on in the settings page too, is taken in passkey-background.js, which shares
+// this script's page and its helpers.
+//
 // A `logins` answer says which `origin` it is for, and with a match carries
 // `page`: what the find script found in the tab's page (`{signup, fields}`), or
 // null if it couldn't run there, and the `documentId` of that page's document
@@ -26,8 +30,9 @@
 // `{v, ok: false, error, detail?}`. The errors that only the extension can
 // raise are `unsupported_page` (the tab isn't an http or https page),
 // `origin_changed` (a pick for a page that isn't the one listed), `fill_failed`
-// (the script couldn't write into the page) and `host_unavailable` (the browser couldn't start or keep the host: it isn't
-// installed, or it exited without answering). The host's own
+// (the script couldn't write into the page) and `host_unavailable` (the browser
+// couldn't start or keep the host: it isn't installed, or it exited without
+// answering). Passkeys' requests add `busy` (passkey-background.js). The host's own
 // `daemon_unreachable` and kpa's errors pass through as they come, a
 // `version_mismatch` with the extension's own version added as `extension_v`.
 
@@ -49,12 +54,27 @@ function failure(error, detail) {
 // for it, and the connection closes once the host has answered. The open
 // connection is also what keeps this script running while kpa takes its time
 // to answer, as an unlock does, whether or not the popup is still there.
-function askKpa(request) {
+//
+// A request whose `signal` aborts closes the connection with no answer to wait
+// for: the host, seeing the browser close it, ends the request with kpa, and a
+// passkey sign-in's prompt with it.
+function askKpa(request, signal) {
   return new Promise((resolve) => {
     let answered = false;
     let port;
+    if (signal && signal.aborted) {
+      resolve(failure('host_unavailable', 'the request ended'));
+      return;
+    }
     try {
       port = chrome.runtime.connectNative(HOST_NAME);
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          answered = true;
+          port.disconnect();
+          resolve(failure('host_unavailable', 'the request ended'));
+        }, { once: true });
+      }
       port.onMessage.addListener((answer) => {
         answered = true;
         port.disconnect();
@@ -75,18 +95,26 @@ function askKpa(request) {
   });
 }
 
-// The origin of the page the tab shows, from the browser's own record of the
-// tab and never from the page. Null for anything but an http or https page,
-// and for a tab that is gone.
-async function originOf(tabId) {
+// The origin of an http or https URL, and null for anything else.
+function originOfUrl(text) {
   let url;
   try {
-    const tab = await chrome.tabs.get(tabId);
-    url = new URL(tab.url);
+    url = new URL(text);
   } catch (e) {
     return null;
   }
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+}
+
+// The origin of the page the tab shows, from the browser's own record of the
+// tab and never from the page. Null for anything but an http or https page,
+// and for a tab that is gone.
+async function originOf(tabId) {
+  try {
+    return originOfUrl((await chrome.tabs.get(tabId)).url);
+  } catch (e) {
+    return null;
+  }
 }
 
 // Runs `use` with the origin of the tab's page, or answers that the page is
@@ -325,15 +353,19 @@ function unlock(tabId, db) {
 
 // The badge.
 //
-// The badge runs while the user has turned it on and the extension holds the
-// optional host permissions below. The settings page keeps the first in
-// `storage.local` as `badge`, a boolean, and asks the browser for the second.
-// Both can change on their own: the user can take the permissions back, or
-// allow them again, in the browser's own settings. While the badge runs, the
-// content script is registered for every http and https page; otherwise it
-// isn't, and none of this runs. Nothing else is kept here between runs, but the
-// throttle on refreshes below: the content script holds whether its page has a
-// login form, the browser the badge, kpa the logins.
+// Two features of the extension run content scripts in pages, each while the
+// user has turned it on and the extension holds the optional host permissions
+// below: the badge, and passkeys (passkey-background.js). The settings page
+// keeps each setting in `storage.local`, `badge` and `passkeys`, booleans, and
+// asks the browser for the permissions, or gives them back once both are off.
+// Each can change on its own: the user can take the permissions back, or allow
+// them again, in the browser's own settings.
+//
+// The badge runs while its setting is on and the permissions are held. While it
+// does, the content script is registered for every http and https page;
+// otherwise it isn't, and none of this runs. Nothing else is kept here between
+// runs, but the throttle on refreshes below: the content script holds whether
+// its page has a login form, the browser the badge, kpa the logins.
 
 // What the settings page asks for, as in the manifest's
 // `optional_host_permissions`.
@@ -360,33 +392,37 @@ async function worked(promise) {
   }
 }
 
-// Whether the badge runs: the user has turned it on, and has let the extension
-// look at every page. A user who never touched the switch has no `badge`
-// stored, and the permissions alone say: an install that held them before the
-// switch was stored keeps its badge. The settings page applies the same rule to
-// what its switch shows.
-async function badgeIsOn() {
+// Whether a feature runs: the user has turned it on, and has let the extension
+// look at every page. `whenNotStored` is what a setting that was never stored
+// counts as: an install that held the permissions before the badge's setting
+// was stored keeps its badge, and one that never turned passkeys on has them
+// off. The settings page applies the same rules to what its switches show.
+async function featureIsOn(setting, whenNotStored) {
   try {
     if (!(await chrome.permissions.contains(SITES))) {
       return false;
     }
-    const { badge } = await chrome.storage.local.get('badge');
-    return badge === undefined || badge === true;
+    const stored = (await chrome.storage.local.get(setting))[setting];
+    return stored === undefined ? whenNotStored : stored === true;
   } catch (e) {
     return false;
   }
 }
 
-async function isRegistered() {
-  const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [WATCH.id] });
-  return scripts.length > 0;
+const badgeIsOn = () => featureIsOn('badge', true);
+
+// The ids among `ids` of the content scripts the background has registered.
+async function registeredAmong(ids) {
+  const scripts = await chrome.scripting.getRegisteredContentScripts({ ids });
+  return scripts.map((script) => script.id);
 }
 
 // Registers the content script for the pages to come, and runs it in the
 // pages already open, which would show no badge until reloaded otherwise.
 async function startWatching() {
-  if (await isRegistered()) {
-    await chrome.scripting.unregisterContentScripts({ ids: [WATCH.id] });
+  const registered = await registeredAmong([WATCH.id]);
+  if (registered.length > 0) {
+    await chrome.scripting.unregisterContentScripts({ ids: registered });
   }
   await chrome.scripting.registerContentScripts([{
     id: WATCH.id,
@@ -403,17 +439,18 @@ async function startWatching() {
 // clears every badge. A user whose badge never ran has nothing registered, and
 // the tabs are left alone.
 async function stopWatching() {
-  if (!(await isRegistered())) {
+  const registered = await registeredAmong([WATCH.id]);
+  if (registered.length === 0) {
     return;
   }
-  await chrome.scripting.unregisterContentScripts({ ids: [WATCH.id] });
+  await chrome.scripting.unregisterContentScripts({ ids: registered });
   for (const tab of await chrome.tabs.query({})) {
     worked(chrome.tabs.sendMessage(tab.id, { type: 'stop' }));
     worked(chrome.action.setBadgeText({ tabId: tab.id, text: '' }));
   }
 }
 
-// Brings the content script in line with the setting and the permission, one
+// Brings the content script in line with the setting and the permissions, one
 // change at a time, so changes close together end as the last of them.
 let syncing = Promise.resolve();
 function syncContentScript() {
@@ -585,3 +622,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     syncContentScript();
   }
 });
+
+// Passkeys' side of this script is in its own file. Chromium's service worker
+// loads it here; Firefox's manifest lists it after this one, in the same page.
+if (typeof importScripts === 'function') {
+  importScripts('passkey-background.js');
+}

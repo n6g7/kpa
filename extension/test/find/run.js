@@ -24,6 +24,13 @@
 // connection to the native messaging host, which is each time it asks kpa. A
 // page that dispatches the events the content script listens to as fast as it
 // can must make it ask no more than about twice a second.
+//
+// The test tree has passkeys turned on, and its background answers a sign-in
+// itself (fake-kpa.js): pages that ask for a passkey are given the credential
+// the page script makes of its answer, in each browser, and the check reads
+// what reached kpa and what became of a request the page or the tab ended. The
+// opt-in from the settings page, in Firefox, runs with the badge's switch and
+// passkeys' in each order.
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
@@ -72,12 +79,19 @@ const countAsks = (base) => `(() => {
 })();
 `;
 
+// The code that answers a passkey sign-in in place of kpa and turns passkeys
+// on, which stands in for the click on the settings page's switch, as the
+// granted hosts stand in for the permission it asks for.
+const fakeKpa = (base) => `${fs.readFileSync(path.join(__dirname, 'fake-kpa.js'), 'utf8').replace('__BASE__', base)}
+chrome.storage.local.set({ passkeys: true });
+`;
+
 // The shipped tree with the test's additions, in a directory of its own.
 function testTree(shipped, scratch, pageBase) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
   copyTree(shipped, tree);
   const background = path.join(tree, 'background.js');
-  fs.writeFileSync(background, countAsks(pageBase) + fs.readFileSync(background, 'utf8'));
+  fs.writeFileSync(background, countAsks(pageBase) + fakeKpa(pageBase) + fs.readFileSync(background, 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
   manifest.host_permissions = manifest.optional_host_permissions;
   delete manifest.optional_host_permissions;
@@ -131,18 +145,31 @@ async function watchedAnswer(browser, server, pageUrl, until) {
 
 // The ids of the content scripts the background has registered, once it has,
 // or null if it hasn't after `seconds`.
-async function registeredScripts(browser, server, pageBase, seconds = 10) {
+async function registeredScripts(browser, server, pageBase, seconds = 10, ids = undefined) {
   const output = await drive(browser, server, `${pageBase}/page/registered`, {
     mode: 'registered',
     wait: String(seconds),
+    ...(ids !== undefined && { ids: ids.join(',') }),
   });
   return output.error === undefined ? output.registered : null;
 }
 
-// Waits until the background has registered the content script, so that the
-// pages opened next get it.
+// The scripts the background registers for each feature.
+const WATCH_IDS = ['kpa-watch'];
+const PASSKEY_IDS = ['kpa-passkey-page', 'kpa-passkey-relay'];
+
+// Waits until the background has registered exactly the content scripts with
+// these ids, so that the pages opened next get them, or says what it had when
+// it gave up.
+async function waitForScripts(browser, server, pageBase, ids, seconds = 10) {
+  const found = await registeredScripts(browser, server, pageBase, seconds, ids);
+  assert.deepEqual(found, [...ids].sort(), 'the content scripts registered');
+}
+
+// Waits until the background has registered the badge's content script and
+// passkeys', so that the pages opened next get them.
 async function waitForRegistration(browser, server, pageBase) {
-  assert.deepEqual(await registeredScripts(browser, server, pageBase), ['kpa-watch']);
+  await waitForScripts(browser, server, pageBase, [...PASSKEY_IDS, ...WATCH_IDS]);
 }
 
 // What the content script is to say of a page: whether it has a login form,
@@ -333,6 +360,242 @@ async function checkPage(browser, server, name, page) {
   }
 }
 
+// The page the passkey checks open, with what it is to do and the key it
+// reports under.
+const passkeyUrl = (pageBase, action, key) => `${pageBase}/passkey/page?do=${action}&key=${key}`;
+
+async function pollFor(what, condition, seconds = 10) {
+  for (let i = 0; i < seconds * 10; i++) {
+    if (condition()) {
+      return;
+    }
+    await sleep(100);
+  }
+  assert.fail(`never ${what}`);
+}
+
+// A page that asks for a passkey is given the credential a browser would give,
+// made from kpa's answer; the page script was there before the page's first
+// script; and the request kpa got is the one the page made, for the origin the
+// browser gives the extension.
+async function checkPasskeyObject(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'object', 'object'));
+  try {
+    const got = await server.result('object');
+    const origin = new URL(browser.pageBase).origin;
+    assert.equal(got.error, undefined, got.error);
+    assert.equal(got.first, true, 'the page\'s first script finds `get` replaced already');
+    assert.equal(got.isCredential, true, 'a PublicKeyCredential');
+    assert.equal(got.isResponse, true, 'an AuthenticatorAssertionResponse');
+    assert.equal(got.tag, '[object PublicKeyCredential]');
+    assert.equal(got.responseTag, '[object AuthenticatorAssertionResponse]');
+    assert.equal(got.id, 'dGhlIGNyZWRlbnRpYWw');
+    assert.equal(got.type, 'public-key');
+    assert.equal(got.attachment, 'platform');
+    assert.equal(got.rawIdIsBuffer, true, 'rawId is an ArrayBuffer');
+    assert.equal(got.rawId, 'the credential');
+    assert.deepEqual(got.clientData, { type: 'webauthn.get', challenge: 'AQID', origin, crossOrigin: false });
+    assert.equal(got.authenticatorDataLength, 37);
+    assert.equal(got.signature, 'the signature');
+    assert.deepEqual(got.extensions, {});
+    assert.deepEqual(got.ownKeys, []);
+    assert.equal(got.same, true, 'rawId is one object');
+    assert.deepEqual(got.json, {
+      id: got.id,
+      rawId: got.id,
+      response: {
+        clientDataJSON: got.json.response.clientDataJSON,
+        authenticatorData: got.json.response.authenticatorData,
+        signature: got.json.response.signature,
+        userHandle: got.json.response.userHandle,
+      },
+      authenticatorAttachment: 'platform',
+      clientExtensionResults: {},
+      type: 'public-key',
+    });
+    // What kpa was asked: the origin from the browser, the site's id as the
+    // page wrote it, and the page's challenge and ids as base64url.
+    const request = {
+      v: 3,
+      op: 'passkey_sign_in',
+      origin,
+      top_origin: origin,
+      site: new URL(origin).hostname,
+      allow: ['Bwg'],
+      challenge: 'AQID',
+    };
+    assert.deepEqual(got.userHandle, request, 'the request in the answer');
+    assert.deepEqual(server.passkeyRequests.slice(before), [request], 'the request the background sent');
+  } finally {
+    await tab.close();
+  }
+}
+
+// A frame of the page's own origin is served, with its own origin and the
+// tab's; a frame of another origin, and a frame of the page's own inside it, are
+// left to the browser, whatever the browser then does: kpa is not asked.
+async function checkPasskeyFrames(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'frames', 'frames'));
+  try {
+    const same = await server.result('frame-same');
+    const origin = new URL(browser.pageBase).origin;
+    assert.equal(same.error, undefined, same.error);
+    assert.equal(same.userHandle.origin, origin);
+    assert.equal(same.userHandle.top_origin, origin);
+    for (const key of ['frame-other', 'frame-nested-inner']) {
+      const left = await server.result(key);
+      assert.equal(left.first, true, `${key}: the page script was there`);
+      assert.ok(left.pending || left.error, `${key}: ${JSON.stringify(left)}`);
+      assert.equal(left.userHandle, undefined, `${key} was given an assertion from kpa`);
+    }
+    assert.deepEqual(
+      server.passkeyRequests.slice(before).map((request) => request.origin),
+      [origin],
+      'only the frame of the page\'s own origin reached kpa',
+    );
+  } finally {
+    await tab.close();
+  }
+}
+
+// The page ending its request ends it with kpa: the connection the background
+// holds for it closes.
+async function checkPasskeyAbort(browser, server) {
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'abort', 'abort'));
+  try {
+    assert.deepEqual(await server.result('abort'), { error: 'AbortError' });
+    await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+    assert.equal(server.passkeysEnded(), ended + 1);
+  } finally {
+    await tab.close();
+  }
+}
+
+// A closed tab ends the request with kpa too.
+async function checkPasskeyTabClosed(browser, server) {
+  const ended = server.passkeysEnded();
+  const asked = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'hold', 'hold'));
+  await pollFor('asked kpa', () => server.passkeyRequests.length > asked);
+  assert.equal(server.passkeysEnded(), ended, 'a request nobody ended is still waiting');
+  await tab.close();
+  await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+}
+
+// A document the browser's own `get` would refuse is not served either: one
+// whose own origin is opaque, as a sandboxed document's is whatever its URL says,
+// and one whose permissions policy turns passkeys off, where the browser has
+// that policy (Chromium does, and Firefox neither exposes it nor refuses its own
+// `get` for it, so a page of Firefox that sets it is served). kpa is asked
+// nothing for a document refused: the request is the browser's, which says what
+// it thinks.
+async function checkPasskeyRefusedDocuments(browser, server) {
+  for (const [name, refused] of [['sandboxed', true], ['no-policy', browser.name === 'chromium']]) {
+    const before = server.passkeyRequests.length;
+    const tab = await browser.visit(`${browser.pageBase}/passkey/${name}?do=frame&key=${name}`);
+    try {
+      const got = await server.result(name);
+      assert.equal(got.first, true, `${name}: the page script was there`);
+      if (refused) {
+        assert.ok(got.pending || got.error, `${name}: ${JSON.stringify(got)}`);
+        assert.equal(got.userHandle, undefined, `${name}: given an assertion from kpa`);
+        assert.equal(server.passkeyRequests.length, before, `${name}: kpa was asked`);
+      } else {
+        assert.equal(got.isCredential, true, `${name}: served`);
+        assert.equal(server.passkeyRequests.length, before + 1, `${name}: kpa was asked once`);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
+// One request of a tab at a time: a frame of the page that asks while the page's
+// own request waits is answered `busy` at once, and is the browser's. Only the
+// first reaches kpa.
+async function checkPasskeyBusy(browser, server) {
+  const before = server.passkeyRequests.length;
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'busy', 'busy'));
+  try {
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    const left = await server.result('frame-busy');
+    assert.equal(left.first, true, 'the page script was there');
+    assert.ok(left.pending || left.error, JSON.stringify(left));
+    assert.equal(left.userHandle, undefined, 'given an assertion from kpa');
+    assert.deepEqual(server.passkeyRequests.slice(before).map((request) => request.site), ['hold']);
+  } finally {
+    await tab.close();
+  }
+  await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+}
+
+// The page's own timeout, at the shortest a browser keeps, ends the request with
+// a NotAllowedError, and with kpa.
+async function checkPasskeyTimeout(browser, server) {
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'timeout', 'timeout'));
+  try {
+    const got = await server.result('timeout', 40);
+    assert.equal(got.error, 'NotAllowedError');
+    assert.ok(got.seconds >= 9 && got.seconds <= 20, `after ${got.seconds} seconds`);
+    await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+  } finally {
+    await tab.close();
+  }
+}
+
+// A page that is navigated away from, to a page of its own origin and to one of
+// another, ends its request with kpa, and the tab's next page can ask. A page
+// the browser keeps for its Back button isn't gone, and has to end its request
+// all the same.
+async function checkPasskeyNavigated(browser, server) {
+  const origin = new URL(browser.pageBase).origin;
+  const other = origin.replace('localhost', 'other.localhost');
+  for (const [name, next] of [['same', origin], ['cross', other]]) {
+    const before = server.passkeyRequests.length;
+    const ended = server.passkeysEnded();
+    const tab = await browser.visit(passkeyUrl(browser.pageBase, 'hold', `held-${name}`));
+    try {
+      await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+      await tab.evaluate(`void (location.href = ${JSON.stringify(passkeyUrl(next, 'object', `after-${name}`))})`);
+      await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+      const got = await server.result(`after-${name}`);
+      assert.equal(got.error, undefined, `${name}: ${got.error}`);
+      assert.equal(got.userHandle.origin, next, `${name}: the next page's request reached kpa`);
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
+async function checkPasskeys(browser, server, pageBase) {
+  const failures = [];
+  await waitForScripts(browser, server, pageBase, [...PASSKEY_IDS, ...WATCH_IDS]);
+  for (const [name, check] of [
+    ['a credential made of kpa\'s answer', checkPasskeyObject],
+    ['frames of the page\'s origin and of others', checkPasskeyFrames],
+    ['an abort ends the request with kpa', checkPasskeyAbort],
+    ['a closed tab ends the request with kpa', checkPasskeyTabClosed],
+    ['a sandboxed document and one whose policy turns passkeys off are left to the browser', checkPasskeyRefusedDocuments],
+    ['a frame asking while the tab\'s request waits is the browser\'s', checkPasskeyBusy],
+    ['the page\'s timeout ends the request with kpa', checkPasskeyTimeout],
+    ['a page navigated away from ends its request with kpa, and the tab can ask again', checkPasskeyNavigated],
+  ]) {
+    try {
+      await check(browser, server);
+      console.log(`ok     ${browser.name}: passkeys: ${name}`);
+    } catch (error) {
+      failures.push(`${browser.name}: passkeys: ${name}: ${error.message}`);
+      console.log(`FAILED ${browser.name}: passkeys: ${name}: ${error.message}`);
+    }
+  }
+  return failures;
+}
+
 // What Firefox's Marionette says when a script it runs in a page is cut short,
 // which happened to one page of a long run now and then, the pages after it
 // passing. It isn't a verdict on the page, so the page is checked once more,
@@ -378,16 +641,20 @@ function optInTree(shipped, scratch) {
 }
 
 // WebDriver's key codes.
-const TAB_KEY = '';
+const TAB_KEY = '\uE004';
+const SHIFT_KEY = '\uE008';
 const SPACE_KEY = ' ';
 
 // The opt-in, from the settings page, in Firefox. Firefox shows its prompt for
 // an optional permission unless a preference turns it off, so there the user's
-// own keystrokes on the settings page's switch can ask for the hosts, and the
-// check sees the background register the content script when they are granted,
-// run it in the pages already open, and take it back and stop it when they
-// are given back. Chromium shows its prompt as a window of its own, which a
-// headless test can't answer: it only ever gets the hosts from the test tree.
+// own keystrokes on the settings page's switches can ask for the hosts, and the
+// check sees the background register what each switch turns on when the hosts
+// are granted, and take it back and stop it when they are given back: the
+// badge's content script, run in the pages already open, and passkeys' page
+// script and relay, which only the pages loaded next get. The switches go on
+// and off in both orders, and the hosts go back only once both are off.
+// Chromium shows its prompt as a window of its own, which a headless test can't
+// answer: it only ever gets the hosts from the test tree.
 async function checkOptIn(pageBase, scratch, server) {
   const browser = await startFirefox({
     binary: required('KPA_TEST_FIREFOX'),
@@ -397,31 +664,69 @@ async function checkOptIn(pageBase, scratch, server) {
     prefs: ['user_pref("extensions.webextOptionalPermissionPrompts", false);'],
   });
   try {
-    assert.equal(await registeredScripts(browser, server, pageBase, 1), null, 'registered before the user said so');
+    const registered = (ids, what) => waitForScripts(browser, server, pageBase, ids, 10).then(() => {}, (error) => {
+      throw new Error(`${what}: ${error.message}`);
+    });
+    // Nothing is registered before the user says so.
+    assert.deepEqual(await registeredScripts(browser, server, pageBase, 1, []), [], 'registered before the user said so');
 
     const open = `${pageBase}/page/login.html`;
     const openTab = await browser.visit(open);
+    const replacedUrl = passkeyUrl(pageBase, 'replaced', 'replaced');
+    const passkeyTab = await browser.visit(replacedUrl);
     const settings = await browser.visitExtensionPage(`${browser.extensionUrl}/options.html`);
     await sleep(1500);
+    // Whether the page script has replaced `get` in the page.
+    const replaced = async (tab) => tab.evaluate('(window.wrappedJSObject || window).__isReplaced()');
+    assert.equal(await replaced(passkeyTab), false, 'replaced before the user said so');
 
-    // The first Tab moves the focus to the switch, and Space presses it.
+    // The badge first. The first Tab moves the focus to its switch, and Space
+    // presses it.
     await settings.press(TAB_KEY, SPACE_KEY);
-    assert.deepEqual(await registeredScripts(browser, server, pageBase), ['kpa-watch'], 'registered once granted');
+    await registered(WATCH_IDS, 'the badge\'s script registered once granted, and no passkeys\'');
     const opened = await watchedAnswer(browser, server, open);
     assert.equal(opened.present, true, 'the script runs in the page that was open');
     const later = await browser.visit(`${pageBase}/page/login-with-a-code.html`);
     assert.equal((await watchedAnswer(browser, server, `${pageBase}/page/login-with-a-code.html`)).present, true, 'and in the next');
     await later.close();
 
+    // Then passkeys, with the hosts held already.
+    await settings.press(TAB_KEY, SPACE_KEY);
+    await registered([...PASSKEY_IDS, ...WATCH_IDS], 'passkeys\' scripts registered beside the badge\'s');
+    assert.equal(await replaced(passkeyTab), false, 'the page that was open has no page script until it loads again');
+    const loaded = await browser.visit(replacedUrl);
+    assert.equal(await replaced(loaded), true, 'the page loaded next has it');
+    await loaded.close();
+
+    // Passkeys off, the badge on: the hosts stay.
     await settings.press(SPACE_KEY);
-    let registered = ['kpa-watch'];
-    for (let i = 0; i < 20 && registered !== null; i++) {
-      registered = await registeredScripts(browser, server, pageBase, 1);
-    }
-    assert.equal(registered, null, 'unregistered once given back');
+    await registered(WATCH_IDS, 'passkeys\' scripts unregistered, the badge\'s kept');
+    assert.equal((await watchedAnswer(browser, server, open)).present, true, 'the badge still runs');
+
+    // The badge off with both off: the hosts go back.
+    await settings.press([SHIFT_KEY, TAB_KEY], SPACE_KEY);
+    await registered([], 'unregistered once given back');
     const stopped = await drive(browser, server, open, { mode: 'watch', until: 'gone', tab: String(opened.tabId) });
     assert.deepEqual(stopped, { gone: true }, 'and stopped in the page that was open');
+
+    // Passkeys alone: no badge.
+    await settings.press(TAB_KEY, SPACE_KEY);
+    await registered(PASSKEY_IDS, 'passkeys\' scripts alone');
+    const alone = await browser.visit(replacedUrl);
+    assert.equal(await replaced(alone), true, 'the page loaded next has the page script');
+    await alone.close();
+
+    // The badge too, then off again: passkeys' stay.
+    await settings.press([SHIFT_KEY, TAB_KEY], SPACE_KEY);
+    await registered([...PASSKEY_IDS, ...WATCH_IDS], 'both');
+    await settings.press(SPACE_KEY);
+    await registered(PASSKEY_IDS, 'the badge\'s script unregistered, passkeys\' kept');
+
+    // Passkeys off last: the hosts go back.
+    await settings.press(TAB_KEY, SPACE_KEY);
+    await registered([], 'unregistered once both are off');
     await settings.close();
+    await passkeyTab.close();
     await openTab.close();
   } finally {
     await browser.stop();
@@ -430,7 +735,8 @@ async function checkOptIn(pageBase, scratch, server) {
 
 async function main() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kpa-find-'));
-  const { server, port, result, asked } = await startServer();
+  const served = await startServer();
+  const { server, port, result } = served;
   const pageBase = `http://localhost:${port}`;
   // Each browser is started for this many pages at a time. Firefox's memory
   // grows by about 10 MB a page over a run (a page opens tabs and has scripts
@@ -458,8 +764,11 @@ async function main() {
       try {
         browser = await start(run);
         browser.pageBase = pageBase;
-        await waitForRegistration(browser, { result }, pageBase);
-        failures.push(...await runBrowser(browser, { result, asked }, names.slice(run * perRun, (run + 1) * perRun)));
+        await waitForRegistration(browser, served, pageBase);
+        failures.push(...await runBrowser(browser, served, names.slice(run * perRun, (run + 1) * perRun)));
+        if (run === 0) {
+          failures.push(...await checkPasskeys(browser, served, pageBase));
+        }
       } catch (error) {
         failures.push(`${name}: ${error.message}`);
         console.log(`FAILED ${name}: ${error.message}`);
@@ -473,7 +782,7 @@ async function main() {
   }
   try {
     await checkOptIn(pageBase, scratch, { result });
-    console.log('ok     firefox: the opt-in from the settings page');
+    console.log('ok     firefox: the opt-in from the settings page, with both switches in each order');
   } catch (error) {
     failures.push(`firefox: the opt-in from the settings page: ${error.message}`);
     console.log(`FAILED firefox: the opt-in from the settings page: ${error.message}`);

@@ -1,6 +1,6 @@
 {
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["background.js", "passkey-background.js"]
   },
   "browser_specific_settings": {
     "gecko": {

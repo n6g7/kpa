@@ -39,7 +39,12 @@
       <input type="checkbox" id="badge">
       <span>Show the number of matching logins on the toolbar icon</span>
     </label>
-    <p class="note">This lets the extension look at every page you open for a login form, and ask kpa for the logins of the sites that have one. Your browser asks you to allow it. A page isn't changed, and only its address goes to kpa. Turn it off to take the permission back.</p>
+    <p class="note">This lets the extension look at every page you open for a login form, and ask kpa for the logins of the sites that have one. Your browser asks you to allow it. A page isn't changed, and only its address goes to kpa.</p>
+    <label class="setting">
+      <input type="checkbox" id="passkeys">
+      <span>Sign in with passkeys from kpa</span>
+    </label>
+    <p class="note">This lets the extension run a script in every page you open, before the page's own, and take the page's requests to sign in with a passkey. Each of those requests goes to kpa, with the page's address and the name of the site. kpa signs only for a site it holds a passkey for, and asks you on screen before it does; for any other site it hands the request back to your browser, as it does a request from a frame of another site or one that needs more than a signature. A page can tell the extension is installed. Pages that are open now take effect when they next load. Your browser asks you to allow the extension to read and change every site, which this switch and the one above share: it is given back once both are off.</p>
     <p id="status" role="status"></p>
   </main>
   <script src="options.js"></script>
