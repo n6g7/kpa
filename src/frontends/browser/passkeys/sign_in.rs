@@ -1167,6 +1167,16 @@ mod tests {
             fx.passkey_prompts.shown(),
             [r#"Approve sign-in to github.com as "alice"?"#]
         );
+        // The approval after an unlock names the database that holds the
+        // passkey, as the approval of one in an unlocked database does.
+        assert_eq!(
+            data_of(&fx.passkey_prompts.shown_questions()[0]),
+            json!({
+                "database": "work",
+                "site": "github.com",
+                "accounts": [{"name": "alice", "database": "work"}],
+            })
+        );
         assert_eq!(signed.credential_id, b"work-id");
         assert!(verifies(
             Algorithm::Es256,
@@ -1242,6 +1252,7 @@ mod tests {
         assert_eq!(
             data_of(second),
             json!({
+                "database": "work",
                 "site": "github.com",
                 "accounts": [{"name": "bob", "database": "work"}],
             })

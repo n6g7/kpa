@@ -1786,6 +1786,8 @@ mod passkeys {
             data["accounts"],
             json!([{"name": "a.martin", "database": "work"}])
         );
+        // The approval after the unlock names the database that holds it.
+        assert_eq!(data["database"], "work");
         assert!(setup.daemon.databases.open("work").is_ok());
     }
 

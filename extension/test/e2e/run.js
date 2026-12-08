@@ -637,6 +637,7 @@ const scenarios = {
       assert.equal(prompts[0].message, 'Approve sign-in to lock.localhost as "carol"?');
       assert.deepEqual(prompts[0].data, {
         v: 1,
+        database: 'work',
         site: 'lock.localhost',
         accounts: [{ name: 'carol', database: 'work' }],
       });
