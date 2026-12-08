@@ -37,9 +37,22 @@ pub fn unlocked(answer: &Unlocked, paint: Paint) -> String {
 /// The sentence that names the databases a scan could not read because they
 /// are locked, and what to do about it. The names are escaped.
 pub fn not_scanned(locked: &[String]) -> String {
+    not_scanned_with(locked, |_| None)
+}
+
+/// The same sentence, saying more of a database where `note` has something to
+/// say of it: the words follow its escaped name in parentheses, and are kpa's
+/// own, never a database's.
+pub fn not_scanned_with(locked: &[String], note: impl Fn(&str) -> Option<String>) -> String {
     let names: Vec<String> = locked
         .iter()
-        .map(|db| escape_one_line(db, MAX_CELL_LEN))
+        .map(|db| {
+            let name = escape_one_line(db, MAX_CELL_LEN);
+            match note(db) {
+                Some(note) => format!("{name} ({note})"),
+                None => name,
+            }
+        })
         .collect();
     format!(
         "Locked, not scanned: {} (`kpa unlock <database>` first)\n",
@@ -104,6 +117,25 @@ mod tests {
         assert_eq!(
             not_scanned(&["x\ny".to_string()]),
             "Locked, not scanned: x\\u000ay (`kpa unlock <database>` first)\n"
+        );
+    }
+
+    /// A note follows the name of the database it is for, and a name stays
+    /// escaped whether or not it has one.
+    #[test]
+    fn a_database_can_say_more_of_itself_and_its_name_is_escaped_all_the_same() {
+        let locked = ["work".to_string(), "x\ny".to_string()];
+
+        assert_eq!(
+            not_scanned_with(&locked, |db| (db == "work")
+                .then(|| "2 of them".to_string())),
+            "Locked, not scanned: work (2 of them), x\\u000ay \
+             (`kpa unlock <database>` first)\n"
+        );
+        assert_eq!(
+            not_scanned_with(&locked, |_| Some("seen".to_string())),
+            "Locked, not scanned: work (seen), x\\u000ay (seen) \
+             (`kpa unlock <database>` first)\n"
         );
     }
 

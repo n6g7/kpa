@@ -16,8 +16,9 @@ leaves only for a requester on the desktop, while the display session is
 active and unlocked, and a fill asks nothing more of the user than a
 `copy` does. A locked database is unlocked on demand, on screen. The same
 socket signs a page in to a site with a passkey a database holds, once the
-user has approved it on screen (§ 7.5). The extension sends that request for
-a user who turns passkeys on in its settings (§ 6.5).
+user has approved it on screen, and unlocks a locked database that holds one
+first (§ 7.5). The extension sends that request for a user who turns passkeys
+on in its settings (§ 6.5).
 
 ## 1. Overview
 
@@ -56,7 +57,8 @@ a user who turns passkeys on in its settings (§ 6.5).
 - **Optional passkey sign-in.** With the second switch of the settings turned
   on, the extension takes a page's request to sign in with a passkey from a
   site's button. kpa signs it for a site it holds a passkey for, once the user
-  approves it on screen. Every other request stays the browser's (§ 6.5).
+  approves it on screen, and offers to unlock a locked database that holds one.
+  Every other request stays the browser's (§ 6.5).
 - **Every database serves logins unless it opts out** with
   `serve_logins = false` (§ 8).
 - **kpa decides what matches.** The extension sends the page's origin, as
@@ -574,7 +576,8 @@ else, and nothing of a database is read for a requester it turns away
 (§ 7.5). An `unlock` answers an unknown database, one that opts out
 and one whose unlock is under way before it reads the gate, as `kpa
 unlock` does, since a requester outside the desktop could read the config
-for the same. Its gate comes once the unlock has its token (§ 5.6).
+for the same. Its gate comes once the unlock has its token (§ 5.6), and so
+does the gate of the unlock a `passkey_sign_in` raises (§ 7.5).
 
 A fill raises no prompt. Any process of the user can already `copy` any
 secret of an unlocked database ([`threat-model.md`](./threat-model.md)
@@ -625,6 +628,10 @@ its limits, or the prompt couldn't be shown) is `unlock_failed`, with a
 parser's text of a malformed file can carry bytes out of the decrypted
 database, so such a file has no `detail`.
 
+The unlock a passkey sign-in raises runs the same steps, with its own question
+(§ 7.5), and its prompt ends when its requester leaves, which this one's never
+does.
+
 ### 5.7 Activity, lock and the log
 
 - A fill counts as activity for its database once answered, as `copy`
@@ -645,16 +652,22 @@ database, so such a file has no `detail`.
   its line (`filled password of "Shop" from "personal", found by search`),
   still without the site.
 - A passkey sign-in that was signed is logged at `info`, and one refused
-  after the approval prompt was up at `warn`, each with the site's id, the
-  database and how it ended (`passkey sign-in signed: github.com in
-  "personal", approved on screen`). The site is the one thing of a sign-in
+  after a prompt was up at `warn`, each with the site's id, the databases and
+  how it ended (`passkey sign-in signed: github.com in "personal", approved on
+  screen`). The databases are the one that signed, or all that were on offer,
+  the unlocked ones and the locked ones, when none did; a refusal says how an
+  unlock ended as the popup's failure is logged (`unlock timed out`, `unlock
+  failed: WrongCredentials { db: "work" }`), or that the database held no
+  passkey for the site once unlocked. The site is the one thing of a sign-in
   that is logged: it is the host the user asked to sign in to, the request's
-  and not the entry's, and a request kpa hands back to the browser is logged
+  and not the entry's, and a request kpa hands back to the browser, a
+  dismissed unlock prompt that was the first thing asked included, is logged
   at `debug` only and without it: a client is expected to send kpa the
   passkey requests of every site, and the log is no record of them. So is a
   request whose requester left (`passkey sign-in ended: its requester
   left`): no one refused it, and a requester leaving is routine. Never
-  the account's name, the entry's title or a credential id.
+  the account's name, the entry's title or a credential id. The unlock a
+  sign-in raises is logged as every unlock is.
 - A fill or an unlock that fails is a `warn` with its error and database,
   never the site, as a failed copy is. A request rejected as malformed or
   of another version is a `warn` too; `no_display` isn't logged.
@@ -1037,12 +1050,14 @@ script replaces nothing there.
   `type` is `public-key`, `authenticatorAttachment` is `platform`, and `response`
   has `clientDataJSON`, `authenticatorData`, `signature` and `userHandle` (`null`
   when the passkey has none) as `ArrayBuffer`s. It has `toJSON()` too. A
-  `refused` (a deny, a prompt that timed out or couldn't run, a lock first) is a
+  `refused` (a deny, a prompt that timed out or couldn't run, an unlock that
+  didn't happen, a lock first) is a
   `NotAllowedError`, the error WebAuthn gives when the user declines. Every other
   answer hands the request to the browser's own `get`, with the options the page
   gave: kpa had no passkey for the site, couldn't serve this request, couldn't
   be reached, speaks another version of the protocol, the user chose `Use
-  another authenticator`, or the tab was over its bound. If the page had the
+  another authenticator` or dismissed the password prompt that was the first
+  thing kpa asked, or the tab was over its bound. If the page had the
   focus when it asked, the page script first waits for it to come back, for five
   seconds at most: Firefox refuses a WebAuthn call from a page without it, and
   kpa's prompt has just had it. A page that hadn't it is left to the browser at
@@ -1142,9 +1157,10 @@ file descriptor is `malformed_request`: the host passes none.
 A handler can ask whether its requester has left, which is the requester
 closing the connection, or its end for writing: a connection carries one
 request, so nothing more is expected from it. Only a `passkey_sign_in`
-asks, and it ends its approval prompt then (§ 7.5). The others don't, so a
-requester that closes its connection ends none of them: an `unlock`'s
-prompt outlives its requester, and an answer still unlocks the database. A
+asks, and it ends its prompts then, its unlock prompt among them (§ 7.5). The
+others don't, so a requester that closes its connection ends none of them:
+an `unlock`'s prompt outlives its requester, and an answer still unlocks the
+database. A
 requester kpa can't watch, for want of a descriptor or a thread, counts as
 having left: its `passkey_sign_in` is refused with no prompt, and a `warn`
 says why. So a `passkey_sign_in` driven by hand through a tool that closes
@@ -1245,15 +1261,15 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `no_display` | the gate (§ 5.5); names no database |
 | `unknown_db` | the database isn't configured, or sets `serve_logins = false` |
 | `locked`, `stale` | the database is locked, or its file changed since its unlock and it is locked now |
-| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it (§ 7.5), which names no database |
+| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it, in an unlocked database or in what kpa kept of a locked one (§ 7.5), which names no database |
 | `field_empty` | `fill` names a field the entry lacks, or a seed that makes no code |
 | `unlock_in_progress` | another unlock of the database is asking for the password |
 | `prompt_cancelled` | the unlock's prompt ended without a password: dismissed, unanswered in time, or ended by a lock |
 | `wrong_credentials` | the password or keyfile doesn't open the database |
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
 | `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
-| `another_authenticator` | the user chose `Use another authenticator` in the approval prompt (§ 7.5) |
-| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
+| `another_authenticator` | the user chose `Use another authenticator` in the approval prompt, or dismissed the unlock prompt that was the first thing asked (§ 7.5) |
+| `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, an unlock didn't happen (it timed out, failed or was ended by a lock, or was dismissed after the user picked it from a choice; the lone password prompt dismissed is `another_authenticator`), the database held no passkey for the site once unlocked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
 
@@ -1333,34 +1349,87 @@ this order:
    there is one. kpa reads a passkey's private key only for those whose
    attributes answer, to know it can sign, and drops it at once. A
    credential id found twice is one candidate, the first; a locked or
-   changed database has none. With none, the answer is `not_found`, with no
-   prompt.
-4. **The approval**, on screen only, by `passkeys.confirm_prompt` (§ 8), a
+   changed database has none. A locked one is the next step's.
+4. **The locked databases on offer**: each locked database that sets
+   `serve_passkeys` (one whose file changed since its unlock is locked by the
+   read, and is one too) whose unlock nobody is doing, and whose cache of
+   hashes (§ 7.6) holds a passkey that answers: one for `site`, and with its
+   credential id on `allow` if there is one, that no candidate is already. A
+   locked database's vault is never read: what is known of it is the cache.
+   With no candidate and none on offer, the answer is `not_found`, with no
+   prompt: the browser handles it. A database whose unlock is under way is
+   not offered, and nothing is asked of it here: it is someone else's.
+5. **The approval**, on screen only, by `passkeys.confirm_prompt` (§ 8), a
    dmenu-style program given the choices on stdin, one per line, which prints
-   the one chosen. One candidate: `Approve sign-in to github.com as
-   "alice"?`, with the lines `Allow`, `Use another authenticator` and `Deny`.
-   Several: `Sign in to github.com with which account?`, with a line
-   `alice [personal]` for each, then `Use another authenticator` and `Deny`.
+   the one chosen. What is asked first depends on what there is:
+   - One candidate and nothing on offer: `Approve sign-in to github.com as
+     "alice"?`, with the lines `Allow`, `Use another authenticator` and
+     `Deny`.
+   - One locked database and no candidate: no choice to make, so the first
+     question is its unlock prompt (step 6).
+   - Otherwise a choice: `Sign in to github.com with which account?`, with a
+     line `alice [personal]` for each candidate, `Unlock work` for each
+     database on offer, then `Use another authenticator` and `Deny`. A
+     locked database's line names it, since kpa can't name an account it
+     can't read.
+
    At most 20 accounts are listed, the first in config order and then entry
    order: a longer list would be no use to choose from, and every line goes to
    the program before it answers. A line equal to an earlier one is
    numbered (`alice [personal] (2)`), so every line is distinct and none can
    equal `Deny`; the answer is matched against the lines kpa wrote, never
    parsed, and any other output, a failed exit or no output is a refusal.
-   The prompt data is `v`, `site`, and `accounts`, a list of `{"name",
-   "database"}` in the order of the lines. With one account, the approval, it
-   has `database` too, the database's name as the config gives it, the way
-   every prompt about one database does; a choice among several has none, each
-   account naming its own. Names are escaped as every string of the prompt data
-   is, and cut to 40 bytes for an account's name and 24 for a database's in
-   `accounts`, limits chosen rather than measured; the site is shown whole.
-   `Use another authenticator` is `another_authenticator`, which tells a client
-   to leave the request to the browser, as if kpa had no passkey for the site.
-   The prompt shares the queue of every other prompt, ends after
-   `passkeys.confirm_prompt_timeout`, and ends with a lock of any database a
-   candidate is in, and when the requester leaves (§ 7.3): no one is left to
-   take an answer. An approval that comes as the requester leaves isn't taken.
-5. **The signature**, in the unlock the passkey was found in: if the
+   The prompt data is `v`, `site`, `accounts`, a list of `{"name",
+   "database"}` in the order of the account lines (empty when there are no
+   candidates), and `unlock`, the names of the databases on offer in the
+   order of their lines, left out when there are none. The approval, of one
+   account with nothing on offer, has `database` too, the database's name as
+   the config gives it, the way every prompt about one database does; a choice
+   has none, each account naming its own. Names are escaped as every string of
+   the prompt data is, and cut to 40 bytes for an account's name and 24 for a
+   database's in `accounts`, limits chosen rather than measured; the site is
+   shown whole. `Use another authenticator` is `another_authenticator`,
+   which tells a client to leave the request to the browser, as if kpa had no
+   passkey for the site. The prompt shares the queue of every other
+   prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
+   of any database a candidate is in, and when the requester leaves (§ 7.3):
+   no one is left to take an answer. An approval that comes as the requester
+   leaves isn't taken. An account picked is signed with as step 8 says, and
+   the databases on offer stay locked.
+6. **The unlock**, when the user picked an `Unlock` line or it was the one
+   thing to ask: the unlock's four steps (§ 5.6), asking on screen with
+   `password_prompt`: `Unlock database work to sign in to github.com?`, with
+   the data `{"v":1,"database":"work","site":"github.com"}`, the database as
+   the config names it, as the popup's unlock gives it. The message shows the
+   database cut to 24 bytes, and the site whole. The gate is read once the
+   unlock has its token, which is what keeps a prompt from being raised behind
+   a screen lock. The prompt ends after `password_prompt_timeout`, with a lock
+   of the database, and when the requester leaves. A password already typed
+   when the requester leaves unlocks the database all the same, since the user
+   typed it and its key derivation can't be called back, and the sign-in stops
+   there: nothing more is asked and nothing is signed. A database that is
+   unlocked by now, because someone else did it since the offer, is not asked
+   for again, and one whose unlock someone else has started since is `refused`.
+   Answering the prompt with no output is an answer of no password, as it is
+   for every unlock, the way into a database that has a keyfile and no
+   password: it is not a dismissal, and a database that has a password refuses
+   it, which is `refused`. A dismissed prompt, which is the program exiting
+   with a failure, is `another_authenticator` when it was the first question
+   asked, a password prompt alone with no line that hands the request back; it
+   is `refused` when the user picked the unlock from a choice that had one, as
+   every other end is: a timeout, a lock, a wrong password, a file that
+   changed, a database that can't be opened, and a prompt that couldn't be
+   shown.
+7. **After the unlock** the request goes on with that database's passkeys
+   alone, read as in step 3. The account the first question listed, if it
+   listed any, is dropped: the user said the account is in the database they
+   unlocked. One passkey is an approval and several are a choice, asked as in
+   step 5, with no `Unlock` line. The unlock approved nothing. A database that
+   holds none for the site, as when its cache listed a passkey the vault has
+   lost, is `refused`: the user typed a password for it, and the browser's own
+   dialog after that would be a second surprise. The unlock rewrote the cache,
+   so the next request doesn't offer it again.
+8. **The signature**, in the unlock the passkey was found in: if the
    database was locked since, or locked and unlocked again, the answer is
    `refused` and nothing is signed. The assertion is the credential id, the
    authenticator data (the SHA-256 of the site, the flags and a signature
@@ -1378,10 +1447,60 @@ this order:
    assertion relayed from a page of another origin.
 
 `refused` is a deny, a prompt that was cancelled, timed out, or couldn't be
-run, and a lock before the signature. A requester that left is answered
-`refused` too, to a connection nobody reads. The answer carries no database
-and no detail. A refusal never signs, and the private key is parsed for each
-signature and zeroized when it is dropped.
+run, an unlock the user chose that didn't happen, a database that held no
+passkey for the site once unlocked, and a lock before the signature. A
+requester that left is answered `refused` too, to a connection nobody reads.
+The answer carries no database and no detail. A refusal never signs, and the
+private key is parsed for each signature and zeroized when it is dropped.
+
+### 7.6 What kpa keeps of a locked database's passkeys
+
+A locked database gives kpa nothing to read, so what tells a sign-in that one
+holds a passkey for the site is a file its last unlock left: the cache of
+hashes. Each unlock of a database that sets `serve_passkeys`, whichever front
+end it came from, scans it as `kpa passkeys` does and writes
+`$XDG_CACHE_HOME/kpa/passkeys/<database>`, where `<database>` is the name in
+the config, in the cache directory beside the SSH key cache. The file is mode
+0600, and written whole and renamed over the old one, so a reader never sees
+half of it.
+
+It has a line for each passkey kpa can sign with, in entry order: two SHA-256
+digests of 64 lowercase hex digits each, a space between them, and a line
+feed. The first is the digest of the site's id as the entry stores it, the
+bytes `site` is compared with, and the second the digest of the credential
+id's decoded bytes, which is what `allow` names. Nothing else is in it: no
+database name, count, timestamp, site, account, title, entry or key. A passkey
+kpa skips isn't in it. A database that holds none gets an empty file, which
+says that none are known, where no file says that nothing is.
+
+- **A lock leaves it**, on purpose: it is what is known while the database is
+  locked. Each unlock replaces it. kpa never deletes a file: one that is left
+  by a database that is no longer in the config, or no longer sets
+  `serve_passkeys`, is never read, since only a database that serves passkeys
+  is looked at.
+- **It can be out of date.** A passkey removed from the vault stays in the
+  file until the next unlock, which is then offered for it and finds nothing
+  (step 7); one added is known from the next unlock on.
+- **With no file**, as for a database no unlock has left one for, or no cache
+  directory (neither `$XDG_CACHE_HOME` nor `$HOME` is set), nothing is known of
+  the database: it isn't offered. A line that isn't two digests is
+  dropped, and at most 4 MiB of a file are read, which is 32,000 passkeys.
+- **Who can read it** is the user and what runs as them. What it gives away
+  is a way to test a guessed site against it, and the number of passkeys:
+  the digest of a site's id is no secret, every assertion carries it. The
+  credential id is hashed because clients keep it as a protected value, and
+  equality is all the lookup needs. A process of the user can edit it, which
+  offers an unlock for a site the database holds no passkey for, or leaves
+  one out.
+- **The scan parses each passkey's key**, so the cache lists only what kpa can
+  sign with, and does it under the core's lock: an unlock of a database with
+  many passkeys takes that much longer, and other requests wait for the core
+  while it runs. It logs each entry it skips at `debug`, by the entry's uuid,
+  the database and the reason in words of kpa's own (`passkey scan: skipped
+  entry <uuid> in "work": a site id that is an IP address`), never the entry's
+  title or its site's id. A file that can't be written is a `warn`, and the
+  database is unlocked and served all the same. `kpa passkeys` reads it too, for the count
+  it gives of a locked database ([`protocol.md`](./protocol.md)).
 
 ## 8. Configuration
 
@@ -1413,8 +1532,9 @@ keep out. `serve_logins` and `serve_passkeys` are apart: a database can serve
 either, both or neither. When every database sets `serve_logins = false` and
 none sets `serve_passkeys = true`, kpa opens no browser socket. Without
 `passkeys.confirm_prompt`, `kpa serve` refuses to start once a database sets
-`serve_passkeys`. [`config.example.toml`](../config.example.toml) documents
-the keys.
+`serve_passkeys`. The unlock a sign-in raises for a locked database asks with
+`password_prompt` and ends after `password_prompt_timeout`, as every unlock
+does. [`config.example.toml`](../config.example.toml) documents the keys.
 
 ## 9. Installing
 
@@ -1595,6 +1715,7 @@ installed. kpa doesn't support them.
 | Turning the badge off, or taking the permissions back in the browser | The content script stops and every badge goes |
 | Turning on `Sign in with passkeys from kpa` in the extension's settings | The browser asks to allow the extension to read and change every site, unless the badge has that access already. Pages that are open take effect when they next load |
 | Pressing a site's "sign in with a passkey" button, for a site kpa holds a passkey for | kpa asks on screen, `Approve sign-in to example.com as "alice"?`. Allow signs the page in; Deny is the error a declined request gets |
+| The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
 | The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
 | Turning passkeys off, or taking the permissions back in the browser | The scripts are unregistered, and the pages that are open leave their requests to the browser |
 | An `http` page of a site saved as `https` | No login is offered |
@@ -1613,9 +1734,10 @@ everything it can do to the fields the extension reads and fills.
 
 **Claims**
 
-- **Read-only holds** (G-1). No request writes a database, and the daemon
-  writes no file for the browser. The one file kpa writes for it is a host
-  manifest, from `kpa browser register`, which the user runs (§ 9.4).
+- **Read-only holds** (G-1). No request writes a database. The files kpa
+  writes for the browser are a host manifest, from `kpa browser register`,
+  which the user runs (§ 9.4), and the cache of hashes an unlock of a database
+  that serves passkeys leaves in kpa's cache directory (§ 7.6).
 - **Secrets leave by a second route** (G-3.7): a `fill` answer on the
   browser socket, carrying only the fields the request names (username,
   password, the current TOTP code; never notes, other fields, attachments
@@ -1643,9 +1765,10 @@ everything it can do to the fields the extension reads and fills.
   domain, a parent domain and an `http` page of an `https` site get
   nothing. A fill of an entry the user found by a search skips that rule and
   nothing else (§ 5.5).
-- **No prompt where nobody can see it** (G-12.6). An unlock from the popup
-  and the approval of a passkey sign-in are asked on screen only, for a
-  requester on the desktop while the display session is active and unlocked.
+- **No prompt where nobody can see it** (G-12.6). An unlock from the popup,
+  the unlock a passkey sign-in raises and the approval of a sign-in are asked
+  on screen only, for a requester on the desktop while the display session is
+  active and unlocked.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
   unlock prompt and an approval prompt in flight. The answer's buffers in kpa
   and in the host are zeroized.
@@ -1654,7 +1777,9 @@ everything it can do to the fields the extension reads and fills.
   minutes, only the
   database and uuid of an entry picked for a username (§ 5.4), none of
   which is an asset; and a fill's log line names the entry and fields,
-  never the site.
+  never the site. kpa keeps two hashes of each passkey of a database that
+  serves them, and nothing else of them, for as long as the user leaves
+  them (§ 7.6).
 - **The socket's input is only data** (G-11). Requests are bounded, a
   malformed or flooding client is refused without crashing the daemon, and
   the decoder and the host's frame reader are fuzzed.
@@ -1712,7 +1837,7 @@ subsystem.
 
 | Subsystem | Is | Uses |
 | --- | --- | --- |
-| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in, the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
+| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `paths` |
 
 ```
 src/
@@ -1725,9 +1850,10 @@ src/
     logins.rs           the listing and its order
     search.rs           the search: its results and their order
     fill.rs             the fill
-    unlock.rs           the unlock from the popup, and its message
+    unlock.rs           the unlock from the popup and its message, and the unlock on screen a
+                        passkey sign-in shares
     passkeys/           the passkey sign-in: the site check, the client data, the candidates,
-                        the approval prompt and the flow
+                        the locked databases on offer, the prompts and the flow
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register.rs         the host manifests, and the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
@@ -1766,6 +1892,8 @@ nix/
   through `Entry::fields()` like any reader: the `URL` and `KP2A_URL*`
   fields, the title and username, and which of username, password and seed
   an entry has (`otp::has_seed`, with `otp::code` making the code).
+  `Databases::unlock_in_progress` says whether an unlock holds a database's
+  claim, so that a sign-in doesn't offer a database someone is unlocking.
 - **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, and
   the `[passkeys]` table, which refuse unknown keys. It finds its default file,
   and expands `~/`, through `paths`, whose `home_dir` and `config_dir` the
@@ -1786,7 +1914,9 @@ nix/
   approval prompt that lists the passkeys of several databases ends when
   any of them locks, or when the requester leaves.
 - **`passkeys`** finds the passkeys that answer a request, reading a private
-  key only for those, and signs: it knows nothing of browsers.
+  key only for those, and signs, and keeps the cache of hashes (§ 7.6), which
+  it writes as an observer of the core and the front ends read: it knows
+  nothing of browsers.
 - **Portability.** The socket, the host and the extension have no Linux type
   in an interface they share. Who is asking goes through the request-origin
   seam, and a requester leaving, which the sign-in and the host's watch of
@@ -1818,7 +1948,8 @@ nix/
   fill, an opted-out or a locked database). The races are tests: a lock
   while the unlock prompt is up, the display session locking between the
   unlock's token and its gate, a screen that locks while a fill waits, and a
-  requester that leaves while the unlock prompt is up, which doesn't end it.
+  requester that leaves while the popup's unlock prompt is up, which doesn't
+  end it.
   Through `kpa serve`: the socket is bound, there is none when every
   database opts out or without a runtime directory, and a bind that fails
   stops the daemon. A test pins the fill's log line.
@@ -1856,6 +1987,26 @@ nix/
   leaves, one that waits for the user and is answered, a requester watched
   only when there is a prompt to end, and the log lines
   (`src/frontends/browser/passkeys/`, `tests/browser.rs`, `tests/log.rs`).
+  And for a locked database: the cache of hashes (what an unlock writes and
+  what it leaves out, its mode, its replacement, a late notification, no
+  cache directory, a failed write, what a file that is not a cache reads as
+  and the cap on what is read); which databases are offered (the site, the
+  allow list, a passkey a candidate is already, an unlock under way, no
+  cache, a changed file); the unlock alone, beside a candidate and among
+  several databases, and the request going on with that database's passkeys
+  alone; a dismissed prompt that is the first question and one that isn't, a
+  timeout, a lock, a wrong password, no output, a file that isn't a database
+  and a prompt that can't run; a cache that lists a passkey the vault has
+  lost, and one that lacks one; an unlock started by someone else after the
+  offer, and one finished by someone else; the gate read once the unlock has
+  its token; a lock while the approval that follows an unlock is up, which
+  ends it; and a requester that leaves while the unlock prompt is up (the
+  program is killed and the database stays locked, and it is said to have
+  left, whatever the prompt came to), as the password is typed (the database
+  is unlocked and nothing more is asked), or before its turn, and one whose
+  prompt is waiting behind another and is never shown; an unlock nobody
+  answers in time; and a cache that can't be written (the warning, and the
+  unlock goes on).
 - **A requester leaving** (`src/transport/`, `tests/departure.rs`): a
   handler is told when its requester closes the connection, or its end for
   writing, and not before; bytes sent after the request are not a departure
@@ -1975,7 +2126,11 @@ nix/
   sign-in from a page's button with the database unlocked (the test's server is
   the site: it issues the challenge and verifies the assertion against the
   passkey it holds, the origin, the hash of the site's id, the flags and the
-  signature, and the approval prompt's message and data are checked), a deny
+  signature, and the approval prompt's message and data are checked), the same
+  with the passkey in a database that is locked (an unlock at the desk has left
+  the cache of hashes: kpa asks for the password, whose message and data are
+  checked, then for the approval, each once, and the site verifies the
+  assertion as it does for an unlocked database), a deny
   (`NotAllowedError`, and the site is given nothing to check), the answer `Use
   another authenticator` (the browser's own `get` is called, nothing is signed),
   a site's id that isn't the page's (kpa answers `site_mismatch`, raises no
@@ -2016,8 +2171,9 @@ nix/
     a request it leaves to the browser. No security key answers that call, so it
     waits. The check that a request kpa answers never reaches the browser's own
     `get` is the same count.
-  - The unlock prompt is a script that writes down what it was asked and
-    answers with a throwaway password. The approval prompt of passkeys is a
+  - The unlock prompt, the popup's and a passkey sign-in's, is a script that
+    writes down what it was asked and answers with a throwaway password. The
+    approval prompt of passkeys is a
     script too, which writes down what it was asked and answers `Allow`,
     `Deny` or nothing until it is killed, as the test says. The pages are plain
     HTTP on

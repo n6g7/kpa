@@ -170,6 +170,9 @@ impl Serialize for Response {
                 if !report.locked.is_empty() {
                     map.serialize_entry("locked", &report.locked)?;
                 }
+                if !report.at_last_unlock.is_empty() {
+                    map.serialize_entry("at_last_unlock", &report.at_last_unlock)?;
+                }
             }
             Response::Passkeys(Err(err)) => serialize_error(&mut map, &err.fields())?,
             Response::Protocol(err) => serialize_error(&mut map, &err.fields())?,
@@ -180,6 +183,8 @@ impl Serialize for Response {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use serde_json::json;
     use uuid::Uuid;
 
@@ -357,6 +362,7 @@ mod tests {
             }],
             not_served: vec!["work".to_string()],
             locked: vec!["archive".to_string()],
+            at_last_unlock: BTreeMap::from([("archive".to_string(), 3)]),
         }));
         assert_eq!(
             serde_json::to_value(&passkeys).expect("passkeys should serialize"),
@@ -387,6 +393,7 @@ mod tests {
                 }],
                 "not_served": ["work"],
                 "locked": ["archive"],
+                "at_last_unlock": {"archive": 3},
             })
         );
         assert_eq!(
@@ -471,6 +478,7 @@ mod tests {
             }],
             not_served: vec!["work".to_string()],
             locked: vec!["archive".to_string()],
+            at_last_unlock: BTreeMap::from([("archive".to_string(), 0)]),
         };
         let wire = serde_json::to_string(&Response::Passkeys(Ok(passkeys.clone()))).unwrap();
         assert_eq!(

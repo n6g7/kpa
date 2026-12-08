@@ -63,6 +63,15 @@ impl Databases {
         begin
     }
 
+    /// Whether an unlock holds `name`'s claim, so that [`Databases::begin_unlock`]
+    /// would say `InProgress`: it is prompting or deriving the key. A read,
+    /// with no freshness guard, as [`Databases::snapshot`] is. False for a
+    /// database that isn't configured, and for one that is unlocked.
+    pub fn unlock_in_progress(&self, name: &str) -> bool {
+        self.index(name)
+            .is_some_and(|index| self.slots()[index].unlocking)
+    }
+
     /// Logs and tells observers of an unlock that was installed.
     pub(super) fn installed(&self, index: usize, token: &CancelToken) {
         let name = &self.configs[index].name;

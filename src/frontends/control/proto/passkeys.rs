@@ -2,6 +2,8 @@
 //! `kpa passkeys`. A scan of unlocked databases, so like `list` it can only
 //! fail on *which* database was asked for.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -34,6 +36,12 @@ pub struct PasskeysReport {
     /// Omitted when empty, and always for a request that named one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked: Vec<String>,
+    /// How many passkeys each of the `locked` databases that serve passkeys
+    /// held at its last unlock, which is what kpa kept of it (a count, and
+    /// nothing about them). A locked database with nothing kept is not here,
+    /// and neither is one that doesn't serve passkeys. Omitted when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub at_last_unlock: BTreeMap<String, usize>,
 }
 
 /// One passkey in a database: what `passkeys` reports for each one found.

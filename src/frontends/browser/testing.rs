@@ -15,8 +15,9 @@ use crate::databases::Databases;
 use crate::databases::fields;
 use crate::databases::testing::TestEntry;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
-use crate::passkeys::Algorithm;
 use crate::passkeys::testing::{self as passkey_testing, Armour};
+use crate::passkeys::{Algorithm, HashCache};
+use crate::paths::Paths;
 use crate::prompt::{Prompt, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
@@ -32,6 +33,21 @@ pub(super) struct Fixture {
     /// The passkey approval prompt: the same, and its answer is the index of
     /// the line it picked.
     pub passkey_prompts: Scripted<usize>,
+    /// The directory the cache of hashes is under, which the fixture's
+    /// databases write at each unlock of one that serves passkeys.
+    pub cache_dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    /// The database `name` as one that was unlocked once and is locked now:
+    /// its file is a real database that [`PASSWORD`](crate::databases::testing::PASSWORD)
+    /// opens, holding `entries`, and its cache of hashes says so, as the unlock
+    /// that left it would have.
+    pub(super) fn lock_holding(&self, name: &str, entries: Vec<TestEntry>) {
+        self.databases.write_for_test(name, entries.clone());
+        self.databases.install_for_test(name, entries);
+        self.databases.lock(name).expect("a configured database");
+    }
 }
 
 /// A database named `name` that serves what `serve_logins` and
@@ -56,22 +72,41 @@ pub(super) fn fixture(databases: &[(&str, bool)]) -> Fixture {
             .iter()
             .map(|(name, serve)| config(name, *serve, false))
             .collect(),
+        true,
     )
 }
 
 /// The databases named, in order, each with its `serve_passkeys` and all
 /// serving logins, otherwise as [`fixture`].
 pub(super) fn passkey_fixture(databases: &[(&str, bool)]) -> Fixture {
+    passkey_fixture_of(databases, true)
+}
+
+/// Like [`passkey_fixture`], with no cache directory to keep the cache of
+/// hashes in, as where the environment names no home.
+pub(super) fn passkey_fixture_without_a_cache_directory(databases: &[(&str, bool)]) -> Fixture {
+    passkey_fixture_of(databases, false)
+}
+
+fn passkey_fixture_of(databases: &[(&str, bool)], with_a_cache_directory: bool) -> Fixture {
     fixture_of(
         databases
             .iter()
             .map(|(name, serve)| config(name, true, *serve))
             .collect(),
+        with_a_cache_directory,
     )
 }
 
-fn fixture_of(configs: Vec<DatabaseConfig>) -> Fixture {
-    let databases = Arc::new(Databases::for_test(configs, Duration::from_secs(3600)));
+fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fixture {
+    let cache_dir = tempfile::tempdir().expect("a temp dir");
+    let cache = Arc::new(HashCache::new(&Paths {
+        cache_dir: with_a_cache_directory.then(|| cache_dir.path().to_path_buf()),
+        ..Paths::default()
+    }));
+    let mut databases = Databases::for_test(configs, Duration::from_secs(3600));
+    databases.observe(cache.clone());
+    let databases = Arc::new(databases);
     let (display, handle) = display_session::channel();
     display.set(DisplaySession::Unlocked {
         id: SESSION.to_string(),
@@ -96,11 +131,13 @@ fn fixture_of(configs: Vec<DatabaseConfig>) -> Fixture {
             handle,
             screen_unlock,
             passkey_prompt,
+            cache,
         ),
         databases,
         display: Arc::new(display),
         prompts,
         passkey_prompts,
+        cache_dir,
     }
 }
 

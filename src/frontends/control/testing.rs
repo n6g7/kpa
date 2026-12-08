@@ -12,6 +12,8 @@ use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::config::Config;
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::passkeys::HashCache;
+use crate::paths::Paths;
 use crate::prompt::{PromptQueue, Scripted};
 use crate::ssh::approvals::Approvals;
 
@@ -27,6 +29,9 @@ pub(super) struct Fixture {
     /// What the clipboard backend was handed, and each offer it started.
     pub offered: Arc<Mutex<Vec<String>>>,
     pub offers: OfferHandles,
+    /// The directory the cache of hashes is under, which the databases that
+    /// serve passkeys write at each unlock.
+    _cache_dir: tempfile::TempDir,
 }
 
 /// `names` configured, all locked, behind an active, unlocked display
@@ -52,9 +57,15 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
     });
     let copies = Arc::new(CopyState::new(Box::new(backend)));
     let approvals = Arc::new(Approvals::new());
+    let cache_dir = tempfile::tempdir().expect("temp dir");
+    let passkey_cache = Arc::new(HashCache::new(&Paths {
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        ..Paths::default()
+    }));
     let mut core = Databases::for_test(config.databases.clone(), config.idle_timeout);
     core.observe(copies.clone());
     core.observe(approvals.clone());
+    core.observe(passkey_cache.clone());
     let databases = Arc::new(core);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
@@ -63,6 +74,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
         copies,
         Arc::new(PromptQueue::new()),
         Arc::new(prompts.clone()),
+        passkey_cache,
         &config,
     ));
     Fixture {
@@ -72,6 +84,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
         prompts,
         offered,
         offers,
+        _cache_dir: cache_dir,
     }
 }
 

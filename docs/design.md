@@ -101,10 +101,15 @@ graph TD
     ssh_agent --> ssh
     ssh -->|"reads"| databases
     databases -. "tells observers" .-> ssh
+    control --> passkeys
+    browser --> passkeys
+    passkeys -->|"reads"| databases
+    databases -. "tells observers" .-> passkeys
     control --> clipboard
 ```
 
-`ssh` is what the first two front ends share about SSH keys and approvals. The
+`ssh` is what the first two front ends share about SSH keys and approvals, and
+`passkeys` what `control` and `browser` share about passkeys. The
 dotted edges are calls the core makes through `Observer`; they are not
 dependencies. The front ends also use `prompt`, `authn` and `authz`, and read the
 display session `auto_lock` writes; [`module-structure.md`](./module-structure.md)
@@ -113,16 +118,17 @@ has every subsystem and what it uses.
 `databases` is the one stateful module: it holds every database and what makes
 one lock, and knows nothing about a socket, a prompt, the clipboard, a display
 session, the SSH agent or the tray (§ The core). The front ends drive it, and
-only they unlock or lock; `ssh` only reads it, through a guard a front end hands
-it. What must die with a lock is owned by whoever made it and told through an
-observer (§ Locking), and a front end prompts, never the core (§ Unlocking).
-`daemon` is the one place that wires it together and lists what reacts to a
-lock.
+only they unlock or lock; `ssh` and `passkeys` only read it, through a guard a
+front end hands them. What must die with a lock is owned by whoever made it and
+told through an observer (§ Locking), and a front end prompts, never the core
+(§ Unlocking). `daemon` is the one place that wires it together and lists what
+reacts to a lock.
 
 `daemon::build` registers the observers in this order: what holds a secret
 (the clipboard offers, the approvals, the agent's keys), then the sleep hold,
-then the tray's. The order is the point: when a suspend's `lock_all` has let
-the sleep delay go, every offer has ended and every private key is gone. The
+then the passkey cache's and the tray's, which hold nothing. The order is the
+point: when a suspend's `lock_all` has let the sleep delay go, every offer has
+ended and every private key is gone. The
 integration tests build the daemon with the same function; the threads `serve`
 starts are listed in `daemon.rs`.
 
@@ -158,7 +164,9 @@ protected title is not shown are the control front end's, and the SSH agent's
 title rule is `ssh`'s.
 
 Per database it owns the `Database` while unlocked, the file's fingerprint
-taken when it was read, the idle timer, an unlock-in-progress flag, and a
+taken when it was read, the idle timer, an unlock-in-progress flag (which
+`unlock_in_progress` reads, for a front end that offers a database's unlock and
+leaves one that someone is already doing), and a
 source of cancel tokens that every lock covering the database replaces,
 cancelling every token taken from the one before. A token from the current
 source is *the unlock's token*: it belongs to the unlock the database is in,
@@ -200,13 +208,14 @@ a panic included, ends the unlock. `finish` derives the key outside the core's
 lock and installs only if no lock has ended the unlock meanwhile. The password
 is borrowed for the call and the core keeps no copy.
 
-The three front ends that unlock run the same four steps with their own gate:
+The four front ends that unlock run the same four steps with their own gate:
 
 | Front end | Gate | Asks |
 |---|---|---|
 | `control` | `choose_unlock_prompt`: the place the request prefers, if a prompt may appear there; else the screen where one may; else the terminal it passed; else `no_prompt` | the screen, or a terminal prompt built for the request |
 | `ssh_agent` | `may_prompt_on_screen`: the requester is on the desktop and the display session allows a prompt | the screen, with a message naming the key and destination |
 | `tray` | `display_allows_prompt`: there is a display session and it isn't known to be locked (a click has no requester) | the screen |
+| `browser` | `may_receive_secret`, the browser socket's gate: the requester is on the desktop and the display session is active and unlocked | the screen, with a message naming the page the unlock is for: the popup's `unlock`, and a passkey sign-in that offers a locked database ([`browser.md`](./browser.md) §§ 5.6, 7.5) |
 
 How a requester is classified as on or outside the desktop, and how a terminal
 is asked, are [`headless.md`](./headless.md) §§ 2–4.
@@ -244,7 +253,10 @@ module that made it:
 | the tray's display of what is unlocked | `tray::Changed` |
 | an unlock's prompt and its answer | the unlock's token |
 
-The first five are observers; the last is not.
+The first five are observers; the last is not. What an unlock of a database that
+serves passkeys leaves for it to be known by while it is locked, the cache of
+hashes (§ Front ends), is not dropped by a lock: it is what the browser offers
+the database's unlock by, and the next unlock replaces it.
 
 ```rust
 pub trait Observer: Send + Sync {
@@ -302,7 +314,8 @@ asked). They are different protocols with different refusals.
   messaging host relays. It lists the logins that match a page's origin,
   searches them by what the user types, answers a `fill` with only the fields
   it names, unlocks a database from the extension's popup, and signs a page in
-  to a site with a passkey after the user approves it on screen. A protocol of
+  to a site with a passkey after the user approves it on screen, unlocking the
+  database first if it is locked and holds one. A protocol of
   its own, with a version of its own, and its own matching rule and gate:
   [`browser.md`](./browser.md). It and `control` share `transport`, the
   one-request socket, and `authz`'s gate for a secret.
@@ -322,6 +335,15 @@ asked). They are different protocols with different refusals.
   in an open database and keeps the public-key cache; `ssh::approvals` holds
   approvals and pending requests per database and unlock, behind its own lock,
   with calls that take the core's guard. It reads the core and never locks it.
+- **`passkeys`** is what `control` and `browser` share about passkeys: it finds
+  them in an open database, signs with one, and keeps the cache of hashes. At
+  each unlock of a database that serves passkeys, whichever front end unlocked
+  it, the cache holds two SHA-256 hashes for each passkey (the site's id and the
+  credential id), in `$XDG_CACHE_HOME/kpa/passkeys/<database>`, mode 0600, and
+  nothing else of it. It is what lets the browser offer to unlock a locked
+  database that holds a passkey for a site, and `kpa passkeys` say how many a
+  locked database held. It reads the core and never locks it
+  ([`browser.md`](./browser.md) § 7.6).
 
 ## Protocol
 
@@ -504,11 +526,14 @@ of kpa.
 **What a log line may contain.** The operation, the database name, the error
 kind, and for a copy or a fill the field names and the entry's title (so the
 log says which secret left; never the site a fill was for, whose host is in the
-entry's URL). For a passkey sign-in that was signed, or refused after its
-approval prompt was up: the site's id, which is the host the request asked to
-sign in to and not an entry's URL, the database and the outcome, never the
+entry's URL). For a passkey sign-in that was signed, or refused after a
+prompt was up: the site's id, which is the host the request asked to
+sign in to and not an entry's URL, the databases and the outcome, never the
 account's name, the entry's title or the credential id; a request handed back
-to the browser is logged at `debug` and without the site. For a signature: the
+to the browser is logged at `debug` and without the site. For an unlock of a
+database that serves passkeys: at `debug`, each entry the scan skipped, by its
+uuid, the database and the reason in kpa's own words, never its title or its
+site's id. For a signature: the
 key's fingerprint and the `name` its `[[database.ssh_key]]` override gives it,
 never the entry's title; its purpose, connection class, destination and, on a
 forwarded connection, forwarding host (each by fingerprint, led by the name the
@@ -563,9 +588,9 @@ expands to `$HOME`; `~user/` is refused, and other relative paths resolve
 against the daemon's working directory.
 
 **What a prompt program is given.** Every prompt kpa runs as a program
-(`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises and one
-the browser extension's popup raises, `ssh_agent.confirm_prompt` and
-`passkeys.confirm_prompt`) runs with two environment variables, and never with
+(`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises
+and one the browser extension's popup or a passkey sign-in raises,
+`ssh_agent.confirm_prompt` and `passkeys.confirm_prompt`) runs with two environment variables, and never with
 anything in its argv:
 
 - `KPA_PROMPT_MESSAGE`: the question as one line of text.
@@ -580,9 +605,10 @@ prompts are about, each absent when it doesn't apply:
 | Member | What it is |
 | --- | --- |
 | `v` | Always `1`. A change a consumer can't ignore bumps it; a new member doesn't. |
-| `database` | The database the prompt is about. A passkey sign-in has it when one passkey asks for approval, the database that holds it; a choice among several accounts has none, each account in `accounts` naming its own. |
-| `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. For a passkey sign-in, the site's id the page asked to sign in to, which is the page's host or one of its parent domains. |
-| `accounts` | The passkeys a sign-in can use, as a list of `{"name", "database"}` in the order of the prompt's lines (one element for a prompt that asks to approve one). |
+| `database` | The database the prompt is about. A passkey sign-in has it in the unlock prompt, and in the approval of one passkey, the database that holds it; a choice among several accounts has none, each account in `accounts` naming its own. |
+| `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. For a passkey sign-in, the site's id the page asked to sign in to, which is the page's host or one of its parent domains: in the approval and in the unlock it may lead to. |
+| `accounts` | The passkeys a sign-in can use, as a list of `{"name", "database"}` in the order of the prompt's lines (one element for a prompt that asks to approve one, none when only locked databases are on offer). |
+| `unlock` | The locked databases a passkey sign-in offers to unlock, as a list of names in the order of their lines, which come after the accounts'. Left out when none is offered. |
 | `key` | The key a signature asks to use: `name`, `fingerprint` and `type` (its algorithm, `ssh-ed25519` for one). |
 | `purpose` | What the key is for: `"login"`, `"sshsig"` or `"other"`. |
 | `user` | The remote user of a login. |
@@ -610,7 +636,8 @@ A program knows how it is asked from the setting it is configured in
 (`password_prompt` asks for a value it prints, `ssh_agent.confirm_prompt` for one of the lines on
 its stdin, `passkeys.confirm_prompt` for one of the lines on its stdin too,
 which are the choices of the question: `Allow`, `Use another authenticator` and
-`Deny`, or an account's line and the last two), so one program used for several
+`Deny`, or an account's line, an `Unlock <database>` line for each locked
+database on offer, and the last two), so one program used for several
 takes an argument to tell them apart. The SSH agent reads any output but
 `Allow` as `Deny`; a passkey sign-in reads any output that isn't one of the
 lines it wrote as a refusal.

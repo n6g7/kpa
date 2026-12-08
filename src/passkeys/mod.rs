@@ -1,5 +1,6 @@
 //! Passkeys: the credentials a KeePass client stores in a database, what
-//! `control` lists of them, and what the browser signs in with.
+//! `control` lists of them, what the browser signs in with, and what is known
+//! of them while their database is locked.
 //!
 //! [`scan`] finds them in an open database: the current entries, the recycle
 //! bin's left out, each read as clients write it, and each entry that holds one
@@ -12,6 +13,10 @@
 //! signature a site checks (`assertion.rs`). It signs what it is asked to,
 //! and leaves whether it may to its caller.
 //!
+//! [`HashCache`] keeps what a locked database's passkeys are, as hashes
+//! (`cache.rs`): the unlock of a database writes it, and `browser` and
+//! `control` read it, each with one question to ask of it.
+//!
 //! The private key is the entry's `KPEX_PASSKEY_PRIVATE_KEY_PEM` attribute,
 //! which `databases` hands out only as a derive-only value
 //! (`docs/threat-model.md` G-3). The one place that reads it is a helper in
@@ -19,10 +24,12 @@
 //! to `key.rs`, which parses a key from it. A key that is parsed to see whether
 //! it signs is dropped at once, and one that signs is dropped when it has.
 //!
-//! Pure: nothing here touches a mutex or an epoch. Callers scan under their own
-//! guard of the database.
+//! Pure but for the cache of hashes, the one file it touches: nothing here
+//! touches a mutex or an epoch. Callers scan under their own guard of the
+//! database.
 
 mod assertion;
+mod cache;
 mod decode;
 mod find;
 mod key;
@@ -36,6 +43,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use assertion::Assertion;
+pub use cache::HashCache;
 pub use find::{Found, Scan, Skipped, answering, scan};
 pub use key::Algorithm;
 pub use reason::SkipReason;

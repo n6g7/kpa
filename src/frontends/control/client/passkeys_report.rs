@@ -3,7 +3,8 @@
 //! not read.
 //!
 //! Pure: a report in, text out. Cells go through `output::Table`, which
-//! escapes them, and so does the sentence that names the databases not read
+//! escapes them, and so does the sentence that names the databases not read,
+//! with how many passkeys each held at its last unlock where kpa kept that
 //! (`docs/threat-model.md` T-13).
 
 use super::lock_report;
@@ -66,13 +67,20 @@ pub fn render(report: &PasskeysReport, full: bool) -> String {
     }
 
     if !report.locked.is_empty() {
-        sections.push(lock_report::not_scanned(&report.locked));
+        sections.push(lock_report::not_scanned_with(&report.locked, |db| {
+            report.at_last_unlock.get(db).map(|count| match count {
+                1 => "1 passkey at its last unlock".to_string(),
+                count => format!("{count} passkeys at its last unlock"),
+            })
+        }));
     }
     sections.join("\n")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use uuid::Uuid;
 
     use super::*;
@@ -116,6 +124,7 @@ mod tests {
             ],
             not_served: vec!["work".to_string(), "spare".to_string()],
             locked: vec!["archive".to_string(), "spare".to_string()],
+            at_last_unlock: BTreeMap::from([("archive".to_string(), 3)]),
         };
 
         assert_eq!(
@@ -132,7 +141,38 @@ mod tests {
              \n\
              Not served, without serve_passkeys: work, spare\n\
              \n\
-             Locked, not scanned: archive, spare (`kpa unlock <database>` first)\n"
+             Locked, not scanned: archive (3 passkeys at its last unlock), spare \
+             (`kpa unlock <database>` first)\n"
+        );
+    }
+
+    /// A locked database says how many passkeys it held at its last unlock
+    /// where kpa kept that, and says nothing where it didn't: one passkey and
+    /// none are counted too.
+    #[test]
+    fn a_locked_database_says_how_many_passkeys_it_held_when_kpa_kept_it() {
+        let report = PasskeysReport {
+            locked: vec![
+                "one".to_string(),
+                "none".to_string(),
+                "many".to_string(),
+                "unknown".to_string(),
+            ],
+            at_last_unlock: BTreeMap::from([
+                ("one".to_string(), 1),
+                ("none".to_string(), 0),
+                ("many".to_string(), 12),
+            ]),
+            ..PasskeysReport::default()
+        };
+
+        assert_eq!(
+            render(&report, false),
+            "No passkeys found.\n\n\
+             Locked, not scanned: one (1 passkey at its last unlock), \
+             none (0 passkeys at its last unlock), \
+             many (12 passkeys at its last unlock), unknown \
+             (`kpa unlock <database>` first)\n"
         );
     }
 
@@ -187,6 +227,7 @@ mod tests {
             skipped: vec![skipped(hostile, Some(hostile), hostile)],
             not_served: vec![hostile.to_string()],
             locked: vec![hostile.to_string()],
+            at_last_unlock: BTreeMap::from([(hostile.to_string(), 2)]),
         };
 
         for full in [false, true] {

@@ -1687,6 +1687,48 @@ mod passkeys {
         );
     }
 
+    /// A locked database that serves passkeys says how many it held at its
+    /// last unlock, which the unlock left in the daemon's cache directory: in
+    /// the daemon's line and in the sentence that names the databases not read.
+    /// One that doesn't serve passkeys, or was never unlocked, has no count.
+    #[test]
+    fn a_locked_database_says_how_many_passkeys_it_held_at_its_last_unlock() {
+        let daemon = unlocked(&["personal", "work"]);
+        assert_eq!(daemon.run(&["lock", "personal"])["ok"], true);
+
+        let all = daemon.run(&["passkeys"]);
+        assert_eq!(all["locked"], json!(["personal", "archive"]));
+        assert_eq!(all["at_last_unlock"], json!({"personal": 4}), "{all}");
+
+        let text = stdout(&kpa(&daemon, &["passkeys"]));
+        assert!(
+            text.contains(
+                "Locked, not scanned: personal (4 passkeys at its last unlock), archive \
+                 (`kpa unlock <database>` first)"
+            ),
+            "{text}"
+        );
+        // Once it is unlocked it is scanned, and has no count.
+        assert_eq!(daemon.run(&["unlock", "personal"])["ok"], true);
+        let again = daemon.run(&["passkeys"]);
+        assert!(again.get("at_last_unlock").is_none(), "{again}");
+        // What the unlock kept is two hashes for each passkey, and nothing of
+        // what the vault holds.
+        let cache = daemon
+            .paths
+            .cache_dir
+            .as_ref()
+            .expect("the daemon's cache directory")
+            .join("kpa/passkeys/personal");
+        let kept = std::fs::read_to_string(cache).expect("what the unlock kept");
+        assert_eq!(kept.lines().count(), 4);
+        for line in kept.lines() {
+            let words: Vec<&str> = line.split(' ').collect();
+            assert_eq!(words.len(), 2, "{line}");
+            assert!(words.iter().all(|word| word.len() == 64), "{line}");
+        }
+    }
+
     /// A failure is a sentence on stderr and a failed exit, and `--json`
     /// prints the daemon's line.
     #[test]

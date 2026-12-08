@@ -169,7 +169,8 @@ ordinary fields.
                 "skipped":[{"db":"personal","entry":"…","title":"Old forum",
                             "reason":"an algorithm kpa doesn't sign with"}],
                 "not_served":["work"],
-                "locked":["archive"]}
+                "locked":["archive"],
+                "at_last_unlock":{"archive":3}}
 
 {"ok":false,"v":3,"error":"locked","db":"personal"}
 {"ok":false,"v":3,"error":"unlock_in_progress","db":"personal"}
@@ -284,10 +285,15 @@ covers every unlocked database, each passkey and skipped entry says which
 database it is in, `locked` names the databases such a request could not scan,
 and one that names a locked database fails with `locked`. `not_served` names the
 databases whose passkeys are in the answer but that don't set `serve_passkeys`,
-which kpa therefore doesn't sign in with; it is left out when there are none. Like `list`, it
-returns titles to the caller and keeps them out of the daemon's log. Unlike
-`list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
-database unlocked.
+which kpa therefore doesn't sign in with; it is left out when there are none.
+`at_last_unlock` says, for each of the `locked` databases that set
+`serve_passkeys` and have a cache of hashes ([`browser.md`](./browser.md)
+§ 7.6), how many passkeys it held at its last unlock, and is left out when
+there are none: a locked database that doesn't serve passkeys, or has no cache,
+has no count, and one that held none has a count of 0. A count is all that is
+said of them. Like `list`, it returns titles to the caller and keeps them out
+of the daemon's log. Unlike `list` and `ssh_keys`, it is not activity: listing
+passkeys doesn't keep a database unlocked.
 
 A passkey is what a KeePass client stores on an entry, which may be a login too:
 a `KPEX_PASSKEY_RELYING_PARTY` (the site's id, such as `github.com`), a

@@ -1,6 +1,7 @@
-//! The `unlock` op: unlocks a database the popup lists as locked, asking for
-//! the password on screen with a prompt that says which page it is for
-//! (`docs/browser.md` § 5.6).
+//! Unlocking from the browser socket: the `unlock` op, which unlocks a database
+//! the popup lists as locked, asking for the password on screen with a prompt
+//! that says which page it is for (`docs/browser.md` § 5.6), and the unlock on
+//! screen itself.
 //!
 //! The core's steps: begin, check the gate, ask, finish. The gate is read
 //! once the unlock has its token, so a screen lock either shows in that read
@@ -10,9 +11,22 @@
 use super::Api;
 use super::proto::{Error, UnlockRequest};
 use crate::authn::Requester;
+use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::prompt::{PromptOutcome, Question};
+use crate::prompt::{Declined, Question};
+
+/// How an unlock that asked on screen ended without the database unlocked.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum NotUnlocked {
+    /// The prompt ended without a password: dismissed, unanswered in time, or
+    /// ended by a lock.
+    #[error("unlock {0}")]
+    Declined(Declined),
+    /// The unlock was refused or failed, for the reason the protocol gives it.
+    #[error("unlock failed: {0:?}")]
+    Failed(Error),
+}
 
 impl Api {
     /// Unlocks the database the request names, if it serves logins. One that
@@ -27,40 +41,67 @@ impl Api {
         requester: &Requester,
     ) -> Result<(), Error> {
         let name = request.db.as_str();
-        let db = || name.to_string();
         if !self.serves_logins(name) {
-            return Err(Error::UnknownDb { db: db() });
+            return Err(Error::UnknownDb {
+                db: name.to_string(),
+            });
         }
-        let unlocking = match self.databases.begin_unlock(name) {
-            Err(BeginError::UnknownDb) => return Err(Error::UnknownDb { db: db() }),
-            Err(BeginError::InProgress) => return Err(Error::UnlockInProgress { db: db() }),
-            Ok(Begin::AlreadyUnlocked) => return Ok(()),
-            Ok(Begin::Started(unlocking)) => unlocking,
-        };
-
-        self.gate(requester)?;
-
-        log::debug(format_args!("prompting for {name:?}"));
         let site = request.origin.site();
         let question = Question::new(format!(
             "Unlock database {name} to find a login for {site}?"
         ))
         .with("database", name)
         .with("site", site);
-        let password = match self.screen_unlock.ask(&question, unlocking.unlock_token()) {
-            Ok(PromptOutcome::Answer(password)) => password,
-            Ok(PromptOutcome::Cancelled | PromptOutcome::Interrupted) => {
-                return Err(Error::PromptCancelled { db: db() });
+        self.unlock_on_screen(name, requester, &question, &[])
+            .map_err(|not_unlocked| match not_unlocked {
+                NotUnlocked::Declined(declined) => {
+                    if declined == Declined::TimedOut {
+                        log::info(format_args!("prompt for {name:?} unanswered"));
+                    }
+                    Error::PromptCancelled {
+                        db: name.to_string(),
+                    }
+                }
+                NotUnlocked::Failed(err) => err,
+            })
+    }
+
+    /// Unlocks the database `name`, asking for its password on screen with
+    /// `question`: the core's four steps. One that is unlocked already is
+    /// unlocked. The prompt ends with a lock of `name`, and when any of
+    /// `also_ends` is cancelled: the popup's has none, since it outlives the
+    /// popup, and a sign-in's ends with its requester.
+    pub(super) fn unlock_on_screen(
+        &self,
+        name: &str,
+        requester: &Requester,
+        question: &Question,
+        also_ends: &[CancelToken],
+    ) -> Result<(), NotUnlocked> {
+        let db = || name.to_string();
+        let unlocking = match self.databases.begin_unlock(name) {
+            Err(BeginError::UnknownDb) => {
+                return Err(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
             }
-            Ok(PromptOutcome::TimedOut) => {
-                log::info(format_args!("prompt for {name:?} unanswered"));
-                return Err(Error::PromptCancelled { db: db() });
+            Err(BeginError::InProgress) => {
+                return Err(NotUnlocked::Failed(Error::UnlockInProgress { db: db() }));
             }
+            Ok(Begin::AlreadyUnlocked) => return Ok(()),
+            Ok(Begin::Started(unlocking)) => unlocking,
+        };
+
+        self.gate(requester).map_err(NotUnlocked::Failed)?;
+
+        log::debug(format_args!("prompting for {name:?}"));
+        let mut ends = vec![unlocking.unlock_token().clone()];
+        ends.extend_from_slice(also_ends);
+        let password = match self.screen_unlock.ask(question, &CancelToken::any(&ends)) {
+            Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
             Err(_) => {
-                return Err(Error::UnlockFailed {
+                return Err(NotUnlocked::Failed(Error::UnlockFailed {
                     db: db(),
                     detail: Some("the prompt could not be shown".to_string()),
-                });
+                }));
             }
         };
 
@@ -69,8 +110,8 @@ impl Api {
         unlocking
             .finish(Some(&password).filter(|password| !password.is_empty()))
             .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => unlock_failed(name, err),
-                UnlockFailure::LockedMeanwhile => Error::PromptCancelled { db: db() },
+                UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
+                UnlockFailure::LockedMeanwhile => NotUnlocked::Declined(Declined::Interrupted),
             })
     }
 }
@@ -113,7 +154,7 @@ mod tests {
     use super::*;
     use crate::databases::testing::{PASSWORD, TestEntry};
     use crate::display_session::DisplaySession;
-    use crate::prompt::Step;
+    use crate::prompt::{PromptOutcome, Step};
 
     fn unlock_from(fx: &Fixture, name: &str, requester: &Requester) -> Result<(), Error> {
         fx.api.unlock(

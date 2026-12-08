@@ -10,14 +10,13 @@
 //! key is parsed and signed with here, and never handed out.
 
 use std::collections::HashSet;
-use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use ssh_key::public::KeyData;
 use ssh_key::{Algorithm, EcdsaCurve, Fingerprint, HashAlg, PrivateKey, PublicKey};
 use uuid::Uuid;
 
+use crate::cache_file;
 use crate::config::{DatabaseConfig, SshKeyConfirm};
 use crate::databases::{Attachment, Entry, Open, Value, fields};
 use crate::paths::Paths;
@@ -376,16 +375,13 @@ pub fn cache_dir(paths: &Paths) -> Option<PathBuf> {
 }
 
 /// Writes `database`'s served public keys to `<dir>/<database>`, creating
-/// `dir` if needed, mode 0600. Atomic: writes a sibling temp file and
-/// renames it over the target, so a reader never sees a partial write.
+/// `dir` if needed, mode 0600 and atomic (`cache_file::write`).
 ///
 /// Holds public keys only — no titles, no comments — which is why this
 /// takes `&[PublicKey]` rather than `&[ServedKey]`: a comment on `key` is
 /// dropped before it's written, so `docs/threat-model.md` G-4 holds even if
 /// a caller's `PublicKey` carries one.
 pub fn write_cache(dir: &Path, database: &str, keys: &[PublicKey]) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-
     let mut body = String::new();
     for key in keys {
         let bare = PublicKey::new(key.key_data().clone(), "");
@@ -395,20 +391,7 @@ pub fn write_cache(dir: &Path, database: &str, keys: &[PublicKey]) -> std::io::R
         body.push_str(&line);
         body.push('\n');
     }
-
-    let tmp_path = dir.join(format!(".{database}.tmp"));
-    {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp_path)?;
-        file.write_all(body.as_bytes())?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, dir.join(database))?;
-    Ok(())
+    cache_file::write(dir, database, body.as_bytes())
 }
 
 /// Reads back what `write_cache` wrote for `database`. Tolerant: a missing
