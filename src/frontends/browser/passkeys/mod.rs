@@ -1,6 +1,7 @@
 //! The `passkey_sign_in` op (`docs/browser.md` § 7.5): signs a page in to a
 //! site with a passkey a database holds, after the user approves it on screen
-//! unless the site's `confirm` says otherwise (`docs/browser.md` § 8). One file for each thing it decides or does:
+//! unless the site's `confirm` says otherwise (`docs/browser.md` § 8). One file
+//! for each thing it decides or does:
 //!
 //! - `site`: whether kpa serves the request at all, from the page's origin and
 //!   the site it names;

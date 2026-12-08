@@ -44,6 +44,15 @@ struct Approved {
 }
 
 impl Approved {
+    /// `candidate` with nobody asked about it: its site's `confirm` says there
+    /// is nothing to ask.
+    fn unasked(candidate: &Candidate) -> Approved {
+        Approved {
+            candidate: candidate.clone(),
+            on_screen: false,
+        }
+    }
+
     /// How the sign-in was approved, in the words of the log line.
     fn words(&self) -> String {
         if self.on_screen {
@@ -197,10 +206,7 @@ impl Api {
         requester_left: impl FnOnce() -> CancelToken,
     ) -> Result<Approved, NotSigned> {
         if let Some(only) = without_asking(candidates, unlockable) {
-            return Ok(Approved {
-                candidate: only.clone(),
-                on_screen: false,
-            });
+            return Ok(Approved::unasked(only));
         }
         let left = requester_left();
         let lone = lone_unlock(candidates, unlockable);
@@ -220,10 +226,7 @@ impl Api {
             return Err(NotSigned::NothingOnceUnlocked);
         }
         if let Some(only) = without_asking(&alone, &[]) {
-            return Ok(Approved {
-                candidate: only.clone(),
-                on_screen: false,
-            });
+            return Ok(Approved::unasked(only));
         }
         let second = self.asked(&menu(site, &alone, &[]), &alone, &left)?;
         approved_by(second)

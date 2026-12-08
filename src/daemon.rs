@@ -72,9 +72,10 @@ pub struct Daemon {
 
 /// Builds the core with its observers registered, in this order: what holds
 /// a secret or an approval (the clipboard offer, the SSH approvals, the
-/// passkey approvals, the agent's keys), then `sleep_hold`, so that when a suspend's lock has let the sleep delay go,
-/// every offer has ended and every private key is gone, then the passkey
-/// cache's and the tray's, which hold nothing.
+/// passkey approvals, the agent's keys), then `sleep_hold`, so that when a
+/// suspend's lock has let the sleep delay go, every offer has ended and every
+/// private key is gone, then the passkey cache's and the tray's, which hold
+/// nothing.
 ///
 /// The tray comes beside the daemon, not in it: it runs once, on a thread of
 /// its own, and holds the receiving end of a channel, which a daemon shared

@@ -352,9 +352,7 @@ impl DatabaseConfig {
             .map(SshKeySettings::from)
             .unwrap_or_default()
     }
-}
 
-impl DatabaseConfig {
     /// How a sign-in to the site `relying_party` with this database's passkeys
     /// is approved: the `confirm` of the `[[database.passkey]]` override for
     /// exactly that site, or `"always"` if there is none.

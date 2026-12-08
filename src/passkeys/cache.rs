@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use super::{Found, Passkey, scan};
 use crate::cache_file;
 use crate::cancel::CancelToken;
+use crate::config::PasskeyConfig;
 use crate::databases::{Databases, Observer};
 use crate::log;
 use crate::paths::Paths;
@@ -162,16 +163,7 @@ impl Observer for HashCache {
                 skipped.entry, skipped.reason
             ));
         }
-        let sites = config
-            .passkeys
-            .iter()
-            .map(|passkey| passkey.relying_party.as_str());
-        for site in unmatched(sites, &scan.found) {
-            log::warn(format_args!(
-                "passkey scan: [[database.passkey]] for {site:?} in {db:?} matches no passkey \
-                 kpa can sign with"
-            ));
-        }
+        warn_unmatched(db, &config.passkeys, &scan.found);
         let Some(dir) = &self.dir else {
             return;
         };
@@ -183,6 +175,21 @@ impl Observer for HashCache {
         if let Err(err) = cache_file::write(dir, db, body.as_bytes()) {
             log::warn(format_args!("passkey cache: failed to write {db:?}: {err}"));
         }
+    }
+}
+
+/// Says at `warn`, for each of `db`'s `overrides` that finds no passkey among
+/// `found`, which site it is for and where: the site as the config has it, and
+/// nothing of the vault.
+fn warn_unmatched(db: &str, overrides: &[PasskeyConfig], found: &[Found]) {
+    let sites = overrides
+        .iter()
+        .map(|passkey| passkey.relying_party.as_str());
+    for site in unmatched(sites, found) {
+        log::warn(format_args!(
+            "passkey scan: [[database.passkey]] for {site:?} in {db:?} matches no passkey \
+             kpa can sign with"
+        ));
     }
 }
 
