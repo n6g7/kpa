@@ -64,12 +64,15 @@ impl Approved {
 }
 
 /// Why a request that had passkeys to answer it was not signed, as the log
-/// line says it. All but the user's choice of another authenticator are a
-/// refusal to the browser.
+/// line says it. The user's choice of another authenticator and a dismissed
+/// unlock prompt that was the first question hand the request back to the
+/// browser; all the others are a refusal.
 #[derive(Debug, thiserror::Error)]
 enum NotSigned {
     #[error("the user chose another authenticator")]
     AnotherAuthenticator,
+    #[error("the unlock prompt was dismissed")]
+    UnlockDismissed,
     #[error("approval {0}")]
     NotApproved(Declined),
     #[error("the approval prompt failed: {0}")]
@@ -89,7 +92,9 @@ enum NotSigned {
 impl From<NotSigned> for Error {
     fn from(not_signed: NotSigned) -> Error {
         match not_signed {
-            NotSigned::AnotherAuthenticator => Error::AnotherAuthenticator,
+            NotSigned::AnotherAuthenticator | NotSigned::UnlockDismissed => {
+                Error::AnotherAuthenticator
+            }
             NotSigned::NotApproved(_)
             | NotSigned::PromptFailed(_)
             | NotSigned::NotUnlocked(_)
@@ -363,7 +368,7 @@ fn approved_by(pick: Pick<'_>) -> Result<Approved, NotSigned> {
 /// chose from a list that had `Use another authenticator` on it.
 fn unlock_ended(not_unlocked: NotUnlocked, lone: bool) -> NotSigned {
     match not_unlocked {
-        NotUnlocked::Declined(Declined::Cancelled) if lone => NotSigned::AnotherAuthenticator,
+        NotUnlocked::Declined(Declined::Cancelled) if lone => NotSigned::UnlockDismissed,
         other => NotSigned::NotUnlocked(other),
     }
 }
@@ -397,15 +402,19 @@ fn databases_of(candidates: &[Candidate], unlockable: &[String]) -> Vec<String> 
 
 /// The line for a request that had passkeys to answer it and was not signed:
 /// `warn` for one that was refused, and `debug`, without the site, for the
-/// user's choice of another authenticator, which hands the request back to the
-/// browser, and for a requester that left, which nobody decided. Never the
-/// account, the entry's title or the credential id. `databases` are the ones
+/// user's choice of another authenticator and for a dismissed unlock prompt,
+/// which hand the request back to the browser, and for a requester that left,
+/// which nobody decided. Never the account, the entry's title or the credential
+/// id. `databases` are the ones
 /// the request was about: the chosen passkey's, or all of those on offer,
 /// candidates' and locked, when none was chosen.
 fn log_not_signed(site: &str, databases: &[String], not_signed: &NotSigned) {
     match not_signed {
         NotSigned::AnotherAuthenticator => log::debug(format_args!(
             "passkey sign-in handed back: the user chose another authenticator"
+        )),
+        NotSigned::UnlockDismissed => log::debug(format_args!(
+            "passkey sign-in handed back: the unlock prompt was dismissed"
         )),
         NotSigned::RequesterLeft => {
             log::debug(format_args!("passkey sign-in ended: its requester left"))
@@ -1226,8 +1235,9 @@ mod tests {
         );
     }
 
-    /// Only the user's choice of another authenticator is not a refusal to the
-    /// browser, and each reason says why in words of kpa's own.
+    /// Only the user's choice of another authenticator and a dismissed lone
+    /// unlock prompt are not a refusal to the browser, and each reason says why
+    /// in words of kpa's own.
     #[test]
     fn why_a_request_was_not_signed_is_said_in_words_of_kpas() {
         assert_eq!(
@@ -1259,9 +1269,16 @@ mod tests {
             "the database holds no passkey for the site once unlocked"
         );
         assert_eq!(
-            Error::from(NotSigned::AnotherAuthenticator),
-            Error::AnotherAuthenticator
+            NotSigned::AnotherAuthenticator.to_string(),
+            "the user chose another authenticator"
         );
+        assert_eq!(
+            NotSigned::UnlockDismissed.to_string(),
+            "the unlock prompt was dismissed"
+        );
+        for handed_back in [NotSigned::AnotherAuthenticator, NotSigned::UnlockDismissed] {
+            assert_eq!(Error::from(handed_back), Error::AnotherAuthenticator);
+        }
         for refused in [
             NotSigned::NotApproved(Declined::Denied),
             NotSigned::PromptFailed(io::Error::other("it failed")),
@@ -1961,7 +1978,7 @@ mod tests {
         fx.prompts.push(Step::new(PromptOutcome::Cancelled));
         let outcome = chosen_by(&fx, CancelToken::any(&[]));
         assert!(
-            matches!(outcome, Err(NotSigned::AnotherAuthenticator)),
+            matches!(outcome, Err(NotSigned::UnlockDismissed)),
             "{outcome:?}"
         );
     }
@@ -1974,7 +1991,7 @@ mod tests {
         let cancelled = || NotUnlocked::Declined(Declined::Cancelled);
         assert!(matches!(
             unlock_ended(cancelled(), true),
-            NotSigned::AnotherAuthenticator
+            NotSigned::UnlockDismissed
         ));
         assert!(matches!(
             unlock_ended(cancelled(), false),

@@ -400,6 +400,11 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
             "{line}"
         );
     }
+    assert!(
+        handed_back.iter().any(|line| line
+            .ends_with("passkey sign-in handed back: the user chose another authenticator")),
+        "{log}"
+    );
     for secret in [
         "ACCOUNT-OF-A-PASSKEY",
         "Entry of",
@@ -890,6 +895,10 @@ fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_vault_or_the_cac
     assert_eq!(handed_back.len(), 1, "{log}");
     assert!(
         handed_back[0].contains(" DEBUG ") && !handed_back[0].contains("github.com"),
+        "{log}"
+    );
+    assert!(
+        handed_back[0].ends_with("passkey sign-in handed back: the unlock prompt was dismissed"),
         "{log}"
     );
     for secret in [
