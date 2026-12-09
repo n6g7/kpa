@@ -71,6 +71,12 @@ function loadPage({ secure = true, focused = true } = {}) {
 
     getClientExtensionResults() { return refuse(); }
   }
+  // What a page asks a browser before it asks for a passkey that waits.
+  const features = {
+    isConditionalMediationAvailable: () => Promise.resolve(true),
+    getClientCapabilities: () => Promise.resolve({ conditionalGet: true }),
+  };
+  Object.assign(PublicKeyCredential, features);
   window.PublicKeyCredential = PublicKeyCredential;
   window.AuthenticatorAssertionResponse = AuthenticatorAssertionResponse;
 
@@ -111,6 +117,7 @@ function loadPage({ secure = true, focused = true } = {}) {
     credentials,
     container: CredentialsContainer.prototype,
     original,
+    features,
     browser,
     relay,
     PublicKeyCredential,
@@ -177,9 +184,19 @@ test('every other call is the browser\'s own, with the receiver and the argument
     'empty options': [{}],
     'a password': [{ password: true }],
     'a federated credential': [{ federated: { providers: ['https://idp.example'] } }],
-    'a passkey that waits': [{ ...publicKey(), mediation: 'conditional' }],
     'a silent request': [{ ...publicKey(), mediation: 'silent' }],
+    'an immediate request': [{ ...publicKey(), mediation: 'immediate' }],
     'a mediation it doesn\'t know': [{ ...publicKey(), mediation: 'later' }],
+    'a passkey that waits, with an extension kpa has no output for': [
+      { ...publicKey({ extensions: { prf: {} } }), mediation: 'conditional' },
+    ],
+    'a passkey that waits, with a signal that isn\'t one': [
+      { ...publicKey(), mediation: 'conditional', signal: {} },
+    ],
+    'a passkey that waits, with a challenge that is text': [
+      { ...publicKey({ challenge: 'abc' }), mediation: 'conditional' },
+    ],
+    'a passkey that waits, beside a password': [{ ...publicKey(), mediation: 'conditional', password: true }],
     'a passkey asked beside a password': [{ ...publicKey(), password: true }],
     'a passkey asked beside another kind': [{ ...publicKey(), identity: {} }],
     'no passkey': [{ publicKey: null }],
@@ -211,7 +228,7 @@ test('what the browser\'s `get` answers or throws is what the page gets, for a c
   const page = loadPage();
   const error = new DOMException('no', 'NotSupportedError');
   page.browser.answer = () => Promise.reject(error);
-  await assert.rejects(page.credentials.get({ ...publicKey(), mediation: 'conditional' }), (caught) => caught === error);
+  await assert.rejects(page.credentials.get({ ...publicKey(), mediation: 'silent' }), (caught) => caught === error);
   const credential = { id: 'the browser\'s' };
   page.browser.answer = () => Promise.resolve(credential);
   assert.equal(await page.credentials.get({ ...publicKey(), mediation: 'silent' }), credential);
@@ -720,4 +737,257 @@ test('the events carry JSON text and nothing else', async () => {
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   assert.deepEqual(seen, ['string', 'string']);
+});
+
+// A page that waits for a passkey: a conditional `get`.
+
+const conditional = (extra = {}, more = {}) => ({ ...publicKey(extra), mediation: 'conditional', ...more });
+
+// The browser's own request for it stays pending until the test settles it, or
+// its signal aborts, as a conditional `get` does.
+function holdBrowser(page) {
+  const held = { signals: [] };
+  page.browser.answer = () => new Promise((resolve, reject) => {
+    const { signal } = page.browser.calls.at(-1).args[0];
+    held.signals.push(signal);
+    held.resolve = resolve;
+    held.reject = reject;
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  return held;
+}
+
+test('a page that waits has the browser\'s own request at once, as it asked, and kpa is offered the same one', async () => {
+  const page = loadPage({ focused: false });
+  const held = holdBrowser(page);
+  const options = conditional({ rpId: 'github.com', allowCredentials: [{ type: 'public-key', id: new Uint8Array([1, 2, 3]) }] });
+
+  const pending = page.credentials.get(options);
+
+  assert.equal(page.browser.calls.length, 1, 'called once, with no wait for the focus');
+  assert.equal(page.browser.calls[0].self, page.credentials);
+  assert.equal(page.browser.calls[0].args.length, 1);
+  assert.deepEqual(page.relay.requests, [{
+    id: 1,
+    challenge: 'AQID',
+    allow: ['AQID'],
+    rpId: 'github.com',
+    waiting: true,
+  }]);
+  assert.deepEqual(await stateOf(pending), {});
+  assert.equal(held.signals[0].aborted, false);
+  assert.deepEqual(page.relay.cancels, []);
+});
+
+test('the request the browser gets inherits the page\'s options, with the script\'s own signal as its one own property', async () => {
+  const page = loadPage();
+  holdBrowser(page);
+  const controller = new AbortController();
+  const options = conditional({}, { signal: controller.signal });
+
+  page.credentials.get(options);
+
+  const [given] = page.browser.calls[0].args;
+  assert.notEqual(given, options);
+  assert.equal(Object.getPrototypeOf(given), options);
+  assert.deepEqual(Object.keys(given), ['signal']);
+  assert.equal(given.publicKey, options.publicKey);
+  assert.equal(given.mediation, 'conditional');
+  assert.notEqual(given.signal, controller.signal, 'ours, not the page\'s');
+  // The page's own are as it left them.
+  assert.equal(options.signal, controller.signal);
+  assert.equal(controller.signal.aborted, false);
+  assert.deepEqual(Object.keys(options).sort(), ['mediation', 'publicKey', 'signal']);
+});
+
+test('the options of a page that waits are read once by the script, whatever else the browser reads', async () => {
+  const page = loadPage();
+  holdBrowser(page);
+  const reads = [];
+  const read = (name, value) => ({
+    get [name]() {
+      reads.push(name);
+      return value;
+    },
+  });
+  page.credentials.get({
+    mediation: 'conditional',
+    publicKey: {
+      ...read('challenge', challenge()),
+      ...read('rpId', 'github.com'),
+      ...read('allowCredentials', []),
+      ...read('timeout', 30000),
+    },
+  });
+  assert.deepEqual(reads.sort(), ['allowCredentials', 'challenge', 'rpId', 'timeout']);
+});
+
+test('an assertion from kpa settles the promise with the credential, and ends the browser\'s request and kpa\'s', async () => {
+  const page = loadPage();
+  const held = holdBrowser(page);
+  const pending = page.credentials.get(conditional());
+
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+  const credential = await pending;
+
+  assert.equal(credential instanceof page.PublicKeyCredential, true);
+  assert.equal(credential.id, 'Y3JlZA');
+  assert.equal(text(credential.response.signature), 'sig');
+  assert.equal(held.signals[0].aborted, true, 'the browser\'s request is ended');
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+  assert.equal(page.browser.calls.length, 1);
+  // What comes after is nobody\'s.
+  held.resolve({ id: 'the browser\'s' });
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+  await settle();
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+});
+
+test('the browser answering first is the page\'s answer, as it gives it, and kpa\'s request is ended', async () => {
+  const credential = { id: 'the browser\'s' };
+  const error = new DOMException('no', 'NotAllowedError');
+  for (const [settle_, check] of [
+    [(held) => held.resolve(credential), async (pending) => assert.equal(await pending, credential)],
+    [(held) => held.reject(error), (pending) => assert.rejects(pending, (caught) => caught === error)],
+  ]) {
+    const page = loadPage();
+    const held = holdBrowser(page);
+    const pending = page.credentials.get(conditional());
+
+    settle_(held);
+    await check(pending);
+
+    assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+    assert.equal(held.signals[0].aborted, true, 'nothing of the browser\'s is left up');
+    // A late assertion changes nothing.
+    page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+    await settle();
+    assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+  }
+});
+
+test('the page\'s signal aborting rejects with its reason, ends both requests, and the browser is not called again', async () => {
+  const page = loadPage();
+  const held = holdBrowser(page);
+  const controller = new AbortController();
+  const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+  const reason = new Error('the page changed its mind');
+
+  controller.abort(reason);
+
+  await assert.rejects(pending, (error) => error === reason);
+  assert.equal(held.signals[0].aborted, true);
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+  assert.equal(page.browser.calls.length, 1);
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+  await settle();
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+
+  const plain = loadPage();
+  holdBrowser(plain);
+  const other = new AbortController();
+  const aborted = plain.credentials.get(conditional({}, { signal: other.signal }));
+  other.abort();
+  await assert.rejects(aborted, { name: 'AbortError' });
+});
+
+test('a signal already aborted rejects at once, calling and asking no one', async () => {
+  const page = loadPage();
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(page.credentials.get(conditional({}, { signal: controller.signal })), { name: 'AbortError' });
+  assert.equal(page.browser.calls.length, 0);
+  assert.equal(page.relay.requests.length, 0);
+});
+
+test('the page\'s timeout is not used: there is no timer, and the request waits', async () => {
+  const page = loadPage();
+  holdBrowser(page);
+  const pending = page.credentials.get(conditional({ timeout: 1000 }));
+  assert.equal(page.timers(), 0);
+  await page.advance(24 * 3600 * 1000);
+  assert.deepEqual(await stateOf(pending), {});
+  assert.deepEqual(page.relay.cancels, []);
+});
+
+test('a browser that throws for the request rejects the promise, and kpa is not asked', async () => {
+  const page = loadPage();
+  const error = new TypeError('Illegal invocation');
+  page.browser.answer = () => {
+    throw error;
+  };
+  await assert.rejects(page.credentials.get(conditional()), (caught) => caught === error);
+  assert.equal(page.relay.requests.length, 0);
+  assert.deepEqual(page.relay.cancels, []);
+});
+
+test('nothing of kpa\'s but an assertion settles it: a refusal or anything else leaves the page with the browser\'s request', async () => {
+  const answers = [
+    { outcome: 'refused' },
+    { outcome: 'browser' },
+    {},
+    { outcome: 'signed' },
+    { outcome: 'signed', assertion: { ...ASSERTION, signature: 'not base64url!' } },
+    { outcome: 'signed', assertion: { ...ASSERTION, credential_id: 'a' } },
+    { outcome: 'unheard-of' },
+  ];
+  for (const answer of answers) {
+    const page = loadPage();
+    const held = holdBrowser(page);
+    const pending = page.credentials.get(conditional());
+
+    page.relay.answer(answer);
+
+    assert.deepEqual(await stateOf(pending), {}, JSON.stringify(answer));
+    assert.equal(held.signals[0].aborted, false, JSON.stringify(answer));
+    assert.deepEqual(page.relay.cancels, [], JSON.stringify(answer));
+    // The browser still has it.
+    held.resolve('the browser\'s own');
+    assert.equal(await pending, 'the browser\'s own');
+  }
+});
+
+test('an answer for another request, or in no form, is not a page that waits\'s', async () => {
+  const page = loadPage();
+  holdBrowser(page);
+  const pending = page.credentials.get(conditional());
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION }, 99);
+  for (const detail of ['x', 'null', '7', '"signed"', '{}']) {
+    page.window.dispatchEvent(new CustomEvent(ANSWER, { detail }));
+  }
+  assert.deepEqual(await stateOf(pending), {});
+  assert.deepEqual(page.relay.cancels, []);
+});
+
+test('the three ends settle the promise once, whichever comes first or together', async () => {
+  const page = loadPage();
+  const held = holdBrowser(page);
+  const controller = new AbortController();
+  const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
+  controller.abort();
+  held.resolve({ id: 'the browser\'s' });
+  held.reject(new Error('late'));
+
+  assert.equal((await pending).id, 'Y3JlZA');
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+});
+
+test('a page that waits and a button\'s request are numbered together, and each is its own', async () => {
+  const page = loadPage();
+  holdBrowser(page);
+  const waiting = page.credentials.get(conditional());
+  const button = page.credentials.get(publicKey());
+  assert.deepEqual(page.relay.requests.map((request) => request.id), [1, 2]);
+  assert.equal('waiting' in page.relay.requests[1], false, 'a button\'s request is as it was');
+  page.relay.answer({ outcome: 'signed', assertion: ASSERTION }, 2);
+  assert.equal((await button).id, 'Y3JlZA');
+  assert.deepEqual(await stateOf(waiting), {});
+});
+
+test('what the page asks a browser before it waits for a passkey is the browser\'s own answer', async () => {
+  const page = loadPage();
+  assert.equal(page.PublicKeyCredential.isConditionalMediationAvailable, page.features.isConditionalMediationAvailable);
+  assert.equal(page.PublicKeyCredential.getClientCapabilities, page.features.getClientCapabilities);
 });

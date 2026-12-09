@@ -282,6 +282,38 @@ test('a relay\'s sign-in asks kpa on the host, for the frame\'s origin and the t
   assert.deepEqual(relay.answers, [ASSERTION]);
 });
 
+test('a page that waits is told to kpa as one, and a request without `waiting` says nothing of it', async () => {
+  const waiting = passkeys();
+  const relay = await relayAsks(waiting, mainFrame(), { ...SIGN_IN, waiting: true });
+  assert.deepEqual(waiting.chrome.ports[0].posted, [{
+    v: 3,
+    op: 'passkey_sign_in',
+    origin: 'https://github.com',
+    top_origin: 'https://github.com',
+    site: 'github.com',
+    allow: [],
+    challenge: 'AQID',
+    waiting: true,
+  }]);
+  // What kpa answers goes back to the relay as it is: the relay is what tells
+  // the page nothing of it.
+  waiting.chrome.ports[0].answer({ v: 3, ok: false, error: 'not_found' });
+  await settle();
+  assert.deepEqual(relay.answers, [{ v: 3, ok: false, error: 'not_found' }]);
+
+  const button = passkeys();
+  await relayAsks(button, mainFrame(), SIGN_IN);
+  assert.equal('waiting' in button.chrome.ports[0].posted[0], false);
+});
+
+test('a page that waits has the tab\'s place as any request does: a second is answered `busy`', async () => {
+  const background = passkeys();
+  await relayAsks(background, mainFrame(), { ...SIGN_IN, waiting: true });
+  const second = await relayAsks(background, mainFrame(), SIGN_IN);
+  assert.deepEqual(second.answers, [{ v: 3, ok: false, error: 'busy' }]);
+  assert.equal(background.chrome.ports.length, 1);
+});
+
 test('the site\'s id goes exactly as the page wrote it: never normalised', async () => {
   const sites = ['GitHub.com', 'github.com.', 'gist.github.com', 'github.com:443', ' github.com', 'xn--bcher-kva.example', ''];
   for (const rpId of sites) {
@@ -420,6 +452,10 @@ test('a message that isn\'t a sign-in in its form is answered `malformed_request
     { type: 'sign-in', challenge: 'AQID', allow: 'x' },
     { type: 'sign-in', challenge: 'AQID', allow: [1] },
     { type: 'sign-in', challenge: 'AQID', allow: [], rpId: 7 },
+    { challenge: 'AQID', allow: [], waiting: false },
+    { challenge: 'AQID', allow: [], waiting: 'true' },
+    { challenge: 'AQID', allow: [], waiting: null },
+    { challenge: 'AQID', allow: [], waiting: 1 },
   ];
   for (const message of messages) {
     const background = passkeys();
@@ -441,11 +477,13 @@ test('a connection carries one request: what comes after it is ignored', async (
 
 test('the popup\'s channel takes no sign-in, and a relay\'s message sent that way is no sign-in either', async () => {
   const background = passkeys();
-  const reply = await background.send({ ...SIGN_IN, tabId: 3 });
-  assert.deepEqual(reply, { v: 3, ok: false, error: 'malformed_request' });
-  const { kept, answered } = background.refused(SIGN_IN, mainFrame());
-  assert.equal(kept, false);
-  assert.equal(answered, false);
+  for (const message of [SIGN_IN, { ...SIGN_IN, waiting: true }]) {
+    const reply = await background.send({ ...message, tabId: 3 });
+    assert.deepEqual(reply, { v: 3, ok: false, error: 'malformed_request' });
+    const { kept, answered } = background.refused(message, mainFrame());
+    assert.equal(kept, false);
+    assert.equal(answered, false);
+  }
   assert.equal(background.chrome.ports.length, 0);
 });
 

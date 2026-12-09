@@ -23,7 +23,9 @@ const ASSERTION = {
 };
 
 // A connection as the relay holds it, joined to the one the background is
-// given.
+// given. What the relay posts reaches the background as a task of its own, as
+// it does in a browser, so that what the background does with the close of an
+// earlier connection is done by then.
 function connection(background, sender) {
   const toBackground = background.connect(sender);
   const messageListeners = [];
@@ -31,7 +33,7 @@ function connection(background, sender) {
   const relaySide = {
     onMessage: { addListener: (fn) => messageListeners.push(fn) },
     onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
-    postMessage: (message) => toBackground.send(JSON.parse(JSON.stringify(message))),
+    postMessage: (message) => setImmediate(() => toBackground.send(JSON.parse(JSON.stringify(message)))),
     disconnect: () => toBackground.close(),
   };
   // What the background sends, and its closing the connection.
@@ -49,7 +51,9 @@ function connection(background, sender) {
 }
 
 // A page at `PAGE` with the extension's scripts in it and passkeys turned on.
-async function load({ passkeysOn = true, focused = true } = {}) {
+// `visible` and `focused` are what the document says of itself, which
+// `bringToFront` changes as a browser does when the user comes back to the tab.
+async function load({ passkeysOn = true, focused = true, visible = true } = {}) {
   const background = loadBackground({ 3: PAGE });
   background.chrome.granted = true;
   background.chrome.settings.badge = false;
@@ -62,10 +66,41 @@ async function load({ passkeysOn = true, focused = true } = {}) {
   window.parent = window;
   window.setTimeout = setTimeout;
   window.clearTimeout = clearTimeout;
-  const browser = { calls: [] };
+  // The listeners of `focus` and `visibilitychange`, called with events the
+  // browser sends: a script can't make one.
+  const front = { visible, focused };
+  const listening = { focus: [], visibilitychange: [] };
+  const { addEventListener, removeEventListener } = window;
+  window.addEventListener = (type, fn, ...rest) => {
+    if (type === 'focus') {
+      listening.focus.push(fn);
+    }
+    return addEventListener.call(window, type, fn, ...rest);
+  };
+  window.removeEventListener = (type, fn, ...rest) => {
+    if (type === 'focus') {
+      listening.focus = listening.focus.filter((each) => each !== fn);
+    }
+    return removeEventListener.call(window, type, fn, ...rest);
+  };
+  const relayDocument = {
+    get visibilityState() { return front.visible ? 'visible' : 'hidden'; },
+    hasFocus: () => front.focused,
+    addEventListener: (type, fn) => listening[type].push(fn),
+    removeEventListener: (type, fn) => { listening[type] = listening[type].filter((each) => each !== fn); },
+  };
+  // The browser's own `get`: a request that waits stays up until it is ended
+  // through the signal it was given, as the browsers' do.
+  const browser = { calls: [], signals: [] };
   class CredentialsContainer {
-    get() {
+    get(request) {
       browser.calls.push([...arguments]);
+      if (request && request.mediation === 'conditional') {
+        return new Promise((resolve, reject) => {
+          browser.signals.push(request.signal);
+          request.signal.addEventListener('abort', () => reject(request.signal.reason));
+        });
+      }
       return Promise.resolve('the browser\'s own');
     }
   }
@@ -78,7 +113,7 @@ async function load({ passkeysOn = true, focused = true } = {}) {
   run('passkey-page.js', {
     window,
     navigator: { credentials },
-    document: { hasFocus: () => focused },
+    document: { hasFocus: () => front.focused },
     PublicKeyCredential,
     AuthenticatorAssertionResponse,
     AbortSignal,
@@ -100,7 +135,7 @@ async function load({ passkeysOn = true, focused = true } = {}) {
   };
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, '..', 'passkey-relay.js'), 'utf8'),
-    vm.createContext({ window, chrome, CustomEvent, document: {} }),
+    vm.createContext({ window, chrome, CustomEvent, document: relayDocument }),
   );
   return {
     background,
@@ -110,6 +145,13 @@ async function load({ passkeysOn = true, focused = true } = {}) {
     PublicKeyCredential,
     // The host's port of the request under way, which kpa answers on.
     kpa: () => background.chrome.ports.at(-1),
+    // The user comes back to the tab: it is visible, then focused.
+    bringToFront() {
+      front.visible = true;
+      listening.visibilitychange.slice().forEach((fn) => fn({ isTrusted: true }));
+      front.focused = true;
+      listening.focus.slice().forEach((fn) => fn({ isTrusted: true }));
+    },
     stop: () => messageListeners.forEach((fn) => fn({ type: 'stop-passkeys' }, { id: EXTENSION_ID })),
   };
 }
@@ -264,4 +306,177 @@ test('a request for an extension kpa has no output for is the browser\'s, and kp
   const page = await load();
   assert.equal(await page.credentials.get(options({ extensions: { prf: { eval: { first: new Uint8Array(32) } } } })), 'the browser\'s own');
   assert.equal(page.background.chrome.ports.length, 0);
+});
+
+// A page that waits for a passkey: a conditional `get`.
+
+const conditional = (extra = {}, more = {}) => ({ ...options(extra), mediation: 'conditional', ...more });
+
+test('a page that waits is signed in by kpa: kpa is asked once, as a page that waits, and the browser\'s own request ends', async () => {
+  const page = await load();
+  const pending = page.credentials.get(conditional());
+  await settle();
+  assert.equal(page.browser.calls.length, 1, 'the browser has the request');
+  assert.deepEqual(page.kpa().posted, [{
+    v: 3,
+    op: 'passkey_sign_in',
+    origin: 'https://github.com',
+    top_origin: 'https://github.com',
+    site: 'github.com',
+    allow: [],
+    challenge: 'AQID',
+    waiting: true,
+  }]);
+
+  page.kpa().answer(ASSERTION);
+  const credential = await pending;
+
+  assert.equal(credential instanceof page.PublicKeyCredential, true);
+  assert.equal(credential.id, 'Y3JlZA');
+  assert.equal(page.browser.signals[0].aborted, true);
+  assert.equal(page.browser.calls.length, 1);
+  await settle();
+  assert.equal(page.kpa().disconnected, true);
+});
+
+test('a page that waits and is refused by kpa stays with the browser, and kpa is not asked again until the page is loaded again', async () => {
+  const page = await load();
+  const controller = new AbortController();
+  const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+  await settle();
+  page.kpa().answer({ v: 3, ok: false, error: 'refused' });
+  await settle();
+
+  assert.equal(page.background.chrome.ports.length, 1);
+  assert.equal(page.browser.signals[0].aborted, false, 'the browser\'s request is the page\'s');
+  let state = 'pending';
+  pending.then(() => { state = 'resolved'; }, () => { state = 'rejected'; });
+  await settle();
+  assert.equal(state, 'pending', 'and the page was told nothing');
+
+  // The page starts over, as a single-page app does: kpa isn't asked again.
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await page.background.advance(500);
+  const again = page.credentials.get(conditional());
+  await settle();
+  assert.equal(page.browser.calls.length, 2, 'the browser has it');
+  assert.equal(page.background.chrome.ports.length, 1, 'kpa has not');
+  again.catch(() => {});
+});
+
+test('every answer of kpa\'s but an assertion leaves a page that waits with the browser\'s request', async () => {
+  for (const answer of [
+    { v: 3, ok: false, error: 'not_found' },
+    { v: 3, ok: false, error: 'another_authenticator' },
+    { v: 3, ok: false, error: 'version_mismatch' },
+    { v: 3, ok: false, error: 'no_display' },
+    { v: 3, ok: false, error: 'daemon_unreachable' },
+  ]) {
+    const page = await load();
+    const pending = page.credentials.get(conditional());
+    await settle();
+    page.kpa().answer(answer);
+    let state = 'pending';
+    pending.then(() => { state = 'resolved'; }, () => { state = 'rejected'; });
+    await settle();
+    assert.equal(state, 'pending', answer.error);
+    assert.equal(page.browser.signals[0].aborted, false, answer.error);
+  }
+});
+
+test('a page that waits in a tab that isn\'t in front is asked of kpa when it comes to the front, and not before', async () => {
+  const page = await load({ visible: false, focused: false });
+  const pending = page.credentials.get(conditional());
+  await settle();
+  assert.equal(page.browser.calls.length, 1, 'the browser has it at once');
+  assert.equal(page.background.chrome.ports.length, 0, 'kpa hears nothing');
+
+  page.bringToFront();
+  await settle();
+
+  assert.equal(page.background.chrome.ports.length, 1);
+  assert.equal(page.kpa().posted[0].waiting, true);
+  page.kpa().answer(ASSERTION);
+  assert.equal((await pending).id, 'Y3JlZA');
+});
+
+test('a page that ends its request while the tab is in the background is never asked of kpa', async () => {
+  const page = await load({ visible: false, focused: false });
+  const controller = new AbortController();
+  const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+  await settle();
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+
+  page.bringToFront();
+  await settle();
+
+  assert.equal(page.background.chrome.ports.length, 0);
+});
+
+test('a request from the page\'s button, while one that waits is at kpa, ends it there and is answered', async () => {
+  const page = await load();
+  const waiting = page.credentials.get(conditional());
+  waiting.catch(() => {});
+  await settle();
+  const waitingPort = page.kpa();
+  assert.equal(waitingPort.disconnected, false);
+
+  const button = page.credentials.get(options());
+  await settle();
+  assert.equal(waitingPort.disconnected, true, 'kpa\'s prompt for it ends');
+  // The tab's place is free and the half second since the first began is what
+  // the button waits for.
+  await page.background.advance(500);
+  assert.equal(page.background.chrome.ports.length, 2);
+  assert.equal('waiting' in page.kpa().posted[0], false);
+  page.kpa().answer(ASSERTION);
+  assert.equal((await button).id, 'Y3JlZA');
+  assert.equal(page.browser.signals[0].aborted, false, 'the browser still has the waiting page\'s request');
+});
+
+test('a tab with a request under way answers one that waits `busy`, which is not a thing the page is told', async () => {
+  const page = await load();
+  const other = page.background.connect(frameSender(3, PAGE, 0, PAGE));
+  other.send({ challenge: 'AQID', allow: [] });
+  await settle();
+  assert.equal(page.background.chrome.ports.length, 1);
+
+  const pending = page.credentials.get(conditional());
+  await settle();
+
+  assert.equal(page.background.chrome.ports.length, 1, 'kpa was asked nothing more');
+  let state = 'pending';
+  pending.then(() => { state = 'resolved'; }, () => { state = 'rejected'; });
+  await settle();
+  assert.equal(state, 'pending');
+  assert.equal(page.browser.signals[0].aborted, false);
+});
+
+test('a page that is navigated away from ends a request that waits and is at kpa: its prompt ends', async () => {
+  const page = await load();
+  const pending = page.credentials.get(conditional());
+  pending.catch(() => {});
+  await settle();
+  const port = page.kpa();
+
+  page.window.dispatchEvent(new Event('pagehide'));
+  await settle();
+
+  assert.equal(port.disconnected, true);
+});
+
+test('a page that waits, with passkeys off or a relay told to stop, has the browser\'s request and kpa hears nothing', async () => {
+  const off = await load({ passkeysOn: false });
+  off.credentials.get(conditional()).catch(() => {});
+  await settle();
+  assert.equal(off.background.chrome.ports.length, 0);
+  assert.equal(off.browser.signals[0].aborted, false);
+
+  const stopped = await load();
+  stopped.stop();
+  stopped.credentials.get(conditional()).catch(() => {});
+  await settle();
+  assert.equal(stopped.background.chrome.ports.length, 0);
 });
