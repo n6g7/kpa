@@ -1796,10 +1796,16 @@ mod passkeys {
         let personal = &config.databases[0];
         assert_eq!(personal.passkeys.len(), 3, "{pasted}");
         use kpa::config::Confirm;
-        assert_eq!(personal.passkey_confirm("github.com"), Confirm::Once);
-        assert_eq!(personal.passkey_confirm("git.example.org"), Confirm::Always);
         assert_eq!(
-            personal.passkey_confirm("mail.example.net"),
+            personal.passkey_settings("github.com").confirm,
+            Confirm::Once
+        );
+        assert_eq!(
+            personal.passkey_settings("git.example.org").confirm,
+            Confirm::Always
+        );
+        assert_eq!(
+            personal.passkey_settings("mail.example.net").confirm,
             Confirm::Always
         );
 

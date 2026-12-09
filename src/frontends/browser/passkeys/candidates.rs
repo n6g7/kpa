@@ -107,7 +107,8 @@ impl Api {
             .iter()
             .find(|config| config.name == db)
             .ok_or(OpenError::UnknownDb)?
-            .passkey_confirm(site);
+            .passkey_settings(site)
+            .confirm;
         let open = self.databases.open(db)?;
         let unlock = open.unlock_token();
         let mut found: Vec<Candidate> = Vec::new();

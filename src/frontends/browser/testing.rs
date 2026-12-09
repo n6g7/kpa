@@ -142,6 +142,7 @@ pub(super) fn passkey_fixture_confirming(
             .push(PasskeyConfig {
                 relying_party: site.to_string(),
                 confirm: *confirm,
+                autofill: false,
             });
     }
     fixture_of(configs, true)

@@ -433,7 +433,11 @@ mod tests {
             .validate(std::path::Path::new("config.toml"))
             .expect("the blocks validate");
         for (site, confirm) in sites {
-            assert_eq!(config.databases[0].passkey_confirm(site), confirm, "{site}");
+            assert_eq!(
+                config.databases[0].passkey_settings(site).confirm,
+                confirm,
+                "{site}"
+            );
         }
         assert_eq!(config.databases[0].passkeys.len(), 3);
     }
@@ -507,6 +511,9 @@ mod tests {
         config
             .validate(std::path::Path::new("config.toml"))
             .expect("the block validates");
-        assert_eq!(config.databases[0].passkey_confirm(&site), Confirm::Never);
+        assert_eq!(
+            config.databases[0].passkey_settings(&site).confirm,
+            Confirm::Never
+        );
     }
 }

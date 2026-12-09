@@ -25,17 +25,19 @@ impl Api {
                 .iter()
                 .find(|config| config.name == name)
                 .expect("`read_covered` reads configured databases");
-            report
-                .passkeys
-                .extend(scan.found.into_iter().map(|found| WirePasskey {
+            report.passkeys.extend(scan.found.into_iter().map(|found| {
+                WirePasskey {
                     db: name.to_string(),
                     entry: found.passkey.entry,
                     site: found.passkey.shown_relying_party().map(str::to_owned),
-                    confirm: config.passkey_confirm(found.passkey.relying_party()),
+                    confirm: config
+                        .passkey_settings(found.passkey.relying_party())
+                        .confirm,
                     account: found.passkey.account,
                     title: found.passkey.title,
                     algorithm: found.algorithm.to_string(),
-                }));
+                }
+            }));
             report
                 .skipped
                 .extend(scan.skipped.into_iter().map(|skipped| WireSkippedPasskey {

@@ -127,6 +127,12 @@ password_prompt_timeout = "60s"
 # Where there is a choice to make, between several accounts or beside a locked
 # database that could answer, kpa asks whatever `confirm` says. A sign-in that
 # asks nothing has no `Use another authenticator` line.
+#
+# `autofill = true` has kpa answer a page of the site that waits for a passkey, as
+# its login page loads (passkey autofill), once the page is in front, with the
+# prompt `confirm` says: with `never`, or `once` after its first approval, opening
+# the page signs in with no prompt. Without it the browser alone answers such a
+# page. Its prompts have no `Use another authenticator` line.
 
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
@@ -145,3 +151,4 @@ path = "tests/fixtures/fixture.kdbx"
 #   [[database.passkey]]
 #   relying_party = "git.example.org"
 #   confirm = "once"
+#   autofill = true
