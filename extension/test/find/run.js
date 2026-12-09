@@ -28,9 +28,11 @@
 // The test tree has passkeys turned on, and its background answers a sign-in
 // itself (fake-kpa.js): pages that ask for a passkey are given the credential
 // the page script makes of its answer, in each browser, and the check reads
-// what reached kpa and what became of a request the page or the tab ended. The
-// opt-in from the settings page, in Firefox, runs with the badge's switch and
-// passkeys' in each order.
+// what reached kpa and what became of a request the page or the tab ended. A
+// page that waits for a passkey (a conditional `get`) has the browser's own
+// request at once, which a witness (../witness.js) counts, and is asked of kpa
+// once its tab is in front. The opt-in from the settings page, in Firefox, runs
+// with the badge's switch and passkeys' in each order.
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
@@ -81,8 +83,19 @@ const countAsks = (base) => `(() => {
 
 // The code that answers a passkey sign-in in place of kpa and turns passkeys
 // on, which stands in for the click on the settings page's switch, as the
-// granted hosts stand in for the permission it asks for.
+// granted hosts stand in for the permission it asks for. The witness
+// (../witness.js), which counts the calls of the browser's own `get`, is
+// registered first, where passkeys' page script will be, so that the page
+// script keeps it as the browser's `get`.
 const fakeKpa = (base) => `${fs.readFileSync(path.join(__dirname, 'fake-kpa.js'), 'utf8').replace('__BASE__', base)}
+chrome.scripting.registerContentScripts([{
+  id: 'a-witness',
+  js: ['witness.js'],
+  world: 'MAIN',
+  matches: ['https://*/*', 'http://localhost/*', 'http://*.localhost/*'],
+  allFrames: true,
+  runAt: 'document_start',
+}]).catch(() => {});
 chrome.storage.local.set({ passkeys: true });
 `;
 
@@ -100,6 +113,7 @@ function testTree(shipped, scratch, pageBase) {
   for (const file of ['driver.html', 'driver.js']) {
     fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
   }
+  fs.copyFileSync(path.join(__dirname, '..', 'witness.js'), path.join(tree, 'witness.js'));
   return tree;
 }
 
@@ -374,6 +388,42 @@ async function pollFor(what, condition, seconds = 10) {
   assert.fail(`never ${what}`);
 }
 
+// What a page reports of a credential it was given: the one a browser gives,
+// made of the answer of the test's kpa, which carries the request in the user
+// handle, for the origin the browser gives the extension.
+function assertCredential(got, origin) {
+  assert.equal(got.error, undefined, got.error);
+  assert.equal(got.first, true, 'the page\'s first script finds `get` replaced already');
+  assert.equal(got.isCredential, true, 'a PublicKeyCredential');
+  assert.equal(got.isResponse, true, 'an AuthenticatorAssertionResponse');
+  assert.equal(got.tag, '[object PublicKeyCredential]');
+  assert.equal(got.responseTag, '[object AuthenticatorAssertionResponse]');
+  assert.equal(got.id, 'dGhlIGNyZWRlbnRpYWw');
+  assert.equal(got.type, 'public-key');
+  assert.equal(got.attachment, 'platform');
+  assert.equal(got.rawIdIsBuffer, true, 'rawId is an ArrayBuffer');
+  assert.equal(got.rawId, 'the credential');
+  assert.deepEqual(got.clientData, { type: 'webauthn.get', challenge: 'AQID', origin, crossOrigin: false });
+  assert.equal(got.authenticatorDataLength, 37);
+  assert.equal(got.signature, 'the signature');
+  assert.deepEqual(got.extensions, {});
+  assert.deepEqual(got.ownKeys, []);
+  assert.equal(got.same, true, 'rawId is one object');
+  assert.deepEqual(got.json, {
+    id: got.id,
+    rawId: got.id,
+    response: {
+      clientDataJSON: got.json.response.clientDataJSON,
+      authenticatorData: got.json.response.authenticatorData,
+      signature: got.json.response.signature,
+      userHandle: got.json.response.userHandle,
+    },
+    authenticatorAttachment: 'platform',
+    clientExtensionResults: {},
+    type: 'public-key',
+  });
+}
+
 // A page that asks for a passkey is given the credential a browser would give,
 // made from kpa's answer; the page script was there before the page's first
 // script; and the request kpa got is the one the page made, for the origin the
@@ -384,36 +434,7 @@ async function checkPasskeyObject(browser, server) {
   try {
     const got = await server.result('object');
     const origin = new URL(browser.pageBase).origin;
-    assert.equal(got.error, undefined, got.error);
-    assert.equal(got.first, true, 'the page\'s first script finds `get` replaced already');
-    assert.equal(got.isCredential, true, 'a PublicKeyCredential');
-    assert.equal(got.isResponse, true, 'an AuthenticatorAssertionResponse');
-    assert.equal(got.tag, '[object PublicKeyCredential]');
-    assert.equal(got.responseTag, '[object AuthenticatorAssertionResponse]');
-    assert.equal(got.id, 'dGhlIGNyZWRlbnRpYWw');
-    assert.equal(got.type, 'public-key');
-    assert.equal(got.attachment, 'platform');
-    assert.equal(got.rawIdIsBuffer, true, 'rawId is an ArrayBuffer');
-    assert.equal(got.rawId, 'the credential');
-    assert.deepEqual(got.clientData, { type: 'webauthn.get', challenge: 'AQID', origin, crossOrigin: false });
-    assert.equal(got.authenticatorDataLength, 37);
-    assert.equal(got.signature, 'the signature');
-    assert.deepEqual(got.extensions, {});
-    assert.deepEqual(got.ownKeys, []);
-    assert.equal(got.same, true, 'rawId is one object');
-    assert.deepEqual(got.json, {
-      id: got.id,
-      rawId: got.id,
-      response: {
-        clientDataJSON: got.json.response.clientDataJSON,
-        authenticatorData: got.json.response.authenticatorData,
-        signature: got.json.response.signature,
-        userHandle: got.json.response.userHandle,
-      },
-      authenticatorAttachment: 'platform',
-      clientExtensionResults: {},
-      type: 'public-key',
-    });
+    assertCredential(got, origin);
     // What kpa was asked: the origin from the browser, the site's id as the
     // page wrote it, and the page's challenge and ids as base64url.
     const request = {
@@ -572,6 +593,201 @@ async function checkPasskeyNavigated(browser, server) {
   }
 }
 
+// The page's tab, in front and with the focus: a page that waits for a passkey
+// is asked of kpa once it is, as the user looking at it.
+async function inFront(tab) {
+  await tab.focus();
+  await sleep(300);
+}
+
+// Asks the page to say what became of its requests, once the test has given
+// them time, and reads it.
+async function pageReports(tab, server, key) {
+  await tab.evaluate('void (window.wrappedJSObject || window).__report()');
+  return server.result(key);
+}
+
+// A page that waits for a passkey, with its tab in front, has the browser's own
+// request as it asked, made once and at once, and kpa is asked the same: as a
+// page that waits, for the origin the browser gives the extension. kpa's answer
+// settles the page's promise with the credential a browser would give, and ends
+// the browser's request through the signal the page script put in its options.
+async function checkPasskeyWaiting(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting', 'waiting'));
+  try {
+    await inFront(tab);
+    const got = await server.result('waiting');
+    const origin = new URL(browser.pageBase).origin;
+    assertCredential(got, origin);
+    const request = {
+      v: 3,
+      op: 'passkey_sign_in',
+      origin,
+      top_origin: origin,
+      site: new URL(origin).hostname,
+      allow: ['Bwg'],
+      challenge: 'AQID',
+      waiting: true,
+    };
+    assert.deepEqual(got.userHandle, request, 'the request in the answer');
+    assert.deepEqual(server.passkeyRequests.slice(before), [request], 'the request the background sent');
+    assert.equal(got.nativeGets, 1, 'the browser\'s own request was made once');
+    assert.deepEqual(got.nativeSignalsAborted, [true], 'and ended when kpa signed the page in');
+  } finally {
+    await tab.close();
+  }
+}
+
+// A page that loads in a tab behind the others has the browser's request at
+// once, and kpa hears nothing until the tab comes to the front, and then it is
+// asked once.
+async function checkPasskeyWaitingHeld(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting', 'held-waiting'), { background: true });
+  try {
+    await sleep(2500);
+    assert.equal(server.passkeyRequests.length, before, 'kpa heard of a tab that is not in front');
+    await inFront(tab);
+    const got = await server.result('held-waiting');
+    assert.equal(got.error, undefined, got.error);
+    assert.equal(got.nativeGets, 1);
+    assert.deepEqual(
+      server.passkeyRequests.slice(before).map((request) => [request.waiting, request.site]),
+      [[true, new URL(browser.pageBase).hostname]],
+      'asked once, as a page that waits',
+    );
+  } finally {
+    await tab.close();
+  }
+}
+
+// What a page says of itself is not what the relay reads: a page that claims in
+// every way it can to be visible and focused, and sends the events a browser
+// sends, in a tab behind the others, is not asked of kpa until the tab is in
+// front.
+async function checkPasskeyWaitingHostile(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-hostile', 'hostile'), { background: true });
+  try {
+    await sleep(3000);
+    assert.equal(server.passkeyRequests.length, before, 'kpa heard of a tab that is not in front');
+    await inFront(tab);
+    const got = await server.result('hostile');
+    assert.equal(got.error, undefined, got.error);
+    assert.equal(server.passkeyRequests.length, before + 1, 'asked when it came to the front');
+  } finally {
+    await tab.close();
+  }
+}
+
+// kpa's answers other than a sign-in are not the page's to see: a request kpa
+// refuses leaves the page's promise pending, with the browser's request up and
+// not a single event from the relay for the page to hear.
+async function checkPasskeyWaitingRefused(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-denied', 'denied'));
+  try {
+    await inFront(tab);
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    await sleep(2000);
+    const got = await pageReports(tab, server, 'denied');
+    assert.deepEqual(got, { asks: 1, settled: false, heard: 0, nativeGets: 1, nativeSignalsAborted: [false] });
+    assert.equal(server.passkeyRequests.length, before + 1);
+  } finally {
+    await tab.close();
+  }
+}
+
+// A document sends kpa one request that waits: a page that ends its request and
+// asks again, after kpa has been asked, is not asked of kpa again, and the
+// browser has the new request as it has the first.
+async function checkPasskeyWaitingOnce(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-denied', 'twice'));
+  try {
+    await inFront(tab);
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    await tab.evaluate('void (window.wrappedJSObject || window).__again()');
+    await sleep(2000);
+    const got = await pageReports(tab, server, 'twice');
+    assert.deepEqual(got, { asks: 2, settled: false, heard: 0, nativeGets: 2, nativeSignalsAborted: [true, false] });
+    assert.equal(server.passkeyRequests.length, before + 1, 'kpa was asked once');
+  } finally {
+    await tab.close();
+  }
+}
+
+// The page ending its request that waits ends it with kpa, and the browser's.
+async function checkPasskeyWaitingAbort(browser, server) {
+  const before = server.passkeyRequests.length;
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-abort', 'waiting-abort'));
+  try {
+    await inFront(tab);
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    assert.equal(server.passkeysEnded(), ended, 'a request nobody ended is still waiting');
+    await tab.evaluate('void (window.wrappedJSObject || window).__abort()');
+    assert.deepEqual(await server.result('waiting-abort'), {
+      error: 'AbortError',
+      nativeGets: 1,
+      nativeSignalsAborted: [true],
+    });
+    await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+  } finally {
+    await tab.close();
+  }
+}
+
+// A request of the page's button takes the place of the request that waits when
+// kpa has it: that one is ended with kpa, and the button's is answered.
+async function checkPasskeyWaitingButton(browser, server) {
+  const before = server.passkeyRequests.length;
+  const ended = server.passkeysEnded();
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-button', 'waiting-button'));
+  try {
+    await inFront(tab);
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    await tab.evaluate('void (window.wrappedJSObject || window).__button()');
+    const got = await server.result('waiting-button');
+    assert.equal(got.error, undefined, got.error);
+    await pollFor('ended with kpa', () => server.passkeysEnded() > ended);
+    assert.equal(server.passkeysEnded(), ended + 1);
+    assert.deepEqual(
+      server.passkeyRequests.slice(before).map((request) => [request.allow, request.waiting]),
+      [[[Buffer.from('hold').toString('base64url')], true], [['Bwg'], undefined]],
+    );
+    assert.equal(got.nativeGets, 1, 'the browser has only the request that waits');
+    assert.deepEqual(got.nativeSignalsAborted, [false]);
+  } finally {
+    await tab.close();
+  }
+}
+
+// The documents the relay refuses are not asked of kpa for a page that waits
+// either: the request is the browser's, which has it as it asked.
+async function checkPasskeyWaitingRefusedDocuments(browser, server) {
+  for (const [name, refused] of [['sandboxed', true], ['no-policy', browser.name === 'chromium']]) {
+    const before = server.passkeyRequests.length;
+    const tab = await browser.visit(`${browser.pageBase}/passkey/${name}?do=waiting-frame&key=waiting-${name}`);
+    try {
+      await inFront(tab);
+      const got = await server.result(`waiting-${name}`);
+      assert.equal(got.first, true, `${name}: the page script was there`);
+      if (refused) {
+        assert.ok(got.pending || got.error, `${name}: ${JSON.stringify(got)}`);
+        assert.equal(got.userHandle, undefined, `${name}: given an assertion from kpa`);
+        assert.equal(server.passkeyRequests.length, before, `${name}: kpa was asked`);
+      } else {
+        assert.equal(got.isCredential, true, `${name}: served`);
+        assert.equal(server.passkeyRequests.length, before + 1, `${name}: kpa was asked once`);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+}
+
 async function checkPasskeys(browser, server, pageBase) {
   const failures = [];
   await waitForScripts(browser, server, pageBase, [...PASSKEY_IDS, ...WATCH_IDS]);
@@ -584,6 +800,14 @@ async function checkPasskeys(browser, server, pageBase) {
     ['a frame asking while the tab\'s request waits is the browser\'s', checkPasskeyBusy],
     ['the page\'s timeout ends the request with kpa', checkPasskeyTimeout],
     ['a page navigated away from ends its request with kpa, and the tab can ask again', checkPasskeyNavigated],
+    ['a page that waits has the browser\'s request, and kpa signs it in', checkPasskeyWaiting],
+    ['a page that waits in a tab behind the others is asked of kpa once the tab is in front', checkPasskeyWaitingHeld],
+    ['a page can\'t make the relay think its tab is in front', checkPasskeyWaitingHostile],
+    ['a page that waits is told nothing of kpa\'s refusal', checkPasskeyWaitingRefused],
+    ['a document asks kpa once for a page that waits', checkPasskeyWaitingOnce],
+    ['a page ending its request that waits ends it with kpa and the browser', checkPasskeyWaitingAbort],
+    ['a request of the page\'s button takes the place of one that waits', checkPasskeyWaitingButton],
+    ['a sandboxed document and one whose policy turns passkeys off are left to the browser for a page that waits', checkPasskeyWaitingRefusedDocuments],
   ]) {
     try {
       await check(browser, server);

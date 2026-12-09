@@ -7,14 +7,18 @@
 //
 // The answer carries the request it was asked, as JSON, in the user handle, so
 // that the page can report what reached kpa. A request for the site `hold` is
-// never answered: it is the user still deciding. It tells the server at BASE
-// of each request (`/passkey-asked`) and of each held request whose connection
-// the background closes (`/passkey-ended`).
+// never answered: it is the user still deciding, and so is one that accepts the
+// credential `hold` (a page that waits can't ask for a site the browser would
+// refuse its own request for). A request that accepts the credential `deny` is
+// answered `refused`, as a user's Deny is. It tells the server at BASE of each
+// request (`/passkey-asked`) and of each held request whose connection the
+// background closes (`/passkey-ended`).
 (() => {
   const BASE = '__BASE__';
   const connect = chrome.runtime.connectNative.bind(chrome.runtime);
   const base64url = (text) => btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const note = (path) => fetch(BASE + path, { mode: 'no-cors' }).catch(() => {});
+  const accepts = (request, credential) => request.allow.includes(base64url(credential));
 
   const assertionFor = (request) => ({
     v: 3,
@@ -52,11 +56,12 @@
           return;
         }
         note(`/passkey-asked?request=${encodeURIComponent(JSON.stringify(request))}`);
-        if (request.site === 'hold') {
+        if (request.site === 'hold' || accepts(request, 'hold')) {
           held = true;
           return;
         }
-        setTimeout(() => messageListeners.forEach((fn) => fn(assertionFor(request))), 0);
+        const answer = accepts(request, 'deny') ? { v: 3, ok: false, error: 'refused' } : assertionFor(request);
+        setTimeout(() => messageListeners.forEach((fn) => fn(answer)), 0);
       },
       disconnect() {
         if (real) {

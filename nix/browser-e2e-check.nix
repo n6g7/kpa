@@ -53,12 +53,13 @@ let
     python3 ${./browser-e2e/databases.py} $out ${password}
   '';
 
-  # What the test runs, with the two drivers of the browsers it shares with the
-  # find test.
+  # What the test runs, with the two drivers of the browsers and the witness it
+  # shares with the find test.
   src = lib.fileset.toSource {
     root = ../extension/test;
     fileset = lib.fileset.unions [
       ../extension/test/e2e
+      ../extension/test/witness.js
       ../extension/test/find/chromium.js
       ../extension/test/find/firefox.js
     ];
@@ -105,10 +106,21 @@ let
     path = "${databases}/personal.kdbx"
     serve_passkeys = true
 
+    # A login page that waits for a passkey is answered for this site. The
+    # sign-in of the site's button is not affected, and `plain.localhost` has
+    # no override, so nothing answers a page of it that waits.
+    [[database.passkey]]
+    relying_party = "pass.localhost"
+    autofill = true
+
     [[database]]
     name = "work"
     path = "${databases}/work.kdbx"
     serve_passkeys = true
+
+    [[database.passkey]]
+    relying_party = "lock.localhost"
+    autofill = true
   '';
 
   # The test, started in the user's service manager.
