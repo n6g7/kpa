@@ -1028,7 +1028,7 @@ Which calls the page script takes:
 | Call | What the page script does |
 | --- | --- |
 | `navigator.credentials.get` with `publicKey` and no other kind of credential, `mediation` absent, `optional` or `required` | Asks kpa through the relay |
-| `get` with `publicKey` and `mediation: "conditional"` (a page that waits for a passkey), and no other kind of credential | The browser's own `get`, made by the script with the page's options, and kpa is offered the same request through the relay once the page is in front. The page gets the first of the two answers |
+| `get` with `publicKey` and `mediation: "conditional"` (a page that waits for a passkey), and no other kind of credential | The browser's own `get`, made by the script with the page's options, and kpa is offered the same request through the relay, a task later and once the page is in front. The page gets the first of the two answers |
 | `get` with `mediation: "silent"` or one the script doesn't know, without `publicKey`, with a password or a federated credential, or called on anything but `navigator.credentials` | The browser's own, with the receiver and the arguments the page gave |
 | `get` with options in a shape the browser reads some other way: a challenge or an id that isn't a buffer, a site's id that isn't text, a timeout that isn't a number, an allowed credential of another type, a signal that isn't one, or more than a request to kpa can carry | The browser's own, which refuses or serves them by its rules |
 | `get` with an extension input kpa has no output for: any but `uvm`, `credProps` and `appid` (`prf`, `largeBlob`, `credBlob`, `getCredBlob`, `hmacGetSecret` and `devicePubKey` among them) | The browser's own: a site that needs the output gets it from the browser's authenticators |
@@ -1113,20 +1113,30 @@ script replaces nothing there.
   credential or the error the browser gives, until kpa answers with an
   assertion: the promise then resolves with it and the script ends the browser's
   request through its signal. The page's `timeout` is not used, since neither
-  browser uses it for a request that waits. The relay holds kpa's side of the
-  request until its document is in front, which is that
-  `document.visibilityState` is `visible` and `document.hasFocus()` is true,
-  read in the extension's world, where the page's own overrides don't reach, at
-  the request and at each `visibilitychange` and `focus` the browser sends. Once
-  the request is sent, kpa's own prompt takes the focus and nothing watches it
-  again. The relay sends the first waiting request of a document and no more, so
-  a `Deny` isn't asked again until the page is loaded again. A request of the
-  site's button, while a waiting one is held or at kpa, ends the waiting one at
-  the relay (and kpa's prompt for it) and takes its place. The page is told
-  nothing of kpa's answer but an assertion: a `Deny`, a prompt nobody answered,
-  no passkey, a site without `autofill`, a busy tab and a host that can't be
-  reached all leave the page with the browser's own request, as if kpa weren't
-  there. The extension doesn't change
+  browser uses it for a request that waits. kpa is offered the request a task
+  after the browser's own `get`, and only if it hasn't ended by then. A page
+  that makes a second request without ending the first is answered for the one
+  the browser keeps: Firefox aborts the first, which ends it, and kpa's prompt
+  for it if it is up, before the second is offered; Chromium refuses the second,
+  and the relay, which takes one request at a time, doesn't take it over the
+  first. The relay holds kpa's side of the request until its document is in
+  front, which is that `document.visibilityState` is `visible` and
+  `document.hasFocus()` is true, read in the extension's world, where the
+  page's own overrides don't reach, at the request and at each
+  `visibilitychange` and `focus` the browser sends. Once the request is sent,
+  kpa's own prompt takes the focus and nothing watches it again. A document is
+  answered one waiting request: once kpa has answered one, whatever the answer,
+  the relay sends no more, so a `Deny` isn't asked again until the page is
+  loaded again. A request that ends before kpa answers, whether the page ends
+  it, the browser aborts it or the page goes, leaves the turn to the next, and
+  so does a reply that says kpa wasn't asked or couldn't be reached: `busy`,
+  `unsupported_page`, `host_unavailable` and `daemon_unreachable`. A request of
+  the site's button, while a waiting one is held or at kpa, ends the
+  waiting one at the relay (and kpa's prompt for it) and takes its place. The
+  page is told nothing of kpa's answer but an assertion: a `Deny`, a prompt
+  nobody answered, no passkey, a site without `autofill`, a busy tab and a host
+  that can't be reached all leave the page with the browser's own request, as if
+  kpa weren't there. The extension doesn't change
   `PublicKeyCredential.isConditionalMediationAvailable()` or
   `getClientCapabilities()`: a page in a browser that says conditional requests
   aren't available never asks.
@@ -1653,7 +1663,11 @@ approval in the unlock, opening the login page signs in with no prompt, and with
 `"always"` it asks as the page opens. Without it the browser alone answers a
 page that waits. It is a convenience, not a boundary: a page of the site can ask
 for a signature the button's way at any time, and `confirm` governs that alike.
-Only the databases whose override sets `autofill` count for a page that
+kpa answers one waiting request for each page load: a `Deny` isn't asked again
+until the page is loaded again, and a request that ends before kpa has answered
+it, as the first of two does in Firefox, or is answered `busy` because the tab
+has another request under way, leaves the turn to the live one. Only
+the databases whose override sets `autofill` count for a page that
 waits, so an account of the site in another database is no choice for it: with
 `confirm = "never"` on the one that counts, the page is signed in with no
 prompt where the site's button would ask which account. The prompts of a page
@@ -1976,8 +1990,8 @@ everything it can do to the fields the extension reads and fills.
   it holds a passkey for, and asks the user on screen unless the site's
   `confirm` says otherwise (§ 8); the origin it signs for is the browser's,
   never the page's (§ 6.5). A request of a page that waits for a passkey is sent
-  once for each document and once its tab is in front, and kpa answers it only
-  for a site whose `autofill` is on. A page can tell the extension
+  only once its tab is in front, and none is sent for a document once kpa has
+  answered one; kpa answers it only for a site whose `autofill` is on. A page can tell the extension
   is installed: the scripts it replaces `get` with aren't the browser's own.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
@@ -2223,18 +2237,23 @@ nix/
   of an answer, a refusal, an abort, a timeout, the bounded wait for the focus;
   and for a page that waits, the browser's own request made once and at once
   with the script's own signal in the options the page gave, the three ends
-  that settle the promise, and what of kpa's answers the page is told),
+  that settle the promise, kpa offered the request a task later and only if it
+  hasn't ended, and what of kpa's answers the page is told),
   the relay (which documents it serves: secure, of an origin of their own, with
   no window of another origin above them, allowed by their permissions policy;
   the size it takes; one connection for each request, what it passes on and what
   it takes of an answer, a page that goes, a stop; and for a page that waits,
   the request held with no connection until the page is in front, read as the
-  state and never from an event, sent once for each document, a site's button
-  taking its place, and nothing told to the page but an assertion), the
+  state and never from an event, sent until kpa has answered one for the
+  document, a request that ends before an answer or is answered `busy` leaving
+  the turn, a site's button taking its place, and nothing told to the page but
+  an assertion), the
   background's side (which scripts are registered and when, who may ask, the
   origins, the bound of one request per tab and 500 ms apart, `busy` said before
   anything is asked of the browser, the connection to kpa closed with the
-  relay's, `waiting` told to kpa), and the three together; and the manifests
+  relay's, `waiting` told to kpa), and the three together, with a browser that
+  aborts the first of two conditional requests, as Firefox does, and one that
+  refuses the second, at once and late, as Chromium does; and the manifests
   (permissions, optional host permissions exactly `http` and `https`, no content
   script, each icon a PNG of the size it names).
   CI runs them in its `extension` job, which also builds both trees.
@@ -2290,8 +2309,11 @@ nix/
   is in front: a tab behind the others isn't asked for it, whatever the page
   says of its own visibility and focus. kpa's assertion settles the page's
   promise with the credential and ends the browser's request; a refusal tells
-  the page nothing, as the events it can listen to show; a document sends one
-  such request; a page's abort ends it with kpa and the browser; a request of
+  the page nothing, as the events it can listen to show; a document is answered
+  one such request; a second one made without ending the first is answered for
+  the one the browser keeps, which is the second in Firefox, which aborts the
+  first, and the first in Chromium, which refuses the second; a page's abort
+  ends it with kpa and the browser; a request of
   the page's button takes the place of one that waits; and a sandboxed document
   and, in Chromium, one whose policy turns passkeys off are left to the
   browser. In Firefox it runs
