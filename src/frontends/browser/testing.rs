@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use super::origin::Origin;
 use super::{Api, PasskeyApprovals};
 use crate::authn::Requester;
-use crate::config::{Confirm, DatabaseConfig, PasskeyConfig};
+use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
 use crate::databases::fields;
 use crate::databases::testing::{PASSWORD, TestEntry};
 use crate::databases::{Begin, Databases};
@@ -132,8 +132,31 @@ pub(super) fn passkey_fixture_confirming(
     databases: &[(&str, bool)],
     confirms: &[(&str, &str, Confirm)],
 ) -> Fixture {
+    let overrides: Vec<_> = confirms
+        .iter()
+        .map(|(database, site, confirm)| {
+            (
+                *database,
+                *site,
+                PasskeySettings {
+                    confirm: *confirm,
+                    ..PasskeySettings::default()
+                },
+            )
+        })
+        .collect();
+    passkey_fixture_overriding(databases, &overrides)
+}
+
+/// Like [`passkey_fixture`], with `[[database.passkey]]` overrides: for each
+/// `(database, site, settings)`, the passkeys of `site` in `database` are
+/// approved, and a page of `site` that waits is answered, as `settings` say.
+pub(super) fn passkey_fixture_overriding(
+    databases: &[(&str, bool)],
+    overrides: &[(&str, &str, PasskeySettings)],
+) -> Fixture {
     let mut configs = passkey_configs(databases);
-    for (database, site, confirm) in confirms {
+    for (database, site, settings) in overrides {
         configs
             .iter_mut()
             .find(|config| config.name == *database)
@@ -141,8 +164,8 @@ pub(super) fn passkey_fixture_confirming(
             .passkeys
             .push(PasskeyConfig {
                 relying_party: site.to_string(),
-                confirm: *confirm,
-                autofill: false,
+                confirm: settings.confirm,
+                autofill: settings.autofill,
             });
     }
     fixture_of(configs, true)

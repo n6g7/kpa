@@ -825,7 +825,7 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
 mod passkeys {
     use std::time::{Duration, Instant};
 
-    use kpa::config::Confirm;
+    use kpa::config::{Confirm, PasskeySettings};
     use kpa::display_session::DisplaySession;
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
@@ -1606,6 +1606,9 @@ mod passkeys {
             json!({"origin": "file:///etc/passwd"}),
             json!({"top_origin": "chrome-extension://abc"}),
             json!({"site": null}),
+            json!({"waiting": "true"}),
+            json!({"waiting": null}),
+            json!({"waiting": 1}),
         ] {
             let answer = ask_line(&setup.socket.path, &line(extra.clone()));
             assert_eq!(answer["error"], "malformed_request", "{extra}: {answer}");
@@ -1617,8 +1620,39 @@ mod passkeys {
         }
         // A field this build doesn't know is ignored, as in every request.
         setup.answer("Deny");
-        let answer = ask_line(&setup.socket.path, &line(json!({"waiting": true})));
+        let answer = ask_line(&setup.socket.path, &line(json!({"pending": true})));
         assert_eq!(answer["error"], "refused", "{answer}");
+    }
+
+    /// A request with `waiting: false` is the request that has none: a button's.
+    #[test]
+    fn a_sign_in_that_says_it_does_not_wait_is_one_that_says_nothing() {
+        let setup = setup();
+        let line = |extra: Value| {
+            let mut request = json!({
+                "v": 3,
+                "op": "passkey_sign_in",
+                "origin": "https://github.com",
+                "top_origin": "https://github.com",
+                "site": "github.com",
+                "allow": [],
+                "challenge": "AQID",
+            });
+            for (key, value) in extra.as_object().expect("an object") {
+                request[key] = value.clone();
+            }
+            request.to_string()
+        };
+        for extra in [json!({}), json!({"waiting": false})] {
+            setup.answer("Allow");
+            let answer = ask_line(&setup.socket.path, &line(extra.clone()));
+            assert_eq!(answer["ok"], true, "{extra}: {answer}");
+            assert_eq!(
+                setup.question().1,
+                ["Allow", "Use another authenticator", "Deny"],
+                "{extra}"
+            );
+        }
     }
 
     // Databases that are locked when the request comes, which kpa offers to
@@ -2452,5 +2486,455 @@ mod passkeys {
         );
         assert!(!once.asked());
         assert_eq!(idle_left(&once), asked);
+    }
+
+    // `autofill`: a page that waits for a passkey (`docs/browser.md` § 6.5, § 8).
+
+    /// What a site's override says when it sets `autofill` and `confirm`.
+    fn autofill(confirm: Confirm) -> PasskeySettings {
+        PasskeySettings {
+            confirm,
+            autofill: true,
+        }
+    }
+
+    /// A daemon with `personal` and `work` holding the passkeys, the settings of
+    /// each `(database, site, settings)` as `[[database.passkey]]` overrides,
+    /// and every database unlocked.
+    fn overriding(
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        overrides: &[(&str, &str, PasskeySettings)],
+    ) -> Setup {
+        let setup = Setup::locked_overriding(personal, work, &[], overrides);
+        setup.unlock_all();
+        setup
+    }
+
+    /// A page that waits is answered for a site with `autofill`, as a button's
+    /// request is: the approval, with an assertion that verifies for each
+    /// algorithm, and with no line that hands the request back.
+    #[test]
+    fn a_page_that_waits_is_approved_for_a_site_with_autofill_for_each_algorithm() {
+        let setup = overriding(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                Passkey {
+                    algorithm: Algorithm::EdDsa,
+                    ..passkey("alice-ci", "git.example.org", "id-ci")
+                },
+                Passkey {
+                    algorithm: Algorithm::Rs256,
+                    ..passkey("carol", "mail.example.net", "id-carol")
+                },
+            ],
+            &[],
+            &[
+                ("personal", "github.com", autofill(Confirm::Always)),
+                ("personal", "git.example.org", autofill(Confirm::Always)),
+                ("personal", "mail.example.net", autofill(Confirm::Always)),
+            ],
+        );
+        setup.answer("Allow");
+
+        for (site, algorithm, id, user_handle) in [
+            (
+                "github.com",
+                Algorithm::Es256,
+                "id-alice",
+                "user-handle-alice",
+            ),
+            (
+                "git.example.org",
+                Algorithm::EdDsa,
+                "id-ci",
+                "user-handle-alice-ci",
+            ),
+            (
+                "mail.example.net",
+                Algorithm::Rs256,
+                "id-carol",
+                "user-handle-carol",
+            ),
+        ] {
+            setup.forget();
+            let answer = setup.sign_in_waiting(&https(site), site, &[]);
+
+            assert_signed(&answer, algorithm, site, id, user_handle, 0x1d);
+            assert_eq!(answer["v"], 3);
+            let (message, lines, data) = setup.question();
+            assert!(message.starts_with(&format!("Approve sign-in to {site} as ")));
+            assert_eq!(lines, ["Allow", "Deny"], "{site}");
+            assert_eq!(data["site"], site);
+            assert_eq!(data["database"], "personal");
+        }
+
+        // The same site asked the button's way has the other line.
+        setup.forget();
+        setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(
+            setup.question().1,
+            ["Allow", "Use another authenticator", "Deny"]
+        );
+    }
+
+    /// Without `autofill` for its site nothing answers a page that waits: no
+    /// override, an override with a `confirm` alone (whatever it says), one with
+    /// `autofill = false`, and one for another site. Nothing is asked or
+    /// unlocked, with the database unlocked or not, and the button's request is
+    /// answered as ever.
+    #[test]
+    fn a_page_that_waits_is_not_answered_for_a_site_without_autofill() {
+        for overrides in [
+            vec![],
+            vec![("personal", "github.com", Confirm::Never)],
+            vec![("personal", "github.com", Confirm::Always)],
+            vec![("personal", "example.org", Confirm::Never)],
+        ] {
+            let setup = Setup::locked_confirming(
+                &[passkey("alice", "github.com", "id-alice")],
+                &[],
+                &[],
+                &overrides,
+            );
+            setup.unlock_all();
+            setup.answer("Allow");
+
+            let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], "not_found", "{overrides:?}: {answer}");
+            setup.lock("personal");
+            let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+            assert_eq!(answer["error"], "not_found", "{overrides:?}: {answer}");
+
+            assert!(!setup.asked(), "{overrides:?}");
+            assert!(!setup.unlock_asked(), "{overrides:?}");
+            assert!(setup.daemon.databases.open("personal").is_err());
+            let button = setup.sign_in(&https("github.com"), "github.com", &[]);
+            assert_eq!(button["ok"], true, "{overrides:?}: {button}");
+        }
+
+        let off = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[(
+                "personal",
+                "github.com",
+                PasskeySettings {
+                    confirm: Confirm::Never,
+                    autofill: false,
+                },
+            )],
+        );
+        let answer = off.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert!(!off.asked());
+    }
+
+    /// Of two databases with a passkey for the site, the one whose override sets
+    /// `autofill` answers a page that waits, alone, and a button's request has
+    /// both. A locked one is offered for unlock only if its override sets it.
+    #[test]
+    fn a_page_that_waits_is_answered_by_the_databases_that_set_autofill() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[("personal", "github.com", autofill(Confirm::Always))],
+        );
+        setup.answer("Allow");
+
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, r#"Approve sign-in to github.com as "alice"?"#);
+        assert_eq!(lines, ["Allow", "Deny"]);
+        assert_eq!(
+            data["accounts"],
+            json!([{"name": "alice", "database": "personal"}])
+        );
+
+        setup.answer("a.martin [work]");
+        let button = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(Answer::of(&button).credential_id, b"id-martin");
+        assert_eq!(
+            setup.question().1,
+            [
+                "alice [personal]",
+                "a.martin [work]",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+
+        // The mirror: only `work` sets it, with two accounts in `personal` that
+        // are not offered.
+        let setup = overriding(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("alice-ci", "github.com", "id-ci"),
+            ],
+            &[
+                passkey("a.martin", "github.com", "id-martin"),
+                passkey("b.martin", "github.com", "id-martin-b"),
+            ],
+            &[("work", "github.com", autofill(Confirm::Always))],
+        );
+        setup.answer("b.martin [work]");
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(Answer::of(&answer).credential_id, b"id-martin-b");
+        assert_eq!(
+            setup.question().1,
+            ["a.martin [work]", "b.martin [work]", "Deny"]
+        );
+    }
+
+    /// `"always"` asks every time, `"once"` asks the first and signs the rest
+    /// with no prompt until the database locks, and `"never"` signs with no
+    /// prompt and is no activity.
+    #[test]
+    fn a_page_that_waits_is_approved_as_confirm_says() {
+        let at = kpa::clock::Moment::now() + Duration::from_secs(60);
+        for (confirm, asked) in [
+            (Confirm::Always, [true, true]),
+            (Confirm::Once, [true, false]),
+            (Confirm::Never, [false, false]),
+        ] {
+            let setup = overriding(
+                &[passkey("alice", "github.com", "id-alice")],
+                &[],
+                &[("personal", "github.com", autofill(confirm))],
+            );
+            setup.answer("Allow");
+            let idle_left = || {
+                setup
+                    .daemon
+                    .databases
+                    .open("personal")
+                    .unwrap_or_else(|_| panic!("personal is unlocked"))
+                    .idle_left(at)
+            };
+            let before = idle_left();
+            std::thread::sleep(Duration::from_millis(5));
+
+            for asked in asked {
+                setup.forget();
+                let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+                assert_eq!(answer["ok"], true, "{confirm}: {answer}");
+                assert_eq!(setup.asked(), asked, "{confirm}");
+            }
+
+            assert_eq!(idle_left() > before, confirm != Confirm::Never, "{confirm}");
+            if confirm == Confirm::Once {
+                setup.lock("personal");
+                setup.daemon.unlock("personal");
+                setup.forget();
+                setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+                assert!(setup.asked(), "asks again after a lock");
+            }
+        }
+    }
+
+    /// One approval rule, however the page asks: one given to a button's
+    /// request is the page that waits's, and the other way about.
+    #[test]
+    fn an_approval_under_once_is_one_for_a_page_that_waits_and_a_button() {
+        for waiting_first in [false, true] {
+            let setup = overriding(
+                &[passkey("alice", "github.com", "id-alice")],
+                &[],
+                &[("personal", "github.com", autofill(Confirm::Once))],
+            );
+            setup.answer("Allow");
+            let ask = |waiting: bool| {
+                if waiting {
+                    setup.sign_in_waiting(&https("github.com"), "github.com", &[])
+                } else {
+                    setup.sign_in(&https("github.com"), "github.com", &[])
+                }
+            };
+
+            assert_eq!(ask(waiting_first)["ok"], true);
+            assert!(setup.asked());
+            setup.forget();
+            assert_eq!(ask(!waiting_first)["ok"], true);
+            assert!(!setup.asked(), "{waiting_first}");
+        }
+    }
+
+    /// A `Deny` is `refused` and signs nothing, the same for each line the
+    /// page's prompt might be read as, and the daemon keeps nothing of it: the
+    /// next waiting request asks again.
+    #[test]
+    fn a_deny_of_a_page_that_waits_is_a_refusal_and_the_next_one_asks_again() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[("personal", "github.com", autofill(Confirm::Once))],
+        );
+        for line in ["Deny", "Use another authenticator", "mallory"] {
+            setup.answer(line);
+            setup.forget();
+
+            let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(answer["error"], "refused", "{line}: {answer}");
+            assert!(answer.get("signature").is_none(), "{answer}");
+            assert!(setup.asked(), "{line}");
+        }
+        setup.answer("Allow");
+        setup.forget();
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert!(setup.asked());
+    }
+
+    /// A locked database whose override sets `autofill` is unlocked for a page
+    /// that waits, on the password prompt, and then approved as `confirm` says,
+    /// with no line that hands the request back. A dismissed lone password
+    /// prompt hands the request back, as a button's does.
+    #[test]
+    fn a_locked_database_that_autofills_is_unlocked_for_a_page_that_waits() {
+        for (confirm, asks) in [
+            (Confirm::Always, true),
+            (Confirm::Once, true),
+            (Confirm::Never, false),
+        ] {
+            let setup = overriding(
+                &[passkey("alice", "github.com", "id-alice")],
+                &[],
+                &[("personal", "github.com", autofill(confirm))],
+            );
+            setup.lock("personal");
+            setup.answer("Allow");
+
+            let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(Answer::of(&answer).credential_id, b"id-alice", "{confirm}");
+            assert_eq!(
+                setup.unlock_question().0,
+                "Unlock database personal to sign in to github.com?"
+            );
+            assert_eq!(setup.asked(), asks, "{confirm}");
+            if asks {
+                assert_eq!(setup.question().1, ["Allow", "Deny"], "{confirm}");
+            }
+        }
+
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[("personal", "github.com", autofill(Confirm::Always))],
+        );
+        setup.lock("personal");
+        setup.unlock_dismiss();
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["error"], "another_authenticator", "{answer}");
+        assert!(setup.daemon.databases.open("personal").is_err());
+        assert!(!setup.asked());
+    }
+
+    /// A locked database beside an unlocked passkey, both with `autofill`, is a
+    /// choice with an unlock line and no hand-back line, and the unlock goes on
+    /// with that database alone. One whose override doesn't set `autofill` is
+    /// not on offer, and nothing is unlocked for it.
+    #[test]
+    fn a_locked_database_beside_a_passkey_is_an_unlock_line_for_a_page_that_waits() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[
+                ("personal", "github.com", autofill(Confirm::Always)),
+                ("work", "github.com", autofill(Confirm::Always)),
+            ],
+        );
+        setup.lock("work");
+        setup.answers(&["Unlock work", "Allow"]);
+
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-martin");
+        assert_eq!(setup.question().1, ["Allow", "Deny"]);
+        assert!(setup.daemon.databases.open("work").is_ok());
+
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[("personal", "github.com", autofill(Confirm::Never))],
+        );
+        setup.lock("work");
+
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        assert!(!setup.asked());
+        assert!(!setup.unlock_asked());
+        assert!(setup.daemon.databases.open("work").is_err());
+
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[("personal", "github.com", PasskeySettings::default())],
+        );
+        setup.lock("work");
+        setup.lock("personal");
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(answer["error"], "not_found", "{answer}");
+        assert!(!setup.unlock_asked());
+    }
+
+    /// The gate is read first for a page that waits as for any request: off the
+    /// desktop, or with the screen locked, nothing is read or signed.
+    #[test]
+    fn a_page_that_waits_is_not_answered_without_an_active_unlocked_session() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[("personal", "github.com", autofill(Confirm::Never))],
+        );
+        for session in [
+            DisplaySession::Locked {
+                id: "test".to_string(),
+                active: true,
+            },
+            DisplaySession::None,
+        ] {
+            setup.daemon.set_display(session.clone());
+
+            let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+            assert_eq!(answer["error"], "no_display", "{session:?}: {answer}");
+        }
+        assert!(!setup.asked());
+    }
+
+    /// A requester that leaves while the approval of a page that waits is up
+    /// ends it, as it ends a button's: the program is killed and nothing is
+    /// signed.
+    #[test]
+    fn a_requester_that_leaves_while_the_approval_of_a_page_that_waits_is_up_ends_it() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[],
+            &[("personal", "github.com", autofill(Confirm::Always))],
+        );
+        setup.hold();
+        setup.answer("Allow");
+        let requester = setup.start_waiting_sign_in(&https("github.com"), "github.com");
+        setup.wait_until_asked();
+
+        let left = Instant::now();
+        drop(requester);
+        setup.wait_until_approval_program_gone();
+
+        assert!(
+            left.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            left.elapsed()
+        );
+        setup.forget();
+        setup.release();
+        let next = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+        assert_eq!(next["ok"], true, "{next}");
+        assert!(setup.asked());
     }
 }

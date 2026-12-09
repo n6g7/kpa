@@ -107,7 +107,11 @@ impl Api {
     /// - `site_mismatch` for a request kpa doesn't serve (`site::serves`),
     ///   decided from the request alone;
     /// - `not_found` if no unlocked database that serves passkeys has a
-    ///   passkey that answers it, and no locked one is offered, with no prompt;
+    ///   passkey that answers it, and no locked one is offered, with no prompt.
+    ///   For a request that is `waiting`, a page that asked as it loaded and
+    ///   waits for a passkey to be picked, only the databases whose override
+    ///   for the site sets `autofill` count, and its prompts have no `Use
+    ///   another authenticator` line: the page is with the browser already;
     /// - otherwise the user is asked which passkey signs, or whether to unlock
     ///   the one locked database that could, and the answer is the assertion
     ///   if they approved a passkey that is still good, `another_authenticator`
@@ -152,6 +156,7 @@ impl Api {
             site,
             allow,
             challenge,
+            waiting,
         } = request;
         if !site::serves(origin, top_origin, site) {
             log::debug(format_args!(
@@ -159,36 +164,30 @@ impl Api {
             ));
             return Err(Error::SiteMismatch);
         }
-        let (candidates, locked) = self.candidates(site, allow);
+        let (candidates, locked) = self.candidates(site, allow, *waiting);
         let unlockable = self.locked_on_offer(locked, site, allow, &candidates);
         if candidates.is_empty() && unlockable.is_empty() {
             log::debug(format_args!(
-                "passkey sign-in handed back: no passkey for the site"
+                "passkey sign-in handed back: no passkey answers the request"
             ));
             return Err(Error::NoPasskey);
         }
 
-        let approved = match self.chosen(
-            site,
-            allow,
-            &candidates,
-            &unlockable,
-            requester,
-            requester_left,
-        ) {
-            Ok(approved) => approved,
-            Err(not_signed) => {
-                log_not_signed(site, &databases_of(&candidates, &unlockable), &not_signed);
-                return Err(not_signed.into());
-            }
-        };
+        let approved =
+            match self.chosen(request, &candidates, &unlockable, requester, requester_left) {
+                Ok(approved) => approved,
+                Err(not_signed) => {
+                    log_not_signed(site, &databases_of(&candidates, &unlockable), &not_signed);
+                    return Err(not_signed.into());
+                }
+            };
         let outcome = self.signed(&approved, ClientData::new(challenge, origin));
         log_signed(site, &approved, &outcome);
         outcome.map_err(Error::from)
     }
 
-    /// The passkey to sign in to `site` with, and whether the user was asked
-    /// about it, or why there is none: the only one, if its site's `confirm`
+    /// The passkey to sign in to `request`'s site with, and whether the user was
+    /// asked about it, or why there is none: the only one, if its site's `confirm`
     /// doesn't ask; else the one they picked among `candidates`; or, if they
     /// chose to unlock a database of `unlockable` (or it was the only thing to
     /// ask), the one that is alone in that database once it is unlocked, if its
@@ -198,13 +197,18 @@ impl Api {
     /// sign-in that asks nothing.
     fn chosen(
         &self,
-        site: &str,
-        allow: &[Vec<u8>],
+        request: &SignInRequest,
         candidates: &[Candidate],
         unlockable: &[String],
         requester: &Requester,
         requester_left: impl FnOnce() -> CancelToken,
     ) -> Result<Approved, NotSigned> {
+        let SignInRequest {
+            site,
+            allow,
+            waiting,
+            ..
+        } = request;
         if let Some(only) = without_asking(candidates, unlockable) {
             return Ok(Approved::unasked(only));
         }
@@ -212,7 +216,11 @@ impl Api {
         let lone = lone_unlock(candidates, unlockable);
         let first = match lone {
             Some(db) => Pick::Unlock(db),
-            None => self.asked(&menu(site, candidates, unlockable), candidates, &left)?,
+            None => self.asked(
+                &menu(site, candidates, unlockable, *waiting),
+                candidates,
+                &left,
+            )?,
         };
         let Pick::Unlock(db) = first else {
             return approved_by(first);
@@ -228,7 +236,7 @@ impl Api {
         if let Some(only) = without_asking(&alone, &[]) {
             return Ok(Approved::unasked(only));
         }
-        let second = self.asked(&menu(site, &alone, &[]), &alone, &left)?;
+        let second = self.asked(&menu(site, &alone, &[], *waiting), &alone, &left)?;
         approved_by(second)
     }
 
@@ -446,13 +454,14 @@ mod tests {
     use super::*;
     use crate::cancel::CancelSource;
     use crate::clock::Moment;
+    use crate::config::PasskeySettings;
     use crate::databases::testing::{PASSWORD, TestEntry};
     use crate::databases::{Begin, Databases, Unlocking};
     use crate::display_session::DisplaySession;
     use crate::frontends::browser::proto::{Request, Response};
     use crate::frontends::browser::testing::{
-        Fixture, SESSION, origin, passkey_entry, passkey_fixture_confirming, requester_in,
-        unlock_from_file,
+        Fixture, SESSION, origin, passkey_entry, passkey_fixture_confirming,
+        passkey_fixture_overriding, requester_in, unlock_from_file,
     };
     use crate::passkeys::Algorithm;
     use crate::passkeys::testing::verifies;
@@ -469,6 +478,7 @@ mod tests {
             site: site.to_string(),
             allow: allow.iter().map(|id| id.to_vec()).collect(),
             challenge: vec![1, 2, 3],
+            waiting: false,
         }
     }
 
@@ -500,10 +510,43 @@ mod tests {
         work: Vec<TestEntry>,
         private: Vec<TestEntry>,
     ) -> Fixture {
-        let fx = passkey_fixture_confirming(
-            &[("personal", true), ("work", true), ("private", false)],
-            confirms,
-        );
+        holding(
+            passkey_fixture_confirming(
+                &[("personal", true), ("work", true), ("private", false)],
+                confirms,
+            ),
+            personal,
+            work,
+            private,
+        )
+    }
+
+    /// Like [`fixture_confirming`], with the settings of each `(database, site,
+    /// settings)` as the override of that site in that database.
+    fn fixture_overriding(
+        overrides: &[(&str, &str, PasskeySettings)],
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+        private: Vec<TestEntry>,
+    ) -> Fixture {
+        holding(
+            passkey_fixture_overriding(
+                &[("personal", true), ("work", true), ("private", false)],
+                overrides,
+            ),
+            personal,
+            work,
+            private,
+        )
+    }
+
+    /// `fx` with its three databases unlocked and holding the entries.
+    fn holding(
+        fx: Fixture,
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+        private: Vec<TestEntry>,
+    ) -> Fixture {
         fx.databases.install_for_test("personal", personal);
         fx.databases.install_for_test("work", work);
         fx.databases.install_for_test("private", private);
@@ -979,7 +1022,7 @@ mod tests {
             vec![github("d", "4"), github("e", "5")],
             vec![],
         );
-        let (candidates, _) = fx.api.candidates("github.com", &[]);
+        let (candidates, _) = fx.api.candidates("github.com", &[], false);
 
         let unlocks = unlocks_of(&candidates);
 
@@ -1836,7 +1879,7 @@ mod tests {
             vec![github("alice", "a"), github("alice-ci", "b")],
             vec![github("bob", "work-id")],
         );
-        let (candidates, _) = fx.api.candidates("github.com", &[]);
+        let (candidates, _) = fx.api.candidates("github.com", &[], false);
 
         assert_eq!(
             databases_of(&candidates, &["work".to_string()]),
@@ -1849,13 +1892,12 @@ mod tests {
     /// the token of the requester, for the tests that look at why nothing was
     /// chosen, which the answer to the browser doesn't say.
     fn chosen_by(fx: &Fixture, left: CancelToken) -> Result<Approved, NotSigned> {
-        let (candidates, locked) = fx.api.candidates("github.com", &[]);
+        let (candidates, locked) = fx.api.candidates("github.com", &[], false);
         let unlockable = fx
             .api
             .locked_on_offer(locked, "github.com", &[], &candidates);
         fx.api.chosen(
-            "github.com",
-            &[],
+            &request(),
             &candidates,
             &unlockable,
             &requester_in(true),
@@ -2210,7 +2252,7 @@ mod tests {
             unlock_from_file(&databases, "personal");
         }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
-        assert!(!fx.api.candidates("github.com", &[]).0[0].approved_earlier);
+        assert!(!fx.api.candidates("github.com", &[], false).0[0].approved_earlier);
 
         fx.passkey_prompts.push(picked(0));
         sign_in(&fx, &request()).expect("signed");
@@ -2560,7 +2602,7 @@ mod tests {
                 "{confirm}: {outcome:?}"
             );
             // The new unlock holds no approval, and nothing was signed in it.
-            assert!(!fx.api.candidates("github.com", &[]).0[0].approved_earlier);
+            assert!(!fx.api.candidates("github.com", &[], false).0[0].approved_earlier);
         }
     }
 
@@ -2571,7 +2613,7 @@ mod tests {
     /// The first passkey of `fx`'s `github.com` as an approval with `confirm`
     /// and `on_screen`.
     fn approval(fx: &Fixture, confirm: Confirm, on_screen: bool) -> Approved {
-        let mut candidate = fx.api.candidates("github.com", &[]).0.remove(0);
+        let mut candidate = fx.api.candidates("github.com", &[], false).0.remove(0);
         candidate.confirm = confirm;
         Approved {
             candidate,
@@ -2651,5 +2693,409 @@ mod tests {
             approval(Confirm::Once, false).words(),
             r#"not asked (confirm = "once")"#
         );
+    }
+
+    // `autofill`: a page that waits for a passkey (`docs/browser.md` § 6.5, § 8).
+
+    /// A sign-in to `github.com` from a page that waits for a passkey.
+    fn waiting() -> SignInRequest {
+        SignInRequest {
+            waiting: true,
+            ..request()
+        }
+    }
+
+    /// What `github.com`'s override says when it sets `autofill` and `confirm`.
+    fn autofill(confirm: Confirm) -> PasskeySettings {
+        PasskeySettings {
+            confirm,
+            autofill: true,
+        }
+    }
+
+    /// A page that waits is asked as a button's request is, in a prompt that
+    /// has no line to hand the request back: the second line is a `Deny`.
+    #[test]
+    fn a_page_that_waits_is_asked_with_no_line_to_hand_the_request_back() {
+        let fx = fixture_overriding(
+            &[("personal", "github.com", autofill(Confirm::Always))],
+            vec![github("alice", "id")],
+            vec![],
+            vec![],
+        );
+        fx.passkey_prompts.push(picked(0));
+        fx.passkey_prompts.push(picked(0));
+
+        let signed = sign_in(&fx, &waiting()).expect("signed");
+        sign_in(&fx, &request()).expect("signed for a button");
+
+        assert_eq!(signed.credential_id, b"id");
+        assert!(verifies(
+            Algorithm::Es256,
+            &signed_bytes(&signed),
+            &signed.signature
+        ));
+        let questions = fx.passkey_prompts.shown_questions();
+        assert_eq!(
+            questions[0].message,
+            r#"Approve sign-in to github.com as "alice"?"#
+        );
+        assert_eq!(questions[0].choices, ["Allow", "Deny"]);
+        assert_eq!(questions[1].message, questions[0].message);
+        assert_eq!(data_of(&questions[1]), data_of(&questions[0]));
+        assert_eq!(
+            questions[1].choices,
+            ["Allow", "Use another authenticator", "Deny"]
+        );
+    }
+
+    /// A `Deny` of a page that waits is a refusal, and so is any other end of
+    /// the prompt, and nothing is kept: the next request asks again.
+    #[test]
+    fn a_deny_of_a_page_that_waits_is_a_refusal_and_the_next_one_asks_again() {
+        let fx = fixture_overriding(
+            &[("personal", "github.com", autofill(Confirm::Once))],
+            vec![github("alice", "id")],
+            vec![],
+            vec![],
+        );
+        for step in [
+            picked(1),
+            picked(2),
+            picked(usize::MAX),
+            Step::new(PromptOutcome::Cancelled),
+            Step::new(PromptOutcome::TimedOut),
+            Step::fails(),
+        ] {
+            fx.passkey_prompts.push(step);
+            assert_eq!(sign_in(&fx, &waiting()).err(), Some(Error::Refused));
+        }
+        fx.passkey_prompts.push(picked(0));
+
+        sign_in(&fx, &waiting()).expect("signed");
+
+        assert_eq!(fx.passkey_prompts.shown().len(), 7);
+    }
+
+    /// Without `autofill` for its site nothing answers a page that waits: the
+    /// request is `not_found` and nothing is asked or unlocked, whatever
+    /// `confirm` says, and whatever a locked database's cache holds. A button's
+    /// request for the same site is answered as it is without any override.
+    #[test]
+    fn a_page_that_waits_is_not_answered_for_a_site_without_autofill() {
+        let never = PasskeySettings {
+            confirm: Confirm::Never,
+            autofill: false,
+        };
+        for overrides in [
+            vec![],
+            vec![("personal", "github.com", never)],
+            vec![("personal", "example.org", autofill(Confirm::Never))],
+            vec![
+                ("personal", "github.com", never),
+                ("work", "github.com", never),
+            ],
+        ] {
+            let fx = with_work_locked_overriding(
+                &overrides,
+                vec![github("alice", "id")],
+                vec![github("bob", "work-id")],
+            );
+
+            assert_eq!(sign_in(&fx, &waiting()).err(), Some(Error::NoPasskey));
+
+            assert!(fx.passkey_prompts.shown().is_empty());
+            assert!(fx.prompts.shown().is_empty());
+            assert!(is_locked(&fx, "work"));
+        }
+    }
+
+    /// Of two databases that hold a passkey for the site, the one that sets
+    /// `autofill` answers a page that waits, alone: its one passkey is
+    /// approved, as `confirm` says, with the other database named nowhere.
+    #[test]
+    fn a_page_that_waits_is_answered_by_the_database_that_autofills_its_site() {
+        let fx = fixture_overriding(
+            &[("work", "github.com", autofill(Confirm::Always))],
+            vec![github("alice", "personal-id")],
+            vec![github("bob", "work-id")],
+            vec![],
+        );
+        fx.passkey_prompts.push(picked(0));
+
+        let signed = sign_in(&fx, &waiting()).expect("signed");
+
+        assert_eq!(signed.credential_id, b"work-id");
+        let question = &fx.passkey_prompts.shown_questions()[0];
+        assert_eq!(
+            question.message,
+            r#"Approve sign-in to github.com as "bob"?"#
+        );
+        assert_eq!(
+            data_of(question)["accounts"],
+            json!([{"name": "bob", "database": "work"}])
+        );
+
+        // Each database that sets it adds its passkeys to the choice, which
+        // ends with a `Deny` alone.
+        let fx = fixture_overriding(
+            &[
+                ("personal", "github.com", autofill(Confirm::Never)),
+                ("work", "github.com", autofill(Confirm::Always)),
+            ],
+            vec![github("alice", "personal-id")],
+            vec![github("bob", "work-id")],
+            vec![],
+        );
+        fx.passkey_prompts.push(picked(1));
+
+        let signed = sign_in(&fx, &waiting()).expect("signed");
+
+        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(
+            fx.passkey_prompts.shown_questions()[0].choices,
+            ["alice [personal]", "bob [work]", "Deny"]
+        );
+    }
+
+    /// `confirm` is the one rule for a page that waits, as for a button: every
+    /// time for `"always"`, the first for `"once"`, none for `"never"`, which
+    /// signs with no prompt and is no activity.
+    #[test]
+    fn a_page_that_waits_is_approved_as_confirm_says() {
+        for (confirm, prompts) in [
+            (Confirm::Always, 2),
+            (Confirm::Once, 1),
+            (Confirm::Never, 0),
+        ] {
+            let fx = fixture_overriding(
+                &[("personal", "github.com", autofill(confirm))],
+                vec![github("alice", "id")],
+                vec![],
+                vec![],
+            );
+            fx.passkey_prompts.push(picked(0));
+            fx.passkey_prompts.push(picked(0));
+            let at = Moment::now() + Duration::from_secs(60);
+            let before = idle_left(&fx, at);
+            std::thread::sleep(Duration::from_millis(5));
+
+            sign_in(&fx, &waiting()).expect("signed");
+            sign_in(&fx, &waiting()).expect("signed again");
+
+            assert_eq!(fx.passkey_prompts.shown().len(), prompts, "{confirm}");
+            assert_eq!(idle_left(&fx, at) > before, prompts > 0, "{confirm}");
+        }
+    }
+
+    /// An approval is one for the passkey, however the page asked: one given to
+    /// a button's request is the page that waits's, and the other way about.
+    #[test]
+    fn an_approval_under_once_is_kept_for_a_page_that_waits_and_for_a_button() {
+        for waiting_first in [false, true] {
+            let fx = fixture_overriding(
+                &[("personal", "github.com", autofill(Confirm::Once))],
+                vec![github("alice", "id")],
+                vec![],
+                vec![],
+            );
+            fx.passkey_prompts.push(picked(0));
+            let (first, second) = if waiting_first {
+                (waiting(), request())
+            } else {
+                (request(), waiting())
+            };
+
+            sign_in(&fx, &first).expect("approved");
+            sign_in(&fx, &second).expect("signed with no prompt");
+
+            assert_eq!(fx.passkey_prompts.shown().len(), 1, "{waiting_first}");
+        }
+    }
+
+    /// Several accounts are a choice for a page that waits, whatever `confirm`
+    /// says, and the one picked is kept under `"once"`.
+    #[test]
+    fn several_accounts_are_asked_of_a_page_that_waits_whatever_confirm_says() {
+        for confirm in [Confirm::Always, Confirm::Once, Confirm::Never] {
+            let fx = fixture_overriding(
+                &[("personal", "github.com", autofill(confirm))],
+                vec![github("alice", "id-a"), github("alice-ci", "id-b")],
+                vec![],
+                vec![],
+            );
+            fx.passkey_prompts.push(picked(1));
+
+            let signed = sign_in(&fx, &waiting()).expect("signed");
+
+            assert_eq!(signed.credential_id, b"id-b", "{confirm}");
+            let question = &fx.passkey_prompts.shown_questions()[0];
+            assert_eq!(
+                question.message,
+                "Sign in to github.com with which account?"
+            );
+            assert_eq!(
+                question.choices,
+                ["alice [personal]", "alice-ci [personal]", "Deny"]
+            );
+        }
+    }
+
+    /// `with_work_locked_confirming`, with the settings of each `(database,
+    /// site, settings)` as the override of that site in that database.
+    fn with_work_locked_overriding(
+        overrides: &[(&str, &str, PasskeySettings)],
+        personal: Vec<TestEntry>,
+        work: Vec<TestEntry>,
+    ) -> Fixture {
+        let fx = fixture_overriding(overrides, personal, vec![], vec![]);
+        fx.lock_holding("work", work);
+        fx
+    }
+
+    /// A locked database that sets `autofill` is unlocked for a page that
+    /// waits, on the password prompt, and then approved as `confirm` says,
+    /// with no line that hands the request back.
+    #[test]
+    fn a_locked_database_that_autofills_is_unlocked_for_a_page_that_waits() {
+        for (confirm, approval) in [
+            (Confirm::Always, true),
+            (Confirm::Once, true),
+            (Confirm::Never, false),
+        ] {
+            let fx = with_work_locked_overriding(
+                &[("work", "github.com", autofill(confirm))],
+                vec![],
+                vec![github("bob", "work-id")],
+            );
+            fx.prompts.push(answer(PASSWORD));
+            fx.passkey_prompts.push(picked(0));
+
+            let signed = sign_in(&fx, &waiting()).expect("signed");
+
+            assert_eq!(signed.credential_id, b"work-id", "{confirm}");
+            assert_eq!(
+                fx.prompts.shown(),
+                ["Unlock database work to sign in to github.com?"]
+            );
+            assert!(!is_locked(&fx, "work"));
+            let questions = fx.passkey_prompts.shown_questions();
+            assert_eq!(questions.len(), usize::from(approval), "{confirm}");
+            for question in questions {
+                assert_eq!(question.choices, ["Allow", "Deny"], "{confirm}");
+            }
+        }
+    }
+
+    /// The lone password prompt of a page that waits, dismissed, is
+    /// `another_authenticator` as a button's is, and every other end is a
+    /// refusal. The client leaves the page to the browser for either.
+    #[test]
+    fn a_dismissed_lone_unlock_prompt_of_a_page_that_waits_is_another_authenticator() {
+        for (step, expected) in [
+            (
+                Step::new(PromptOutcome::Cancelled),
+                Error::AnotherAuthenticator,
+            ),
+            (Step::new(PromptOutcome::TimedOut), Error::Refused),
+            (answer("not the password"), Error::Refused),
+        ] {
+            let fx = with_work_locked_overriding(
+                &[("work", "github.com", autofill(Confirm::Always))],
+                vec![],
+                vec![github("bob", "work-id")],
+            );
+            fx.prompts.push(step);
+
+            assert_eq!(sign_in(&fx, &waiting()).err(), Some(expected));
+
+            assert!(fx.passkey_prompts.shown().is_empty());
+            assert!(is_locked(&fx, "work"));
+        }
+    }
+
+    /// An unlocked passkey and a locked database that both autofill the site
+    /// are one choice, with an unlock line and a `Deny`: the unlock goes on
+    /// with that database alone, in a prompt with no hand-back line either, and
+    /// a dismissed unlock is a refusal, as it is for a button.
+    #[test]
+    fn a_choice_for_a_page_that_waits_has_an_unlock_line_and_ends_with_deny() {
+        let both = [
+            ("personal", "github.com", autofill(Confirm::Always)),
+            ("work", "github.com", autofill(Confirm::Always)),
+        ];
+        let fx = with_work_locked_overriding(
+            &both,
+            vec![github("alice", "id")],
+            vec![github("bob", "work-id")],
+        );
+        fx.passkey_prompts.push(picked(1));
+        fx.passkey_prompts.push(picked(0));
+        fx.prompts.push(answer(PASSWORD));
+
+        let signed = sign_in(&fx, &waiting()).expect("signed");
+
+        assert_eq!(signed.credential_id, b"work-id");
+        let questions = fx.passkey_prompts.shown_questions();
+        assert_eq!(
+            questions[0].choices,
+            ["alice [personal]", "Unlock work", "Deny"]
+        );
+        assert_eq!(questions[1].choices, ["Allow", "Deny"]);
+
+        let fx = with_work_locked_overriding(
+            &both,
+            vec![github("alice", "id")],
+            vec![github("bob", "work-id")],
+        );
+        fx.passkey_prompts.push(picked(1));
+        fx.prompts.push(Step::new(PromptOutcome::Cancelled));
+
+        assert_eq!(sign_in(&fx, &waiting()).err(), Some(Error::Refused));
+        assert!(is_locked(&fx, "work"));
+    }
+
+    /// A locked database that doesn't set `autofill` is not on offer to a page
+    /// that waits: the unlocked passkey that does is approved alone, and a
+    /// `"never"` that would have asked, with the offer, signs.
+    #[test]
+    fn a_locked_database_without_autofill_is_not_offered_to_a_page_that_waits() {
+        let fx = with_work_locked_overriding(
+            &[
+                ("personal", "github.com", autofill(Confirm::Never)),
+                ("work", "github.com", PasskeySettings::default()),
+            ],
+            vec![github("alice", "id")],
+            vec![github("bob", "work-id")],
+        );
+
+        let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
+
+        assert_eq!(signed.credential_id, b"id");
+        assert!(fx.passkey_prompts.shown().is_empty());
+        assert!(fx.prompts.shown().is_empty());
+        assert!(is_locked(&fx, "work"));
+    }
+
+    /// A requester that leaves while the approval of a page that waits is up
+    /// ends it, and nothing is signed, as for a button's request.
+    #[test]
+    fn a_requester_that_leaves_while_the_approval_of_a_page_that_waits_is_up_ends_it() {
+        let fx = fixture_overriding(
+            &[("personal", "github.com", autofill(Confirm::Always))],
+            vec![github("alice", "id")],
+            vec![],
+            vec![],
+        );
+        let requester = CancelSource::new();
+        let left = requester.token();
+        fx.passkey_prompts
+            .push(picked(0).while_up(move || drop(requester)));
+
+        let outcome = fx
+            .api
+            .passkey_sign_in(&waiting(), &requester_in(true), || left);
+
+        assert_eq!(outcome.err(), Some(Error::Refused));
     }
 }

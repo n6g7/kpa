@@ -508,6 +508,109 @@ fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so(
     }
 }
 
+/// A page that waits is logged as a button's request is: a sign-in at `info`
+/// with how it was approved, a refusal at `warn`, and a request nothing
+/// answers, a site without `autofill`, at `debug` and without the site. Never
+/// the account, the entry's title, a credential id or a user handle.
+#[test]
+fn a_passkey_sign_in_for_a_page_that_waits_is_logged_as_a_button_is() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use kpa::config::{Confirm, PasskeySettings};
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let passkeys = [
+        passkey("ACCOUNT-AUTOFILL", "autofill.example", "ID-AUTOFILL"),
+        passkey("ACCOUNT-PLAIN", "plain.example", "ID-PLAIN"),
+    ];
+    let setup = Setup::locked_overriding(
+        &passkeys,
+        &[],
+        &[],
+        &[
+            (
+                "personal",
+                "autofill.example",
+                PasskeySettings {
+                    confirm: Confirm::Always,
+                    autofill: true,
+                },
+            ),
+            (
+                "personal",
+                "plain.example",
+                PasskeySettings {
+                    confirm: Confirm::Never,
+                    autofill: false,
+                },
+            ),
+        ],
+    );
+    let origin = |site: &str| format!("https://{site}");
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        kpa::log::set_level(Level::Debug);
+        setup.answer("Allow");
+        assert_eq!(
+            setup.sign_in_waiting(&origin("autofill.example"), "autofill.example", &[])["ok"],
+            true
+        );
+        setup.answer("Deny");
+        assert_eq!(
+            setup.sign_in_waiting(&origin("autofill.example"), "autofill.example", &[])["error"],
+            "refused"
+        );
+        assert_eq!(
+            setup.sign_in_waiting(&origin("plain.example"), "plain.example", &[])["error"],
+            "not_found"
+        );
+        kpa::log::set_level(Level::Info);
+    });
+
+    assert!(
+        log.contains(
+            " INFO  passkey sign-in signed: autofill.example in \"personal\", approved on screen"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains(
+            " WARN  passkey sign-in refused: autofill.example in \"personal\", approval denied"
+        ),
+        "{log}"
+    );
+    let handed_back: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in handed back"))
+        .collect();
+    assert_eq!(handed_back.len(), 1, "{log}");
+    assert!(handed_back[0].contains(" DEBUG "), "{log}");
+    assert!(
+        handed_back[0].ends_with("passkey sign-in handed back: no passkey answers the request"),
+        "{log}"
+    );
+    assert!(!log.contains("plain.example"), "{log}");
+    for secret in [
+        "ACCOUNT-AUTOFILL",
+        "ACCOUNT-PLAIN",
+        "Entry of",
+        "ID-AUTOFILL",
+        "ID-PLAIN",
+        "user-handle",
+        &URL_SAFE_NO_PAD.encode("ID-AUTOFILL"),
+        &URL_SAFE_NO_PAD.encode(passkeys[0].user_handle()),
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
 /// An override that matches no passkey kpa can sign with is a warning at each
 /// unlock of its database: the site as the config names it and the database,
 /// nothing of the vault. One that matches isn't, and neither is a database that
