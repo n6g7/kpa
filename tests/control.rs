@@ -1771,9 +1771,9 @@ mod passkeys {
     }
 
     /// `--toml` prints the blocks to paste under a database, with the `confirm`
-    /// and `autofill` in force: pasted, they are a config that gives them back. A passkey whose
-    /// site is protected is counted and not named, and `--toml` is not for
-    /// `--json`.
+    /// and `autofill` in force: pasted, they are a config that gives them back.
+    /// A passkey whose site is protected is counted and not named, and `--toml`
+    /// is not for `--json`.
     #[test]
     fn toml_prints_the_blocks_to_paste_into_the_config() {
         let daemon = daemon_with(

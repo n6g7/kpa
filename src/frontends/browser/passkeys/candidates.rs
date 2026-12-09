@@ -2,10 +2,9 @@
 //! serve passkeys and are unlocked, each asked through
 //! [`passkeys::answering`](crate::passkeys::answering). For a page that waits
 //! for a passkey only the databases whose override for the site sets `autofill`
-//! are asked. Each candidate also
-//! carries the two facts that decide whether signing in with it asks the user,
-//! read when its database is: what its site's `confirm` says, and whether the
-//! user approved it earlier in this unlock.
+//! are asked. Each candidate also carries the two facts that decide whether
+//! signing in with it asks the user, read when its database is: what its site's
+//! `confirm` says, and whether the user approved it earlier in this unlock.
 
 use crate::cancel::CancelToken;
 use crate::config::{Confirm, DatabaseConfig};

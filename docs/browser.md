@@ -1653,12 +1653,12 @@ approval in the unlock, opening the login page signs in with no prompt, and with
 `"always"` it asks as the page opens. Without it the browser alone answers a
 page that waits. It is a convenience, not a boundary: a page of the site can ask
 for a signature the button's way at any time, and `confirm` governs that alike.
-Only the databases whose override sets `autofill` count for a page that waits, so
-an account of the site in another database is no choice for it: with
-`confirm = "never"` on the one that counts, the page is signed in with no prompt
-where the site's button would ask which account. The prompts of a page that
-waits have no `Use another authenticator` line, and a `Deny` leaves the page with
-the browser's own passkeys and password.
+Only the databases whose override sets `autofill` count for a page that
+waits, so an account of the site in another database is no choice for it: with
+`confirm = "never"` on the one that counts, the page is signed in with no
+prompt where the site's button would ask which account. The prompts of a page
+that waits have no `Use another authenticator` line, and a `Deny` leaves the
+page with the browser's own passkeys and password.
 
 An override is for a site's id, and a page may name a parent domain of its host
 as its site (§ 7.5 step 2), so `confirm = "never"` for `github.com` also covers
@@ -2058,10 +2058,10 @@ nix/
   `[passkeys]` table and `[[database.passkey]]` with `Confirm`, the word it
   and an SSH key's `confirm` share, which refuse unknown keys.
   `DatabaseConfig::passkey_settings` is the one place that says how a site's
-  passkeys in a database are approved and whether a page that waits is answered. It finds its default file, and expands
-  `~/`, through `paths`, whose `home_dir` and `config_dir` the browser
-  directories use too, and checks a `relying_party` is a host name in lower
-  case through `host_name`.
+  passkeys in a database are approved and whether a page that waits is
+  answered. It finds its default file, and expands `~/`, through `paths`, whose
+  `home_dir` and `config_dir` the browser directories use too, and checks a
+  `relying_party` is a host name in lower case through `host_name`.
 - **Lock state.** The `"once"` approvals are `PasskeyApprovals`, each tagged
   with the token of the unlock it was given in: a lock ends that unlock, so an
   approval of it reads as none in the next. The cache of hashes is `passkeys`'
@@ -2221,20 +2221,20 @@ nix/
   bytes and the site's id as the page wrote it, options in a shape it reads
   another way, the extensions it serves and their outputs, the credential made
   of an answer, a refusal, an abort, a timeout, the bounded wait for the focus;
-  and for a page that waits, the browser's own request made once and at once with
-  the script's own signal in the options the page gave, the three ends that settle
-  the promise, and what of kpa's answers the page is told),
+  and for a page that waits, the browser's own request made once and at once
+  with the script's own signal in the options the page gave, the three ends
+  that settle the promise, and what of kpa's answers the page is told),
   the relay (which documents it serves: secure, of an origin of their own, with
   no window of another origin above them, allowed by their permissions policy;
   the size it takes; one connection for each request, what it passes on and what
-  it takes of an answer, a page that goes, a stop; and for a page that waits, the
-  request held with no connection until the page is in front, read as the state
-  and never from an event, sent once for each document, a site's button taking
-  its place, and nothing told to the page but an assertion), the background's side
-  (which scripts are registered and when, who may ask, the origins, the bound of
-  one request per tab and 500 ms apart, `busy` said before anything is asked of
-  the browser, the connection to kpa closed with the relay's, `waiting` told to
-  kpa), and the three together; and the manifests
+  it takes of an answer, a page that goes, a stop; and for a page that waits,
+  the request held with no connection until the page is in front, read as the
+  state and never from an event, sent once for each document, a site's button
+  taking its place, and nothing told to the page but an assertion), the
+  background's side (which scripts are registered and when, who may ask, the
+  origins, the bound of one request per tab and 500 ms apart, `busy` said before
+  anything is asked of the browser, the connection to kpa closed with the
+  relay's, `waiting` told to kpa), and the three together; and the manifests
   (permissions, optional host permissions exactly `http` and `https`, no content
   script, each icon a PNG of the size it names).
   CI runs them in its `extension` job, which also builds both trees.
@@ -2286,14 +2286,15 @@ nix/
   of its origin and to one of another) and a closed tab each end the request
   with kpa, the navigation freeing the tab for its next page. A page that waits
   for a passkey has the browser's own request at once, made once, which the
-  test's witness counts; it is asked of kpa only once its tab is in front, and a
-  tab behind the others isn't asked whatever the page says of itself; kpa's
-  assertion settles the page's promise with the credential and ends the browser's
-  request; a refusal tells the page nothing, as the events it can listen to show;
-  a document asks kpa for it once; a page's abort ends it with kpa and the
-  browser; a request of the page's button takes the place of one that waits; and
-  a sandboxed document and, in Chromium, one whose policy turns passkeys off are
-  left to the browser. In Firefox it runs
+  test's witness counts. Its request that waits is sent to kpa only once its tab
+  is in front: a tab behind the others isn't asked for it, whatever the page
+  says of its own visibility and focus. kpa's assertion settles the page's
+  promise with the credential and ends the browser's request; a refusal tells
+  the page nothing, as the events it can listen to show; a document sends one
+  such request; a page's abort ends it with kpa and the browser; a request of
+  the page's button takes the place of one that waits; and a sandboxed document
+  and, in Chromium, one whose policy turns passkeys off are left to the
+  browser. In Firefox it runs
   the opt-in too, from the settings page: the shipped tree starts with no host
   granted, and the switches are pressed with the keyboard, each in turn: the
   badge's content script is registered and run in the page already open, and
@@ -2328,10 +2329,10 @@ nix/
   the cache of hashes: kpa asks for the password, whose message and data are
   checked, then for the approval, each once, and the site verifies the
   assertion as it does for an unlocked database), a login page that waits for a
-  passkey, as it loads (signed in where the site's override sets `autofill`, with
-  the browser's own request made once and ended; left to the browser with no
-  prompt where it doesn't; still waiting after a deny, with no second prompt; and
-  with the passkey in a locked database), a deny
+  passkey, as it loads (signed in where the site's override sets `autofill`,
+  with the browser's own request made once and ended; left to the browser with
+  no prompt where it doesn't; still waiting after a deny, with no second
+  prompt; and with the passkey in a locked database), a deny
   (`NotAllowedError`, and the site is given nothing to check), the answer `Use
   another authenticator` (the browser's own `get` is called, nothing is signed),
   a site's id that isn't the page's (kpa answers `site_mismatch`, raises no

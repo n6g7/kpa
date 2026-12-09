@@ -662,10 +662,12 @@ async function checkPasskeyWaitingHeld(browser, server) {
   }
 }
 
-// What a page says of itself is not what the relay reads: a page that claims in
-// every way it can to be visible and focused, and sends the events a browser
-// sends, in a tab behind the others, is not asked of kpa until the tab is in
-// front.
+// A request that waits is held on what the relay reads, not on what the page
+// says of itself: a page that claims in every way it can to be visible and
+// focused, and sends the events a browser sends, in a tab behind the others, has
+// its request that waits sent to kpa only once the tab is in front. (The page's
+// own script can ask the button's way from a hidden tab: `autofill` is a
+// convenience, not a boundary.)
 async function checkPasskeyWaitingHostile(browser, server) {
   const before = server.passkeyRequests.length;
   const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-hostile', 'hostile'), { background: true });
@@ -802,7 +804,7 @@ async function checkPasskeys(browser, server, pageBase) {
     ['a page navigated away from ends its request with kpa, and the tab can ask again', checkPasskeyNavigated],
     ['a page that waits has the browser\'s request, and kpa signs it in', checkPasskeyWaiting],
     ['a page that waits in a tab behind the others is asked of kpa once the tab is in front', checkPasskeyWaitingHeld],
-    ['a page can\'t make the relay think its tab is in front', checkPasskeyWaitingHostile],
+    ['a request that waits is held for a tab behind the others, whatever the page claims', checkPasskeyWaitingHostile],
     ['a page that waits is told nothing of kpa\'s refusal', checkPasskeyWaitingRefused],
     ['a document asks kpa once for a page that waits', checkPasskeyWaitingOnce],
     ['a page ending its request that waits ends it with kpa and the browser', checkPasskeyWaitingAbort],

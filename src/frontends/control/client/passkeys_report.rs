@@ -105,11 +105,11 @@ pub fn render(report: &PasskeysReport, toml: bool, full: bool) -> String {
 /// One `[[database.passkey]]` block per site and database, under a comment
 /// naming the database it belongs under: a table joins the last `[[database]]`
 /// above it. Each shows the `confirm` and `autofill` in force, which a paste
-/// leaves as they are;
-/// a site that has several accounts in a database is one block. A database
-/// that doesn't set `serve_passkeys` says it must before the blocks are pasted
-/// there. A passkey whose site the user marked protected has no block, since
-/// its site can't be named, and the database's group says how many.
+/// leaves as they are; a site that has several accounts in a database is one
+/// block. A database that doesn't set `serve_passkeys` says it must before the
+/// blocks are pasted there. A passkey whose site the user marked protected has
+/// no block, since its site can't be named, and the database's group says how
+/// many.
 fn blocks(report: &PasskeysReport) -> String {
     let mut databases: Vec<&str> = Vec::new();
     for passkey in &report.passkeys {
@@ -353,8 +353,9 @@ mod tests {
 
     /// With `--toml`, one block for each site in each database, under a comment
     /// naming the database, with the `confirm` and `autofill` in force: a site
-    /// with several accounts is one block, a database that doesn't serve passkeys says it
-    /// must, and a passkey whose site is protected is counted and not named.
+    /// with several accounts is one block, a database that doesn't serve
+    /// passkeys says it must, and a passkey whose site is protected is counted
+    /// and not named.
     #[test]
     fn toml_is_one_block_per_site_and_database() {
         let report = PasskeysReport {
