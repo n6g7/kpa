@@ -346,6 +346,7 @@ mod tests {
                     title: Some("GitHub".to_string()),
                     algorithm: "ES256".to_string(),
                     confirm: Confirm::Once,
+                    autofill: true,
                 },
                 WirePasskey {
                     db: "work".to_string(),
@@ -355,6 +356,7 @@ mod tests {
                     title: None,
                     algorithm: "RS256".to_string(),
                     confirm: Confirm::Always,
+                    autofill: false,
                 },
             ],
             skipped: vec![WireSkippedPasskey {
@@ -381,6 +383,7 @@ mod tests {
                         "title": "GitHub",
                         "algorithm": "ES256",
                         "confirm": "once",
+                        "autofill": true,
                     },
                     {
                         "db": "work",
@@ -388,6 +391,7 @@ mod tests {
                         "account": "00000000-0000-0000-0000-000000000002",
                         "algorithm": "RS256",
                         "confirm": "always",
+                        "autofill": false,
                     },
                 ],
                 "skipped": [{
@@ -475,6 +479,7 @@ mod tests {
                 title: Some("GitHub".to_string()),
                 algorithm: "EdDSA".to_string(),
                 confirm: Confirm::Never,
+                autofill: true,
             }],
             skipped: vec![WireSkippedPasskey {
                 db: "personal".to_string(),
