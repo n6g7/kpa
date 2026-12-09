@@ -114,9 +114,9 @@ impl Api {
     /// - `not_found` if no unlocked database that serves passkeys has a
     ///   passkey that answers it, and no locked one is offered, with no prompt.
     ///   For a request that is `waiting`, a page that asked as it loaded and
-    ///   waits for a passkey to be picked, only the databases whose override
-    ///   for the site sets `autofill` count, and its prompts have no `Use
-    ///   another authenticator` line: the page is with the browser already;
+    ///   waits for a passkey to be picked, only the databases that have
+    ///   `autofill` on for the site count, and its prompts have no `Use another
+    ///   authenticator` line: the page is with the browser already;
     /// - otherwise the user is asked which passkey signs, or whether to unlock
     ///   the one locked database that could, and the answer is the assertion
     ///   if they approved a passkey that is still good, `another_authenticator`

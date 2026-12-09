@@ -133,6 +133,9 @@ password_prompt_timeout = "60s"
 # the prompt `confirm` says: with `never`, or `once` after its first approval,
 # opening the page signs in with no prompt. Without it the browser alone answers
 # such a page. Its prompts have no `Use another authenticator` line.
+# `autofill_passkeys = true` on a database does so for every site of it, a site
+# with no override included, and a site's `autofill = false` turns one off; it
+# needs `serve_passkeys = true`.
 
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
@@ -147,6 +150,7 @@ name = "work"
 path = "tests/fixtures/fixture.kdbx"
 # serve_logins = false
 # serve_passkeys = true
+# autofill_passkeys = true
 #
 #   [[database.passkey]]
 #   relying_party = "git.example.org"

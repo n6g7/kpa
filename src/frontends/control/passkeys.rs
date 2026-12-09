@@ -375,10 +375,11 @@ mod tests {
 
     /// Each passkey carries how a sign-in with it is approved and whether a page
     /// that waits is answered: its site's override in its own database, and
-    /// `"always"` without autofill where there is none, in a database that
-    /// doesn't serve passkeys too, and whatever another database says of the
-    /// same site. A passkey whose site is protected, and so left out of the
-    /// report, has its site's override all the same.
+    /// `"always"` with its database's `autofill_passkeys` where there is none
+    /// (and where an override sets no `autofill`), in a database that doesn't
+    /// serve passkeys too, and whatever another database says of the same site.
+    /// A passkey whose site is protected, and so left out of the report, has its
+    /// site's override all the same.
     #[test]
     fn each_passkey_says_how_its_site_is_set_in_its_database() {
         let fx = fixture_of(
@@ -388,7 +389,8 @@ mod tests {
              [[database.passkey]]\nrelying_party = \"never.example\"\nconfirm = \"never\"\n\n\
              [[database.passkey]]\nrelying_party = \"hidden.example\"\nconfirm = \"never\"\n\
              autofill = true\n\n\
-             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\n\
+             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\
+             autofill_passkeys = true\n\n\
              [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"never\"\n\n\
              [[database]]\nname = \"spare\"\npath = \"c.kdbx\"\n",
         );
@@ -432,8 +434,8 @@ mod tests {
                 ("personal", Some("once.example"), Confirm::Once, true),
                 ("personal", Some("never.example"), Confirm::Never, false),
                 ("personal", None, Confirm::Never, true),
-                ("work", Some("once.example"), Confirm::Never, false),
-                ("work", Some("never.example"), Confirm::Always, false),
+                ("work", Some("once.example"), Confirm::Never, true),
+                ("work", Some("never.example"), Confirm::Always, true),
                 ("spare", Some("never.example"), Confirm::Always, false),
             ]
         );

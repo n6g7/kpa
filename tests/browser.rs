@@ -2833,6 +2833,50 @@ mod passkeys {
         assert!(!setup.asked());
     }
 
+    /// A database whose `autofill_passkeys` is on answers a page that waits for
+    /// every site of its own with no override, with the prompt `confirm` says,
+    /// and a site whose override says `autofill = false` is turned off. Another
+    /// database that sets neither isn't asked.
+    #[test]
+    fn a_database_that_autofills_by_default_answers_a_page_that_waits_for_a_site_with_no_override()
+    {
+        let setup = Setup::locked_autofilling(
+            &[
+                passkey("alice", "github.com", "id-alice"),
+                passkey("bob", "off.example", "id-bob"),
+            ],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[],
+            &["personal"],
+            &[(
+                "personal",
+                "off.example",
+                PasskeySettings {
+                    confirm: Confirm::Always,
+                    autofill: false,
+                },
+            )],
+        );
+        setup.unlock_all();
+        setup.answer("Allow");
+
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        let (message, lines, data) = setup.question();
+        assert_eq!(message, r#"Approve sign-in to github.com as "alice"?"#);
+        assert_eq!(lines, ["Allow", "Deny"]);
+        assert_eq!(
+            data["accounts"],
+            json!([{"name": "alice", "database": "personal"}])
+        );
+
+        setup.forget();
+        let off = setup.sign_in_waiting(&https("off.example"), "off.example", &[]);
+        assert_eq!(off["error"], "not_found", "{off}");
+        assert!(!setup.asked());
+    }
+
     /// An account in an unlocked database that doesn't set `autofill` is no
     /// choice for a page that waits: a site whose `confirm` is `"never"` is
     /// signed in with no prompt, where the site's button has two accounts to

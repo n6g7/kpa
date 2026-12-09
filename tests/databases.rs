@@ -28,6 +28,7 @@ fn databases_at(path: &Path, keyfile: Option<PathBuf>) -> Databases {
             keyfile,
             serve_ssh_keys: false,
             serve_passkeys: false,
+            autofill_passkeys: false,
             serve_logins: true,
             ssh_keys: Vec::new(),
             passkeys: Vec::new(),

@@ -298,7 +298,8 @@ database ([`browser.md`](./browser.md) § 8), else `always`; for a database
 that doesn't set `serve_passkeys`, which no override can name, it is `always`.
 A report without one reads as `always`. Each passkey also has an `autofill`:
 whether a page of its site that waits for a passkey is answered by it, from its
-site's `[[database.passkey]]` in its database
+site's `[[database.passkey]]` in its database, or the database's
+`autofill_passkeys` where there is none or it sets none
 ([`browser.md`](./browser.md) § 8), else `false`, which is also what a database
 that doesn't set `serve_passkeys`, and a report without one, say. Like `list`,
 it returns titles to the caller and keeps them out of the daemon's log. Unlike

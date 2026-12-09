@@ -953,7 +953,8 @@ A login page can also ask for a passkey without being clicked: a conditional
 `get` (`mediation: "conditional"`), made as the page loads, which waits until a
 passkey is picked. Browsers answer it with passkey autofill, their own passkeys
 listed under the username field. kpa answers such a request, a page that waits,
-only for a site whose `[[database.passkey]]` sets `autofill` (§ 8), with the
+only for a site that has `autofill` on, by its database's `autofill_passkeys` or
+its own `[[database.passkey]]` (§ 8), with the
 prompt `confirm` says.
 
 ```
@@ -1323,7 +1324,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `no_display` | the gate (§ 5.5); names no database |
 | `unknown_db` | the database isn't configured, or sets `serve_logins = false` |
 | `locked`, `stale` | the database is locked, or its file changed since its unlock and it is locked now |
-| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it, in an unlocked database or in what kpa kept of a locked one (§ 7.5), which names no database; for one with `waiting`, none in a database whose override for the site sets `autofill` |
+| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it, in an unlocked database or in what kpa kept of a locked one (§ 7.5), which names no database; for one with `waiting`, none in a database that has `autofill` on for the site (§ 8) |
 | `field_empty` | `fill` names a field the entry lacks, or a seed that makes no code |
 | `unlock_in_progress` | another unlock of the database is asking for the password |
 | `prompt_cancelled` | the unlock's prompt ended without a password: dismissed, unanswered in time, or ended by a lock |
@@ -1414,10 +1415,9 @@ this order:
    attributes answer, to know it can sign, and drops it at once. A
    credential id found twice is one candidate, the first; a locked or
    changed database has none. A locked one is the next step's. For a request
-   with `waiting`, only the databases whose `[[database.passkey]]` for `site`
-   sets `autofill` count here and in the next step: another database's
-   passkeys for the site are neither candidates nor offered, and none of its
-   entries is read.
+   with `waiting`, only the databases that have `autofill` on for `site` (§ 8)
+   count here and in the next step: another database's passkeys for the site
+   are neither candidates nor offered, and none of its entries is read.
 4. **The locked databases on offer**: each locked database that sets
    `serve_passkeys` (one whose file changed since its unlock is locked by the
    read, and is one too) whose unlock nobody is doing, and whose cache of
@@ -1448,8 +1448,8 @@ this order:
    A choice is always asked, whatever the passkeys' `confirm`: choosing is the
    question. So a site that is `"never"` asks while another of its passkeys is
    in a locked database that is on offer, and while two accounts can answer. For
-   a request with `waiting` only the databases that set `autofill` count (step
-   3), so another database's accounts are no choice. An account picked is approved, and with `"once"` the approval is kept for that
+   a request with `waiting` only the databases that have `autofill` on count
+   (step 3), so another database's accounts are no choice. An account picked is approved, and with `"once"` the approval is kept for that
    passkey until its database locks. A sign-in that asks nothing has no
    `Use another authenticator` line, since no prompt shows one: for a site
    whose passkey is on a hardware key or a phone too, the override has to go
@@ -1606,11 +1606,12 @@ says that none are known, where no file says that nothing is.
 | --- | --- | --- | --- |
 | `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
 | `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen unless a site's `confirm` says otherwise (§ 7.5) |
+| `autofill_passkeys` | `[[database]]` | `false` | Whether a page that waits for a passkey, as its login page loads (passkey autofill), is answered by this database's passkeys, for each of its sites, unless the site's `autofill` says otherwise (§ 6.5). A config error unless `serve_passkeys` is set too |
 | `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The approval program, dmenu style (§ 7.5) |
 | `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
 | `relying_party` | `[[database.passkey]]` | required | The site's id the override is for, as `kpa passkeys` prints it: in lower case, as a page's host is. Matched byte for byte, and within this database only |
 | `confirm` | `[[database.passkey]]` | `"always"` | When a sign-in with the site's passkeys in this database asks: `"always"`, `"once"` or `"never"` |
-| `autofill` | `[[database.passkey]]` | `false` | Whether a page of the site that waits for a passkey, as its login page loads (passkey autofill), is answered by this database's passkeys, with the prompt `confirm` says (§ 6.5, § 7.5) |
+| `autofill` | `[[database.passkey]]` | the database's `autofill_passkeys` | Whether a page of the site that waits for a passkey is answered by this database's passkeys, with the prompt `confirm` says (§ 6.5, § 7.5). Set, it wins over the database's, either way |
 
 ```toml
 [passkeys]
@@ -1620,6 +1621,7 @@ confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAG
 name = "personal"
 path = "~/vaults/personal.kdbx"
 serve_passkeys = true       # also sign in to sites with its passkeys
+# autofill_passkeys = true  # and answer a login page that waits, for all
 
   [[database.passkey]]
   relying_party = "git.example.org"
@@ -1654,10 +1656,16 @@ signed with at once and doesn't reset the database's idle timer. It also has no
 has to be left to the browser by removing its override, or, for `"once"`, after
 the database locks.
 
-`autofill = true` has kpa answer a page of the site that waits for a passkey,
-once the page is in front, as it answers the site's button: the unlock prompt
-for a locked database, the account prompt for several accounts, the approval
-`confirm` asks for. `confirm` is the one approval rule however the page asks,
+A site has autofill on where its override sets `autofill = true`, or sets none
+and its database sets `autofill_passkeys = true`: a site with no override has
+its database's, and `autofill = false` turns one site off under a database
+that sets it. With it on, kpa answers a page of the site that waits for a
+passkey, once the page is in front, as it answers the site's button: the
+unlock prompt for a locked database, the account prompt for several accounts,
+the approval `confirm` asks for. A database that sets `autofill_passkeys`
+answers a login page of every site it holds a passkey for, so a site that
+shouldn't asks, or with `"never"` signs in, as its page opens unless it says
+`autofill = false`. `confirm` is the one approval rule however the page asks,
 since the page chooses how it asks: with `"never"`, or `"once"` after its first
 approval in the unlock, opening the login page signs in with no prompt, and with
 `"always"` it asks as the page opens. Without it the browser alone answers a
@@ -1667,7 +1675,7 @@ kpa answers one waiting request for each page load: a `Deny` isn't asked again
 until the page is loaded again, and a request that ends before kpa has answered
 it, as the first of two does in Firefox, or is answered `busy` because the tab
 has another request under way, leaves the turn to the live one. Only
-the databases whose override sets `autofill` count for a page that
+the databases that have `autofill` on for the site count for a page that
 waits, so an account of the site in another database is no choice for it: with
 `confirm = "never"` on the one that counts, the page is signed in with no
 prompt where the site's button would ask which account. The prompts of a page
@@ -1679,22 +1687,23 @@ as its site (§ 7.5 step 2), so `confirm = "never"` for `github.com` also covers
 a request from a page on `gist.github.com`, or on any other host under it:
 whoever serves such a page gets an assertion with no prompt. The same
 credential in two databases is one candidate, from the first database that
-serves it (for a page that waits, the first whose override sets `autofill`), and
-that database's `confirm` decides; while it is locked, the other copy is the
-candidate (for a page that waits, if its database sets `autofill` too) and its
-own `confirm` applies, which can be `"never"` where the first said `"always"`.
+serves it (for a page that waits, the first that has `autofill` on for the
+site), and that database's `confirm` decides; while it is locked, the other
+copy is the candidate (for a page that waits, if its database has `autofill`
+on for the site too) and its own `confirm` applies, which can be `"never"`
+where the first said `"always"`.
 
 Databases that don't set `serve_passkeys` can't have overrides. A
 `relying_party` given twice in one database, one that isn't a host
-name in lower case, and overrides under a database that doesn't set
-`serve_passkeys` are config errors naming the database. An override that
-matches no passkey kpa can sign with in its database is a warning in the log
-at each unlock of it, since a database may not have been unlocked on this
-machine yet: `passkey scan: [[database.passkey]] for "git.example.org" in
-"personal" matches no passkey kpa can sign with`. `kpa passkeys` shows the
-`confirm` and `autofill` in force for each passkey (`--full`), and `kpa
-passkeys --toml` prints a block per site and database to paste into the
-config.
+name in lower case, and overrides or `autofill_passkeys` under a database that
+doesn't set `serve_passkeys` are config errors naming the database. An override
+that matches no passkey kpa can sign with in its database, whatever it sets, is
+a warning in the log at each unlock of it, since a database may not have been
+unlocked on this machine yet: `passkey scan: [[database.passkey]] for
+"git.example.org" in "personal" matches no passkey kpa can sign with`. `kpa
+passkeys` shows the `confirm` and `autofill` in force for each passkey
+(`--full`), and `kpa passkeys --toml` prints a block per site and database to
+paste into the config, with the `autofill` in force written out.
 
 ## 9. Installing
 
@@ -1879,11 +1888,11 @@ installed. kpa doesn't support them.
 | The same, for a site with `confirm = "never"` | The page is signed in with no prompt. kpa asks only if the site has another account in an unlocked database, or a passkey in a locked one |
 | The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above, unless the site's `confirm` says it needs none. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
 | The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
-| Opening the login page of a site with `autofill = true`, in a tab in front | kpa asks as for the site's button: `Approve sign-in to example.com as "alice"?`. Allow signs the page in. Deny leaves it waiting for the browser's own passkeys or a password, and kpa doesn't ask again until the page is loaded again |
+| Opening the login page of a site that has `autofill` on, in a tab in front | kpa asks as for the site's button: `Approve sign-in to example.com as "alice"?`. Allow signs the page in. Deny leaves it waiting for the browser's own passkeys or a password, and kpa doesn't ask again until the page is loaded again |
 | The same, with `confirm = "never"`, or `"once"` after its first approval in this unlock | The page signs in as it opens, with no prompt |
 | The same, in a tab in the background | Nothing, until the tab is in front |
 | The same, with the passkey in a locked database | kpa asks for its password, `Unlock database work to sign in to example.com?`, then as above; dismissing the prompt leaves the page with the browser |
-| Opening the login page of a site without `autofill` | Nothing from kpa: the browser's own passkeys are offered |
+| Opening the login page of a site that doesn't have `autofill` on | Nothing from kpa: the browser's own passkeys are offered |
 | Turning passkeys off, or taking the permissions back in the browser | The scripts are unregistered, and the pages that are open leave their requests to the browser |
 | An `http` page of a site saved as `https` | No login is offered |
 | Screen locked, or the browser outside the desktop | The popup says kpa can't fill here |
@@ -2068,9 +2077,10 @@ nix/
   an entry has (`otp::has_seed`, with `otp::code` making the code).
   `Databases::unlock_in_progress` says whether an unlock holds a database's
   claim, so that a sign-in doesn't offer a database someone is unlocking.
-- **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, the
-  `[passkeys]` table and `[[database.passkey]]` with `Confirm`, the word it
-  and an SSH key's `confirm` share, which refuse unknown keys.
+- **`config`** has `serve_logins`, `serve_passkeys` and `autofill_passkeys` on
+  `[[database]]`, the `[passkeys]` table and `[[database.passkey]]` with
+  `Confirm`, the word it and an SSH key's `confirm` share, which refuse unknown
+  keys.
   `DatabaseConfig::passkey_settings` is the one place that says how a site's
   passkeys in a database are approved and whether a page that waits is
   answered. It finds its default file, and expands `~/`, through `paths`, whose
@@ -2351,9 +2361,9 @@ nix/
   the cache of hashes: kpa asks for the password, whose message and data are
   checked, then for the approval, each once, and the site verifies the
   assertion as it does for an unlocked database), a login page that waits for a
-  passkey, as it loads (signed in where the site's override sets `autofill`,
-  with the browser's own request made once and ended; left to the browser with
-  no prompt where it doesn't; still waiting after a deny, with no second
+  passkey, as it loads (signed in where the site has `autofill` on, with the
+  browser's own request made once and ended; left to the browser with no prompt
+  where it doesn't; still waiting after a deny, with no second
   prompt; and with the passkey in a locked database), a deny
   (`NotAllowedError`, and the site is given nothing to check), the answer `Use
   another authenticator` (the browser's own `get` is called, nothing is signed),

@@ -253,11 +253,10 @@ impl Setup {
     ) -> Setup {
         Setup::built(
             top_level,
-            personal,
-            work,
-            private,
+            [personal, work, private],
             settings,
             on_desktop,
+            &[],
             &[],
         )
     }
@@ -296,17 +295,36 @@ impl Setup {
         private: &[Passkey<'_>],
         overrides: &[(&str, &str, PasskeySettings)],
     ) -> Setup {
-        Setup::built("", personal, work, private, "", true, overrides)
+        Setup::built("", [personal, work, private], "", true, overrides, &[])
+    }
+
+    /// Like `locked_overriding`, with `autofill_passkeys` on for each database
+    /// of `autofilling`: its sites answer a page that waits unless an override
+    /// says otherwise.
+    pub fn locked_autofilling(
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        autofilling: &[&str],
+        overrides: &[(&str, &str, PasskeySettings)],
+    ) -> Setup {
+        Setup::built(
+            "",
+            [personal, work, private],
+            "",
+            true,
+            overrides,
+            autofilling,
+        )
     }
 
     fn built(
         top_level: &str,
-        personal: &[Passkey<'_>],
-        work: &[Passkey<'_>],
-        private: &[Passkey<'_>],
+        [personal, work, private]: [&[Passkey<'_>]; 3],
         settings: &str,
         on_desktop: bool,
         overrides: &[(&str, &str, PasskeySettings)],
+        autofilling: &[&str],
     ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
@@ -329,6 +347,13 @@ impl Setup {
         } else {
             format!("confirm_prompt = [\"/bin/sh\", \"-c\", {program:?}]\n")
         };
+        let serving = |name: &str| {
+            if autofilling.contains(&name) {
+                "serve_passkeys = true\nautofill_passkeys = true"
+            } else {
+                "serve_passkeys = true"
+            }
+        };
         let database = |name: &str, extra: &str| {
             let overrides: String = overrides
                 .iter()
@@ -348,8 +373,8 @@ impl Setup {
         let config = kpa::config::Config::parse(&format!(
             "password_prompt = [\"/bin/sh\", \"-c\", {unlock_program:?}]\n{top_level}\n\
              [passkeys]\n{default_program}{settings}\n\n{}{}{}",
-            database("personal", "serve_passkeys = true"),
-            database("work", "serve_passkeys = true"),
+            database("personal", serving("personal")),
+            database("work", serving("work")),
             database("private", ""),
         ))
         .expect("valid config");

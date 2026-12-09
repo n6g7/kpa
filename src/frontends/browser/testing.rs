@@ -84,6 +84,7 @@ fn config(name: &str, serve_logins: bool, serve_passkeys: bool) -> DatabaseConfi
         keyfile: None,
         serve_ssh_keys: false,
         serve_passkeys,
+        autofill_passkeys: false,
         serve_logins,
         ssh_keys: Vec::new(),
         passkeys: Vec::new(),
@@ -165,7 +166,7 @@ pub(super) fn passkey_fixture_overriding(
             .push(PasskeyConfig {
                 relying_party: site.to_string(),
                 confirm: settings.confirm,
-                autofill: settings.autofill,
+                autofill: Some(settings.autofill),
             });
     }
     fixture_of(configs, true)

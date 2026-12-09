@@ -112,6 +112,14 @@ pub struct DatabaseConfig {
     #[serde(default)]
     pub serve_passkeys: bool,
 
+    /// Answer a page that waits for a passkey (passkey autofill) with this
+    /// database's passkeys, for every site whose `[[database.passkey]]` doesn't
+    /// say otherwise with its own `autofill` (`docs/browser.md` § 8). Off unless
+    /// set, and a config error unless `serve_passkeys` is also true
+    /// (`Config::validate`).
+    #[serde(default)]
+    pub autofill_passkeys: bool,
+
     /// Per-key overrides, matched by fingerprint against the keys this
     /// database's entries hold. A config error unless `serve_ssh_keys` is
     /// also true (`Config::validate`).
@@ -232,9 +240,9 @@ pub struct PasskeyConfig {
 
     /// Whether a page of the site that waits for a passkey (passkey
     /// autofill) is answered by this database's passkeys, with the prompt
-    /// `confirm` says. `false` unless set.
+    /// `confirm` says. Unset, it is the database's `autofill_passkeys`.
     #[serde(default)]
-    pub autofill: bool,
+    pub autofill: Option<bool>,
 }
 
 impl PasskeyConfig {
@@ -245,7 +253,8 @@ impl PasskeyConfig {
 
 /// A site's effective passkey settings in one database: its
 /// `[[database.passkey]]` override, or the defaults when none matches
-/// (`DatabaseConfig::passkey_settings`): asks every time, no autofill.
+/// (`DatabaseConfig::passkey_settings`): asks every time, and autofill as the
+/// database says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasskeySettings {
     pub confirm: Confirm,
@@ -257,15 +266,6 @@ impl Default for PasskeySettings {
         PasskeySettings {
             confirm: PasskeyConfig::default_confirm(),
             autofill: false,
-        }
-    }
-}
-
-impl From<&PasskeyConfig> for PasskeySettings {
-    fn from(passkey: &PasskeyConfig) -> Self {
-        PasskeySettings {
-            confirm: passkey.confirm,
-            autofill: passkey.autofill,
         }
     }
 }
@@ -387,14 +387,20 @@ impl DatabaseConfig {
     }
 
     /// The settings for the site `relying_party` in this database: the
-    /// `[[database.passkey]]` override for exactly that site, or the defaults
-    /// if there is none.
+    /// `[[database.passkey]]` override for exactly that site, whose `autofill`,
+    /// where it sets none, is the database's `autofill_passkeys`, or the
+    /// defaults if there is none.
     pub fn passkey_settings(&self, relying_party: &str) -> PasskeySettings {
-        self.passkeys
+        let found = self
+            .passkeys
             .iter()
-            .find(|passkey| passkey.relying_party == relying_party)
-            .map(PasskeySettings::from)
-            .unwrap_or_default()
+            .find(|passkey| passkey.relying_party == relying_party);
+        PasskeySettings {
+            confirm: found.map_or_else(PasskeyConfig::default_confirm, |passkey| passkey.confirm),
+            autofill: found
+                .and_then(|passkey| passkey.autofill)
+                .unwrap_or(self.autofill_passkeys),
+        }
     }
 }
 
@@ -585,7 +591,9 @@ impl Config {
     /// - a `[[database.passkey]]` override needs its database's
     ///   `serve_passkeys = true`, names its site as a host name in lower case
     ///   (anything else would never match a passkey) and is unique within one
-    ///   database. The same site in two databases is not a conflict.
+    ///   database. The same site in two databases is not a conflict;
+    /// - `autofill_passkeys = true` needs the database's
+    ///   `serve_passkeys = true`.
     ///
     /// `load` runs this after `expand_home`; `config` is the file's path,
     /// for error messages.
@@ -644,6 +652,12 @@ impl Config {
             }
             if !db.serve_passkeys && !db.passkeys.is_empty() {
                 return Err(ConfigError::PasskeyOverrideWithoutServing {
+                    config: config.to_path_buf(),
+                    database: db.name.clone(),
+                });
+            }
+            if !db.serve_passkeys && db.autofill_passkeys {
+                return Err(ConfigError::AutofillPasskeysWithoutServing {
                     config: config.to_path_buf(),
                     database: db.name.clone(),
                 });
@@ -742,6 +756,11 @@ pub enum ConfigError {
         config.display()
     )]
     PasskeyOverrideWithoutServing { config: PathBuf, database: String },
+    #[error(
+        "in {}: database {database:?} sets autofill_passkeys but serve_passkeys is not true",
+        config.display()
+    )]
+    AutofillPasskeysWithoutServing { config: PathBuf, database: String },
     #[error(
         "in {}: database {database:?} has more than one [[database.passkey]] override for \
          relying_party {relying_party:?}",
@@ -1633,6 +1652,14 @@ socket = "/custom/sock"
         )
     }
 
+    /// Like [`serving_passkeys`], and a page that waits is answered by default.
+    fn serving_passkeys_by_default(name: &str, overrides: &str) -> String {
+        format!(
+            "[[database]]\nname = \"{name}\"\npath = \"/{name}.kdbx\"\nserve_passkeys = true\n\
+             autofill_passkeys = true\n\n{overrides}\n"
+        )
+    }
+
     /// Each `confirm` word parses, an override without one is `"always"`, and a
     /// database has none by default.
     #[test]
@@ -1667,9 +1694,9 @@ socket = "/custom/sock"
         assert!(config.databases[0].passkeys.is_empty());
     }
 
-    /// `autofill` is a boolean an override can set, `false` unless it does.
+    /// `autofill` is a boolean an override can set, and is unset unless it does.
     #[test]
-    fn a_passkey_overrides_autofill_defaults_to_false() {
+    fn a_passkey_overrides_autofill_is_a_boolean_that_is_unset_unless_given() {
         let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
             "personal",
             "[[database.passkey]]\nrelying_party = \"a.example\"\nautofill = true\n\n\
@@ -1684,9 +1711,9 @@ socket = "/custom/sock"
                 .map(|o| (o.relying_party.as_str(), o.autofill))
                 .collect::<Vec<_>>(),
             [
-                ("a.example", true),
-                ("b.example", false),
-                ("c.example", false)
+                ("a.example", Some(true)),
+                ("b.example", Some(false)),
+                ("c.example", None)
             ]
         );
 
@@ -1810,6 +1837,93 @@ socket = "/custom/sock"
                 autofill: false
             }
         );
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys("personal", "")))
+            .expect("valid config");
+        assert_eq!(
+            config.databases[0].passkey_settings("example.org"),
+            PasskeySettings::default()
+        );
+    }
+
+    /// `autofill_passkeys` is the default of every site of its database: a site
+    /// with no override has it, and an override's `autofill`, where it sets one,
+    /// wins either way. The database's default doesn't touch another database.
+    #[test]
+    fn autofill_passkeys_is_the_default_that_a_sites_autofill_overrides_either_way() {
+        let overrides = "[[database.passkey]]\nrelying_party = \"off.example\"\nautofill = false\n\n\
+             [[database.passkey]]\nrelying_party = \"on.example\"\nautofill = true\n\n\
+             [[database.passkey]]\nrelying_party = \"inherit.example\"\nconfirm = \"never\"\n";
+        let config = Config::parse(&with_passkey_prompt(&format!(
+            "{}{}",
+            serving_passkeys_by_default("personal", overrides),
+            serving_passkeys("work", overrides),
+        )))
+        .expect("valid config");
+        config
+            .validate(Path::new("config.toml"))
+            .expect("a valid config");
+        let settings = |database: usize, site: &str| {
+            let settings = config.databases[database].passkey_settings(site);
+            (settings.confirm, settings.autofill)
+        };
+
+        // A database whose default is on: a site that sets nothing, and one with
+        // no override, have it; a site that sets `autofill = false` hasn't.
+        assert_eq!(settings(0, "off.example"), (Confirm::Always, false));
+        assert_eq!(settings(0, "on.example"), (Confirm::Always, true));
+        assert_eq!(settings(0, "inherit.example"), (Confirm::Never, true));
+        assert_eq!(settings(0, "other.example"), (Confirm::Always, true));
+        // A database whose default is off: only a site that sets `autofill = true`
+        // has it.
+        assert_eq!(settings(1, "off.example"), (Confirm::Always, false));
+        assert_eq!(settings(1, "on.example"), (Confirm::Always, true));
+        assert_eq!(settings(1, "inherit.example"), (Confirm::Never, false));
+        assert_eq!(settings(1, "other.example"), (Confirm::Always, false));
+    }
+
+    /// A database answers a page that waits for none of its sites unless it says
+    /// so, and says so only if it serves passkeys.
+    #[test]
+    fn autofill_passkeys_is_off_unless_set_and_needs_serve_passkeys() {
+        let off = Config::parse(&with_passkey_prompt(&serving_passkeys("personal", "")))
+            .expect("valid config");
+        assert!(!off.databases[0].autofill_passkeys);
+
+        let on = Config::parse(&with_passkey_prompt(&serving_passkeys_by_default(
+            "personal", "",
+        )))
+        .expect("valid config");
+        assert!(on.databases[0].autofill_passkeys);
+        on.validate(Path::new("config.toml"))
+            .expect("serving passkeys, it may autofill them");
+
+        let unserved = |value: &str| {
+            Config::parse(&format!(
+                "[[database]]\nname = \"work\"\npath = \"/w.kdbx\"\nautofill_passkeys = {value}\n"
+            ))
+            .expect("parses")
+        };
+        let err = unserved("true")
+            .validate(Path::new("config.toml"))
+            .expect_err("autofill_passkeys needs serve_passkeys = true");
+        assert!(matches!(
+            err,
+            ConfigError::AutofillPasskeysWithoutServing { ref database, .. } if database == "work"
+        ));
+        assert_eq!(
+            err.to_string(),
+            "in config.toml: database \"work\" sets autofill_passkeys but serve_passkeys is not true"
+        );
+        unserved("false")
+            .validate(Path::new("config.toml"))
+            .expect("off is what a database that doesn't serve passkeys has");
+
+        let err = Config::parse(
+            &serving_passkeys_by_default("personal", "")
+                .replace("autofill_passkeys = true", "autofill_passkeys = \"yes\""),
+        )
+        .expect_err("a boolean");
+        assert!(err.to_string().contains("invalid type"), "{err}");
     }
 
     /// An override in a database that doesn't serve passkeys would do nothing.

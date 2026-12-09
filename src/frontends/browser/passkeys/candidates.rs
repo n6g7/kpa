@@ -1,9 +1,9 @@
 //! Which passkeys can answer a sign-in, and where they are: the databases that
 //! serve passkeys and are unlocked, each asked through
 //! [`passkeys::answering`](crate::passkeys::answering). For a page that waits
-//! for a passkey only the databases whose override for the site sets `autofill`
-//! are asked. Each candidate also carries the two facts that decide whether
-//! signing in with it asks the user, read when its database is: what its site's
+//! for a passkey only the databases that have `autofill` on for the site are
+//! asked. Each candidate also carries the two facts that decide whether signing
+//! in with it asks the user, read when its database is: what its site's
 //! `confirm` says, and whether the user approved it earlier in this unlock.
 
 use crate::cancel::CancelToken;
@@ -50,9 +50,10 @@ impl Candidate {
 }
 
 /// Whether the database of `config` is asked about a sign-in to `site`: it
-/// serves passkeys and, for a page that waits for a passkey, its override for
-/// `site` sets `autofill`. Decided from the config alone, so a database that
-/// isn't asked is neither read nor offered for unlock.
+/// serves passkeys and, for a page that waits for a passkey, has `autofill` on
+/// for `site` (its `autofill_passkeys`, or its override's `autofill`). Decided
+/// from the config alone, so a database that isn't asked is neither read nor
+/// offered for unlock.
 fn counts(config: &DatabaseConfig, site: &str, waiting: bool) -> bool {
     config.serve_passkeys && (!waiting || config.passkey_settings(site).autofill)
 }
