@@ -1437,8 +1437,9 @@ this order:
 
    A choice is always asked, whatever the passkeys' `confirm`: choosing is the
    question. So a site that is `"never"` asks while another of its passkeys is
-   in a locked database that is on offer, and while two accounts can answer. An
-   account picked is approved, and with `"once"` the approval is kept for that
+   in a locked database that is on offer, and while two accounts can answer. For
+   a request with `waiting` only the databases that set `autofill` count (step
+   3), so another database's accounts are no choice. An account picked is approved, and with `"once"` the approval is kept for that
    passkey until its database locks. A sign-in that asks nothing has no
    `Use another authenticator` line, since no prompt shows one: for a site
    whose passkey is on a hardware key or a phone too, the override has to go
@@ -1652,17 +1653,22 @@ approval in the unlock, opening the login page signs in with no prompt, and with
 `"always"` it asks as the page opens. Without it the browser alone answers a
 page that waits. It is a convenience, not a boundary: a page of the site can ask
 for a signature the button's way at any time, and `confirm` governs that alike.
-The prompts of a page that waits have no `Use another authenticator` line, and
-a `Deny` leaves the page with the browser's own passkeys and password.
+Only the databases whose override sets `autofill` count for a page that waits, so
+an account of the site in another database is no choice for it: with
+`confirm = "never"` on the one that counts, the page is signed in with no prompt
+where the site's button would ask which account. The prompts of a page that
+waits have no `Use another authenticator` line, and a `Deny` leaves the page with
+the browser's own passkeys and password.
 
 An override is for a site's id, and a page may name a parent domain of its host
 as its site (§ 7.5 step 2), so `confirm = "never"` for `github.com` also covers
 a request from a page on `gist.github.com`, or on any other host under it:
 whoever serves such a page gets an assertion with no prompt. The same
 credential in two databases is one candidate, from the first database that
-serves it, and that database's `confirm` decides; while it is locked, the other
-copy is the candidate and its own `confirm` applies, which can be `"never"`
-where the first said `"always"`.
+serves it (for a page that waits, the first whose override sets `autofill`), and
+that database's `confirm` decides; while it is locked, the other copy is the
+candidate (for a page that waits, if its database sets `autofill` too) and its
+own `confirm` applies, which can be `"never"` where the first said `"always"`.
 
 Databases that don't set `serve_passkeys` can't have overrides. A
 `relying_party` given twice in one database, one that isn't a host

@@ -3094,6 +3094,67 @@ mod tests {
         assert!(is_locked(&fx, "work"));
     }
 
+    /// An account of the site in an unlocked database that doesn't set `autofill`
+    /// is no choice for a page that waits: a site whose `confirm` is `"never"`
+    /// there is signed in with no prompt, where its button's request has two
+    /// accounts to choose between and asks.
+    #[test]
+    fn an_unlocked_database_without_autofill_is_no_choice_for_a_page_that_waits() {
+        let fx = fixture_overriding(
+            &[("personal", "github.com", autofill(Confirm::Never))],
+            vec![github("alice", "id")],
+            vec![github("bob", "work-id")],
+            vec![],
+        );
+
+        let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
+
+        assert_eq!(signed.credential_id, b"id");
+        assert!(fx.passkey_prompts.shown().is_empty());
+
+        fx.passkey_prompts.push(picked(1));
+        let signed = sign_in(&fx, &request()).expect("signed");
+        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(
+            fx.passkey_prompts.shown_questions()[0].choices,
+            [
+                "alice [personal]",
+                "bob [work]",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+    }
+
+    /// A credential found in two databases is one candidate, from the first
+    /// that is asked, which for a page that waits is the first whose override
+    /// sets `autofill`: its `confirm` decides.
+    #[test]
+    fn a_credential_in_two_databases_comes_from_the_first_that_autofills_for_a_page_that_waits() {
+        let fx = fixture_overriding(
+            &[
+                ("personal", "github.com", PasskeySettings::default()),
+                ("work", "github.com", autofill(Confirm::Never)),
+            ],
+            vec![github("alice", "same")],
+            vec![github("alice", "same")],
+            vec![],
+        );
+
+        let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
+
+        assert_eq!(signed.credential_id, b"same");
+        assert!(
+            fx.passkey_prompts.shown().is_empty(),
+            "work's `confirm` decides"
+        );
+
+        // A button's request has the first database's, which asks.
+        fx.passkey_prompts.push(picked(0));
+        sign_in(&fx, &request()).expect("signed");
+        assert_eq!(fx.passkey_prompts.shown().len(), 1);
+    }
+
     /// A requester that leaves while the approval of a page that waits is up
     /// ends it, and nothing is signed, as for a button's request.
     #[test]

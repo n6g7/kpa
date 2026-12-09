@@ -2833,6 +2833,37 @@ mod passkeys {
         assert!(!setup.asked());
     }
 
+    /// An account in an unlocked database that doesn't set `autofill` is no
+    /// choice for a page that waits: a site whose `confirm` is `"never"` is
+    /// signed in with no prompt, where the site's button has two accounts to
+    /// choose between.
+    #[test]
+    fn an_unlocked_database_without_autofill_is_no_choice_for_a_page_that_waits() {
+        let setup = overriding(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[("personal", "github.com", autofill(Confirm::Never))],
+        );
+
+        let answer = setup.sign_in_waiting(&https("github.com"), "github.com", &[]);
+
+        assert_eq!(Answer::of(&answer).credential_id, b"id-alice");
+        assert!(!setup.asked());
+
+        setup.answer("a.martin [work]");
+        let button = setup.sign_in(&https("github.com"), "github.com", &[]);
+        assert_eq!(Answer::of(&button).credential_id, b"id-martin");
+        assert_eq!(
+            setup.question().1,
+            [
+                "alice [personal]",
+                "a.martin [work]",
+                "Use another authenticator",
+                "Deny"
+            ]
+        );
+    }
+
     /// A locked database beside an unlocked passkey, both with `autofill`, is a
     /// choice with an unlock line and no hand-back line, and the unlock goes on
     /// with that database alone. One whose override doesn't set `autofill` is
