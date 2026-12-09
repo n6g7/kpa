@@ -29,7 +29,8 @@ pub enum Request {
     Fill(FillRequest),
     /// Unlocks a database, asking on screen, to find a login for a page.
     Unlock(UnlockRequest),
-    /// Signs a page in with a passkey, after an approval on screen.
+    /// Signs a page in with a passkey, after an approval on screen unless the
+    /// site's `confirm` says otherwise.
     PasskeySignIn(SignInRequest),
 }
 

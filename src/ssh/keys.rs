@@ -17,7 +17,7 @@ use ssh_key::{Algorithm, EcdsaCurve, Fingerprint, HashAlg, PrivateKey, PublicKey
 use uuid::Uuid;
 
 use crate::cache_file;
-use crate::config::{DatabaseConfig, SshKeyConfirm};
+use crate::config::{Confirm, DatabaseConfig};
 use crate::databases::{Attachment, Entry, Open, Value, fields};
 use crate::paths::Paths;
 
@@ -242,7 +242,7 @@ pub struct ServedKey {
     pub attachment: Option<String>,
     /// Local approval policy (`docs/ssh-agent.md` § 6.7), from the
     /// key's settings.
-    pub confirm: SshKeyConfirm,
+    pub confirm: Confirm,
     /// Usable through `ssh -A`, from the key's settings.
     pub forwarded: bool,
 }
@@ -844,19 +844,20 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
             serve_passkeys: false,
             serve_logins: true,
             ssh_keys,
+            passkeys: Vec::new(),
         };
 
         let served = resolve(&database(vec![]), std::slice::from_ref(&key));
         assert_eq!(served.len(), 1);
         assert_eq!(served[0].name, "github");
         assert_eq!(served[0].database, "personal");
-        assert_eq!(served[0].confirm, SshKeyConfirm::Once);
+        assert_eq!(served[0].confirm, Confirm::Once);
         assert!(served[0].forwarded);
 
         let not_served = SshKeyConfig {
             fingerprint,
             name: None,
-            confirm: SshKeyConfirm::Once,
+            confirm: Confirm::Once,
             forwarded: true,
             serve: false,
         };
@@ -866,14 +867,14 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
         let renamed = SshKeyConfig {
             fingerprint,
             name: Some("prod-root".to_string()),
-            confirm: SshKeyConfirm::Always,
+            confirm: Confirm::Always,
             forwarded: true,
             serve: true,
         };
         let cfg = database(vec![renamed]);
         let served = resolve(&cfg, std::slice::from_ref(&key));
         assert_eq!(served[0].name, "prod-root");
-        assert_eq!(served[0].confirm, SshKeyConfirm::Always);
+        assert_eq!(served[0].confirm, Confirm::Always);
     }
 
     #[test]
@@ -888,7 +889,7 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
             entry_uuid: Uuid::new_v4(),
             title: None,
             attachment: None,
-            confirm: SshKeyConfirm::Once,
+            confirm: Confirm::Once,
             forwarded: true,
         };
 

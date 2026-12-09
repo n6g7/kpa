@@ -108,7 +108,12 @@ enum Command {
         /// Only this database's passkeys.
         #[arg(long)]
         database: Option<String>,
-        /// Show every column: the entry's title and the key's algorithm too.
+        /// Print a `[[database.passkey]]` block per site and database
+        /// instead, to paste into the config.
+        #[arg(long, conflicts_with = "json")]
+        toml: bool,
+        /// Show every column: the entry's title, the key's algorithm and how
+        /// a sign-in with it is approved too.
         #[arg(long)]
         full: bool,
     },
@@ -276,11 +281,15 @@ fn dispatch(cli: Cli) -> ExitCode {
             format,
             |approved: ssh_requests_report::Approved| ssh_requests_report::approved(id, &approved),
         ),
-        Command::Passkeys { database, full } => client::run(
+        Command::Passkeys {
+            database,
+            toml,
+            full,
+        } => client::run(
             &socket_path,
             Op::Passkeys(PasskeysRequest { db: database }),
             format,
-            |report: PasskeysReport| passkeys_report::render(&report, full),
+            |report: PasskeysReport| passkeys_report::render(&report, toml, full),
         ),
         Command::Version | Command::Browser { .. } => {
             unreachable!("handled above, before socket_path is resolved")
@@ -432,11 +441,33 @@ mod tests {
         let cli = Cli::try_parse_from(["kpa", "pk", "--database", "work", "--full"])
             .expect("`pk` parses");
 
-        let Command::Passkeys { database, full } = cli.command else {
+        let Command::Passkeys {
+            database,
+            toml,
+            full,
+        } = cli.command
+        else {
             panic!("`pk` is not `passkeys`");
         };
         assert_eq!(database.as_deref(), Some("work"));
+        assert!(!toml);
         assert!(full);
+    }
+
+    /// `--toml` prints blocks for a file, which the daemon's raw answer, what
+    /// `--json` prints, is not.
+    #[test]
+    fn toml_is_refused_with_json() {
+        let cli = Cli::try_parse_from(["kpa", "passkeys", "--toml"]).expect("`--toml` parses");
+        let Command::Passkeys { toml, .. } = cli.command else {
+            panic!("not `passkeys`");
+        };
+        assert!(toml);
+
+        let err = Cli::try_parse_from(["kpa", "passkeys", "--toml", "--json"])
+            .err()
+            .expect("`--toml` with `--json` is refused");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     /// `dispatch` marks a client non-dumpable too, not just the daemon, and

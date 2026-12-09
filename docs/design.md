@@ -124,9 +124,10 @@ told through an observer (§ Locking), and a front end prompts, never the core
 (§ Unlocking). `daemon` is the one place that wires it together and lists what
 reacts to a lock.
 
-`daemon::build` registers the observers in this order: what holds a secret
-(the clipboard offers, the approvals, the agent's keys), then the sleep hold,
-then the passkey cache's and the tray's, which hold nothing. The order is the
+`daemon::build` registers the observers in this order: what holds a secret or
+an approval (the clipboard offers, the SSH approvals, the passkey approvals, the
+agent's keys), then the sleep hold, then the passkey cache's and the tray's,
+which hold nothing. The order is the
 point: when a suspend's `lock_all` has let the sleep delay go, every offer has
 ended and every private key is gone. The
 integration tests build the daemon with the same function; the threads `serve`
@@ -248,12 +249,13 @@ module that made it:
 |---|---|
 | served keys, cached private keys | `ssh_agent::SshState` |
 | approvals and pending requests, entry titles included | `ssh::approvals::Approvals` |
+| the passkeys a user approved under `confirm = "once"` | `browser::PasskeyApprovals` |
 | the clipboard offers a `copy` started | `control::CopyState` |
 | the sleep inhibitor's hold | `auto_lock::SleepHold` |
 | the tray's display of what is unlocked | `tray::Changed` |
 | an unlock's prompt and its answer | the unlock's token |
 
-The first five are observers; the last is not. What an unlock of a database that
+The first six are observers; the last is not. What an unlock of a database that
 serves passkeys leaves for it to be known by while it is locked, the cache of
 hashes (§ Front ends), is not dropped by a lock: it is what the browser offers
 the database's unlock by, and the next unlock replaces it.
@@ -284,7 +286,7 @@ Triggers:
 | Screen lock | logind session `Lock` signal, or `LockedHint` becoming true, on the user's display session (`User.Display` of `Manager.GetUser(uid)`). Covers `loginctl lock-session` and `IdleAction=lock`; a locker that calls neither is invisible (threat model ASM-7) |
 | Suspend | logind `PrepareForSleep(true)`: lock everything, then release the `delay` sleep inhibitor, which kpa holds while anything is unlocked. Logind allows `InhibitDelayMaxUSec` (5 s default) before sleeping regardless |
 | Lost watch | the connection to the bus drops, or logind's name changes owner (a restart): every database locks, and the subscription is re-established with backoff, resolving the new owner |
-| Idle | per database: no successful `list` of it (a `list` of all counts for each database it reads), and no `copy`, `ssh keys`, local signature or unlock that installed it, for `idle_timeout` (default 30m); `status`, `lock` and `passkeys` don't count. The timer runs on a clock that counts the time the machine sleeps, so a suspend kpa wasn't told of still counts toward it |
+| Idle | per database: no successful `list` of it (a `list` of all counts for each database it reads), and no `copy`, `ssh keys`, local signature, passkey sign-in the user approved on screen or unlock that installed it, for `idle_timeout` (default 30m); `status`, `lock` and `passkeys` don't count. The timer runs on a clock that counts the time the machine sleeps, so a suspend kpa wasn't told of still counts toward it |
 | Explicit | `kpa lock`, or the tray menu |
 | File changed | the freshness guard, at the next request that reads the database, `status` included (§ Files and freshness) |
 
@@ -314,8 +316,9 @@ asked). They are different protocols with different refusals.
   messaging host relays. It lists the logins that match a page's origin,
   searches them by what the user types, answers a `fill` with only the fields
   it names, unlocks a database from the extension's popup, and signs a page in
-  to a site with a passkey after the user approves it on screen, unlocking the
-  database first if it is locked and holds one. A protocol of
+  to a site with a passkey after the user approves it on screen, unless the
+  site's `confirm` says otherwise, unlocking the database first if it is locked
+  and holds one. A protocol of
   its own, with a version of its own, and its own matching rule and gate:
   [`browser.md`](./browser.md). It and `control` share `transport`, the
   one-request socket, and `authz`'s gate for a secret.
@@ -528,12 +531,14 @@ kind, and for a copy or a fill the field names and the entry's title (so the
 log says which secret left; never the site a fill was for, whose host is in the
 entry's URL). For a passkey sign-in that was signed, or refused after a
 prompt was up: the site's id, which is the host the request asked to
-sign in to and not an entry's URL, the databases and the outcome, never the
+sign in to and not an entry's URL, the databases, the outcome and whether the
+user was asked (or the `confirm` that said not to), never the
 account's name, the entry's title or the credential id; a request handed back
 to the browser is logged at `debug` and without the site. For an unlock of a
 database that serves passkeys: at `debug`, each entry the scan skipped, by its
 uuid, the database and the reason in kpa's own words, never its title or its
-site's id. For a signature: the
+site's id; and at `warn`, each of its `[[database.passkey]]` overrides that
+found no passkey, by the site's id the config names and the database. For a signature: the
 key's fingerprint and the `name` its `[[database.ssh_key]]` override gives it,
 never the entry's title; its purpose, connection class, destination and, on a
 forwarded connection, forwarding host (each by fingerprint, led by the name the
@@ -585,7 +590,8 @@ prompt has a setting named for it (`password_prompt`, `ssh_agent.confirm_prompt`
 or in a table, is an error naming the keys there are, so a setting under a
 wrong name can't stay at its default. A leading `~/` in `path` or `keyfile`
 expands to `$HOME`; `~user/` is refused, and other relative paths resolve
-against the daemon's working directory.
+against the daemon's working directory. A site's passkeys are approved as a
+`[[database.passkey]]` says ([`browser.md`](./browser.md) § 8).
 
 **What a prompt program is given.** Every prompt kpa runs as a program
 (`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises

@@ -50,8 +50,9 @@ impl Assertion {
     /// whose SHA-256 is `client_data_hash`: reads its private key from its
     /// entry, parsed for this signature and wiped when it is done. User
     /// presence and user verification are both set, on every sign-in: kpa's
-    /// basis is the unlocked database and the approval the caller has. The
-    /// backup flags are the passkey's own. The signature counter is 0, as the
+    /// basis is the unlocked database and the approval the caller has, or the
+    /// setting that says none is asked for (`docs/browser.md` § 7.5, step 8).
+    /// The backup flags are the passkey's own. The signature counter is 0, as the
     /// passkeys that sync between devices report, so no sign-in writes
     /// anything.
     ///
@@ -92,7 +93,11 @@ fn authenticator_data(passkey: &Passkey) -> Vec<u8> {
     //
     // - User present tells the site a person took part in this very sign-in.
     //   Nothing is signed until the user has approved it on screen, in a
-    //   prompt that names the site and the account, so each one has.
+    //   prompt that names the site and the account, so each one has. Where the
+    //   user's own setting for the site asks for no approval (`confirm =
+    //   "never"`, or `"once"` after the first), that setting is the basis
+    //   instead: no person is asked, and the flag says the user allowed the
+    //   site to sign in without one.
     // - User verified tells the site the authenticator checked who the person
     //   is, which sites that take a passkey as their only factor require.
     //   kpa's check is the unlock: the user typed the database's master
@@ -100,9 +105,9 @@ fn authenticator_data(passkey: &Passkey) -> Vec<u8> {
     //   since. kpa doesn't ask for it again for each sign-in, and KeePass
     //   clients set the flag on that same basis.
     //
-    // So the flags claim what the unlock and the approval establish, and no
-    // more. Whether a sign-in may be signed is the caller's to decide, and
-    // this signs what it is asked to.
+    // So the flags claim what the unlock and the approval (or the setting that
+    // asks for none) establish, and no more. Whether a sign-in may be signed is
+    // the caller's to decide, and this signs what it is asked to.
     let mut flags = USER_PRESENT | USER_VERIFIED;
     if passkey.backup_eligible {
         flags |= BACKUP_ELIGIBLE;

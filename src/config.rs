@@ -3,11 +3,13 @@
 //! expanding `~` in its paths; `main.rs`'s `serve` calls it once at startup,
 //! and `daemon` hands each part of the result to what uses it.
 
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::host_name;
 use crate::log::Level;
 use crate::paths::Paths;
 
@@ -105,8 +107,8 @@ pub struct DatabaseConfig {
     pub serve_logins: bool,
 
     /// Sign pages in to sites with this database's passkeys, over the browser
-    /// socket and after an approval on screen (`docs/browser.md` § 8). Off
-    /// unless the database opts in.
+    /// socket and after an approval on screen unless a site's `confirm` says
+    /// otherwise (`docs/browser.md` § 8). Off unless the database opts in.
     #[serde(default)]
     pub serve_passkeys: bool,
 
@@ -115,6 +117,12 @@ pub struct DatabaseConfig {
     /// also true (`Config::validate`).
     #[serde(rename = "ssh_key", default)]
     pub ssh_keys: Vec<SshKeyConfig>,
+
+    /// Per-site overrides of how this database's passkeys are approved. A
+    /// config error unless `serve_passkeys` is also true
+    /// (`Config::validate`).
+    #[serde(rename = "passkey", default)]
+    pub passkeys: Vec<PasskeyConfig>,
 }
 
 /// `[ssh_agent]` (`docs/ssh-agent.md` § 7). An unknown key is an error, so
@@ -206,6 +214,29 @@ pub struct PasskeysConfig {
     pub confirm_prompt_timeout: Option<Duration>,
 }
 
+/// `[[database.passkey]]`: how one site's passkeys in this database are
+/// approved (`docs/browser.md` § 8). An unknown key is an error: a misspelt
+/// `confirm` would otherwise leave the site asking every time.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyConfig {
+    /// The site's id, as `kpa passkeys` prints it: a host name in lower case.
+    /// Matched byte for byte, in this database only.
+    pub relying_party: String,
+
+    /// When a sign-in with the site's passkeys here asks the user:
+    /// `"always"` (unless set) asks every time, `"once"` asks for the first
+    /// sign-in with a passkey after each unlock, `"never"` doesn't ask.
+    #[serde(default = "PasskeyConfig::default_confirm")]
+    pub confirm: Confirm,
+}
+
+impl PasskeyConfig {
+    fn default_confirm() -> Confirm {
+        Confirm::Always
+    }
+}
+
 /// `[[database.ssh_key]]`: an override for one key, matched by fingerprint
 /// (`docs/ssh-agent.md` § 7). An unknown key is an error: a typo such as
 /// `fowarded = false` must fail the load, not leave the key forwardable.
@@ -224,9 +255,13 @@ pub struct SshKeyConfig {
     #[serde(default)]
     pub name: Option<String>,
 
-    /// Local approval policy (`docs/ssh-agent.md` § 6.7).
-    #[serde(default)]
-    pub confirm: SshKeyConfirm,
+    /// Local approval policy (`docs/ssh-agent.md` § 6.7), `"once"` unless
+    /// set. `"always"`: every signature asks, forwarded ones included.
+    /// `"once"`: the first local signature after each unlock asks.
+    /// `"never"`: no local signature asks, and a forwarded use still needs
+    /// its own per-session approval.
+    #[serde(default = "SshKeySettings::default_confirm")]
+    pub confirm: Confirm,
 
     /// Usable through `ssh -A`, with its own approval. `false` keeps the
     /// key off every forwarded connection.
@@ -266,12 +301,16 @@ where
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshKeySettings {
     pub name: Option<String>,
-    pub confirm: SshKeyConfirm,
+    pub confirm: Confirm,
     pub forwarded: bool,
     pub serve: bool,
 }
 
 impl SshKeySettings {
+    fn default_confirm() -> Confirm {
+        Confirm::Once
+    }
+
     fn default_forwarded() -> bool {
         true
     }
@@ -285,7 +324,7 @@ impl Default for SshKeySettings {
     fn default() -> Self {
         SshKeySettings {
             name: None,
-            confirm: SshKeyConfirm::default(),
+            confirm: Self::default_confirm(),
             forwarded: Self::default_forwarded(),
             serve: Self::default_serve(),
         }
@@ -313,21 +352,48 @@ impl DatabaseConfig {
             .map(SshKeySettings::from)
             .unwrap_or_default()
     }
+
+    /// How a sign-in to the site `relying_party` with this database's passkeys
+    /// is approved: the `confirm` of the `[[database.passkey]]` override for
+    /// exactly that site, or `"always"` if there is none.
+    pub fn passkey_confirm(&self, relying_party: &str) -> Confirm {
+        self.passkeys
+            .iter()
+            .find(|passkey| passkey.relying_party == relying_party)
+            .map_or_else(PasskeyConfig::default_confirm, |passkey| passkey.confirm)
+    }
 }
 
-/// `[[database.ssh_key]]`'s `confirm` (`docs/ssh-agent.md` § 6.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+/// A `confirm` setting: when a use of what it guards asks the user. The
+/// setting names its own default and says what its words mean for it: an SSH
+/// key's in `docs/ssh-agent.md` § 6.7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum SshKeyConfirm {
-    /// The first local signature with the key after each unlock asks; the
-    /// approval holds until the database locks.
-    #[default]
-    Once,
-    /// Every signature asks, forwarded ones included.
+pub enum Confirm {
+    /// Every use asks.
     Always,
-    /// Local signatures never ask. Forwarded use still needs its own
-    /// per-session approval regardless.
+    /// The first use after each unlock asks, and the approval holds until the
+    /// database locks.
+    Once,
+    /// No use asks.
     Never,
+}
+
+impl Confirm {
+    /// The word the config spells it with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Confirm::Always => "always",
+            Confirm::Once => "once",
+            Confirm::Never => "never",
+        }
+    }
+}
+
+impl fmt::Display for Confirm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 fn default_idle_timeout() -> Duration {
@@ -481,7 +547,11 @@ impl Config {
     ///   `serve_ssh_keys = true`;
     /// - fingerprints are unique within one database. The same fingerprint
     ///   in two databases is not a conflict: config order decides which
-    ///   one serves it.
+    ///   one serves it;
+    /// - a `[[database.passkey]]` override needs its database's
+    ///   `serve_passkeys = true`, names its site as a host name in lower case
+    ///   (anything else would never match a passkey) and is unique within one
+    ///   database. The same site in two databases is not a conflict.
     ///
     /// `load` runs this after `expand_home`; `config` is the file's path,
     /// for error messages.
@@ -535,6 +605,29 @@ impl Config {
                         config: config.to_path_buf(),
                         database: db.name.clone(),
                         fingerprint: key.fingerprint,
+                    });
+                }
+            }
+            if !db.serve_passkeys && !db.passkeys.is_empty() {
+                return Err(ConfigError::PasskeyOverrideWithoutServing {
+                    config: config.to_path_buf(),
+                    database: db.name.clone(),
+                });
+            }
+            let mut sites = std::collections::HashSet::new();
+            for passkey in &db.passkeys {
+                if !host_name::is_canonical(&passkey.relying_party) {
+                    return Err(ConfigError::PasskeyRelyingPartyNotCanonical {
+                        config: config.to_path_buf(),
+                        database: db.name.clone(),
+                        relying_party: passkey.relying_party.clone(),
+                    });
+                }
+                if !sites.insert(passkey.relying_party.as_str()) {
+                    return Err(ConfigError::DuplicatePasskeyRelyingParty {
+                        config: config.to_path_buf(),
+                        database: db.name.clone(),
+                        relying_party: passkey.relying_party.clone(),
                     });
                 }
             }
@@ -609,6 +702,31 @@ pub enum ConfigError {
         config: PathBuf,
         database: String,
         fingerprint: ssh_key::Fingerprint,
+    },
+    #[error(
+        "in {}: database {database:?} has [[database.passkey]] overrides but serve_passkeys is not true",
+        config.display()
+    )]
+    PasskeyOverrideWithoutServing { config: PathBuf, database: String },
+    #[error(
+        "in {}: database {database:?} has more than one [[database.passkey]] override for \
+         relying_party {relying_party:?}",
+        config.display()
+    )]
+    DuplicatePasskeyRelyingParty {
+        config: PathBuf,
+        database: String,
+        relying_party: String,
+    },
+    #[error(
+        "in {}: database {database:?}: [[database.passkey]] relying_party {relying_party:?} is \
+         not a host name in lower case, as `kpa passkeys` prints it",
+        config.display()
+    )]
+    PasskeyRelyingPartyNotCanonical {
+        config: PathBuf,
+        database: String,
+        relying_party: String,
     },
 }
 
@@ -1021,11 +1139,11 @@ mod tests {
         assert!(personal.serve_ssh_keys);
         assert_eq!(personal.ssh_keys.len(), 2);
         assert_eq!(personal.ssh_keys[0].name.as_deref(), Some("prod-root"));
-        assert_eq!(personal.ssh_keys[0].confirm, SshKeyConfirm::Always);
+        assert_eq!(personal.ssh_keys[0].confirm, Confirm::Always);
         assert!(!personal.ssh_keys[0].forwarded);
         assert!(personal.ssh_keys[0].serve);
         assert_eq!(personal.ssh_keys[1].name, None);
-        assert_eq!(personal.ssh_keys[1].confirm, SshKeyConfirm::Once);
+        assert_eq!(personal.ssh_keys[1].confirm, Confirm::Once);
         assert!(personal.ssh_keys[1].forwarded);
         assert!(!personal.ssh_keys[1].serve);
 
@@ -1105,7 +1223,7 @@ socket = "/custom/sock"
         let key = &config.databases[0].ssh_keys[0];
         assert_eq!(key.fingerprint.to_string(), FINGERPRINT);
         assert_eq!(key.name, None);
-        assert_eq!(key.confirm, SshKeyConfirm::Once);
+        assert_eq!(key.confirm, Confirm::Once);
         assert!(key.forwarded);
         assert!(key.serve);
     }
@@ -1127,7 +1245,7 @@ socket = "/custom/sock"
             .parse()
             .expect("fingerprint");
         assert_eq!(db.ssh_key_settings(other), SshKeySettings::default());
-        assert_eq!(SshKeySettings::default().confirm, SshKeyConfirm::Once);
+        assert_eq!(SshKeySettings::default().confirm, Confirm::Once);
         assert!(SshKeySettings::default().forwarded);
         assert!(SshKeySettings::default().serve);
     }
@@ -1465,5 +1583,280 @@ socket = "/custom/sock"
         let err = Config::load(Some(&path), &Paths::default())
             .expect_err("missing ssh_agent.confirm_prompt should fail");
         assert!(matches!(err, ConfigError::SshAgentConfirmRequired { .. }));
+    }
+
+    /// A config whose `[passkeys]` table sets the prompt `serve_passkeys`
+    /// needs, with `databases` after it.
+    fn with_passkey_prompt(databases: &str) -> String {
+        format!("[passkeys]\nconfirm_prompt = [\"fuzzel\"]\n\n{databases}")
+    }
+
+    /// A database named `name` that serves passkeys, with `overrides` after it.
+    fn serving_passkeys(name: &str, overrides: &str) -> String {
+        format!(
+            "[[database]]\nname = \"{name}\"\npath = \"/{name}.kdbx\"\nserve_passkeys = true\n\n\
+             {overrides}\n"
+        )
+    }
+
+    /// Each `confirm` word parses, an override without one is `"always"`, and a
+    /// database has none by default.
+    #[test]
+    fn a_passkey_override_has_a_site_and_a_confirm_that_defaults_to_always() {
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
+            "personal",
+            "[[database.passkey]]\nrelying_party = \"a.example\"\nconfirm = \"always\"\n\n\
+             [[database.passkey]]\nrelying_party = \"b.example\"\nconfirm = \"once\"\n\n\
+             [[database.passkey]]\nrelying_party = \"c.example\"\nconfirm = \"never\"\n\n\
+             [[database.passkey]]\nrelying_party = \"d.example\"\n",
+        )))
+        .expect("valid config");
+        let overrides = &config.databases[0].passkeys;
+        assert_eq!(
+            overrides
+                .iter()
+                .map(|o| (o.relying_party.as_str(), o.confirm))
+                .collect::<Vec<_>>(),
+            [
+                ("a.example", Confirm::Always),
+                ("b.example", Confirm::Once),
+                ("c.example", Confirm::Never),
+                ("d.example", Confirm::Always),
+            ]
+        );
+        config
+            .validate(Path::new("config.toml"))
+            .expect("a valid config");
+
+        let config = Config::parse("[[database]]\nname = \"p\"\npath = \"/p.kdbx\"\n")
+            .expect("valid config");
+        assert!(config.databases[0].passkeys.is_empty());
+    }
+
+    /// A passkey override can't leave its site out: it would be for no site.
+    #[test]
+    fn a_passkey_override_needs_a_relying_party() {
+        let err = Config::parse(&serving_passkeys(
+            "personal",
+            "[[database.passkey]]\nconfirm = \"never\"\n",
+        ))
+        .expect_err("an override names its site");
+        assert!(
+            err.to_string().contains("missing field `relying_party`"),
+            "{err}"
+        );
+    }
+
+    /// A misspelt key, or a word `confirm` doesn't have, fails the load naming
+    /// what there is: left alone it would keep asking, or mean another thing.
+    #[test]
+    fn an_unknown_key_or_confirm_in_a_passkey_override_is_an_error_naming_what_there_is() {
+        let err = Config::parse(&serving_passkeys(
+            "personal",
+            "[[database.passkey]]\nrelying_party = \"a.example\"\nconfrim = \"never\"\n",
+        ))
+        .expect_err("a misspelt key");
+        let message = err.to_string();
+        assert!(message.contains("unknown field `confrim`"), "{message}");
+        assert!(
+            message.contains("`relying_party`") && message.contains("`confirm`"),
+            "{message}"
+        );
+
+        let err = Config::parse(&serving_passkeys(
+            "personal",
+            "[[database.passkey]]\nrelying_party = \"a.example\"\nconfirm = \"sometimes\"\n",
+        ))
+        .expect_err("a word confirm doesn't have");
+        let message = err.to_string();
+        assert!(message.contains("unknown variant `sometimes`"), "{message}");
+        assert!(
+            message.contains("`always`")
+                && message.contains("`once`")
+                && message.contains("`never`"),
+            "{message}"
+        );
+    }
+
+    /// An override is for exactly the site it names, in the database it is
+    /// under: not another case, a subdomain, a parent or a suffix, and not
+    /// another database's.
+    #[test]
+    fn a_passkey_override_matches_its_site_byte_for_byte_in_its_own_database() {
+        let config = Config::parse(&with_passkey_prompt(&format!(
+            "{}{}",
+            serving_passkeys(
+                "personal",
+                "[[database.passkey]]\nrelying_party = \"example.org\"\nconfirm = \"never\"\n\n\
+                 [[database.passkey]]\nrelying_party = \"git.example.org\"\nconfirm = \"once\"\n",
+            ),
+            serving_passkeys("work", ""),
+        )))
+        .expect("valid config");
+        let personal = &config.databases[0];
+        let work = &config.databases[1];
+
+        assert_eq!(personal.passkey_confirm("example.org"), Confirm::Never);
+        assert_eq!(personal.passkey_confirm("git.example.org"), Confirm::Once);
+        for other in [
+            "Example.org",
+            "example.org.",
+            "app.example.org",
+            "org",
+            "xexample.org",
+            "example.org ",
+            "",
+            "other.example",
+        ] {
+            assert_eq!(personal.passkey_confirm(other), Confirm::Always, "{other}");
+        }
+        assert_eq!(work.passkey_confirm("example.org"), Confirm::Always);
+    }
+
+    /// An override in a database that doesn't serve passkeys would do nothing.
+    #[test]
+    fn validate_rejects_a_passkey_override_without_serve_passkeys() {
+        let config = Config::parse(
+            "[[database]]\nname = \"work\"\npath = \"/w.kdbx\"\n\n\
+             [[database.passkey]]\nrelying_party = \"example.org\"\n",
+        )
+        .expect("valid config should parse");
+        let err = config
+            .validate(Path::new("config.toml"))
+            .expect_err("an override needs serve_passkeys = true");
+        assert!(matches!(
+            err,
+            ConfigError::PasskeyOverrideWithoutServing { ref database, .. } if database == "work"
+        ));
+        assert_eq!(
+            err.to_string(),
+            "in config.toml: database \"work\" has [[database.passkey]] overrides but \
+             serve_passkeys is not true"
+        );
+    }
+
+    /// A site that isn't a host name in lower case could never match a
+    /// passkey's, so the override would silently do nothing.
+    #[test]
+    fn validate_rejects_a_relying_party_that_is_not_a_host_name_in_lower_case() {
+        for site in [
+            "Example.org",
+            "example.org.",
+            "example.org:8443",
+            "https://example.org",
+            "example.org/login",
+            "*.example.org",
+            "",
+            " example.org",
+        ] {
+            let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
+                "personal",
+                &format!("[[database.passkey]]\nrelying_party = {site:?}\n"),
+            )))
+            .expect("valid config should parse");
+            let err = config.validate(Path::new("config.toml")).expect_err(site);
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::PasskeyRelyingPartyNotCanonical {
+                        ref database,
+                        ref relying_party,
+                        ..
+                    } if database == "personal" && relying_party == site
+                ),
+                "{site}: {err:?}"
+            );
+        }
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
+            "personal",
+            "[[database.passkey]]\nrelying_party = \"Example.org\"\n",
+        )))
+        .expect("valid config should parse");
+        assert_eq!(
+            config
+                .validate(Path::new("config.toml"))
+                .expect_err("not canonical")
+                .to_string(),
+            "in config.toml: database \"personal\": [[database.passkey]] relying_party \
+             \"Example.org\" is not a host name in lower case, as `kpa passkeys` prints it"
+        );
+    }
+
+    /// One site twice in a database is a mistake, whichever would apply; the
+    /// same site in two databases is two settings.
+    #[test]
+    fn validate_rejects_a_site_twice_in_one_database_and_allows_it_in_two() {
+        let twice = "[[database.passkey]]\nrelying_party = \"example.org\"\n\n\
+                     [[database.passkey]]\nrelying_party = \"example.org\"\nconfirm = \"never\"\n";
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys("personal", twice)))
+            .expect("valid config should parse");
+        let err = config
+            .validate(Path::new("config.toml"))
+            .expect_err("a site twice in one database");
+        assert!(matches!(
+            err,
+            ConfigError::DuplicatePasskeyRelyingParty {
+                ref database,
+                ref relying_party,
+                ..
+            } if database == "personal" && relying_party == "example.org"
+        ));
+        assert_eq!(
+            err.to_string(),
+            "in config.toml: database \"personal\" has more than one [[database.passkey]] \
+             override for relying_party \"example.org\""
+        );
+
+        let once = "[[database.passkey]]\nrelying_party = \"example.org\"\nconfirm = \"once\"\n";
+        let config = Config::parse(&with_passkey_prompt(&format!(
+            "{}{}",
+            serving_passkeys("personal", once),
+            serving_passkeys("work", once),
+        )))
+        .expect("valid config should parse");
+        config
+            .validate(Path::new("config.toml"))
+            .expect("the same site in two databases is not a conflict");
+    }
+
+    /// An SSH key's `confirm` is the same setting, with its own default.
+    #[test]
+    fn an_ssh_keys_confirm_is_the_same_enum_with_its_own_default() {
+        let input = format!(
+            "[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n\n\
+             [[database.ssh_key]]\nfingerprint = \"{FINGERPRINT}\"\nconfirm = \"never\"\n"
+        );
+        let config = Config::parse(&input).expect("valid config should parse");
+        assert_eq!(config.databases[0].ssh_keys[0].confirm, Confirm::Never);
+        assert_eq!(PasskeyConfig::default_confirm(), Confirm::Always);
+        assert_eq!(SshKeySettings::default().confirm, Confirm::Once);
+    }
+
+    /// The override `config.example.toml` shows, with its comment marks taken
+    /// off, is one a database that serves passkeys accepts.
+    #[test]
+    fn the_passkey_override_in_the_example_config_parses_and_validates() {
+        let example = include_str!("../config.example.toml");
+        let block: Vec<&str> = example
+            .lines()
+            .skip_while(|line| !line.contains("[[database.passkey]]"))
+            .take(3)
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect();
+        assert_eq!(block.len(), 3, "the example has its three lines");
+
+        let config = Config::parse(&with_passkey_prompt(&serving_passkeys(
+            "work",
+            &block.join("\n"),
+        )))
+        .expect("the example's override parses");
+
+        config
+            .validate(Path::new("config.toml"))
+            .expect("the example's override validates");
+        assert_eq!(
+            config.databases[0].passkey_confirm("git.example.org"),
+            Confirm::Once
+        );
     }
 }

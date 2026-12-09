@@ -1,6 +1,6 @@
 //! `passkeys`: the passkeys the unlocked databases hold and the entries
-//! skipped, found as `list` reads the databases, and how many each locked
-//! database held at its last unlock.
+//! skipped, found as `list` reads the databases, how a sign-in with each is
+//! approved, and how many each locked database held at its last unlock.
 
 use super::Api;
 use super::proto::{PasskeysReport, PasskeysRequest, ReadError, WirePasskey, WireSkippedPasskey};
@@ -19,12 +19,19 @@ impl Api {
             if !scan.found.is_empty() && !self.serves_passkeys(name) {
                 report.not_served.push(name.to_string());
             }
+            let config = self
+                .databases
+                .configs()
+                .iter()
+                .find(|config| config.name == name)
+                .expect("`read_covered` reads configured databases");
             report
                 .passkeys
                 .extend(scan.found.into_iter().map(|found| WirePasskey {
                     db: name.to_string(),
                     entry: found.passkey.entry,
                     site: found.passkey.shown_relying_party().map(str::to_owned),
+                    confirm: config.passkey_confirm(found.passkey.relying_party()),
                     account: found.passkey.account,
                     title: found.passkey.title,
                     algorithm: found.algorithm.to_string(),
@@ -63,6 +70,7 @@ mod tests {
 
     use super::*;
     use crate::clock::Moment;
+    use crate::config::Confirm;
     use crate::databases::testing::TestEntry;
     use crate::frontends::control::testing::{Fixture, fixture, fixture_of, fixture_with};
     use crate::passkeys::testing::{self, Armour, passkey_entry};
@@ -361,5 +369,68 @@ mod tests {
             })
         );
         assert!(!fx.databases.any_unlocked());
+    }
+
+    /// Each passkey carries how a sign-in with it is approved: its site's
+    /// override in its own database, and `"always"` where there is none, in a
+    /// database that doesn't serve passkeys too, and whatever another database
+    /// says of the same site. A passkey whose site is protected, and so left out
+    /// of the report, has its site's override all the same.
+    #[test]
+    fn each_passkey_says_how_a_sign_in_with_it_is_approved() {
+        let fx = fixture_of(
+            "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n\n\
+             [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"once\"\n\n\
+             [[database.passkey]]\nrelying_party = \"never.example\"\nconfirm = \"never\"\n\n\
+             [[database.passkey]]\nrelying_party = \"hidden.example\"\nconfirm = \"never\"\n\n\
+             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\n\
+             [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"never\"\n\n\
+             [[database]]\nname = \"spare\"\npath = \"c.kdbx\"\n",
+        );
+        let hidden = TestEntry::new("Hidden")
+            .protected_field("KPEX_PASSKEY_RELYING_PARTY", "hidden.example")
+            .protected_field(
+                "KPEX_PASSKEY_CREDENTIAL_ID",
+                &testing::id_text(testing::CREDENTIAL_ID),
+            )
+            .protected_field(
+                "KPEX_PASSKEY_USER_HANDLE",
+                &testing::id_text(testing::USER_HANDLE),
+            )
+            .protected_field("KPEX_PASSKEY_PRIVATE_KEY_PEM", &es256_key());
+        let one = |site: &str| passkey_entry("Site", site, &es256_key());
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                one("plain.example"),
+                one("once.example"),
+                one("never.example"),
+                hidden,
+            ],
+        );
+        fx.databases
+            .install_for_test("work", vec![one("once.example"), one("never.example")]);
+        fx.databases
+            .install_for_test("spare", vec![one("never.example")]);
+
+        let report = passkeys_of(&fx, None).expect("scanned");
+
+        let confirms: Vec<_> = report
+            .passkeys
+            .iter()
+            .map(|p| (p.db.as_str(), p.site.as_deref(), p.confirm))
+            .collect();
+        assert_eq!(
+            confirms,
+            [
+                ("personal", Some("plain.example"), Confirm::Always),
+                ("personal", Some("once.example"), Confirm::Once),
+                ("personal", Some("never.example"), Confirm::Never),
+                ("personal", None, Confirm::Never),
+                ("work", Some("once.example"), Confirm::Never),
+                ("work", Some("never.example"), Confirm::Always),
+                ("spare", Some("never.example"), Confirm::Always),
+            ]
+        );
     }
 }

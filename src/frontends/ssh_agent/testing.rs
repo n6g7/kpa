@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use super::wire::SessionBind;
 use super::{Agent, SshState};
 use crate::authn::Requester;
-use crate::config::{DatabaseConfig, SshKeyConfig, SshKeyConfirm};
+use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::paths::Paths;
@@ -253,15 +253,11 @@ impl Fixture {
 
     /// One database, `personal`, serving `key` as `github` under `confirm`,
     /// unlocked.
-    pub(super) fn unlocked(key: &PrivateKey, confirm: SshKeyConfirm) -> Fixture {
+    pub(super) fn unlocked(key: &PrivateKey, confirm: Confirm) -> Fixture {
         Fixture::unlocked_with(key, confirm, Options::default())
     }
 
-    pub(super) fn unlocked_with(
-        key: &PrivateKey,
-        confirm: SshKeyConfirm,
-        options: Options,
-    ) -> Fixture {
+    pub(super) fn unlocked_with(key: &PrivateKey, confirm: Confirm, options: Options) -> Fixture {
         let fixture = Fixture::new(vec![serving(key, confirm)], options);
         fixture.unlock(key);
         fixture
@@ -270,15 +266,11 @@ impl Fixture {
     /// As [`Fixture::unlocked`], but locked as an earlier unlock leaves it:
     /// the cache lists `key`, and an unlock prompt that is answered with the
     /// right password opens the database with `key` in it.
-    pub(super) fn locked(key: &PrivateKey, confirm: SshKeyConfirm) -> Fixture {
+    pub(super) fn locked(key: &PrivateKey, confirm: Confirm) -> Fixture {
         Fixture::locked_with(key, confirm, Options::default())
     }
 
-    pub(super) fn locked_with(
-        key: &PrivateKey,
-        confirm: SshKeyConfirm,
-        options: Options,
-    ) -> Fixture {
+    pub(super) fn locked_with(key: &PrivateKey, confirm: Confirm, options: Options) -> Fixture {
         let fixture = Fixture::new(vec![serving(key, confirm)], options);
         let cache = fixture.cache_dir().expect("a fixture with a cache");
         keys::write_cache(&cache, "personal", &[key.public_key().clone()]).expect("write cache");
@@ -364,7 +356,7 @@ fn cache_under(dir: &tempfile::TempDir) -> Option<PathBuf> {
 }
 
 /// `personal`, serving `key` as `github` under `confirm`.
-pub(super) fn serving(key: &PrivateKey, confirm: SshKeyConfirm) -> DatabaseConfig {
+pub(super) fn serving(key: &PrivateKey, confirm: Confirm) -> DatabaseConfig {
     let settings = SshKeyConfig {
         fingerprint: key.public_key().fingerprint(HashAlg::Sha256),
         name: None,

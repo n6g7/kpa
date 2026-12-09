@@ -24,6 +24,8 @@ mod search;
 mod testing;
 mod unlock;
 
+pub use passkeys::PasskeyApprovals;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -56,6 +58,9 @@ pub struct Api {
     passkey_prompt: Arc<Prompt<usize>>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
+    /// The passkeys the user approved under `confirm = "once"`, which `daemon`
+    /// registers to hear of every lock.
+    passkey_approvals: Arc<PasskeyApprovals>,
 }
 
 impl Api {
@@ -65,6 +70,7 @@ impl Api {
         screen_unlock: Arc<Prompt<Zeroizing<String>>>,
         passkey_prompt: Arc<Prompt<usize>>,
         passkey_cache: Arc<HashCache>,
+        passkey_approvals: Arc<PasskeyApprovals>,
     ) -> Api {
         Api {
             databases,
@@ -72,6 +78,7 @@ impl Api {
             screen_unlock,
             passkey_prompt,
             passkey_cache,
+            passkey_approvals,
         }
     }
 

@@ -132,7 +132,7 @@ mod tests {
     use ssh_key::{HashAlg, PrivateKey, PublicKey};
 
     use super::*;
-    use crate::config::{SshKeyConfig, SshKeyConfirm};
+    use crate::config::{Confirm, SshKeyConfig};
     use crate::frontends::ssh_agent::testing::{Fixture, Options, outside, requester, serving};
     use crate::ssh::approvals::{Scope, SignatureApproval};
     use crate::ssh::testing::{database, key_entry, requested, served, test_key};
@@ -145,7 +145,7 @@ mod tests {
         SshKeyConfig {
             fingerprint: public_key.fingerprint(HashAlg::Sha256),
             name: None,
-            confirm: SshKeyConfirm::default(),
+            confirm: Confirm::Once,
             forwarded: true,
             serve: false,
         }
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn a_key_that_needs_approval_says_so_to_a_requester_outside_the_desktop() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Once);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
 
         assert_eq!(
             comment(&fx, &outside()),
@@ -382,7 +382,7 @@ mod tests {
             remember: false,
         };
         for (window, hinted) in [(Duration::from_secs(3600), false), (Duration::ZERO, true)] {
-            let fx = Fixture::unlocked(&key, SshKeyConfirm::Always);
+            let fx = Fixture::unlocked(&key, Confirm::Always);
             {
                 let open = fx.databases.open("personal").expect("unlocked");
                 fx.approvals
@@ -403,14 +403,14 @@ mod tests {
     #[test]
     fn a_key_that_needs_nothing_has_no_hint() {
         let key = test_key(1);
-        let fx = Fixture::unlocked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
         assert_eq!(comment(&fx, &outside()), "github");
     }
 
     #[test]
     fn a_locked_databases_key_says_to_unlock_it() {
         let key = test_key(1);
-        let fx = Fixture::locked(&key, SshKeyConfirm::Never);
+        let fx = Fixture::locked(&key, Confirm::Never);
 
         assert!(
             comment(&fx, &outside()).ends_with(" (locked: kpa unlock personal)"),
@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn a_forwarded_connection_gets_no_hint() {
         let key = test_key(1);
-        let fx = Fixture::new(vec![serving(&key, SshKeyConfirm::Once)], Options::default());
+        let fx = Fixture::new(vec![serving(&key, Confirm::Once)], Options::default());
         fx.unlock(&key);
 
         let listed = fx.agent.identities(&forwarded(), &outside());

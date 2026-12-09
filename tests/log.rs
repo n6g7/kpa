@@ -425,6 +425,209 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
     }
 }
 
+/// A passkey sign-in that asked nothing is logged at `info` with the setting
+/// that said so, and one the user approved says it was approved on screen, a
+/// `"once"` one included. So does one that asked nothing after an unlock the
+/// sign-in raised: the password approved nothing, and `"never"` says so. Never
+/// the account, the entry's title, a credential id or a user handle.
+#[test]
+fn a_passkey_sign_in_that_asked_nothing_is_logged_with_the_confirm_that_said_so() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use kpa::config::Confirm;
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let passkeys = [
+        passkey("ACCOUNT-NEVER", "never.example", "ID-NEVER"),
+        passkey("ACCOUNT-ONCE", "once.example", "ID-ONCE"),
+    ];
+    let setup = Setup::locked_confirming(
+        &passkeys,
+        &[passkey("ACCOUNT-WORK", "work.example", "ID-WORK")],
+        &[],
+        &[
+            ("personal", "never.example", Confirm::Never),
+            ("personal", "once.example", Confirm::Once),
+            ("work", "work.example", Confirm::Never),
+        ],
+    );
+    let origin = |site: &str| format!("https://{site}");
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        setup.answer("Allow");
+        for site in ["never.example", "once.example", "once.example"] {
+            assert_eq!(setup.sign_in(&origin(site), site, &[])["ok"], true);
+        }
+        // Locked, `work` is unlocked on demand, and then signed with at once.
+        setup.lock("work");
+        assert_eq!(
+            setup.sign_in(&origin("work.example"), "work.example", &[])["ok"],
+            true
+        );
+    });
+
+    let signed: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey sign-in signed"))
+        .collect();
+    assert_eq!(signed.len(), 4, "{log}");
+    for (line, words) in signed.iter().zip([
+        "never.example in \"personal\", not asked (confirm = \"never\")",
+        "once.example in \"personal\", approved on screen",
+        "once.example in \"personal\", not asked (confirm = \"once\")",
+        "work.example in \"work\", not asked (confirm = \"never\")",
+    ]) {
+        assert!(line.contains(" INFO  "), "{line}");
+        assert!(
+            line.ends_with(&format!("passkey sign-in signed: {words}")),
+            "{line}"
+        );
+    }
+    for secret in [
+        "ACCOUNT-NEVER",
+        "ACCOUNT-ONCE",
+        "ACCOUNT-WORK",
+        "Entry of",
+        "ID-NEVER",
+        "ID-ONCE",
+        "ID-WORK",
+        "user-handle",
+        &URL_SAFE_NO_PAD.encode("ID-NEVER"),
+        &URL_SAFE_NO_PAD.encode("ID-ONCE"),
+        &URL_SAFE_NO_PAD.encode(passkeys[0].user_handle()),
+        &URL_SAFE_NO_PAD.encode(passkeys[1].user_handle()),
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
+/// An override that matches no passkey kpa can sign with is a warning at each
+/// unlock of its database: the site as the config names it and the database,
+/// nothing of the vault. One that matches isn't, and neither is a database that
+/// has none.
+#[test]
+fn an_override_that_matches_no_passkey_is_a_warning_at_each_unlock() {
+    use common::passkeys::{Algorithm, Passkey, Setup};
+    use kpa::config::Confirm;
+
+    let passkey = |account, site, id| Passkey {
+        account,
+        site,
+        id,
+        algorithm: Algorithm::Es256,
+        flags: None,
+    };
+    let setup = Setup::locked_confirming(
+        &[
+            passkey("ACCOUNT-OF-A-PASSKEY", "github.com", "ID-OF-A-PASSKEY"),
+            // Not a host name in lower case: kpa can't sign with it.
+            passkey("ACCOUNT-OF-A-SKIPPED", "Skipped.Example", "ID-OF-A-SKIPPED"),
+        ],
+        &[passkey("ACCOUNT-AT-WORK", "work.example", "ID-AT-WORK")],
+        &[],
+        &[
+            ("personal", "github.com", Confirm::Never),
+            ("personal", "git.example.org", Confirm::Once),
+            ("personal", "skipped.example", Confirm::Never),
+            ("work", "work.example", Confirm::Once),
+        ],
+    );
+    let log = capture_stderr(|| {
+        setup.unlock_all();
+        setup.lock("personal");
+        setup.daemon.unlock("personal");
+    });
+
+    let warnings: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("[[database.passkey]]"))
+        .collect();
+    // Two unlocks of `personal`, and two of its overrides match nothing.
+    assert_eq!(warnings.len(), 4, "{log}");
+    for site in ["git.example.org", "skipped.example"] {
+        let line = format!(
+            " WARN  passkey scan: [[database.passkey]] for \"{site}\" in \"personal\" matches \
+             no passkey kpa can sign with"
+        );
+        assert_eq!(
+            warnings.iter().filter(|w| w.ends_with(&line)).count(),
+            2,
+            "{site}: {log}"
+        );
+    }
+    for secret in [
+        "ACCOUNT-OF-A-PASSKEY",
+        "ACCOUNT-OF-A-SKIPPED",
+        "ACCOUNT-AT-WORK",
+        "ID-OF-A-PASSKEY",
+        "ID-OF-A-SKIPPED",
+        "ID-AT-WORK",
+        "Skipped.Example",
+    ] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
+/// With no cache directory nothing is written, and the warning is said all the
+/// same: the scan that finds it is not the cache's to skip.
+#[test]
+fn without_a_cache_directory_an_override_that_matches_nothing_is_still_a_warning() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use common::passkeys::{Algorithm, Passkey, write_passkeys_db};
+    use kpa::databases::{Begin, Databases};
+    use kpa::passkeys::HashCache;
+    use zeroize::Zeroizing;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("personal.kdbx");
+    write_passkeys_db(
+        &path,
+        &[Passkey {
+            account: "alice",
+            site: "github.com",
+            id: "id-alice",
+            algorithm: Algorithm::Es256,
+            flags: None,
+        }],
+    );
+    let config = kpa::config::Config::parse(&format!(
+        "[[database]]\nname = \"personal\"\npath = {:?}\nserve_passkeys = true\n\n\
+         [[database.passkey]]\nrelying_party = \"github.com\"\n\n\
+         [[database.passkey]]\nrelying_party = \"git.example.org\"\n",
+        path.display().to_string()
+    ))
+    .expect("valid config");
+    let mut databases = Databases::new(config.databases, Duration::from_secs(3600));
+    databases.observe(Arc::new(HashCache::new(&kpa::paths::Paths::default())));
+
+    let log = capture_stderr(|| {
+        let Ok(Begin::Started(unlocking)) = databases.begin_unlock("personal") else {
+            panic!("expected to start an unlock");
+        };
+        unlocking
+            .finish(Some(&Zeroizing::new(common::PASSWORD.to_string())))
+            .expect("unlocked");
+    });
+
+    assert!(
+        log.contains(
+            " WARN  passkey scan: [[database.passkey]] for \"git.example.org\" in \"personal\" \
+             matches no passkey kpa can sign with"
+        ),
+        "{log}"
+    );
+    assert!(!log.contains("\"github.com\""), "{log}");
+}
+
 /// What the capture holds so far: stderr is the capture's file while a body
 /// runs, and reading it again from `/proc` shows what has been written to it.
 fn logged_so_far() -> String {

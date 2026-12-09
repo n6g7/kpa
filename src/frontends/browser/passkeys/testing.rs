@@ -3,12 +3,14 @@
 
 use super::candidates::Candidate;
 use crate::cancel::CancelToken;
+use crate::config::Confirm;
 use crate::databases::Databases;
 use crate::frontends::browser::testing::passkey_entry;
 use crate::passkeys::{self, Algorithm};
 
 /// A candidate in the database `db`, whose account is `account`, for
-/// `example.org`, with `unlock` as the token of its database's unlock. It has
+/// `example.org`, with `unlock` as the token of its database's unlock, whose
+/// site has no `confirm` of its own and which nobody approved earlier. It has
 /// no database behind it: it only stands for one.
 pub(super) fn candidate(db: &str, account: &str, unlock: &CancelToken) -> Candidate {
     let databases = Databases::with_entries_for_test(vec![passkey_entry(
@@ -23,5 +25,7 @@ pub(super) fn candidate(db: &str, account: &str, unlock: &CancelToken) -> Candid
         db: db.to_string(),
         unlock: unlock.clone(),
         passkey: found.remove(0),
+        confirm: Confirm::Always,
+        approved_earlier: false,
     }
 }

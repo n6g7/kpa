@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config::Confirm;
+
 /// What `{"op":"passkeys", ...}` carries; `Op::Passkeys` wraps it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PasskeysRequest {
@@ -63,6 +65,17 @@ pub struct WirePasskey {
     pub title: Option<String>,
     /// What the key signs with: `ES256`, `EdDSA` or `RS256`.
     pub algorithm: String,
+    /// How a sign-in with it is approved: the `confirm` of its site's
+    /// `[[database.passkey]]` in its database, `"always"` where there is none,
+    /// as it is for a database that doesn't set `serve_passkeys`, which can
+    /// have none. A report without one says `"always"`, which is what a daemon
+    /// that sends none applies, whatever the config's default is.
+    #[serde(default = "always")]
+    pub confirm: Confirm,
+}
+
+fn always() -> Confirm {
+    Confirm::Always
 }
 
 /// One entry that holds a passkey and is not served.

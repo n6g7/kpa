@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock::{self, Source};
-use crate::frontends::browser;
+use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::frontends::tray::{self, Tray};
@@ -71,10 +71,11 @@ pub struct Daemon {
 }
 
 /// Builds the core with its observers registered, in this order: what holds
-/// a secret (the clipboard offer, the approvals, the agent's keys), then
-/// `sleep_hold`, so that when a suspend's lock has let the sleep delay go,
-/// every offer has ended and every private key is gone, then the passkey
-/// cache's and the tray's, which hold nothing.
+/// a secret or an approval (the clipboard offer, the SSH approvals, the
+/// passkey approvals, the agent's keys), then `sleep_hold`, so that when a
+/// suspend's lock has let the sleep delay go, every offer has ended and every
+/// private key is gone, then the passkey cache's and the tray's, which hold
+/// nothing.
 ///
 /// The tray comes beside the daemon, not in it: it runs once, on a thread of
 /// its own, and holds the receiving end of a channel, which a daemon shared
@@ -94,10 +95,12 @@ pub fn build(
         config.ssh_agent.backoff,
     ));
     let passkey_cache = Arc::new(HashCache::new(&paths));
+    let passkey_approvals = Arc::new(PasskeyApprovals::new());
     let (changed, wake) = mpsc::channel();
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(copies.clone());
     databases.observe(approvals.clone());
+    databases.observe(passkey_approvals.clone());
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
     databases.observe(passkey_cache.clone());
@@ -138,6 +141,7 @@ pub fn build(
         Arc::clone(&screen_unlock),
         passkey_prompt,
         passkey_cache,
+        passkey_approvals,
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use kpa::config::Confirm;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use signature::Verifier as _;
@@ -250,6 +251,38 @@ impl Setup {
         settings: &str,
         on_desktop: bool,
     ) -> Setup {
+        Setup::built(
+            top_level,
+            personal,
+            work,
+            private,
+            settings,
+            on_desktop,
+            &[],
+        )
+    }
+
+    /// Like `locked`, with `[[database.passkey]]` overrides: for each
+    /// `(database, site, confirm)`, the passkeys of `site` in that database are
+    /// approved as `confirm` says.
+    pub fn locked_confirming(
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        confirms: &[(&str, &str, Confirm)],
+    ) -> Setup {
+        Setup::built("", personal, work, private, "", true, confirms)
+    }
+
+    fn built(
+        top_level: &str,
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        settings: &str,
+        on_desktop: bool,
+        confirms: &[(&str, &str, Confirm)],
+    ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
         std::fs::create_dir(dir.path().join("unlock")).expect("the unlock program's directory");
@@ -272,8 +305,17 @@ impl Setup {
             format!("confirm_prompt = [\"/bin/sh\", \"-c\", {program:?}]\n")
         };
         let database = |name: &str, extra: &str| {
+            let overrides: String = confirms
+                .iter()
+                .filter(|(database, _, _)| *database == name)
+                .map(|(_, site, confirm)| {
+                    format!(
+                        "\n[[database.passkey]]\nrelying_party = {site:?}\nconfirm = \"{confirm}\"\n"
+                    )
+                })
+                .collect();
             format!(
-                "[[database]]\nname = {name:?}\npath = {:?}\n{extra}\n",
+                "[[database]]\nname = {name:?}\npath = {:?}\n{extra}\n{overrides}\n",
                 path(name).display().to_string()
             )
         };

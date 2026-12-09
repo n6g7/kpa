@@ -226,6 +226,7 @@ mod tests {
             serve_passkeys: false,
             serve_logins: true,
             ssh_keys: Vec::new(),
+            passkeys: Vec::new(),
         }
     }
 

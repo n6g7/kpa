@@ -1422,11 +1422,18 @@ mod passkeys {
     use super::{InProcessDaemon, common};
 
     fn daemon() -> InProcessDaemon {
+        daemon_with("")
+    }
+
+    /// The daemon of [`daemon`], with `overrides` as `[[database.passkey]]`
+    /// tables under `personal`.
+    fn daemon_with(overrides: &str) -> InProcessDaemon {
         let passkeys = common::passkeys_db().display().to_string();
         let other = common::password_db().display().to_string();
         InProcessDaemon::start(&format!(
             "password_prompt = [\"/bin/sh\", \"-c\", \"printf {password}\"]\n\n\
              [[database]]\nname = \"personal\"\npath = \"{passkeys}\"\nserve_passkeys = true\n\n\
+             {overrides}\n\
              [[database]]\nname = \"work\"\npath = \"{passkeys}\"\n\n\
              [[database]]\nname = \"archive\"\npath = \"{other}\"\n",
             password = common::PASSWORD,
@@ -1669,13 +1676,23 @@ mod passkeys {
             brief.contains("Locked, not scanned: work, archive (`kpa unlock <database>` first)"),
             "{brief}"
         );
-        assert!(!brief.contains("ALGORITHM"), "{brief}");
+        assert!(
+            !brief.contains("ALGORITHM") && !brief.contains("CONFIRM"),
+            "{brief}"
+        );
 
         let full = stdout(&kpa(&daemon, &["passkeys", "--full"]));
         let header = full.lines().next().expect("a header");
         assert_eq!(
             header.split_whitespace().collect::<Vec<_>>(),
-            ["SITE", "ACCOUNT", "DATABASE", "TITLE", "ALGORITHM"]
+            [
+                "SITE",
+                "ACCOUNT",
+                "DATABASE",
+                "TITLE",
+                "ALGORITHM",
+                "CONFIRM"
+            ]
         );
         let github = full
             .lines()
@@ -1683,7 +1700,115 @@ mod passkeys {
             .expect("the GitHub row");
         assert_eq!(
             github.split_whitespace().collect::<Vec<_>>(),
-            ["github.com", "alice", "personal", "GitHub", "ES256"]
+            [
+                "github.com",
+                "alice",
+                "personal",
+                "GitHub",
+                "ES256",
+                "always"
+            ]
+        );
+    }
+
+    /// A passkey says how a sign-in with it is approved, as its site's override
+    /// in its own database says, and `"always"` where none does: in another
+    /// database that holds the same passkey, too.
+    #[test]
+    fn a_passkey_says_how_a_sign_in_with_it_is_approved() {
+        let daemon = daemon_with(
+            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\n\
+             [[database.passkey]]\nrelying_party = \"git.example.org\"\nconfirm = \"never\"\n\n",
+        );
+        for name in ["personal", "work"] {
+            assert_eq!(daemon.run(&["unlock", name])["ok"], true);
+        }
+
+        let response = daemon.run(&["passkeys"]);
+
+        let confirm_of = |db: &str, site: &str| {
+            response["passkeys"]
+                .as_array()
+                .expect("passkeys")
+                .iter()
+                .find(|passkey| passkey["db"] == db && passkey["site"] == site)
+                .unwrap_or_else(|| panic!("no {site} in {db}: {response}"))["confirm"]
+                .clone()
+        };
+        assert_eq!(confirm_of("personal", "github.com"), "once");
+        assert_eq!(confirm_of("personal", "git.example.org"), "never");
+        assert_eq!(confirm_of("personal", "mail.example.net"), "always");
+        // `work` doesn't serve passkeys, and can't have an override.
+        assert_eq!(confirm_of("work", "github.com"), "always");
+        assert_eq!(confirm_of("work", "git.example.org"), "always");
+        for passkey in response["passkeys"].as_array().expect("passkeys") {
+            assert!(passkey.get("confirm").is_some(), "{passkey}");
+        }
+
+        let full = stdout(&kpa(&daemon, &["passkeys", "--full"]));
+        let row = |site: &str, db: &str| {
+            full.lines()
+                .map(|line| line.split_whitespace().collect::<Vec<_>>())
+                .find(|cells| cells.first() == Some(&site) && cells.get(2) == Some(&db))
+                .unwrap_or_else(|| panic!("no {site} in {db}: {full}"))
+        };
+        assert_eq!(row("github.com", "personal").last(), Some(&"once"));
+        assert_eq!(row("git.example.org", "personal").last(), Some(&"never"));
+        assert_eq!(row("github.com", "work").last(), Some(&"always"));
+    }
+
+    /// `--toml` prints the blocks to paste under a database, with the `confirm`
+    /// in force: pasted, they are a config that gives it back. A passkey whose
+    /// site is protected is counted and not named, and `--toml` is not for
+    /// `--json`.
+    #[test]
+    fn toml_prints_the_blocks_to_paste_into_the_config() {
+        let daemon = daemon_with(
+            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\n",
+        );
+        for name in ["personal", "work"] {
+            assert_eq!(daemon.run(&["unlock", name])["ok"], true);
+        }
+
+        let text = stdout(&kpa(&daemon, &["passkeys", "--toml"]));
+
+        let personal = text
+            .split("# Paste under [[database]] ")
+            .find(|group| group.starts_with("personal:\n"))
+            .unwrap_or_else(|| panic!("no group for personal: {text}"));
+        assert!(
+            personal.contains("# 1 passkey whose site id is marked protected is not listed"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "# Paste under [[database]] work, which must set serve_passkeys = true:\n"
+            ),
+            "{text}"
+        );
+        let pasted = format!(
+            "[passkeys]\nconfirm_prompt = [\"x\"]\n\n\
+             [[database]]\nname = \"personal\"\npath = \"/p.kdbx\"\nserve_passkeys = true\n\n\
+             {}",
+            personal.lines().skip(1).collect::<Vec<_>>().join("\n")
+        );
+        let config = kpa::config::Config::parse(&pasted).expect("the blocks parse");
+        let personal = &config.databases[0];
+        assert_eq!(personal.passkeys.len(), 3, "{pasted}");
+        use kpa::config::Confirm;
+        assert_eq!(personal.passkey_confirm("github.com"), Confirm::Once);
+        assert_eq!(personal.passkey_confirm("git.example.org"), Confirm::Always);
+        assert_eq!(
+            personal.passkey_confirm("mail.example.net"),
+            Confirm::Always
+        );
+
+        let refused = kpa(&daemon, &["passkeys", "--toml", "--json"]);
+        assert!(!refused.status.success());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("--toml"),
+            "{}",
+            String::from_utf8_lossy(&refused.stderr)
         );
     }
 
