@@ -1857,13 +1857,13 @@ installed. kpa doesn't support them.
 | Pressing a site's "sign in with a passkey" button, for a site kpa holds a passkey for | kpa asks on screen, `Approve sign-in to example.com as "alice"?`. Allow signs the page in; Deny is the error a declined request gets |
 | The same, for a site with `confirm = "once"`, after its first approval in this unlock | The page is signed in with no prompt, until the database locks |
 | The same, for a site with `confirm = "never"` | The page is signed in with no prompt. kpa asks only if the site has another account in an unlocked database, or a passkey in a locked one |
+| The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above, unless the site's `confirm` says it needs none. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
+| The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
 | Opening the login page of a site with `autofill = true`, in a tab in front | kpa asks as for the site's button: `Approve sign-in to example.com as "alice"?`. Allow signs the page in. Deny leaves it waiting for the browser's own passkeys or a password, and kpa doesn't ask again until the page is loaded again |
 | The same, with `confirm = "never"`, or `"once"` after its first approval in this unlock | The page signs in as it opens, with no prompt |
 | The same, in a tab in the background | Nothing, until the tab is in front |
 | The same, with the passkey in a locked database | kpa asks for its password, `Unlock database work to sign in to example.com?`, then as above; dismissing the prompt leaves the page with the browser |
 | Opening the login page of a site without `autofill` | Nothing from kpa: the browser's own passkeys are offered |
-| The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above, unless the site's `confirm` says it needs none. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
-| The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
 | Turning passkeys off, or taking the permissions back in the browser | The scripts are unregistered, and the pages that are open leave their requests to the browser |
 | An `http` page of a site saved as `https` | No login is offered |
 | Screen locked, or the browser outside the desktop | The popup says kpa can't fill here |
