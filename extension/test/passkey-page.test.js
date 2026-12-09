@@ -767,6 +767,8 @@ test('a page that waits has the browser\'s own request at once, as it asked, and
   assert.equal(page.browser.calls.length, 1, 'called once, with no wait for the focus');
   assert.equal(page.browser.calls[0].self, page.credentials);
   assert.equal(page.browser.calls[0].args.length, 1);
+  assert.deepEqual(page.relay.requests, [], 'kpa is offered it a task later');
+  await page.advance(0);
   assert.deepEqual(page.relay.requests, [{
     id: 1,
     challenge: 'AQID',
@@ -826,6 +828,7 @@ test('an assertion from kpa settles the promise with the credential, and ends th
   const page = loadPage();
   const held = holdBrowser(page);
   const pending = page.credentials.get(conditional());
+  await page.advance(0);
 
   page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
   const credential = await pending;
@@ -853,6 +856,7 @@ test('the browser answering first is the page\'s answer, as it gives it, and kpa
     const page = loadPage();
     const held = holdBrowser(page);
     const pending = page.credentials.get(conditional());
+    await page.advance(0);
 
     settle_(held);
     await check(pending);
@@ -871,6 +875,7 @@ test('the page\'s signal aborting rejects with its reason, ends both requests, a
   const held = holdBrowser(page);
   const controller = new AbortController();
   const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+  await page.advance(0);
   const reason = new Error('the page changed its mind');
 
   controller.abort(reason);
@@ -887,6 +892,7 @@ test('the page\'s signal aborting rejects with its reason, ends both requests, a
   holdBrowser(plain);
   const other = new AbortController();
   const aborted = plain.credentials.get(conditional({}, { signal: other.signal }));
+  await plain.advance(0);
   other.abort();
   await assert.rejects(aborted, { name: 'AbortError' });
 });
@@ -904,6 +910,7 @@ test('the page\'s timeout is not used: there is no timer, and the request waits'
   const page = loadPage();
   holdBrowser(page);
   const pending = page.credentials.get(conditional({ timeout: 1000 }));
+  await page.advance(0);
   assert.equal(page.timers(), 0);
   await page.advance(24 * 3600 * 1000);
   assert.deepEqual(await stateOf(pending), {});
@@ -935,6 +942,7 @@ test('nothing of kpa\'s but an assertion settles it: a refusal or anything else 
     const page = loadPage();
     const held = holdBrowser(page);
     const pending = page.credentials.get(conditional());
+    await page.advance(0);
 
     page.relay.answer(answer);
 
@@ -951,6 +959,7 @@ test('an answer for another request, or in no form, is not a page that waits\'s'
   const page = loadPage();
   holdBrowser(page);
   const pending = page.credentials.get(conditional());
+  await page.advance(0);
   page.relay.answer({ outcome: 'signed', assertion: ASSERTION }, 99);
   for (const detail of ['x', 'null', '7', '"signed"', '{}']) {
     page.window.dispatchEvent(new CustomEvent(ANSWER, { detail }));
@@ -964,6 +973,7 @@ test('the three ends settle the promise once, whichever comes first or together'
   const held = holdBrowser(page);
   const controller = new AbortController();
   const pending = page.credentials.get(conditional({}, { signal: controller.signal }));
+  await page.advance(0);
 
   page.relay.answer({ outcome: 'signed', assertion: ASSERTION });
   controller.abort();
@@ -978,6 +988,7 @@ test('a page that waits and a button\'s request are numbered together, and each 
   const page = loadPage();
   holdBrowser(page);
   const waiting = page.credentials.get(conditional());
+  await page.advance(0);
   const button = page.credentials.get(publicKey());
   assert.deepEqual(page.relay.requests.map((request) => request.id), [1, 2]);
   assert.equal('waiting' in page.relay.requests[1], false, 'a button\'s request is as it was');
@@ -991,3 +1002,35 @@ test('what the page asks a browser before it waits for a passkey is the browser\
   assert.equal(page.PublicKeyCredential.isConditionalMediationAvailable, page.features.isConditionalMediationAvailable);
   assert.equal(page.PublicKeyCredential.getClientCapabilities, page.features.getClientCapabilities);
 });
+
+test('a request the browser ends in the task it was made in is never offered to kpa, and no end is sent', async () => {
+  const page = loadPage();
+  const held = holdBrowser(page);
+  const pending = page.credentials.get(conditional());
+  pending.catch(() => {});
+
+  held.reject(new DOMException('A request is already pending.', 'OperationError'));
+  await settle();
+  await page.advance(0);
+
+  await assert.rejects(pending, { name: 'OperationError' });
+  assert.deepEqual(page.relay.requests, []);
+  assert.deepEqual(page.relay.cancels, []);
+  assert.equal(page.timers(), 0, 'and the offer is not left to come');
+});
+
+test('a request the browser ends after it was offered tells the relay, which ends it with kpa', async () => {
+  const page = loadPage();
+  const held = holdBrowser(page);
+  const pending = page.credentials.get(conditional());
+  pending.catch(() => {});
+  await page.advance(0);
+
+  held.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  await settle();
+
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(page.relay.requests.length, 1);
+  assert.deepEqual(page.relay.cancels, [{ id: 1 }]);
+});
+

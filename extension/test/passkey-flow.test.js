@@ -53,7 +53,14 @@ function connection(background, sender) {
 // A page at `PAGE` with the extension's scripts in it and passkeys turned on.
 // `visible` and `focused` are what the document says of itself, which
 // `bringToFront` changes as a browser does when the user comes back to the tab.
-async function load({ passkeysOn = true, focused = true, visible = true } = {}) {
+// `engine` is what the browser does with a second conditional `get` while one is
+// pending: `firefox` aborts the first, in the call, as Firefox does; `chromium`
+// refuses the second with an `OperationError`, at once, and `late` after
+// `LATE_MS`, as Chromium has taken longer than a task to; any other lets both
+// wait, which no browser does.
+async function load({
+  passkeysOn = true, focused = true, visible = true, engine = 'both-wait',
+} = {}) {
   const background = loadBackground({ 3: PAGE });
   background.chrome.granted = true;
   background.chrome.settings.badge = false;
@@ -64,8 +71,9 @@ async function load({ passkeysOn = true, focused = true, visible = true } = {}) 
   window.location = { origin: 'https://github.com' };
   window.origin = 'https://github.com';
   window.parent = window;
-  window.setTimeout = setTimeout;
-  window.clearTimeout = clearTimeout;
+  // A timer of no delay is a task of its own, which a `settle` passes.
+  window.setTimeout = (fn, ms, ...rest) => (ms === 0 ? setImmediate(fn) : setTimeout(fn, ms, ...rest));
+  window.clearTimeout = (timer) => (timer && timer.constructor.name === 'Immediate' ? clearImmediate(timer) : clearTimeout(timer));
   // The listeners of `focus` and `visibilitychange`, called with events the
   // browser sends: a script can't make one.
   const front = { visible, focused };
@@ -92,13 +100,31 @@ async function load({ passkeysOn = true, focused = true, visible = true } = {}) 
   // The browser's own `get`: a request that waits stays up until it is ended
   // through the signal it was given, as the browsers' do.
   const browser = { calls: [], signals: [] };
+  let pending = null;
   class CredentialsContainer {
     get(request) {
       browser.calls.push([...arguments]);
       if (request && request.mediation === 'conditional') {
+        const refused = () => new DOMException('A request is already pending.', 'OperationError');
+        if (pending !== null && engine === 'chromium') {
+          return Promise.reject(refused());
+        }
+        if (pending !== null && engine === 'late') {
+          return new Promise((resolve, reject) => setTimeout(() => reject(refused()), LATE_MS));
+        }
+        if (pending !== null && engine === 'firefox') {
+          pending.reject(new DOMException('The operation was aborted.', 'AbortError'));
+        }
         return new Promise((resolve, reject) => {
+          const mine = { reject };
+          pending = mine;
           browser.signals.push(request.signal);
-          request.signal.addEventListener('abort', () => reject(request.signal.reason));
+          request.signal.addEventListener('abort', () => {
+            if (pending === mine) {
+              pending = null;
+            }
+            reject(request.signal.reason);
+          });
         });
       }
       return Promise.resolve('the browser\'s own');
@@ -155,6 +181,10 @@ async function load({ passkeysOn = true, focused = true, visible = true } = {}) 
     stop: () => messageListeners.forEach((fn) => fn({ type: 'stop-passkeys' }, { id: EXTENSION_ID })),
   };
 }
+
+// How long the browser takes to refuse a second request, in a test of one that
+// takes longer than a task.
+const LATE_MS = 20;
 
 const options = (extra = {}) => ({
   publicKey: { challenge: new Uint8Array([1, 2, 3]), rpId: 'github.com', ...extra },
@@ -480,3 +510,129 @@ test('a page that waits, with passkeys off or a relay told to stop, has the brow
   await settle();
   assert.equal(stopped.background.chrome.ports.length, 0);
 });
+
+// What a page that makes a second conditional `get` without ending the first is
+// answered, in each browser's way of treating the second.
+
+const SECOND = { challenge: new Uint8Array([4, 5, 6]) };
+
+test('in Firefox, which aborts the first, kpa is offered the second, once, and the page is signed in', async () => {
+  const page = await load({ engine: 'firefox' });
+  const first = page.credentials.get(conditional());
+  first.catch(() => {});
+
+  const second = page.credentials.get(conditional(SECOND));
+  await settle();
+
+  assert.equal(page.background.chrome.ports.length, 1, 'kpa was offered one request');
+  assert.equal(page.kpa().posted[0].challenge, 'BAUG', 'the second');
+  assert.equal(page.kpa().posted[0].waiting, true);
+  page.kpa().answer(ASSERTION);
+  assert.equal((await second).id, 'Y3JlZA');
+  await assert.rejects(first, { name: 'AbortError' });
+});
+
+test('in Firefox, a first request that kpa has is ended with it, and the second is offered', async () => {
+  const page = await load({ engine: 'firefox' });
+  const first = page.credentials.get(conditional());
+  first.catch(() => {});
+  await settle();
+  const firstPort = page.kpa();
+  assert.equal(page.background.chrome.ports.length, 1);
+  assert.equal(firstPort.disconnected, false);
+
+  const second = page.credentials.get(conditional(SECOND));
+  await settle();
+  assert.equal(firstPort.disconnected, true, 'kpa\'s prompt for the first ends');
+
+  await page.background.advance(500);
+  assert.equal(page.background.chrome.ports.length, 2, 'the live request is offered');
+  assert.equal(page.kpa().posted[0].challenge, 'BAUG');
+  page.kpa().answer(ASSERTION);
+  assert.equal((await second).id, 'Y3JlZA');
+});
+
+test('in Chromium, which refuses the second, kpa is offered the first, once, and the page is signed in', async () => {
+  for (const engine of ['chromium', 'late']) {
+    const page = await load({ engine });
+    const first = page.credentials.get(conditional());
+    const second = page.credentials.get(conditional(SECOND));
+    second.catch(() => {});
+
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, LATE_MS + 10));
+    await settle();
+
+    assert.equal(page.background.chrome.ports.length, 1, `${engine}: kpa was offered one request`);
+    assert.equal(page.kpa().posted[0].challenge, 'AQID', `${engine}: the first`);
+    assert.equal(page.kpa().disconnected, false, `${engine}: and it is still live`);
+    await assert.rejects(second, { name: 'OperationError' });
+    page.kpa().answer(ASSERTION);
+    assert.equal((await first).id, 'Y3JlZA', engine);
+  }
+});
+
+test('after a deny kpa isn\'t asked again, whether the browser aborts the first or refuses the second', async () => {
+  for (const engine of ['firefox', 'chromium', 'late']) {
+    const page = await load({ engine });
+    const first = page.credentials.get(conditional());
+    first.catch(() => {});
+    await settle();
+    page.kpa().answer({ v: 3, ok: false, error: 'refused' });
+    await settle();
+
+    const second = page.credentials.get(conditional(SECOND));
+    second.catch(() => {});
+    await settle();
+    await page.background.advance(500);
+    await new Promise((resolve) => setTimeout(resolve, LATE_MS + 10));
+    await settle();
+
+    assert.equal(page.background.chrome.ports.length, 1, `${engine}: kpa was asked once`);
+  }
+});
+
+test('a request that the page ends before kpa answers gives its turn back', async () => {
+  for (const engine of ['firefox', 'chromium']) {
+    const page = await load({ engine });
+    const controller = new AbortController();
+    const first = page.credentials.get(conditional({}, { signal: controller.signal }));
+    await settle();
+    assert.equal(page.background.chrome.ports.length, 1);
+
+    controller.abort();
+    await assert.rejects(first, { name: 'AbortError' });
+    const second = page.credentials.get(conditional(SECOND));
+    await settle();
+    await page.background.advance(500);
+
+    assert.equal(page.background.chrome.ports.length, 2, `${engine}: the next is offered`);
+    page.kpa().answer(ASSERTION);
+    assert.equal((await second).id, 'Y3JlZA', engine);
+  }
+});
+
+test('a tab that is busy answers a request that waits without asking kpa, and leaves the turn to the next', async () => {
+  const page = await load();
+  const other = page.background.connect(frameSender(3, PAGE, 0, PAGE));
+  other.send({ challenge: 'AQID', allow: [] });
+  await settle();
+  assert.equal(page.background.chrome.ports.length, 1, 'the tab has a request under way');
+  const first = page.credentials.get(conditional());
+  first.catch(() => {});
+  await settle();
+  assert.equal(page.background.chrome.ports.length, 1, 'the first is answered busy, and kpa is not asked');
+
+  other.close();
+  await settle();
+  const second = page.credentials.get(conditional(SECOND));
+  await settle();
+  await page.background.advance(500);
+
+  assert.equal(page.background.chrome.ports.length, 2, 'the next is offered');
+  assert.equal(page.kpa().posted[0].challenge, 'BAUG');
+  assert.equal(page.kpa().posted[0].waiting, true);
+  page.kpa().answer(ASSERTION);
+  assert.equal((await second).id, 'Y3JlZA');
+});
+

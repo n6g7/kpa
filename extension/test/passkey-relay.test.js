@@ -632,28 +632,28 @@ test('a held request ended by the page, by its going or by a stop never connects
   }
 });
 
-test('a request that waits is sent from a document once: the next is not taken, and a page that ended its request while it was held has not used its turn', async () => {
-  const relay = loadRelay();
-  relay.send(WAITING);
-  relay.background.connections[0].answer({ v: 3, ok: false, error: 'refused' });
-  relay.send({ ...WAITING, id: 2 });
-  assert.equal(relay.background.connections.length, 1, 'a `Deny` isn\'t asked again');
-  assert.equal(relay.watching(), 0);
-  assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'a button\'s request is another thing');
+test('kpa answers a document one request that waits: whatever the answer, the next is not sent', async () => {
+  const answers = [
+    { v: 3, ok: true, ...ASSERTION },
+    { v: 3, ok: false, error: 'refused' },
+    { v: 3, ok: false, error: 'not_found' },
+    { v: 3, ok: false, error: 'another_authenticator' },
+    { v: 3, ok: false, error: 'site_mismatch' },
+    { v: 3, ok: false, error: 'no_display' },
+    { v: 3, ok: false, error: 'version_mismatch' },
+    { v: 3, ok: false, error: 'too_large' },
+  ];
+  for (const answer of answers) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+    relay.background.connections[0].answer(answer);
 
-  const held = loadRelay({ visible: false, focused: false });
-  held.send(WAITING);
-  held.cancel(1);
-  held.send({ ...WAITING, id: 2 });
-  assert.equal(held.watching(), 2, 'its turn is still its own');
-  held.show();
-  held.focus();
-  held.focusEvent();
-  assert.equal(held.background.connections.length, 1);
-  held.background.connections[0].hangUp();
-  held.send({ ...WAITING, id: 3 });
-  assert.equal(held.background.connections.length, 1);
-  assert.equal(held.watching(), 0);
+    relay.send({ ...WAITING, id: 2 });
+
+    assert.equal(relay.background.connections.length, 1, `${JSON.stringify(answer)}: a \`Deny\` isn't asked again`);
+    assert.equal(relay.watching(), 0);
+    assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'a button\'s request is another thing');
+  }
 
   // Another document has a relay of its own, and so a turn of its own.
   const other = loadRelay();
@@ -661,7 +661,70 @@ test('a request that waits is sent from a document once: the next is not taken, 
   assert.equal(other.background.connections.length, 1);
 });
 
-test('a request that waits and can\'t be sent counts, and leaves the page with the browser\'s own', async () => {
+test('a reply that says kpa wasn\'t asked or couldn\'t be reached is no answer: the turn is left', async () => {
+  const replies = [
+    { v: 3, ok: false, error: 'busy' },
+    { v: 3, ok: false, error: 'unsupported_page' },
+    { v: 3, ok: false, error: 'host_unavailable', detail: 'Specified native messaging host not found.' },
+    { v: 3, ok: false, error: 'daemon_unreachable' },
+    { v: 3, ok: false },
+    { v: 3 },
+    null,
+    undefined,
+    'busy',
+  ];
+  for (const reply of replies) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+    relay.background.connections[0].answer(reply);
+    assert.deepEqual(relay.answers, [], 'the page is told nothing');
+
+    relay.send({ ...WAITING, id: 2 });
+
+    assert.equal(relay.background.connections.length, 2, JSON.stringify(reply));
+    assert.deepEqual(relay.background.connections[1].posted, [{ challenge: 'AQID', allow: ['aWQx'], waiting: true }]);
+  }
+});
+
+test('a request that waits and ends before kpa answers leaves the turn to the next', async () => {
+  const ends = {
+    'the page\'s end, while it is held': (relay) => relay.cancel(1),
+    'the page\'s end, while it is at kpa': (relay) => {
+      relay.show();
+      relay.focus();
+      relay.focusEvent();
+      relay.cancel(1);
+    },
+    'a close of the connection with no answer': (relay) => {
+      relay.show();
+      relay.focus();
+      relay.focusEvent();
+      relay.background.connections[0].hangUp();
+    },
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    const relay = loadRelay({ visible: false, focused: false });
+    relay.send(WAITING);
+
+    end(relay);
+    relay.send({ ...WAITING, id: 2 });
+    relay.show();
+    relay.focus();
+    relay.focusEvent();
+
+    const connections = relay.background.connections;
+    assert.equal(connections.at(-1).posted.length, 1, what);
+    assert.equal(relay.watching(), 0, what);
+    assert.equal(connections.filter((connection) => !connection.disconnected).length, 1, `${what}: the second is at kpa`);
+    const count = connections.length;
+    connections.at(-1).answer({ v: 3, ok: false, error: 'refused' });
+    relay.send({ ...WAITING, id: 3 });
+    assert.equal(connections.length, count, `${what}: kpa's answer to the second uses the turn`);
+    assert.equal(relay.watching(), 0, what);
+  }
+});
+
+test('a request that waits and can\'t be sent leaves the turn, and the page with the browser\'s own', async () => {
   const relay = loadRelay();
   let attempts = 0;
   relay.background.onConnect = () => {
@@ -673,8 +736,19 @@ test('a request that waits and can\'t be sent counts, and leaves the page with t
   assert.deepEqual(relay.answers, [], 'nothing is told');
   relay.background.onConnect = () => {};
   relay.send({ ...WAITING, id: 2 });
-  assert.equal(relay.background.connections.length, 0, 'the next is not sent');
-  assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'nothing is held under it');
+  assert.equal(relay.background.connections.length, 1, 'the next is sent: nothing answered');
+  assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'a button\'s request takes its place');
+});
+
+test('a button\'s request that takes the place of one that waits and is at kpa leaves the turn too', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true);
+  relay.background.connections[1].answer({ v: 3, ok: false, error: 'refused' });
+
+  relay.send({ ...WAITING, id: 3 });
+
+  assert.equal(relay.background.connections.length, 3, 'the page that waits is asked now');
 });
 
 test('only one request at a time: a request that waits is not taken over another, and a second is not taken over a held one', async () => {

@@ -27,8 +27,15 @@
 // overrides of them don't reach, at the request and at each `visibilitychange`
 // and `focus` the browser itself sends (a script's are ignored, and what is read
 // is the state, never the event). Once sent, kpa's own prompt takes the focus
-// and nothing watches it again. A document sends one such request: a `Deny`
-// isn't asked again until the page is loaded again. And the page is told
+// and nothing watches it again. A document is answered one such request: once
+// kpa has answered one, whatever the answer, a `Deny` among them, none is asked
+// again until the page is loaded again. A request that ends before kpa answers,
+// because the page ended it, the browser aborted it (as Firefox does the first
+// of two) or the page went, leaves the turn to the next, and so does a reply
+// that says kpa wasn't asked or couldn't be reached: the tab had a request under
+// way (`busy`), the browser couldn't start the host or the host found no kpa
+// (`host_unavailable`, `daemon_unreachable`), or the tab isn't showing a page the
+// extension serves (`unsupported_page`). And the page is told
 // nothing of kpa's answer to it but an assertion, so that it learns nothing from
 // a request it didn't click for.
 //
@@ -62,8 +69,16 @@
   // page to be in front off.
   let current = null;
 
-  // Whether a request that waits has been sent from this document.
-  let sentWaiting = false;
+  // Whether kpa has answered a request that waits from this document.
+  let answeredWaiting = false;
+
+  // The replies that say kpa wasn't asked, or couldn't be reached, and so leave a
+  // request that waits its turn. Every other reply is an answer: kpa's, or the
+  // host's or the extension's saying what kpa would.
+  const NOT_ASKED = ['busy', 'unsupported_page', 'host_unavailable', 'daemon_unreachable'];
+
+  const isAnswer = (reply) => Boolean(reply) && (reply.ok === true
+    || (reply.ok === false && typeof reply.error === 'string' && !NOT_ASKED.includes(reply.error)));
 
   // Whether this document may ask kpa for a sign-in: the browser's own `get`
   // would serve it, which is what the page script's request stands in for.
@@ -94,10 +109,10 @@
   }
 
   // Whether a request that comes may begin: one at a time, a site's button's
-  // request taking the place of one that waits, and one request that waits for
-  // a document.
-  function mayBegin(under, waited, waiting) {
-    if (waiting && waited) {
+  // request taking the place of one that waits, and no request that waits once
+  // kpa has answered one for the document.
+  function mayBegin(under, answered, waiting) {
+    if (waiting && answered) {
       return false;
     }
     return under === null || (under.waiting && !waiting);
@@ -221,7 +236,12 @@
       return false;
     }
     request.port = port;
-    port.onMessage.addListener((reply) => answer(request, outcomeOf(reply)));
+    port.onMessage.addListener((reply) => {
+      if (request.waiting && current === request && isAnswer(reply)) {
+        answeredWaiting = true;
+      }
+      answer(request, outcomeOf(reply));
+    });
     port.onDisconnect.addListener(() => answer(request, { outcome: 'browser' }));
     return true;
   }
@@ -231,7 +251,7 @@
       return;
     }
     const sent = parse(event.detail);
-    if (sent === null || !mayBegin(current, sentWaiting, sent.waiting)) {
+    if (sent === null || !mayBegin(current, answeredWaiting, sent.waiting)) {
       return;
     }
     if (current !== null) {
@@ -252,7 +272,6 @@
     // told whether it is: it has the browser's own request either way. One that
     // can't be sent leaves the page with that request.
     request.unhook = whenInFront(() => {
-      sentWaiting = true;
       if (!send(request, sent.message)) {
         end(request);
       }

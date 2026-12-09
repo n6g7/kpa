@@ -17,14 +17,14 @@
 // is kpa's to answer or refuse, as the next paragraphs say. A request that
 // waits, `conditional`, is the page's as it loads, waiting for a passkey to be
 // picked: it is the browser's own request, made at once as the page asked, and
-// kpa is offered the same one through the relay, which sends it once the page is
-// in front. The page's promise follows whichever answers first. kpa answers with
-// an assertion or not at all: a refusal, no passkey and every other answer leave
-// the page with the browser's request, as if kpa weren't there. The browser's
-// request is ended, through a signal of this script's own that stands in for the
-// page's, when kpa's assertion settles the promise. The page's `signal` ends
-// both. Neither browser uses a conditional request's `timeout`, nor does this
-// script.
+// kpa is offered the same one through the relay a task later, which sends it
+// once the page is in front. The page's promise follows whichever answers
+// first. kpa answers with an assertion or not at all: a refusal, no passkey and
+// every other answer leave the page with the browser's request, as if kpa
+// weren't there. The browser's request is ended, through a signal of this
+// script's own that stands in for the page's, when kpa's assertion settles the
+// promise. The page's `signal` ends both. Neither browser uses a conditional
+// request's `timeout`, nor does this script.
 //
 // It sends the relay what kpa needs of the request and nothing the page didn't
 // give: the challenge and the credential ids it accepts as base64url, and the
@@ -430,8 +430,16 @@
   // ends settles the page's promise and ends the other two, in `finish`: the
   // browser's request settling (with the credential or the error the browser
   // gives), kpa's assertion (nothing else of kpa's answer is ever sent), and the
-  // page's `signal`. There is no timer: the browsers ignore the timeout of a
-  // request that waits, and the browser's request is the page's.
+  // page's `signal`. The browsers ignore the timeout of a request that waits, so
+  // none is kept: the browser's request is the page's.
+  //
+  // kpa is offered the request a task after the browser's own `get` is made, and
+  // only if it hasn't ended by then. A page can make a second request without
+  // ending the first, and the browser decides what that means: Firefox aborts
+  // the first, in the same task, which ends it here and tells the relay before
+  // the second is offered; Chromium refuses the second, which may take longer
+  // than a task, and then the relay, which has one request at a time, takes no
+  // second one over the first and the refusal ends it.
   function waitingSignIn(self, args, { wire, signal, outputs }) {
     return new NativePromise((resolve, reject) => {
       const id = ++counter;
@@ -439,19 +447,31 @@
       // own in the options the browser reads, so that kpa's assertion can.
       const ours = new Controller();
       let settled = false;
+      let offered = false;
+      let offering = null;
 
       function finish(settle, value) {
         if (settled) {
           return;
         }
         settled = true;
+        cancelLater.call(window, offering);
         removeEventListener.call(window, ANSWER, onAnswer);
         if (signal !== undefined) {
           removeEventListener.call(signal, 'abort', onAbort);
         }
-        dispatchEvent.call(window, new Notice(CANCEL, { detail: stringify({ id }) }));
+        if (offered) {
+          dispatchEvent.call(window, new Notice(CANCEL, { detail: stringify({ id }) }));
+        }
         apply(abort, ours, []);
         settle(value);
+      }
+
+      // Whether the relay sends it, now or once the page is in front, is not the
+      // page's to know: it has the browser's request either way.
+      function offer() {
+        offered = true;
+        dispatchEvent.call(window, new Notice(REQUEST, { detail: stringify({ id, ...wire }) }));
       }
 
       function onAbort() {
@@ -491,9 +511,7 @@
       if (signal !== undefined) {
         addEventListener.call(signal, 'abort', onAbort);
       }
-      // Whether the relay sends it, now or once the page is in front, is not the
-      // page's to know: it has the browser's request either way.
-      dispatchEvent.call(window, new Notice(REQUEST, { detail: stringify({ id, ...wire }) }));
+      offering = later.call(window, offer, 0);
     });
   }
 

@@ -720,6 +720,36 @@ async function checkPasskeyWaitingOnce(browser, server) {
   }
 }
 
+// A page that makes a second request that waits without ending the first is
+// answered for the one the browser keeps, whichever it is: Firefox aborts the
+// first, Chromium refuses the second. kpa is offered that one, once, and signs
+// it in; the other has the browser's error.
+async function checkPasskeyWaitingTwice(browser, server) {
+  const before = server.passkeyRequests.length;
+  const tab = await browser.visit(passkeyUrl(browser.pageBase, 'waiting-both', 'both'));
+  try {
+    await inFront(tab);
+    await pollFor('asked kpa', () => server.passkeyRequests.length > before);
+    await sleep(1500);
+    const got = await pageReports(tab, server, 'both');
+    const [live, ended] = browser.name === 'firefox' ? ['second', 'first'] : ['first', 'second'];
+    const credential = (name) => [Buffer.from(name).toString('base64url')];
+    assert.deepEqual(got.outcomes[live], { signed: credential(live) }, `the ${live} is signed in`);
+    assert.deepEqual(
+      got.outcomes[ended],
+      { error: browser.name === 'firefox' ? 'AbortError' : 'OperationError' },
+      `the ${ended} has the browser's error`,
+    );
+    assert.deepEqual(
+      server.passkeyRequests.slice(before).map((request) => [request.allow, request.waiting]),
+      [[credential(live), true]],
+      'kpa was offered the live request, once',
+    );
+  } finally {
+    await tab.close();
+  }
+}
+
 // The page ending its request that waits ends it with kpa, and the browser's.
 async function checkPasskeyWaitingAbort(browser, server) {
   const before = server.passkeyRequests.length;
@@ -808,6 +838,7 @@ async function checkPasskeys(browser, server, pageBase) {
     ['a page that waits is told nothing of kpa\'s refusal', checkPasskeyWaitingRefused],
     ['a document asks kpa once for a page that waits', checkPasskeyWaitingOnce],
     ['a page ending its request that waits ends it with kpa and the browser', checkPasskeyWaitingAbort],
+    ['a second request that waits, made without ending the first, is answered for the one the browser keeps', checkPasskeyWaitingTwice],
     ['a request of the page\'s button takes the place of one that waits', checkPasskeyWaitingButton],
     ['a sandboxed document and one whose policy turns passkeys off are left to the browser for a page that waits', checkPasskeyWaitingRefusedDocuments],
   ]) {

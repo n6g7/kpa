@@ -39,6 +39,11 @@ const TEXT = '(buffer) => new TextDecoder().decode(buffer)';
 //   tells it, and reports when the test asks (`__report()`) how many times it
 //   asked, whether the request settled and what it heard; when the test says
 //   (`__again()`) it ends that request and asks again;
+// - `waiting-both`: asks for the credential `first` and, in the same task, for
+//   the credential `second`, ending neither, which the browser answers its own
+//   way: Firefox aborts the first, Chromium refuses the second. Reports when the
+//   test asks (`__report()`) what each request became, and what kpa's answer to
+//   the one it signed in was made of;
 // - `waiting-button`: asks for the credential `hold`, and when the test says
 //   (`__button()`) asks for its own host the button's way, and reports the
 //   credential it is given;
@@ -180,6 +185,15 @@ const PAGE = `<script>
         asks += 1;
       };
       window.__report = () => report({ asks, settled: state.settled, heard: heard.length, ...nativeCalls() });
+    } else if (action === 'waiting-both') {
+      const outcomes = {};
+      for (const name of ['first', 'second']) {
+        askWaiting(name).then(
+          (credential) => { outcomes[name] = { signed: describe(credential).userHandle.allow }; },
+          (error) => { outcomes[name] = { error: error.name }; },
+        );
+      }
+      window.__report = () => report({ outcomes, ...nativeCalls() });
     } else if (action === 'waiting-button') {
       const first = askWaiting('hold');
       first.catch(() => {});
