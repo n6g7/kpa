@@ -59,8 +59,9 @@ extension sends that request for a user who turns passkeys on in its settings
   on, the extension takes a page's request to sign in with a passkey from a
   site's button. kpa signs it for a site it holds a passkey for, once the user
   approves it on screen unless the site's `confirm` says otherwise (§ 8), and
-  offers to unlock a locked database that holds one.
-  Every other request stays the browser's (§ 6.5).
+  offers to unlock a locked database that holds one. A login page that waits
+  for a passkey, for passkey autofill, is answered the same way for a site whose
+  `autofill` is on (§ 6.5). Every other request stays the browser's (§ 6.5).
 - **Every database serves logins unless it opts out** with
   `serve_logins = false` (§ 8).
 - **kpa decides what matches.** The extension sends the page's origin, as
@@ -90,8 +91,8 @@ extension sends that request for a user who turns passkeys on in its settings
 - Several logins for one site, each listed with its title, username and
   database.
 - Signing in to a site with a passkey kpa holds, from the site's own "sign in
-  with a passkey" button, with passkeys turned on in the extension's settings
-  (§ 6.5).
+  with a passkey" button, or, for a site whose `autofill` is on, as its login
+  page opens, with passkeys turned on in the extension's settings (§ 6.5).
 
 **Not served**
 
@@ -106,9 +107,11 @@ extension sends that request for a user who turns passkeys on in its settings
 - **Flatpak and Snap browsers** (§ 9.5).
 - **Pages other than `http` and `https`**: `file:`, a browser's own pages,
   another extension's.
-- **Creating a passkey**, and a page's request for a passkey that waits for the
-  user to pick one, as under a username field. Both are the browser's own
-  (§ 6.5).
+- **Creating a passkey**, which is the browser's own (§ 6.5).
+- **Passkeys listed under a username field.** Neither browser lets an extension
+  add a line there. A page that waits for a passkey is answered with kpa's
+  prompt instead, for a site whose `autofill` is on (§ 6.5), and by the
+  browser's own list in every case.
 
 ## 3. Why an extension, and why only through the toolbar
 
@@ -946,6 +949,13 @@ them on, the extension hands such a request to kpa as a `passkey_sign_in`
 answer goes to the browser's own `get`, so hardware keys, phones and the
 browser's own passkeys work as they did.
 
+A login page can also ask for a passkey without being clicked: a conditional
+`get` (`mediation: "conditional"`), made as the page loads, which waits until a
+passkey is picked. Browsers answer it with passkey autofill, their own passkeys
+listed under the username field. kpa answers such a request, a page that waits,
+only for a site whose `[[database.passkey]]` sets `autofill` (§ 8), with the
+prompt `confirm` says.
+
 ```
 page ──── navigator.credentials.get ────▶ page script   (the page's world)
                                               │ DOM events
@@ -996,7 +1006,8 @@ page ──── navigator.credentials.get ────▶ page script   (the p
 - **The relay** (`passkey-relay.js`) decides whether a document may ask at all,
   opens one connection to the background for each request and holds it until the
   answer comes, so that a page that ends its request ends it everywhere. It
-  holds one request at a time. It passes on the challenge, the credential ids
+  holds one request at a time, a site's button's taking the place of a waiting
+  one. It passes on the challenge, the credential ids
   and the site's id, in at most 48 KiB of them, and takes from kpa's answer the
   assertion's five values or a refusal, and nothing else. It takes a request
   only from a document the browser's own `get` would serve: a secure context,
@@ -1017,7 +1028,8 @@ Which calls the page script takes:
 | Call | What the page script does |
 | --- | --- |
 | `navigator.credentials.get` with `publicKey` and no other kind of credential, `mediation` absent, `optional` or `required` | Asks kpa through the relay |
-| `get` with `mediation: "conditional"` (a page that waits for a passkey) or `"silent"`, without `publicKey`, with a password or a federated credential, or called on anything but `navigator.credentials` | The browser's own, with the receiver and the arguments the page gave |
+| `get` with `publicKey` and `mediation: "conditional"` (a page that waits for a passkey), and no other kind of credential | The browser's own `get`, made by the script with the page's options, and kpa is offered the same request through the relay once the page is in front. The page gets the first of the two answers |
+| `get` with `mediation: "silent"` or one the script doesn't know, without `publicKey`, with a password or a federated credential, or called on anything but `navigator.credentials` | The browser's own, with the receiver and the arguments the page gave |
 | `get` with options in a shape the browser reads some other way: a challenge or an id that isn't a buffer, a site's id that isn't text, a timeout that isn't a number, an allowed credential of another type, a signal that isn't one, or more than a request to kpa can carry | The browser's own, which refuses or serves them by its rules |
 | `get` with an extension input kpa has no output for: any but `uvm`, `credProps` and `appid` (`prf`, `largeBlob`, `credBlob`, `getCredBlob`, `hmacGetSecret` and `devicePubKey` among them) | The browser's own: a site that needs the output gets it from the browser's authenticators |
 | A call from a document the relay doesn't take: one whose origin is opaque, a frame with a frame of another origin above it, one whose permissions policy turns passkeys off where the browser has it, one that isn't a secure context | The relay takes nothing, and the page script calls the browser's own at once |
@@ -1070,7 +1082,8 @@ script replaces nothing there.
   focus when it asked, the page script first waits for it to come back, for five
   seconds at most: Firefox refuses a WebAuthn call from a page without it, and
   kpa's prompt has just had it. A page that hadn't it is left to the browser at
-  once, which says what it thinks.
+  once, which says what it thinks. A page that waits gets the assertion in the
+  same form, and nothing else of kpa's answer.
 - **Ending a request.** The page's `signal` ends it, with the signal's reason
   as the error, an `AbortError` by default. The page's `timeout`, kept between
   10 seconds and 10 minutes as browsers keep it, ends it with `NotAllowedError`.
@@ -1082,7 +1095,9 @@ script replaces nothing there.
   going; a page that is restored finds its request a `NotAllowedError`. It
   happens when the tab closes too, so a prompt never outlives its page, and the
   tab's next page can ask. Once the browser's own `get` has the request, the
-  signal and the timeout are its own.
+  signal and the timeout are its own. For a page that waits, the page's `signal`
+  is forwarded to the browser's own request, and the page's promise rejects with
+  its reason.
 - **One request per tab at a time.** Each request starts the host and asks kpa,
   and a page can call `get` as fast as it likes. The background has one passkey
   request of a tab at kpa at a time, and starts the next no sooner than 500 ms
@@ -1090,7 +1105,31 @@ script replaces nothing there.
   (§ 5.8). A request that comes while another of its tab is held or at kpa is
   answered `busy` at once, and the page script hands it to the browser. A relay
   holds one request at a time too, so a second request of a page is the
-  browser's at once.
+  browser's at once, except that a request of a site's button takes the place of
+  one that waits.
+- **A page that waits.** The page script calls the browser's own `get` for it at
+  once, as the page asked, with its own `AbortSignal` in place of the page's,
+  which the page's `signal` ends. The page's promise follows that request, the
+  credential or the error the browser gives, until kpa answers with an
+  assertion: the promise then resolves with it and the script ends the browser's
+  request through its signal. The page's `timeout` is not used, since neither
+  browser uses it for a request that waits. The relay holds kpa's side of the
+  request until its document is in front, which is that
+  `document.visibilityState` is `visible` and `document.hasFocus()` is true,
+  read in the extension's world, where the page's own overrides don't reach, at
+  the request and at each `visibilitychange` and `focus` the browser sends. Once
+  the request is sent, kpa's own prompt takes the focus and nothing watches it
+  again. The relay sends the first waiting request of a document and no more, so
+  a `Deny` isn't asked again until the page is loaded again. A request of the
+  site's button, while a waiting one is held or at kpa, ends the waiting one at
+  the relay (and kpa's prompt for it) and takes its place. The page is told
+  nothing of kpa's answer but an assertion: a `Deny`, a prompt nobody answered,
+  no passkey, a site without `autofill`, a busy tab and a host that can't be
+  reached all leave the page with the browser's own request, as if kpa weren't
+  there. The extension doesn't change
+  `PublicKeyCredential.isConditionalMediationAvailable()` or
+  `getClientCapabilities()`: a page in a browser that says conditional requests
+  aren't available never asks.
 
 ## 7. The host and the browser socket
 
@@ -1224,7 +1263,7 @@ the control socket.
 | `search` | `origin`, `query`: at most 256 bytes | `results`: at most 20, each with a login's `db`, `uuid`, `title`, `username` and `has`, the `host` of its URL (left out when there is none to show) and `matches_origin` |
 | `fill` | `origin`, `db`, `uuid`, `fields`: some of `username`, `password`, `totp`, and `from_search`, false unless given | `values`: each asked field's value, `totp` being the current code |
 | `unlock` | `origin`, `db` | once the database is unlocked; a database that is unlocked already answers at once |
-| `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge` | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle`, each base64url without padding |
+| `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge`, `waiting`, false unless given | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle`, each base64url without padding |
 
 An `op` this build doesn't know, a field that is missing or of the wrong
 kind, and an origin that isn't one (§ 4.1), is `malformed_request`. A field
@@ -1274,7 +1313,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `no_display` | the gate (§ 5.5); names no database |
 | `unknown_db` | the database isn't configured, or sets `serve_logins = false` |
 | `locked`, `stale` | the database is locked, or its file changed since its unlock and it is locked now |
-| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it, in an unlocked database or in what kpa kept of a locked one (§ 7.5), which names no database |
+| `not_found` | no such entry in the database, or it isn't offered for the origin: another origin or scheme, the recycle bin, hidden, nothing to fill; for a `passkey_sign_in`, no passkey that answers it, in an unlocked database or in what kpa kept of a locked one (§ 7.5), which names no database; for one with `waiting`, none in a database whose override for the site sets `autofill` |
 | `field_empty` | `fill` names a field the entry lacks, or a seed that makes no code |
 | `unlock_in_progress` | another unlock of the database is asking for the password |
 | `prompt_cancelled` | the unlock's prompt ended without a password: dismissed, unanswered in time, or ended by a lock |
@@ -1331,7 +1370,9 @@ the protocol expects of one. The request carries the page's `origin` and
 the tab's `top_origin`, the
 relying party's id as the page named it (`site`, text kpa takes as it is and
 compares byte for byte), the credential ids the site accepts (`allow`, none
-if it named none) and the `challenge` to sign. `allow` and `challenge` are
+if it named none), the `challenge` to sign and `waiting`, which says the page
+asked as it loaded and waits for a passkey to be picked (§ 6.5). `allow` and
+`challenge` are
 base64url without padding, read strictly: another alphabet, padding, white
 space or bits left over is `malformed_request`. The request is one line under
 the socket's cap of 64 KiB, which bounds the list. kpa goes through it in
@@ -1362,7 +1403,11 @@ this order:
    there is one. kpa reads a passkey's private key only for those whose
    attributes answer, to know it can sign, and drops it at once. A
    credential id found twice is one candidate, the first; a locked or
-   changed database has none. A locked one is the next step's.
+   changed database has none. A locked one is the next step's. For a request
+   with `waiting`, only the databases whose `[[database.passkey]]` for `site`
+   sets `autofill` count here and in the next step: another database's
+   passkeys for the site are neither candidates nor offered, and none of its
+   entries is read.
 4. **The locked databases on offer**: each locked database that sets
    `serve_passkeys` (one whose file changed since its unlock is locked by the
    read, and is one too) whose unlock nobody is doing, and whose cache of
@@ -1397,7 +1442,11 @@ this order:
    passkey until its database locks. A sign-in that asks nothing has no
    `Use another authenticator` line, since no prompt shows one: for a site
    whose passkey is on a hardware key or a phone too, the override has to go
-   for the browser to be asked (§ 8).
+   for the browser to be asked (§ 8). A request with `waiting` has none in
+   either prompt: its page is with the browser already, which a `Deny` leaves
+   it to. A dismissed unlock prompt that was the first question is
+   `another_authenticator` for it too: a client leaves a waiting page to the
+   browser for every answer but an assertion.
 
    At most 20 accounts are listed, the first in config order and then entry
    order: a longer list would be no use to choose from, and every line goes to
@@ -1550,6 +1599,7 @@ says that none are known, where no file says that nothing is.
 | `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
 | `relying_party` | `[[database.passkey]]` | required | The site's id the override is for, as `kpa passkeys` prints it: in lower case, as a page's host is. Matched byte for byte, and within this database only |
 | `confirm` | `[[database.passkey]]` | `"always"` | When a sign-in with the site's passkeys in this database asks: `"always"`, `"once"` or `"never"` |
+| `autofill` | `[[database.passkey]]` | `false` | Whether a page of the site that waits for a passkey, as its login page loads (passkey autofill), is answered by this database's passkeys, with the prompt `confirm` says (§ 6.5, § 7.5) |
 
 ```toml
 [passkeys]
@@ -1563,6 +1613,7 @@ serve_passkeys = true       # also sign in to sites with its passkeys
   [[database.passkey]]
   relying_party = "git.example.org"
   confirm = "once"          # one approval per unlock, then it signs in at once
+  autofill = true           # a login page of the site that waits for a passkey is answered too
 
 [[database]]
 name = "work"
@@ -1592,6 +1643,18 @@ signed with at once and doesn't reset the database's idle timer. It also has no
 has to be left to the browser by removing its override, or, for `"once"`, after
 the database locks.
 
+`autofill = true` has kpa answer a page of the site that waits for a passkey,
+once the page is in front, as it answers the site's button: the unlock prompt
+for a locked database, the account prompt for several accounts, the approval
+`confirm` asks for. `confirm` is the one approval rule however the page asks,
+since the page chooses how it asks: with `"never"`, or `"once"` after its first
+approval in the unlock, opening the login page signs in with no prompt, and with
+`"always"` it asks as the page opens. Without it the browser alone answers a
+page that waits. It is a convenience, not a boundary: a page of the site can ask
+for a signature the button's way at any time, and `confirm` governs that alike.
+The prompts of a page that waits have no `Use another authenticator` line, and
+a `Deny` leaves the page with the browser's own passkeys and password.
+
 An override is for a site's id, and a page may name a parent domain of its host
 as its site (§ 7.5 step 2), so `confirm = "never"` for `github.com` also covers
 a request from a page on `gist.github.com`, or on any other host under it:
@@ -1609,8 +1672,9 @@ matches no passkey kpa can sign with in its database is a warning in the log
 at each unlock of it, since a database may not have been unlocked on this
 machine yet: `passkey scan: [[database.passkey]] for "git.example.org" in
 "personal" matches no passkey kpa can sign with`. `kpa passkeys` shows the
-`confirm` in force for each passkey (`--full`), and `kpa passkeys --toml`
-prints a block per site and database to paste into the config.
+`confirm` and `autofill` in force for each passkey (`--full`), and `kpa
+passkeys --toml` prints a block per site and database to paste into the
+config.
 
 ## 9. Installing
 
@@ -1793,6 +1857,11 @@ installed. kpa doesn't support them.
 | Pressing a site's "sign in with a passkey" button, for a site kpa holds a passkey for | kpa asks on screen, `Approve sign-in to example.com as "alice"?`. Allow signs the page in; Deny is the error a declined request gets |
 | The same, for a site with `confirm = "once"`, after its first approval in this unlock | The page is signed in with no prompt, until the database locks |
 | The same, for a site with `confirm = "never"` | The page is signed in with no prompt. kpa asks only if the site has another account in an unlocked database, or a passkey in a locked one |
+| Opening the login page of a site with `autofill = true`, in a tab in front | kpa asks as for the site's button: `Approve sign-in to example.com as "alice"?`. Allow signs the page in. Deny leaves it waiting for the browser's own passkeys or a password, and kpa doesn't ask again until the page is loaded again |
+| The same, with `confirm = "never"`, or `"once"` after its first approval in this unlock | The page signs in as it opens, with no prompt |
+| The same, in a tab in the background | Nothing, until the tab is in front |
+| The same, with the passkey in a locked database | kpa asks for its password, `Unlock database work to sign in to example.com?`, then as above; dismissing the prompt leaves the page with the browser |
+| Opening the login page of a site without `autofill` | Nothing from kpa: the browser's own passkeys are offered |
 | The same, for a site whose passkey is in a locked database | kpa asks for the database's password, `Unlock database work to sign in to example.com?`, then to approve the sign-in as above, unless the site's `confirm` says it needs none. With an unlocked passkey for the site too, the first question lists both, with an `Unlock work` line. Dismissing the password prompt, when it is the first question, hands the request to the browser |
 | The same, for a site kpa holds no passkey for | The browser handles it, with no prompt from kpa |
 | Turning passkeys off, or taking the permissions back in the browser | The scripts are unregistered, and the pages that are open leave their requests to the browser |
@@ -1900,7 +1969,9 @@ everything it can do to the fields the extension reads and fills.
   `not_found` unless kpa holds a passkey for the site. kpa signs only for a site
   it holds a passkey for, and asks the user on screen unless the site's
   `confirm` says otherwise (§ 8); the origin it signs for is the browser's,
-  never the page's (§ 6.5). A page can tell the extension
+  never the page's (§ 6.5). A request of a page that waits for a passkey is sent
+  once for each document and once its tab is in front, and kpa answers it only
+  for a site whose `autofill` is on. A page can tell the extension
   is installed: the scripts it replaces `get` with aren't the browser's own.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
@@ -1954,7 +2025,8 @@ extension/
   find.js, fill.js      highlighting the fields found, and filling them
   watch.js              the content script: whether a page has a login form
   passkey-page.js       the page script: `navigator.credentials.get` in the page's world
-  passkey-relay.js      the relay: a page's passkey request to the background, and the answer back
+  passkey-relay.js      the relay: a page's passkey request to the background and the answer back,
+                        a waiting one held until the page is in front
   icons/                kpa's padlock, as PNGs
   test/                 the extension's tests (below)
 nix/
@@ -1979,8 +2051,8 @@ nix/
 - **`config`** has `serve_logins` and `serve_passkeys` on `[[database]]`, the
   `[passkeys]` table and `[[database.passkey]]` with `Confirm`, the word it
   and an SSH key's `confirm` share, which refuse unknown keys.
-  `DatabaseConfig::passkey_confirm` is the one place that says how a site's
-  passkeys in a database are approved. It finds its default file, and expands
+  `DatabaseConfig::passkey_settings` is the one place that says how a site's
+  passkeys in a database are approved and whether a page that waits is answered. It finds its default file, and expands
   `~/`, through `paths`, whose `home_dir` and `config_dir` the browser
   directories use too, and checks a `relying_party` is a host name in lower
   case through `host_name`.
@@ -2142,15 +2214,21 @@ nix/
   browser's own `get`, the receiver and arguments the browser gets, the request's
   bytes and the site's id as the page wrote it, options in a shape it reads
   another way, the extensions it serves and their outputs, the credential made
-  of an answer, a refusal, an abort, a timeout, the bounded wait for the focus),
+  of an answer, a refusal, an abort, a timeout, the bounded wait for the focus;
+  and for a page that waits, the browser's own request made once and at once with
+  the script's own signal in the options the page gave, the three ends that settle
+  the promise, and what of kpa's answers the page is told),
   the relay (which documents it serves: secure, of an origin of their own, with
   no window of another origin above them, allowed by their permissions policy;
   the size it takes; one connection for each request, what it passes on and what
-  it takes of an answer, a page that goes, a stop), the background's side (which
-  scripts are registered and when, who may ask, the origins, the bound of one
-  request per tab and 500 ms apart, `busy` said before anything is asked of the
-  browser, the connection to kpa closed with the relay's), and the three
-  together; and the manifests
+  it takes of an answer, a page that goes, a stop; and for a page that waits, the
+  request held with no connection until the page is in front, read as the state
+  and never from an event, sent once for each document, a site's button taking
+  its place, and nothing told to the page but an assertion), the background's side
+  (which scripts are registered and when, who may ask, the origins, the bound of
+  one request per tab and 500 ms apart, `busy` said before anything is asked of
+  the browser, the connection to kpa closed with the relay's, `waiting` told to
+  kpa), and the three together; and the manifests
   (permissions, optional host permissions exactly `http` and `https`, no content
   script, each icon a PNG of the size it names).
   CI runs them in its `extension` job, which also builds both trees.
@@ -2200,7 +2278,16 @@ nix/
   frame asking while the page's own request waits is answered `busy` and is the
   browser's, and that a page's abort, its timeout, a navigation away (to a page
   of its origin and to one of another) and a closed tab each end the request
-  with kpa, the navigation freeing the tab for its next page. In Firefox it runs
+  with kpa, the navigation freeing the tab for its next page. A page that waits
+  for a passkey has the browser's own request at once, made once, which the
+  test's witness counts; it is asked of kpa only once its tab is in front, and a
+  tab behind the others isn't asked whatever the page says of itself; kpa's
+  assertion settles the page's promise with the credential and ends the browser's
+  request; a refusal tells the page nothing, as the events it can listen to show;
+  a document asks kpa for it once; a page's abort ends it with kpa and the
+  browser; a request of the page's button takes the place of one that waits; and
+  a sandboxed document and, in Chromium, one whose policy turns passkeys off are
+  left to the browser. In Firefox it runs
   the opt-in too, from the settings page: the shipped tree starts with no host
   granted, and the switches are pressed with the keyboard, each in turn: the
   badge's content script is registered and run in the page already open, and
@@ -2234,7 +2321,11 @@ nix/
   with the passkey in a database that is locked (an unlock at the desk has left
   the cache of hashes: kpa asks for the password, whose message and data are
   checked, then for the approval, each once, and the site verifies the
-  assertion as it does for an unlocked database), a deny
+  assertion as it does for an unlocked database), a login page that waits for a
+  passkey, as it loads (signed in where the site's override sets `autofill`, with
+  the browser's own request made once and ended; left to the browser with no
+  prompt where it doesn't; still waiting after a deny, with no second prompt; and
+  with the passkey in a locked database), a deny
   (`NotAllowedError`, and the site is given nothing to check), the answer `Use
   another authenticator` (the browser's own `get` is called, nothing is signed),
   a site's id that isn't the page's (kpa answers `site_mismatch`, raises no
@@ -2271,10 +2362,13 @@ nix/
     key, and only the extension's own files.
   - A witness script, which the test's hook registers in the page's own world
     ahead of passkeys' page script, counts the calls of the browser's own
-    `get`: the page script keeps the witness as the browser's, and calls it for
-    a request it leaves to the browser. No security key answers that call, so it
+    `get` and keeps the signal of each: the page script keeps the witness as the
+    browser's, and calls it for a request it leaves to the browser, and for the
+    request of a page that waits. No security key answers that call, so it
     waits. The check that a request kpa answers never reaches the browser's own
-    `get` is the same count.
+    `get` is the same count, and for a page that waits it shows the browser's
+    request made once and, once kpa has signed the page in, ended. The
+    `extension-find` check registers the same script.
   - The unlock prompt, the popup's and a passkey sign-in's, is a script that
     writes down what it was asked and answers with a throwaway password. The
     approval prompt of passkeys is a
