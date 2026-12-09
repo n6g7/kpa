@@ -491,12 +491,9 @@
       if (signal !== undefined) {
         addEventListener.call(signal, 'abort', onAbort);
       }
-      // Whether the relay takes it, now or once the page is in front, is not
-      // the page's to know: it has the browser's request either way.
-      dispatchEvent.call(window, new Notice(REQUEST, {
-        cancelable: true,
-        detail: stringify({ id, ...wire }),
-      }));
+      // Whether the relay sends it, now or once the page is in front, is not the
+      // page's to know: it has the browser's request either way.
+      dispatchEvent.call(window, new Notice(REQUEST, { detail: stringify({ id, ...wire }) }));
     });
   }
 

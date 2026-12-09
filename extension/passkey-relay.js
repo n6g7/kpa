@@ -248,9 +248,9 @@
       }
       return;
     }
-    // A request that waits is taken at once and sent when the page is in front.
-    // One that can't be sent leaves the page with the browser's own request.
-    event.preventDefault();
+    // A request that waits is sent when the page is in front, and the page isn't
+    // told whether it is: it has the browser's own request either way. One that
+    // can't be sent leaves the page with that request.
     request.unhook = whenInFront(() => {
       sentWaiting = true;
       if (!send(request, sent.message)) {
