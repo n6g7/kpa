@@ -8,16 +8,17 @@ browser socket, and gives every other one back to the browser untouched. A
 KeePass client creates the passkeys and kpa uses them, as it does TOTP
 seeds and SSH keys.
 
-**Not built yet.** This doc is the design the implementation follows.
-Nothing in `src/` or `extension/` implements it, and the other docs don't
-describe it. The steps are in [`TODO.md`](../TODO.md). It adds to the
-extension, its native messaging host and the browser socket, which fill
-logins without it.
+This doc is the design: what is served, why the extension is the route, and
+the reasons for each rule. [`browser.md`](./browser.md) is the reference for
+how it works: § 6.5 is the extension's side, § 7.5 the request and the
+order kpa answers it in, § 7.6 the cache of hashes and § 8 the settings.
+Where a detail lives there, this doc points to it.
 
 It follows the rules the SSH agent set ([`ssh-agent.md`](./ssh-agent.md)): a
-database opts in, private keys never leave kpa, a use is approved on screen,
-a locked database is unlocked on demand, and a lock ends everything. Prompt
-timeouts and the screen-lock rules are [`headless.md`](./headless.md) § 6.
+database opts in, private keys never leave kpa, a use is approved on screen
+unless the site's setting says otherwise, a locked database is unlocked on
+demand, and a lock ends everything. Prompt timeouts and the screen-lock
+rules are [`headless.md`](./headless.md) § 6.
 
 ## 1. Overview
 
@@ -37,16 +38,16 @@ timeouts and the screen-lock rules are [`headless.md`](./headless.md) § 6.
   browser.
 - **A page that waits for a passkey is answered where the config says.**
   A login page can ask for a passkey as it loads and wait. kpa answers it
-  only for a site whose `autofill` is on, with the prompt it shows for the
-  site's button (§ 6.5). The popup stays about logins, and the extension
-  draws nothing in the page.
+  only for a site whose `autofill` is on, from the site's own setting or
+  its database's, with the prompt it shows for the site's button (§ 6.5).
+  The popup stays about logins, and the extension draws nothing in the page.
 - **Databases opt in, and kpa finds the passkeys.** A database with
   `serve_passkeys = true` has every passkey among its entries served: the
   `KPEX_PASSKEY_*` attributes KeePass clients store one under (§ 4).
-- **Every sign-in is approved on screen**, by kpa's own prompt program, in
-  a prompt that names the site and the account and doubles as the account
-  picker when a site has several. A per-site setting can ask once per
-  unlock instead, or never (§ 5.3).
+- **A sign-in is approved on screen by default**, by kpa's own prompt
+  program, in a prompt that names the site and the account and doubles as
+  the account picker when a site has several. A per-site setting can ask
+  once per unlock instead, or never (§ 5.3).
 - **A locked database is unlocked on demand.** kpa caches a hash of each
   passkey's site and credential id, and nothing else, so it knows which
   locked databases to offer, beside the accounts of the unlocked ones. The
@@ -71,8 +72,8 @@ timeouts and the screen-lock rules are [`headless.md`](./headless.md) § 6.
 
 - The site's "sign in with a passkey" button, with or without a username
   typed first, as the only factor or as a second one.
-- Passkey autofill: a page that waits for a passkey, for the sites the
-  config turns it on for (§ 6.5).
+- Passkey autofill: a page that waits for a passkey, for the sites whose
+  `autofill` is on (§ 6.5).
 
 And in a terminal, with or without a browser: which passkeys the databases
 hold, and which of them kpa can serve (`kpa passkeys`, § 7).
@@ -89,9 +90,9 @@ kpa.
 - **A sign-in from outside the desktop**, such as a browser in a remote
   desktop session, and any request while the screen is locked
   ([`headless.md`](./headless.md) § 3).
-- **A request from a frame** of another origin than the page's, and a site
-  id that isn't the page's host or one of its parent domains (WebAuthn's
-  related origins) (§ 6.4).
+- **A request from a frame** of another origin than the page's, a document
+  whose origin is opaque, and a site id that isn't the page's host or one
+  of its parent domains (WebAuthn's related origins) (§ 6.4).
 - **Browsers the extension doesn't serve**: a browser without it or with
   passkeys off, a Flatpak or Snap browser ([`browser.md`](./browser.md)
   § 9.5), an application that embeds a browser engine. And other programs
@@ -150,10 +151,11 @@ Turned on, passkeys cost:
   extension read and change every site, unless the badge has that access
   already.
 - **Pages can tell the extension is installed.** The calls the page script
-  replaces aren't the browser's own.
-- **A page can start a passkey request.** It reaches kpa only for a site
-  kpa has a passkey for, and then kpa's prompt, by default. A page still
-  can't list or fill logins (§ 6.2).
+  replaces aren't the browser's own, and the script runs in the page's own
+  world.
+- **A page can start a passkey request.** For a site kpa has no passkey
+  for, the answer is the browser's own dialog; for one it has, kpa's
+  prompt, by default. A page still can't list or fill logins (§ 6.2).
 - **A page script that stands in for a browser API.** Sites test against
   it, so the script follows WebAuthn as it changes.
 - **The origin check is kpa's.** For a security key the browser checks a
@@ -222,9 +224,11 @@ uuid. It is entry content, escaped and length-capped like the rest (T-13).
 
 **What kpa shows of a passkey** is its site's id and its account name, in
 `kpa passkeys` and in the prompts. The site's id shown in a prompt is the
-request's, which equals the entry's. `kpa passkeys` leaves
-out a site's id the user marked protected, as `list` leaves out a
-protected title, and matching reads it all the same.
+request's, which equals the entry's. `kpa passkeys` leaves out a site's id
+the user marked protected, as `list` leaves out a protected title, and
+matching reads it all the same. The threat model counts both as entry
+metadata (A-3), as it does an entry's URL and username, though a custom
+field's value is secret content (A-2) in general.
 
 **Authorization lives in config, not in the vault**, as for SSH keys. A
 database's content decides which passkeys exist. Config decides whether the
@@ -251,22 +255,16 @@ where `<database>` is the config name, mode 0600. For each passkey the file
 holds two SHA-256 hashes: of the relying party's id, and of the credential
 id. No site name, account name or entry title is in it. While a database is
 locked, this file is how kpa knows that a request is for one of its
-passkeys (§ 5.2).
-
-- A passkey removed from the vault stays in the file until the next unlock
-  rewrites it. An unlock picked for it then finds nothing, and the sign-in
-  is refused.
-- A passkey added to the vault is known from the next unlock on.
-- With no cache file yet, as on a fresh machine, a locked database answers
-  nothing until its first unlock.
-- Tampering with the file needs the user's uid. The most it does is offer
-  the database's unlock for a site it has no passkey for.
+passkeys (§ 5.2). Its format, what a stale or missing file means and how it
+is read are [`browser.md`](./browser.md) § 7.6's.
 
 The hash of a site's id is no secret: it is in every assertion the site
 receives. What the file gives its reader is a way to test a guessed site
-name against it, and the number of passkeys. The credential id is hashed
-because clients store it as a protected value, and equality is all the
-lookup needs.
+name against it, and the number of passkeys; `kpa passkeys` shows that
+number for a locked database too. The credential id is hashed because
+clients store it as a protected value, and equality is all the lookup
+needs. Tampering with the file needs the user's uid, and the most it does
+is offer the database's unlock for a site it has no passkey for.
 
 ## 5. Signing in
 
@@ -274,7 +272,7 @@ lookup needs.
 
 | # | Situation | Database unlocked | Database locked |
 | --- | --- | --- | --- |
-| P1 | Sign-in to a site with one passkey | The approval prompt, unless the site's `confirm` says otherwise, then the signature | The unlock prompt naming the site, then as unlocked |
+| P1 | Sign-in to a site with one passkey | The approval prompt, unless the site's `confirm` says otherwise, then the signature | The unlock prompt naming the site, then as unlocked. A user who dismisses that prompt gets the browser's own dialog |
 | P2 | Sign-in to a site with several accounts | The account prompt | The unlock prompt, then the account prompt |
 | P3 | Sign-in to a site with passkeys in two databases, one of them locked | The account prompt: the unlocked database's accounts, and a line to unlock the other | Picking that line raises the unlock prompt, then as unlocked |
 | P4 | Passkey autofill: a page that waits for a passkey | With `autofill` on for the site, as P1 to P3 once the tab is in front. Without it, the browser handles it | With `autofill` on, the unlock prompt, then as unlocked |
@@ -290,51 +288,49 @@ The extension's request names the page's origin and the site's id (its
 relying party id), carries the challenge to sign, and may list the
 credential ids the site accepts (the allow list, sent when the site already
 knows the account). It also says whether the page asked for a passkey now
-or waits for one (§ 6.5). kpa works through it in this order:
+or waits for one (§ 6.5). [`browser.md`](./browser.md) § 7.5 has the steps
+kpa takes for it. Their order has reasons:
 
-1. **Who is asking.** The browser socket's gate
-   ([`browser.md`](./browser.md) § 5.5): a request from outside the
-   desktop, or while the display session isn't active and unlocked, gets
-   `no_display`, and the page script hands it to the browser. kpa doesn't
-   look at the vault for it.
-2. **The origin** is checked against the site's id (§ 6.4). A request that
-   fails the check goes back to the browser, which refuses it or serves it
-   by its own rules.
-3. **Candidates** are the passkeys of unlocked, opted-in databases whose
-   relying party equals the request's, byte for byte, and whose credential
-   id is on the allow list if there is one. There is no subdomain or suffix
-   matching: the site's id is what the passkey was made for. For a request
-   from a page that waits (§ 6.5), only the databases whose override for
-   the site sets `autofill` count, here and in the next step.
-4. **Locked databases on offer** are the locked, opted-in databases whose
-   cache has the site's hash and, with an allow list, one of its ids'
-   hashes, for a passkey that isn't a candidate already. A database whose
-   unlock is already in progress isn't offered.
-5. **With neither**, the request goes back to the browser, with no prompt.
-6. **Approval** (§ 5.3) picks the one passkey that signs. With one
-   candidate and no locked database on offer, it is the approval prompt,
-   or nothing, as the site's `confirm` says. With one locked database and
-   no candidate, it starts with that database's unlock prompt. Otherwise
-   the account prompt lists them all: an account picked is approved, and a
-   database picked raises its unlock prompt.
-7. **After an unlock**, the request goes on from step 3 with that
-   database's passkeys alone. The approval follows, for the account the
-   database really holds.
-8. **The signature** is made (§ 5.4) if the database is still in the unlock
-   the approval was for. A lock in between refuses the request.
-
-A locked database is offered beside the unlocked ones, not only when they
-have nothing for the site: the account this sign-in is for may be in
-either, and only the user knows which. kpa can't name a locked database's
-accounts, so its line names the database. One whose cached passkeys for
-the site are all candidates already has nothing to add, and isn't offered.
+- **The gate comes first.** A request from outside the desktop, or while the
+  display session isn't active and unlocked, is answered before anything of
+  any database is read, and the page script hands it to the browser.
+- **The origin check comes before the vault** (§ 6.4). A request that fails
+  it goes back to the browser, which refuses it or serves it by its own
+  rules, whatever the vault holds.
+- **Candidates are exact.** They are the passkeys of the unlocked, opted-in
+  databases whose site id equals the request's, byte for byte, and whose
+  credential id is on the allow list if there is one. There is no subdomain
+  or suffix matching: the site's id is what the passkey was made for.
+- **A locked database is offered beside the unlocked ones**, not only when
+  they have nothing for the site: the account this sign-in is for may be in
+  either, and only the user knows which. kpa can't name a locked database's
+  accounts, so its line names the database. One whose cached passkeys for
+  the site are all candidates already has nothing to add, and isn't offered,
+  and nor is one whose unlock someone else is doing.
+- **With neither, kpa asks nothing.** The extension sends kpa every site's
+  passkey requests, so a site kpa has nothing for must see no kpa: no
+  prompt, and no line in the log above `debug`.
+- **An unlock approves nothing.** Answering the unlock prompt gives kpa the
+  database. The request then goes on with that database's passkeys alone,
+  and the approval its `confirm` asks for follows (§ 5.3). The question says
+  what the unlock is for: `Unlock database personal to sign in to
+  github.com?`.
+- **A dismissed unlock prompt that was the first and only question is the
+  browser's.** A user who is shown a password prompt for a sign-in and
+  dismisses it has declined kpa for this site, and gets the browser's own
+  dialog, where a refusal would end the request with an error even though
+  the site may also have the user's hardware key or phone. An unlock the user
+  picked from the account prompt, which offered `Use another authenticator`,
+  is a refusal when dismissed, as is every other way an unlock ends: a
+  timeout, a lock, a wrong password, a prompt that couldn't run.
+- **The signature is made in the unlock the passkey was found in.** A
+  database that locked since the approval, or locked and unlocked again, is a
+  refusal: an approval can't be kept in an unlock it wasn't given in.
 
 **Unlock on demand** is the unlock `kpa unlock` runs, with the same
-`prompt` in the same queue, and the four steps every front end follows
-([`design.md`](./design.md) § Unlocking): take the database's unlock and
-its token, check the browser socket's gate, ask, finish. The question says
-what for: `Unlock database personal to sign in to github.com?`. Answering
-it approves nothing; the approval follows.
+`password_prompt` in the same queue, and the four steps every front end
+follows ([`design.md`](./design.md) § Unlocking): take the database's unlock
+and its token, check the browser socket's gate, ask, finish.
 
 ### 5.3 Approval
 
@@ -349,7 +345,13 @@ A per-site setting, `confirm`, decides when a sign-in asks:
 With more than one choice, candidates or locked databases on offer, the
 account prompt always appears, whatever their `confirm`: choosing is the
 question. So `"once"` and `"never"` change something only where one
-passkey can answer and no locked database is on offer.
+passkey can answer and no locked database is on offer. An account picked
+from the prompt is approved, and with `"once"` the approval is kept for that
+passkey.
+
+An unlock on demand approves nothing, so after it a `"once"` passkey asks,
+since nothing of it was approved in an unlock that has just begun, and a
+`"never"` passkey is signed with as soon as the password is typed.
 
 `confirm` is the one approval rule, for a request from the site's button
 and for one from a page that waits (§ 6.5). kpa can't tell a click on the
@@ -370,39 +372,39 @@ can serve both settings. It is required once a database has
 | Several candidates, or locked databases on offer | `Sign in to github.com with which account?` | One line per account, `alice [personal]`, one per locked database, `Unlock work`, then `Use another authenticator` and `Deny` |
 | A page that waits | The same two messages | The same lines, without `Use another authenticator` |
 
-An account line is the account name and its database, and a locked
-database's line is `Unlock` and its name. The prompt lists at most 20
-accounts, the first in config order and then entry order: a longer list
-would be no use to choose from, and every line goes to the program before
-it answers. Two lines that would be equal are
-numbered (`alice [personal] (2)`), so every line is distinct and none can
-equal `Deny`. The answer is matched against the lines kpa wrote, never
-parsed.
+The prompt lists at most 20 accounts and makes every line distinct, so none
+can equal `Deny`; the answer is matched against the lines kpa wrote, never
+parsed ([`browser.md`](./browser.md) § 7.5).
 
 **`Use another authenticator`** hands the request back to the browser, as
 if kpa had no passkey for the site: the extension takes every request
 before the browser does, so this is how a site that also has the user's
 hardware key or phone reaches them. A page that waits isn't offered it: a
 `Deny` leaves the page waiting on the browser, which is the same thing
-(§ 6.5).
+(§ 6.5). Nor is a sign-in that asks nothing, since no prompt shows one: for a
+site whose passkey is also on a hardware key, the user takes the override off
+for the browser to be asked.
 
 `KPA_PROMPT_DATA` ([`design.md`](./design.md) § Configuration and
 logging) has, beside `v`, `site`, the site's id; `accounts`, a list of
 `{"name", "database"}` in the order of the lines (one element for an
 Allow/Deny prompt); and `unlock`, the names of the locked databases on
-offer, in the order of their lines after the accounts'. The unlock prompt
-has `database` and `site`, as the browser's own unlock prompt does. Every
-string is made display-safe as the other prompts' are, and each has its
-own length budget. The site's id is never cut.
+offer, in the order of their lines after the accounts'. The approval of one
+passkey has `database` too, the name of the database that holds it as the
+config gives it, as every prompt about one database does; a choice has none,
+since each account names its own. The unlock prompt has `database` and
+`site`, as the browser's own unlock prompt does. Every string is made
+display-safe as the other prompts' are, and each has its own length budget.
+The site's id is never cut.
 
 **Where prompts may appear.** On screen only, behind the browser socket's
 gate: a requester on the desktop while the display session is active and
 unlocked ([`browser.md`](./browser.md) § 5.5). The requester is the host
 the browser starts, which runs in the browser's cgroup. A request the gate
-turns away goes back to the browser (§ 5.2, step 1), and an unlock reads
-the gate again once it has its token, the order every unlock keeps. There
-is no pending list and no approval from a terminal. A prompt is ended by
-its timeout (`prompt_timeout` for the unlock,
+turns away goes back to the browser (§ 5.2), and an unlock reads the gate
+again once it has its token, the order every unlock keeps. There is no
+pending list and no approval from a terminal. A prompt is ended by its
+timeout (`password_prompt_timeout` for the unlock,
 `passkeys.confirm_prompt_timeout` for the approval), by a lock of its
 database, and by the page or the browser ending the request (§ 6.6).
 Unlock and approval prompts share the one prompt queue, with the SSH
@@ -450,19 +452,23 @@ anything. KeePass clients set them the same way.
   doesn't, and neither does a refusal: nothing that can reach the socket
   keeps a database unlocked without a person answering.
 - **The log** has one line per sign-in and per sign-in refused after a
-  prompt: the site's id, the database, the outcome, and whether it asked.
+  prompt: the site's id, the databases, the outcome, and whether it asked.
   Never the account name, the entry's title or the credential id. A
   request kpa hands back to the browser is logged at `debug` only, and
   without its site: with passkeys on, the extension sends kpa every site's
-  passkey requests, and the log is no record of them.
+  passkey requests, and the log is no record of them
+  ([`browser.md`](./browser.md) § 5.7).
 
 ## 6. In the browser extension
 
 ### 6.1 Turning passkeys on
 
-- **The switch.** The extension's settings page
-  ([`browser.md`](./browser.md) § 5.8) has a second switch, `Sign in with
-  passkeys from kpa`, with a note on what it allows. It is off by default.
+[`browser.md`](./browser.md) § 5.8 and § 6.5 have the mechanics. The
+design:
+
+- **The switch.** The extension's settings page has a second switch, `Sign in
+  with passkeys from kpa`, with a note on what it allows. It is off by
+  default.
 - **The access is the badge's.** Passkeys need the extension's optional
   host permissions, `http://*/*` and `https://*/*`, which the manifest
   declares for the badge. Turning either switch on asks the browser for
@@ -472,24 +478,21 @@ anything. KeePass clients set them the same way.
 - **Two settings.** One grant can't say which of the two the user turned
   on, so each switch is a setting in the extension's local storage, `badge`
   and `passkeys`. A feature runs while its setting is on and the access is
-  held, and its switch shows exactly that. Taking the access back in the
-  browser's own settings stops both, and granting it there starts
-  whichever is set. A click stores both settings as the page shows them,
-  before it asks for the access, so the background, which hears of the
-  access from the browser, starts only what the user turned on; a request
-  the user declines puts them back. With no `badge` setting stored, held
-  access means the badge, so an install that holds the access and has had
-  no click on either switch shows its badge and no passkeys.
-- **The scripts.** While passkeys are on, the background keeps the page
-  script and its relay (§ 6.2) registered for every `https` page, and for
-  the `http` pages of `localhost` and the names under it, in every frame,
-  at `document_start`. It brings the registration in line when a setting
-  or the access changes and when the extension starts, is installed or is
-  updated, as it does the badge's content script. Turning passkeys off
-  unregisters them and tells the relays in open pages to stop: from then
-  on their pages' requests are the browser's. A page that was open when
-  passkeys were turned on gets the scripts at its next load, since the
-  page script has to be there before the page's own.
+  held, and its switch shows exactly that. A click stores both settings as
+  the page shows them, before it asks for the access, so the background,
+  which hears of the access from the browser, starts only what the user
+  turned on; a request the user declines puts them back. With no `badge`
+  setting stored, held access means the badge, so an install that holds the
+  access and has had no click on either switch shows its badge and no
+  passkeys.
+- **The scripts.** While passkeys run, the background keeps the page script
+  and its relay (§ 6.2) registered for every `https` page, and for the
+  `http` pages of `localhost` and the names under it, in every frame, at
+  `document_start`. Turning passkeys off unregisters them and tells the
+  relays in open pages to stop: from then on their pages' requests are the
+  browser's. A page that was open when passkeys were turned on gets the
+  scripts at its next load, since the page script has to be there before the
+  page's own.
 - **Narrowed access.** Chromium lets the user keep an extension to some
   sites, or to a click on its button. The scripts then run only where the
   browser lets them, and the other sites' passkey requests stay the
@@ -497,7 +500,7 @@ anything. KeePass clients set them the same way.
 
 The manifest doesn't change: the optional host permissions are the badge's
 and `storage` is there for the pick that carries over
-([`browser.md`](./browser.md) § 6.2), so an update that brings passkeys
+([`browser.md`](./browser.md) § 5.4), so an update that brings passkeys
 asks the user for nothing. The popup, the find and fill scripts and the
 badge's content script don't change either: the popup lists logins, and no
 passkey.
@@ -508,7 +511,7 @@ passkey.
 page ──── navigator.credentials.get ────▶ page script   (the page's world)
                                               │ DOM events
                                            relay         (the extension's world)
-                                              │ extension messages
+                                              │ one connection for each request
                                            background
                                               │ native messaging
                                            kpa-browser-host
@@ -519,13 +522,15 @@ page ──── navigator.credentials.get ────▶ page script   (the p
 - **The page script** runs in the page's own JavaScript world, before any
   of the page's scripts (a content script in the main world, at
   `document_start`). It replaces the call of § 6.3, keeps the browser's
-  original, and calls it for every request kpa doesn't take. It holds
-  nothing the page couldn't: the page's own request, and the answer the
-  page gets.
-- **The relay** runs beside it, in the extension's isolated world. For
-  each request it opens a connection to the background and holds it until
-  the answer comes, so a page that ends its request ends it everywhere
-  (§ 6.6). It holds a waiting request until its tab is in front (§ 6.5).
+  original, and calls it for every request kpa doesn't take. It has to be
+  in the page's world: only there can it read the options the page passes
+  and give the page the credential it expects. It holds nothing the page
+  couldn't: the page's own request, and the answer the page gets.
+- **The relay** runs beside it, in the extension's isolated world, which the
+  page can't reach. It decides whether a document may ask at all, opens a
+  connection to the background for each request and holds it until the
+  answer comes, so a page that ends its request ends it everywhere (§ 6.6).
+  It holds a waiting request until its tab is in front (§ 6.5).
 - **The background** ([`browser.md`](./browser.md) § 6.1) takes one more
   thing from a page's content scripts, beside the badge's `refresh-badge`:
   a relay's passkey request, and only while passkeys are on. It reads the
@@ -548,16 +553,24 @@ path, and no account name crosses it.
 
 ### 6.3 Which calls kpa takes
 
-| Call | What the page script does |
-| --- | --- |
-| `navigator.credentials.get` with `publicKey`, from the site's button (`mediation` absent, `optional` or `required`) | Asks kpa (§ 5.2). If kpa doesn't answer with an assertion or a refusal (§ 6.6), calls the browser's own `get` with the same options |
-| The same with `mediation: "conditional"`: a page that waits | Calls the browser's own, so the browser's own suggestions stay, and hands kpa the request as a waiting one (§ 6.5). An assertion from kpa answers the page and ends the browser's; anything else leaves the browser's pending |
-| `get` with `mediation: "silent"`, or without `publicKey` (passwords, federated sign-in) | The browser's own |
-| `navigator.credentials.create` and `store`, and every call of `PublicKeyCredential` | Not replaced: the browser's own |
+- A `get` with `publicKey` from the site's button (`mediation` absent,
+  `optional` or `required`) is asked of kpa. If kpa doesn't answer with an
+  assertion or a refusal (§ 6.6), the page script calls the browser's own
+  `get` with the same options.
+- A conditional `get` (`mediation: "conditional"`), which waits, is the
+  browser's own, so the browser's own suggestions stay, and kpa is offered it
+  as a waiting request (§ 6.5).
+- A `get` with `mediation: "silent"`, without `publicKey` (passwords,
+  federated sign-in), or with an extension input kpa has no output for
+  (`prf`, `largeBlob` and the like), is the browser's own.
+- `navigator.credentials.create` and `store`, and every call of
+  `PublicKeyCredential`, aren't replaced.
 
 The page script hands the browser, without asking kpa, every request from a
 page that isn't a secure context and every request from a frame whose
 origin isn't the top-level page's.
+[`browser.md`](./browser.md) § 6.5 has the table, the options kpa won't take
+and the credential the page gets.
 
 When the page script calls the browser's own `get` after kpa had the
 request, it first waits for the page to have the focus again: Firefox
@@ -597,30 +610,53 @@ picked. Browsers answer it with passkey autofill, their own passkeys
 listed under the username field. Neither browser lets an extension add a
 line there, and the extension draws nothing in the page.
 
-- **Answered where the config says.** A site's override sets `autofill`
-  (§ 7). kpa then handles a waiting request of that site as it does one
-  from the site's button (§ 5.2): the unlock prompt for a locked database,
-  the account prompt, the approval its `confirm` asks for. For a site
-  without the setting it answers `not_found`, and the request is the
-  browser's alone.
+- **The browser answers it as before.** The page script makes the browser's
+  own request at once, as the page asked, so the browser's suggestions and
+  every other authenticator work. kpa is offered the request beside it, and
+  an assertion from kpa answers the page and ends the browser's.
+- **Answered where the config says.** A site has `autofill` on where its
+  override sets it, or sets none and its database sets `autofill_passkeys`
+  ([`browser.md`](./browser.md) § 8). kpa then handles a waiting request of
+  that site as it does one from the site's button (§ 5.2): the unlock prompt
+  for a locked database, the account prompt, the approval its `confirm`
+  asks for. For a site without it kpa answers `not_found`, and the request is
+  the browser's alone. A database's default is for a user whose vault
+  holds passkeys they want answered as the login page opens, without a
+  table for each site; an override says otherwise for one.
+- **Only the databases that have `autofill` on count.** An account of the
+  site in another database is no choice for a waiting request. So with
+  `confirm = "never"` on the one that counts, the page signs in where the
+  site's button would ask which account.
 - **One approval rule.** `confirm` covers a waiting request as it does
-  every sign-in (§ 5.3). So a site with `autofill` and `confirm = "never"`,
+  every sign-in (§ 5.3), so a site with `autofill` and `confirm = "never"`,
   or `"once"` after its first approval, is signed in to as its login page
   opens, with no prompt.
 - **When the tab is in front.** The relay holds a waiting request until
   its page is visible and its window has the focus, so a page that loads
-  in a background tab raises no prompt and signs nothing.
-- **Once per page load.** The first waiting request of a document goes to
-  kpa. Those the page makes after it are the browser's alone, so a `Deny`
-  isn't asked again until the page is loaded again.
+  in a background tab raises no prompt and signs nothing, and asks when the
+  tab is brought to the front.
+- **Once per document.** A document is answered one waiting request, and
+  the turn is used when kpa answers it: whatever the answer, kpa isn't
+  asked again until the page is loaded again, so a `Deny` isn't asked
+  twice. A request that ends before kpa answers leaves the turn to the
+  next. That matters in Firefox, which aborts a first conditional request
+  when a second one starts: the page's live request is the one answered.
+  Each frame has its own relay and its own turn.
 - **A page sees a sign-in or nothing.** kpa's assertion answers the page's
-  request and ends the browser's own. Anything else from kpa (a `Deny`, a
-  prompt nobody answered, no passkey) leaves the page waiting on the
+  request. Anything else from kpa (a `Deny`, a prompt nobody answered, no
+  passkey, a dismissed unlock prompt) leaves the page waiting on the
   browser's, as if kpa weren't there. So the prompts of a waiting request
   have no `Use another authenticator`.
 - **The site's button takes over.** When the page asks the button's way
   while its waiting request is at kpa, the relay ends the waiting one
   first, and its prompt with it (§ 6.6).
+- **A convenience, not a boundary.** The hold and the turn keep a page the
+  user isn't looking at from raising a prompt, and a `Deny` from being asked
+  again. They apply to a request that says it waits and are the relay's. A
+  page's own script can ask the button's way at any time, from a tab nobody
+  sees, and what bounds that is `confirm`, the per-tab bound (§ 6.2) and the
+  user's answer. So `autofill` gives a page nothing its site's own scripts
+  could not ask for (§ 10).
 
 **Not through the popup.** The popup could list a waiting page's passkeys
 beside its logins, for the user to pick one. That is a second place to
@@ -637,94 +673,66 @@ or not at all, and the extension asks kpa for nothing but a sign-in.
   which watches its stdin while it waits for kpa's answer, closes its
   connection to the browser socket; and kpa, which watches the connection
   of a request that has a prompt up, ends the prompt. A prompt never
-  outlives its page.
+  outlives its page. A request that asks nothing has no prompt to end, and
+  kpa watches no connection for it.
 - **The page's `timeout`** is the extension's too: when it runs out, the
   extension ends the request the same way. kpa's own prompt timeouts apply
   inside it.
 - **Answers, for a request from the site's button.** An assertion resolves
   the page's `get`. `refused` (a deny, a prompt that timed out or couldn't
-  run, a lock first) reaches the page as `NotAllowedError`, the error
-  WebAuthn gives when the user declines. An abort is `AbortError`. Every
-  other answer, from kpa, the host or the extension, hands the request to
-  the browser's own `get`: kpa had no passkey for the site, couldn't serve
-  this request, couldn't be reached, speaks another version of the
-  protocol, or the tab was over its bound (§ 6.2).
+  run, an unlock that didn't happen, a lock first) reaches the page as
+  `NotAllowedError`, the error WebAuthn gives when the user declines. An
+  abort is `AbortError`. Every other answer, from kpa, the host or the
+  extension, hands the request to the browser's own `get`: kpa had no
+  passkey for the site, couldn't serve this request, couldn't be reached,
+  speaks another version of the protocol, the user chose `Use another
+  authenticator` or dismissed the unlock prompt that was the first question,
+  or the tab was over its bound (§ 6.2).
 - **For a page that waits**, an assertion resolves the page's `get`, and
   no other answer reaches the page (§ 6.5).
 
 ### 6.7 kpa's side
 
-Passkeys add one request to the browser socket
-([`browser.md`](./browser.md) § 7.4), behind its gate:
-
-| Request | Carries | Answer |
-| --- | --- | --- |
-| `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge`, and `waiting`, false unless given | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle` |
-
-- **The fields.** `origin` is the frame's and `top_origin` the tab's.
-  `site` is the relying party's id the page named, as it named it, and the
-  origin's host when it named none. kpa compares it byte for byte, so the
-  extension never rewrites it. `allow` is the allow list, empty when the site sent
-  none. `waiting` says the page waits for a passkey and didn't ask for one
-  now (§ 6.5). The allow list, the challenge and the answer's five fields
-  are base64url. A request is one line under the socket's cap of 64 KiB,
-  which bounds the allow list: a longer one is `malformed_request`, and
-  the browser serves it.
-- **The socket** exists when a database serves logins or passkeys.
-- **`unlock`** doesn't change. It is the popup's, for a database that
-  serves logins ([`browser.md`](./browser.md) § 5.6). A sign-in unlocks the
-  database it needs itself (§ 5.2).
-
-Errors use the browser socket's codes ([`browser.md`](./browser.md)
-§ 7.4): the gate's, the decoder's and the version's, the host's and the
-extension's. `not_found` is kpa having no passkey, and no locked database
-on offer, for the site, or none whose `autofill` is on for a waiting
-request. And three of their own:
-
-- `site_mismatch`: the site's id isn't the origin's host or one of its
-  parent domains, the origin is `http` on a host other than `localhost` or
-  a name under it, its host is an IP address, or the frame isn't of the
-  top-level page's origin. An origin that isn't `http` or `https` at all
-  is `malformed_request`, as for every request;
-- `another_authenticator`: the user picked `Use another authenticator`;
-- `refused`: kpa won't sign (§ 6.6).
-
-**The version.** The request makes the browser protocol version 3
-([`browser.md`](./browser.md) § 7.4). An extension and a kpa of different
-versions answer each other `version_mismatch`: the popup says which side to
-update, as it does for logins, and the page script leaves every passkey
-request to the browser.
-
-### 6.8 Browser versions
-
-The extension's own, Chromium 121 and Firefox 140
-([`browser.md`](./browser.md) § 6.3), cover what passkeys use: content
-scripts registered at run time in the page's own world (Chromium 102,
-Firefox 128), host permissions asked for at run time (Chromium 102,
-Firefox 128), and a conditional `get` of the browser's own (Chromium 108,
-Firefox 119).
+Passkeys add one request to the browser socket, `passkey_sign_in`, behind
+its gate ([`browser.md`](./browser.md) § 7.4 has its fields, answers and
+error codes, § 7.5 the steps). `waiting` is its field for a page that waits.
+The request makes the browser protocol version 3: an extension and a kpa of
+different versions answer each other `version_mismatch`, the popup says
+which side to update, as it does for logins, and the page script leaves every
+passkey request to the browser. The socket exists when a database serves
+logins or passkeys. `unlock` doesn't change: it is the popup's, for a
+database that serves logins, and a sign-in unlocks the database it needs
+itself (§ 5.2).
 
 ## 7. Configuration and commands
 
-| Setting | Where | Default | Meaning |
-| --- | --- | --- | --- |
-| `serve_passkeys` | `[[database]]` | `false` | Serve this database's passkeys (§ 4.1) |
-| `confirm_prompt` | `[passkeys]` | none; required once a database opts in | The approval program, dmenu style (§ 5.3) |
-| `confirm_prompt_timeout` | `[passkeys]` | `prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
-| `relying_party` | `[[database.passkey]]` | required | Which site the override is for, as `kpa passkeys` prints it. Matched exactly, and within that database only |
-| `confirm` | `[[database.passkey]]` | `"always"` | `"always"`, `"once"` or `"never"` (§ 5.3) |
-| `autofill` | `[[database.passkey]]` | `false` | Answer a page of this site that waits for a passkey, as its button is answered (§ 6.5) |
+[`browser.md`](./browser.md) § 8 lists the settings, and
+[`config.example.toml`](../config.example.toml) documents each key. What
+they are for:
+
+- `serve_passkeys` on a database says it opts in, so nothing in a vault
+  serves a passkey on its own. `serve_passkeys` and `serve_logins` are
+  apart: a database can serve either, both or neither.
+- `[passkeys].confirm_prompt` is the approval program, and
+  `confirm_prompt_timeout` how long it may stay open.
+- A `[[database.passkey]]` is a site's override within one database:
+  `relying_party` names the site, `confirm` says when a sign-in asks (§ 5.3)
+  and `autofill` whether a page of the site that waits is answered (§ 6.5).
+  It is matched exactly and within its database only.
+- `autofill_passkeys` on a database is the default for `autofill` in it, and
+  needs `serve_passkeys`.
+
+`confirm` and `autofill` are two keys because the first is the one approval
+rule however the page asks, and the second says whether a waiting page is
+answered at all. Silent denial is `autofill = false`, a prompt is `autofill`
+with `"always"`, and a silent sign-in is `autofill` with `"never"`.
 
 An override that matches no passkey in its database is a warning in the
 log, not an error: the database may not have been unlocked on this machine
 yet. Overrides under a database without `serve_passkeys = true` are a
-config error. `serve_passkeys` and `serve_logins`
-([`browser.md`](./browser.md) § 8) are apart: a database can serve
-either, both or neither.
+config error.
 
 ```toml
-prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-
 [passkeys]
 confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAGE\""]
 
@@ -749,23 +757,32 @@ serve_passkeys = true
 name = "work"
 path = "~/vaults/work.kdbx"
 # No `serve_passkeys`: this database's passkeys are never served.
+
+[[database]]
+name = "archive"
+path = "~/vaults/archive.kdbx"
+serve_passkeys = true
+autofill_passkeys = true    # a login page of any site it holds a passkey for is answered
 ```
 
-**`kpa passkeys`** lists the passkeys kpa finds, and signs nothing:
+**`kpa passkeys`** (alias `kpa pk`) lists the passkeys kpa finds, and signs
+nothing:
 
 ```
 $ kpa passkeys
-SITE             ACCOUNT    DATABASE
-github.com       alice      personal
-github.com       alice-ci   personal
-git.example.org  alice      personal
-gitlab.com       a.martin   work
+SITE             ACCOUNT   DATABASE
+github.com       alice     personal
+github.com       alice-ci  personal
+git.example.org  alice     personal
+gitlab.com       a.martin  work
 
 Skipped:
-  personal  Old forum  an algorithm kpa doesn't sign with
+DATABASE  ENTRY      REASON
+personal  Old forum  an algorithm kpa doesn't sign with
 
 Not served, without serve_passkeys: work
-Locked: archive, 3 passkeys at its last unlock
+
+Locked, not scanned: archive (3 passkeys at its last unlock) (`kpa unlock <database>` first)
 ```
 
 - **One line per passkey** of the unlocked databases: the site, the account
@@ -777,17 +794,19 @@ Locked: archive, 3 passkeys at its last unlock
   like the others and the databases named, which shows what opting in
   would serve.
 - **Locked databases** are named, with the number of passkeys their cache
-  of hashes holds (§ 4.3): all kpa knows of a database until it unlocks.
+  of hashes holds (§ 4.3) where kpa has one: all kpa knows of a database
+  until it unlocks. The count sits in the sentence that names the locked
+  databases, as `list` and `ssh keys` name theirs.
 - **Options**: `--database <name>` keeps to one database. `--toml` prints
   instead a `[[database.passkey]]` block per site, grouped under its
   database, with the `confirm` and `autofill` in force, to paste into the
   config and edit. `--json` prints the daemon's answer.
 
-It sends one request, `passkeys`, which reads like `ssh_keys` but isn't
-activity: a listing doesn't keep a database unlocked. It returns titles to
-the caller and keeps them out of the log, leaves out a title or a site's id
-the user marked protected, and never returns a credential id, a user
-handle or a key.
+It sends one request, `passkeys` ([`protocol.md`](./protocol.md)), which
+reads like `ssh_keys` but isn't activity: a listing doesn't keep a
+database unlocked. It returns titles to the caller and keeps them out of the
+log, leaves out a title or a site's id the user marked protected, and never
+returns a credential id, a user handle or a key.
 
 ## 8. Setting up
 
@@ -809,10 +828,10 @@ The pages loaded from then on send kpa their passkey requests.
 | Action | What happens |
 | --- | --- |
 | "Sign in with a passkey" on a site, vault unlocked | kpa asks `Approve sign-in to github.com as "alice"?`. Allow signs in. No browser dialog opens |
-| The same, vault locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval |
+| The same, vault locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval. Dismissing the unlock prompt opens the browser's own dialog |
 | A site with two accounts | kpa asks `Sign in to github.com with which account?` and lists them |
 | A site with `confirm = "once"`, used earlier in this unlock | The sign-in goes through with no prompt |
-| Opening the login page of a site with `autofill = true` | kpa asks as it does for the site's button, once the tab is in front. `Deny` leaves the page as it was, for a password or the browser's own passkeys |
+| Opening the login page of a site with `autofill` on | kpa asks as it does for the site's button, once the tab is in front. `Deny` leaves the page as it was, for a password or the browser's own passkeys |
 | The same, with `confirm = "never"`, or `"once"` used earlier in this unlock | The page signs in as it opens |
 | Opening the login page of any other site | Nothing from kpa until the site's passkey button is used |
 | Opening the extension's popup | It lists the site's logins, as without passkeys |
@@ -842,115 +861,50 @@ idea.
 
 ## 10. Claims
 
-What this design claims and what it accepts, in the terms of
-[`threat-model.md`](./threat-model.md), which doesn't carry them yet. The
-extension's own claims are [`browser.md`](./browser.md) § 10's. These are
-what passkeys add, and what they change of those once turned on.
+[`threat-model.md`](./threat-model.md) carries what passkeys claim and what
+they accept, and [`browser.md`](./browser.md) § 10 the extension's own
+claims, which they extend. Where each rule of this design lands:
 
-**The boundaries** are the extension's: the browser socket (TB-9), whose
-untrusted side is every process of the user, the host a browser starts
-among them; and the page (TB-10, ACT-13), whose untrusted side, once
-passkeys are on, is also everything it sends the page script and the
-relay. Requests are untrusted bytes on both. An assertion is a signature
-the user may not have intended (A-6), as an SSH signature is.
+| Rule | Threat model |
+| --- | --- |
+| A passkey's private key never leaves the process; only assertions do | G-3.8, T-22 |
+| A sign-in is for the origin the browser reported, from an unlocked database that opts in, under the approval the site's `confirm` asks for; vault content can't change that | G-17, T-29 |
+| No prompt where nobody can see it, for a sign-in or the unlock it raises | G-12.7, T-23 |
+| A lock ends approvals, prompts and the unlock they were for | G-5.5, G-5.10, G-17.4, T-8 |
+| Nothing but hashes persists, and the extension stores two booleans | G-4.2, G-4.6, T-5 |
+| The log names a sign-in's site and nothing else of a passkey | G-4.1 |
+| A page gets the answer to its own request and nothing of the vault | G-16.5, T-26 |
+| A waiting request is held until the page is in front and answered once per document, as a convenience; kpa answers it only where `autofill` is on | G-16.6, G-17.5, T-23 |
+| The extension asks kpa for one request of a tab at a time, from its own relay | G-16.7, T-28 |
+| A request's bytes, a passkey entry and an account name are only data | G-9, G-10, G-11, T-13 |
 
-**Claims**
+What it accepts, with where the model states it:
 
-- **Off by default.** Until the user turns passkeys on in a browser
-  profile, nothing of this doc runs in a page there, and every claim of
-  [`browser.md`](./browser.md) § 10 holds unchanged, G-16.2 included. The
-  badge's access alone starts no passkey script.
-- **Read-only holds** (G-1). No request writes a database. The one file kpa
-  writes for passkeys is the cache of hashes, in its own cache directory,
-  beside the SSH key cache.
-- **A passkey's private key never leaves the process** (G-3). Only
-  assertions do, only on the browser socket, only for databases that opt
-  in. `databases` hands the attribute out as a derive-only value in every
-  database, as it does a TOTP seed and an SSH key (G-3.5, G-3.6), so
-  `list` doesn't name it, `copy` refuses it, and the build allows one
-  reader of it.
-- **A sign-in needs an unlocked database that opts in, and the approval its
-  site's `confirm` asks for**, as G-13 has it for an SSH signature. By
-  default that is a prompt naming the site and the account for every
-  sign-in. The rule is the same however the page asks. An on-demand
-  unlock is a prompt the user answers. Vault content cannot change a
-  site's policy.
-- **The origin is the browser's, and kpa checks it** (§ 6.4). A page can't
-  name its own origin, and gets no signature for a site its origin isn't
-  under. The client data kpa signs names that origin.
-- **A page gets only the answer to its own request.** It can start a
-  passkey request, as it can call the browser's own; it still can't list
-  or fill logins (G-16.2, G-16.3). A refused request tells it nothing
-  beyond the refusal, a request handed to the browser looks to it as if
-  kpa had no passkey, and a page that waits is told nothing unless it is
-  signed in to.
-- **The extension reaches one request more** (G-16.1): a sign-in. It still
-  can't `list`, `copy` or approve an SSH signature, can't list a site's
-  passkeys, and can't reach those of a database that doesn't opt in.
-- **No prompt where nobody can see it** (G-12). Prompts are on screen only,
-  for a requester on the desktop while the display session is active and
-  unlocked, and kpa signs nothing otherwise, `"never"` passkeys included.
-- **A lock ends it** (G-5, G-6). Approvals and open prompts go with the
-  database, and kpa keeps no parsed key between sign-ins.
-- **Nothing from a vault is persisted but hashes** (G-4): the cache holds
-  the two hashes of § 4.3. The extension stores its two switches (§ 6.1),
-  which G-4.6 has as none, and nothing of a vault.
-- **The request is only data** (G-11). It is bounded and its decoder is
-  fuzzed. A passkey entry is file input like any other
-  (G-9): a crafted key is skipped. An account name is entry content
-  (G-10): a prompt carries it display-safe.
-
-**Accepted**
-
-- **A site's id and an account name are shown.** kpa shows a passkey by
-  the two attributes that name it (§ 4.1): in `kpa passkeys` and in its
-  prompts. Both are a custom field's value, which the
-  threat model has as secret content (A-2). kpa treats them as it does an
-  entry's URL and username (A-3), and leaves out one the user marked
-  protected.
-- **Turned on, the extension can read and change every site**, and pages
-  can tell it is installed (§ 3). A compromised extension, such as a
-  release package that carried other code (ASM-10), gets every page the
-  user opens, the passkey requests and assertions among them, never a
-  private key.
-- **Any process of the user can reach the socket and ask for a sign-in,
-  for any origin it claims** (NG-1, T-18). What it gets is what the site's
-  `confirm` allows: a prompt the user sees by default, a silent signature
-  for a `"once"` passkey already approved and for every `"never"` one. The
-  prompt is visibility, not a boundary, inside the uid.
-- **Any process of the user can list the passkeys** of an unlocked
-  database, through the control socket's `passkeys`, as it can list every
-  entry's username.
-- **The browser is trusted for the origin** (ASM-9), as it is by every
-  security key and every extension. The prompt shows the site's id kpa
-  signs for, and a look-alike domain has no passkey in the vault to match.
-- **A site's own pages can raise its prompt**, and again after a deny. A
-  page of a site the vault has a passkey for, a hostile script on it
-  included, can start a request that ends in kpa's approval prompt, or in
-  a signature with no prompt where `confirm` allows one. Sites of other
-  origins can't, and closing the tab ends the prompt (§ 6.6).
-- **`autofill` makes that the site's usual behaviour.** The prompt then
-  comes as the login page opens, unasked, so a key meant for the page can
-  answer it. With `"once"` or `"never"` beside it, opening the page signs
-  in. Neither gives a page more than asking the button's way does (§ 5.3).
-- **A page can make the extension ask kpa** (T-28), about its own origin,
-  one request at a time and at most about twice a second (§ 6.2). The
-  answer for a site kpa has no passkey for is the browser's own dialog.
-- **Whoever writes entries in a served database can add an account.** An
-  entry planted in a shared vault shows up as one more account for its
-  site, in the prompt, under the name its author chose (ACT-4, T-13).
-- **Prompts on demand** (T-23, NG-7, NG-8). Only a request for a site the
-  vault or a cache has a passkey for raises one, one at a time, with
-  timeouts. There is no backoff.
-- **The log names the site of a sign-in** (§ 5.5), where G-4.1 keeps a
-  fill's site out of it.
-- **"User verified" is the unlocked database** (§ 5.4), not a check per
-  sign-in.
+- A process of the user can ask for a sign-in for any origin it claims, and
+  gets what the site's `confirm` allows: a prompt the user sees, or a
+  signature with no prompt for a `"never"` passkey and a `"once"` one already
+  approved (T-18, NG-1).
+- A page of a site the vault has a passkey for can raise that site's prompt,
+  and again after a deny, from a tab in front or not (T-23). `autofill` makes
+  that the site's usual behaviour: the prompt comes as the login page opens,
+  or, with `"never"` or an approved `"once"`, the page signs in (T-23).
+- A page can make the extension ask kpa, one request at a time and at most
+  about twice a second of a tab (T-28).
+- A site's override covers the pages under it: `confirm = "never"` for
+  `github.com` also covers a page on `gist.github.com` (T-29).
+- Turned on, the extension can read and change every site, and pages can tell
+  it is installed (T-26, ASM-10).
+- The cache of hashes lets a reader of the user's uid test a guessed site
+  and count the passkeys (T-5).
+- Whoever writes entries in a served database can add an account (T-13).
+- "User verified" is the unlocked database, not a check per sign-in
+  (§ 5.4, T-29).
 
 ## 11. Code
 
 A subsystem, additions to the browser front end and the extension, and
-small additions to others ([`module-structure.md`](./module-structure.md)).
+small additions to others. [`module-structure.md`](./module-structure.md) has
+the files, and [`browser.md`](./browser.md) § 11 the tests.
 
 | Part | Is | Uses |
 | --- | --- | --- |
@@ -958,39 +912,15 @@ small additions to others ([`module-structure.md`](./module-structure.md)).
 | `host_name` | whether a string is a host name in the form a browser gives one, for a site's id and for a page's host | nothing |
 | `frontends::browser::passkeys` | the request, the origin check and the client data, the candidates, the sign-in flow, the `"once"` approvals, the prompts | `databases`, `passkeys`, `authz`, `prompt`, `cancel`, `display_session`, `config` |
 
-```
-src/
-  passkeys/
-    mod.rs              Passkey, and what the subsystem exports
-    find.rs             finding passkeys in an open database
-    reason.rs           why an entry is skipped
-    decode.rs           base64 and base64url, as clients write them
-    key.rs              the private key: PKCS#8 in, a signature out
-    assertion.rs        authenticator data and the signed assertion
-    cache.rs            the cache of hashes
-  host_name.rs          a host name in a browser's form
-  frontends/browser/passkeys/
-    mod.rs              the request
-    site.rs             the site's id against the page's origin
-    client_data.rs      the client data kpa signs
-    candidates.rs       the passkeys that can answer, and where they are
-    sign_in.rs          the sign-in flow (§ 5.2)
-    approvals.rs        "once" approvals, per database and unlock
-    prompts.rs          the questions and their data
-extension/
-  passkey-page.js       the replaced calls, in the page's world
-  passkey-relay.js      between the page script and the background; a waiting request
-  background.js         the two settings, registering the scripts, a relay's requests
-  options.html, options.js
-                        the passkeys switch; both switches stored
-```
+The extension's side is `passkey-page.js`, `passkey-relay.js` and
+`passkey-background.js`, with the switch in `options.js`.
 
 - **`databases`** hands the private-key attribute out as a derive-only
   value, with the TOTP seeds (§ 4.2). `passkeys` reads everything else
   through `Open::entries()`, `Entry::fields()` and `Entry::in_recycle_bin`,
   like any reader.
-- **`config`** has `serve_passkeys` and `[[database.passkey]]` on
-  `[[database]]`, and the `[passkeys]` table (§ 7).
+- **`config`** has `serve_passkeys` and `autofill_passkeys` on
+  `[[database]]`, `[[database.passkey]]`, and the `[passkeys]` table (§ 7).
 - **`control`** gains the `passkeys` request and its report.
 - **`prompt`** gains a program that answers with one of several lines kpa
   wrote, for the account prompt. The SSH agent's confirm program answers
@@ -1011,59 +941,11 @@ extension/
   the same code. `passkeys` takes a site's id, a hash and an allow list and
   returns an assertion, and knows nothing of browsers, so a front end for
   an OS credential service sits over it without changing it.
-- **Dependencies.** One new crate, `pkcs1`, which `rsa`'s PKCS#8 parsing
-  needs. `p256`, `ed25519-dalek` and `rsa` are in the tree through
-  `ssh-key`; kpa names them directly, at the same versions, for their
-  PKCS#8 parsing, with `ed25519-dalek`'s `zeroize` so a dropped key is
-  wiped. `rsa` 0.10 is constant-time (T-22).
+- **Dependencies.** No new crate. `p256`, `ed25519-dalek` and `rsa` are in
+  the tree through `ssh-key`; kpa names them directly, at the same versions,
+  for their PKCS#8 parsing and their signatures, with `ed25519-dalek`'s
+  `zeroize` so a dropped key is wiped. `rsa` 0.10 is constant-time (T-22).
   The passkey scripts add no library to the extension.
-
-**Testing**
-
-Each kind of test is one [`browser.md`](./browser.md) § 11 describes, with
-passkeys added to it.
-
-- **`passkeys`** alone: entries as each client writes them (the three
-  algorithms, keys without line breaks, both flag spellings, the older
-  attribute names), every skip reason, and assertions checked against the
-  public key.
-- **The requests** against a real `Databases`, with scripted prompts,
-  through the browser socket (`tests/browser.rs`): the origin rules, the
-  client data's bytes, each step of § 5.2, and a waiting request with
-  `autofill` on, off, and on in one database of two, under each `confirm`.
-  The races are tests: a lock while a prompt is up, a connection
-  closed while a prompt is up, a lock between the approval and the
-  signature, the display session locking mid-request. `kpa passkeys` is
-  tested through the control socket, and `copy` and `list` for the
-  private-key attribute.
-- **The host**: stdin closed while it waits for an answer closes its
-  connection to the socket.
-- **Fuzzing**: `browser_request`, the socket's decoder, covers the
-  request, and a target of its own reads passkey entries (attributes and
-  keys).
-- **The extension's Node tests**: the two switches over one access, in
-  each order, with the access taken back and granted in the browser's
-  settings, and an install with nothing stored; the scripts registered and
-  unregistered; which calls go to kpa and which to the browser; aborts and
-  timeouts; the bound per tab; a waiting request held until the tab is in
-  front, sent once per document, ended by a request from the button, and
-  never answering the page with an error; a relay's message refused for
-  anything but a sign-in, from a frame of another origin and while
-  passkeys are off; and the popup listing no passkey.
-- **In real browsers** (`extension-find`): the objects a page receives
-  from the page script (`instanceof PublicKeyCredential`, `toJSON()`), the
-  browser's own `get` reached for what kpa doesn't take, the page script
-  there before a page's first script, and the opt-in from the settings
-  page with the badge on and off.
-- **End to end** (`browser-e2e`): passkey sign-ins in Chromium and Firefox
-  against pages the VM serves on `localhost` names, with a script for the
-  approval program: from the site's button with an unlocked database and
-  with one unlocked on demand, a site with two accounts, a deny, a site
-  kpa has no passkey for, and a page that waits: signed in to with
-  `autofill` on, left to the browser without it, and still waiting after a
-  deny. The test turns the setting on as it grants the access,
-  standing in for the switch, and the server verifies each assertion
-  against the passkey's public key.
 
 ## Sources
 
