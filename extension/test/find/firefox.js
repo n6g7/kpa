@@ -106,10 +106,13 @@ async function startFirefox({ binary, tree, profile, pageBase, prefs = [] }) {
     name: 'firefox',
     extensionUrl: `moz-extension://${EXTENSION_UUID}`,
 
-    // Opens a tab on `url` and waits for it to load.
-    async visit(url) {
-      const { handle } = await marionette.call('WebDriver:NewWindow', { type: 'tab' });
-      const select = () => marionette.call('WebDriver:SwitchToWindow', { handle });
+    // Opens a tab on `url` and waits for it to load: in front, or with
+    // `background`, behind the tabs there are, where it stays hidden until its
+    // `focus`.
+    async visit(url, { background = false } = {}) {
+      const { handle } = await marionette.call('WebDriver:NewWindow', { type: 'tab', ...(background && { focus: false }) });
+      let shown = !background;
+      const select = () => marionette.call('WebDriver:SwitchToWindow', { handle, focus: shown });
       await select();
       await marionette.call('WebDriver:Navigate', { url });
       return {
@@ -122,7 +125,10 @@ async function startFirefox({ binary, tree, profile, pageBase, prefs = [] }) {
           return value;
         },
         // Brings the tab to the front, so its window gets the focus back.
-        focus: select,
+        focus: () => {
+          shown = true;
+          return select();
+        },
         // Presses each key in turn, as the user's own keystrokes (WebDriver's
         // key codes), in the tab. A list of keys is held together, as Shift
         // and Tab are: pressed in order, released in reverse.

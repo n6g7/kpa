@@ -4,15 +4,27 @@
 // in every frame, before any script of the page's, for a user who has turned
 // on passkeys in the settings page (docs/browser.md § 6.5).
 //
-// A request it takes is one for a passkey from a site's button: `publicKey`
-// and nothing else asked for, `mediation` absent, `optional` or `required`,
-// with options in the form WebIDL reads without a conversion, and extensions
-// kpa can answer without an output of its own. Every other call is the
-// browser's own, with the arguments and the receiver the page gave: a request
-// for a passkey that waits (`conditional`) or for none (`silent`), one for a
-// password or a federated credential, one with an option of an odd shape or an
-// extension kpa has no output for, and a call on anything but
-// `navigator.credentials`.
+// A request it takes is one for a passkey: `publicKey` and nothing else asked
+// for, `mediation` absent, `optional`, `required` or `conditional`, with options
+// in the form WebIDL reads without a conversion, and extensions kpa can answer
+// without an output of its own. Every other call is the browser's own, with the
+// arguments and the receiver the page gave: a request for none (`silent`) or
+// with a mediation this script doesn't know, one for a password or a federated
+// credential, one with an option of an odd shape or an extension kpa has no
+// output for, and a call on anything but `navigator.credentials`.
+//
+// A request from a site's button, `mediation` absent, `optional` or `required`,
+// is kpa's to answer or refuse, as the next paragraphs say. A request that
+// waits, `conditional`, is the page's as it loads, waiting for a passkey to be
+// picked: it is the browser's own request, made at once as the page asked, and
+// kpa is offered the same one through the relay a task later, which sends it
+// once the page is in front. The page's promise follows whichever answers
+// first. kpa answers with an assertion or not at all: a refusal, no passkey and
+// every other answer leave the page with the browser's request, as if kpa
+// weren't there. The browser's request is ended, through a signal of this
+// script's own that stands in for the page's, when kpa's assertion settles the
+// promise. The page's `signal` ends both. Neither browser uses a conditional
+// request's `timeout`, nor does this script.
 //
 // It sends the relay what kpa needs of the request and nothing the page didn't
 // give: the challenge and the credential ids it accepts as base64url, and the
@@ -21,7 +33,7 @@
 // Whether the document may ask at all (a sandboxed one, a frame of another
 // origin) is the relay's to say: a request it doesn't take is the browser's.
 //
-// What kpa answers decides the rest:
+// What kpa answers a button's request decides the rest:
 // - an assertion becomes the `PublicKeyCredential` a browser would give;
 // - a refusal (a deny, a prompt that timed out, a page that is navigated away
 //   from) is a `NotAllowedError`, the error WebAuthn gives when the user
@@ -31,9 +43,9 @@
 //   waits a few seconds for it to come back, which kpa's prompt took and
 //   Firefox wants back before it takes a request.
 //
-// The page's `signal` and `timeout` end the request here and tell the relay,
-// which ends it in the background, in the host and in kpa. Once the browser's
-// own `get` has the request, they are its own again.
+// The page's `signal` and `timeout` end a button's request here and tell the
+// relay, which ends it in the background, in the host and in kpa. Once the
+// browser's own `get` has the request, they are its own again.
 //
 // What a page does to the built-ins after this script has run can break its own
 // sign-in and nothing more: the script keeps its own copy of the functions that
@@ -55,6 +67,10 @@
   const reasonOf = getOwnPropertyDescriptor(AbortSignal.prototype, 'reason').get;
   const { addEventListener, removeEventListener, dispatchEvent } = EventTarget.prototype;
   const { setTimeout: later, clearTimeout: cancelLater } = window;
+  const { then } = Promise.prototype;
+  const Controller = AbortController;
+  const { abort } = Controller.prototype;
+  const signalOf = getOwnPropertyDescriptor(Controller.prototype, 'signal').get;
   const Notice = CustomEvent;
   const { PublicKeyCredential: Credential, AuthenticatorAssertionResponse: Assertion } = window;
   const credentialPrototype = Credential.prototype;
@@ -181,10 +197,10 @@
     return outputs;
   }
 
-  // What a call asks of the relay, `{wire, signal, timeout, outputs}`, or null if
-  // the call is not one for a passkey from a site's button. It throws when the
-  // page's options do, as they would for the browser: the caller treats that as
-  // null.
+  // What a call asks of the relay, `{wire, signal, timeout, outputs, waiting}`,
+  // or null if the call is not one for a passkey, from a site's button or, with
+  // `waiting`, from a page that waits for one. It throws when the page's options
+  // do, as they would for the browser: the caller treats that as null.
   function readRequest(options) {
     if (options === null || typeof options !== 'object') {
       return null;
@@ -196,7 +212,8 @@
     if (OTHER_KINDS.some((kind) => options[kind] !== undefined)) {
       return null;
     }
-    if (mediation !== undefined && mediation !== 'optional' && mediation !== 'required') {
+    const waiting = mediation === 'conditional';
+    if (mediation !== undefined && mediation !== 'optional' && mediation !== 'required' && !waiting) {
       return null;
     }
     if (signal !== undefined && !isSignal(signal)) {
@@ -241,7 +258,10 @@
     if (rpId !== undefined) {
       wire.rpId = rpId;
     }
-    return { wire, signal, timeout, outputs };
+    if (waiting) {
+      wire.waiting = true;
+    }
+    return { wire, signal, timeout, outputs, waiting };
   }
 
   const notAllowed = () => new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError');
@@ -405,6 +425,96 @@
     });
   }
 
+  // The request of a page that waits for a passkey: the browser's own request,
+  // as the page made it, and the same one offered to kpa. The first of three
+  // ends settles the page's promise and ends the other two, in `finish`: the
+  // browser's request settling (with the credential or the error the browser
+  // gives), kpa's assertion (nothing else of kpa's answer is ever sent), and the
+  // page's `signal`. The browsers ignore the timeout of a request that waits, so
+  // none is kept: the browser's request is the page's.
+  //
+  // kpa is offered the request a task after the browser's own `get` is made, and
+  // only if it hasn't ended by then. A page can make a second request without
+  // ending the first, and the browser decides what that means: Firefox aborts
+  // the first, in the same task, which ends it here and tells the relay before
+  // the second is offered; Chromium refuses the second, which may take longer
+  // than a task, and then the relay, which has one request at a time, takes no
+  // second one over the first and the refusal ends it.
+  function waitingSignIn(self, args, { wire, signal, outputs }) {
+    return new NativePromise((resolve, reject) => {
+      const id = ++counter;
+      // Ends the browser's request. The page's `signal` stands in for the page's
+      // own in the options the browser reads, so that kpa's assertion can.
+      const ours = new Controller();
+      let settled = false;
+      let offered = false;
+      let offering = null;
+
+      function finish(settle, value) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cancelLater.call(window, offering);
+        removeEventListener.call(window, ANSWER, onAnswer);
+        if (signal !== undefined) {
+          removeEventListener.call(signal, 'abort', onAbort);
+        }
+        if (offered) {
+          dispatchEvent.call(window, new Notice(CANCEL, { detail: stringify({ id }) }));
+        }
+        apply(abort, ours, []);
+        settle(value);
+      }
+
+      // Whether the relay sends it, now or once the page is in front, is not the
+      // page's to know: it has the browser's request either way.
+      function offer() {
+        offered = true;
+        dispatchEvent.call(window, new Notice(REQUEST, { detail: stringify({ id, ...wire }) }));
+      }
+
+      function onAbort() {
+        finish(reject, aborted(signal));
+      }
+
+      function onAnswer(event) {
+        let answer;
+        try {
+          answer = parse(event.detail);
+        } catch (e) {
+          return;
+        }
+        if (answer === null || typeof answer !== 'object' || answer.id !== id
+          || answer.outcome !== 'signed' || !answer.assertion) {
+          return;
+        }
+        const credential = credentialOf(answer.assertion, outputs);
+        if (credential !== null) {
+          finish(resolve, credential);
+        }
+      }
+
+      // The browser's own request, with the page's options and this script's
+      // signal in place of the page's: the browser reads the options through the
+      // object it is given, whose prototype is the page's.
+      const options = create(args[0], { signal: { value: apply(signalOf, ours, []), enumerable: true } });
+      let own;
+      try {
+        own = apply(original, self, [options]);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      apply(then, own, [(credential) => finish(resolve, credential), (error) => finish(reject, error)]);
+      addEventListener.call(window, ANSWER, onAnswer);
+      if (signal !== undefined) {
+        addEventListener.call(signal, 'abort', onAbort);
+      }
+      offering = later.call(window, offer, 0);
+    });
+  }
+
   // A method, so that it has no `prototype` and can't be constructed, as the
   // browser's own can't.
   const { get } = {
@@ -425,7 +535,7 @@
       if (request.signal !== undefined && abortedOf.call(request.signal)) {
         return NativePromise.reject(aborted(request.signal));
       }
-      return signIn(this, args, request);
+      return request.waiting ? waitingSignIn(this, args, request) : signIn(this, args, request);
     },
   };
 

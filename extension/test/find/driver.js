@@ -167,10 +167,14 @@ async function gone(tabId) {
 }
 
 // Waits for the background to have registered the content scripts, for up to
-// `seconds`: some, or, given `ids`, exactly those.
+// `seconds`: some, or, given `ids`, exactly those. Of the extension's own: the
+// test's witness is registered beside them.
 async function registered(seconds, ids) {
   for (let i = 0; i < seconds * 10; i++) {
-    const found = (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id).sort();
+    const found = (await chrome.scripting.getRegisteredContentScripts())
+      .map((script) => script.id)
+      .filter((id) => id.startsWith('kpa-'))
+      .sort();
     if (ids === null ? found.length > 0 : JSON.stringify(found) === JSON.stringify(ids)) {
       return found;
     }

@@ -1,12 +1,13 @@
 //! Which passkeys can answer a sign-in, and where they are: the databases that
 //! serve passkeys and are unlocked, each asked through
-//! [`passkeys::answering`](crate::passkeys::answering). Each candidate also
-//! carries the two facts that decide whether signing in with it asks the user,
-//! read when its database is: what its site's `confirm` says, and whether the
-//! user approved it earlier in this unlock.
+//! [`passkeys::answering`](crate::passkeys::answering). For a page that waits
+//! for a passkey only the databases that have `autofill` on for the site are
+//! asked. Each candidate also carries the two facts that decide whether signing
+//! in with it asks the user, read when its database is: what its site's
+//! `confirm` says, and whether the user approved it earlier in this unlock.
 
 use crate::cancel::CancelToken;
-use crate::config::Confirm;
+use crate::config::{Confirm, DatabaseConfig};
 use crate::databases::OpenError;
 use crate::frontends::browser::Api;
 use crate::passkeys::{self, Passkey};
@@ -48,15 +49,25 @@ impl Candidate {
     }
 }
 
+/// Whether the database of `config` is asked about a sign-in to `site`: it
+/// serves passkeys and, for a page that waits for a passkey, has `autofill` on
+/// for `site` (its `autofill_passkeys`, or its override's `autofill`). Decided
+/// from the config alone, so a database that isn't asked is neither read nor
+/// offered for unlock.
+fn counts(config: &DatabaseConfig, site: &str, waiting: bool) -> bool {
+    config.serve_passkeys && (!waiting || config.passkey_settings(site).autofill)
+}
+
 impl Api {
     /// The passkeys that can answer a sign-in to `site` with `allow` as the
     /// credential ids the site accepts: those of the unlocked databases that
-    /// serve passkeys, in config order, then entry order, as
-    /// [`passkeys::answering`] finds them there, and at most [`MAX_ACCOUNTS`] of
-    /// them. A credential id found in two databases, or twice in one, is one
-    /// candidate, from the first. And the names of the databases that serve
-    /// passkeys and could not be read, in config order: locked, or changed
-    /// since their unlock, which the read locks.
+    /// are asked (see `counts`: with `waiting`, a page that waits for a passkey,
+    /// only those with `autofill` for `site`), in config order, then entry
+    /// order, as [`passkeys::answering`] finds them there, and at most
+    /// [`MAX_ACCOUNTS`] of them. A credential id found in two databases, or
+    /// twice in one, is one candidate, from the first. And the names of the
+    /// databases that are asked and could not be read, in config order: locked,
+    /// or changed since their unlock, which the read locks.
     ///
     /// Each database is read under its own guard, which is dropped before this
     /// returns: nothing holds the core's lock across an approval.
@@ -64,6 +75,7 @@ impl Api {
         &self,
         site: &str,
         allow: &[Vec<u8>],
+        waiting: bool,
     ) -> (Vec<Candidate>, Vec<String>) {
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut locked = Vec::new();
@@ -71,7 +83,7 @@ impl Api {
             .databases
             .configs()
             .iter()
-            .filter(|config| config.serve_passkeys)
+            .filter(|config| counts(config, site, waiting))
         {
             match self.candidates_in(&config.name, site, allow) {
                 Ok(found) => {
@@ -107,7 +119,8 @@ impl Api {
             .iter()
             .find(|config| config.name == db)
             .ok_or(OpenError::UnknownDb)?
-            .passkey_confirm(site);
+            .passkey_settings(site)
+            .confirm;
         let open = self.databases.open(db)?;
         let unlock = open.unlock_token();
         let mut found: Vec<Candidate> = Vec::new();
@@ -138,16 +151,26 @@ fn holds(candidates: &[Candidate], passkey: &Passkey) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::PasskeySettings;
     use crate::databases::testing::TestEntry;
     use crate::frontends::browser::testing::{
         Fixture, passkey_entry, passkey_fixture, passkey_fixture_confirming,
+        passkey_fixture_overriding,
     };
     use crate::passkeys::Algorithm;
+
+    /// What a site's override says when it sets `autofill` and nothing else.
+    fn autofilling() -> PasskeySettings {
+        PasskeySettings {
+            autofill: true,
+            ..PasskeySettings::default()
+        }
+    }
 
     /// The candidates of `fx`'s databases, without the names of those that
     /// couldn't be read.
     fn candidates_of(fx: &Fixture, site: &str, allow: &[Vec<u8>]) -> Vec<Candidate> {
-        fx.api.candidates(site, allow).0
+        fx.api.candidates(site, allow, false).0
     }
 
     fn accounts(candidates: &[Candidate]) -> Vec<(String, String)> {
@@ -357,18 +380,18 @@ mod tests {
             vec![passkey_entry("x", "example.org", "c", Algorithm::Es256)],
         );
         assert_eq!(
-            fx.api.candidates("example.org", &[]).1,
+            fx.api.candidates("example.org", &[], false).1,
             Vec::<String>::new()
         );
 
         fx.databases.lock("work").expect("configured");
         fx.databases.lock("private").expect("configured");
-        let (candidates, unread) = fx.api.candidates("example.org", &[]);
+        let (candidates, unread) = fx.api.candidates("example.org", &[], false);
         assert_eq!(accounts(&candidates), [named("personal", "p")]);
         assert_eq!(unread, ["work"]);
 
         fx.databases.change_file_for_test("personal");
-        let (candidates, unread) = fx.api.candidates("example.org", &[]);
+        let (candidates, unread) = fx.api.candidates("example.org", &[], false);
         assert!(candidates.is_empty());
         assert_eq!(unread, ["personal", "work"]);
     }
@@ -425,6 +448,96 @@ mod tests {
             .candidates_in("personal", "example.org", &[])
             .expect("read");
         assert_eq!(found.len(), MAX_ACCOUNTS);
+    }
+
+    /// A database is asked about a sign-in if it serves passkeys and, for a
+    /// page that waits, its override for the site sets `autofill`: a database
+    /// that doesn't serve passkeys is never asked, and `autofill` for another
+    /// site, or none, doesn't count.
+    #[test]
+    fn a_database_counts_if_it_serves_passkeys_and_for_a_page_that_waits_has_autofill() {
+        let fx = passkey_fixture_overriding(
+            &[
+                ("on", true),
+                ("off", true),
+                ("other", true),
+                ("bare", true),
+                ("private", false),
+            ],
+            &[
+                ("on", "example.org", autofilling()),
+                ("off", "example.org", PasskeySettings::default()),
+                ("other", "other.example", autofilling()),
+                ("private", "example.org", autofilling()),
+            ],
+        );
+
+        let counted = |site: &str, waiting: bool| -> Vec<String> {
+            fx.databases
+                .configs()
+                .iter()
+                .filter(|config| counts(config, site, waiting))
+                .map(|config| config.name.clone())
+                .collect()
+        };
+
+        assert_eq!(
+            counted("example.org", false),
+            ["on", "off", "other", "bare"]
+        );
+        assert_eq!(counted("example.org", true), ["on"]);
+        assert_eq!(counted("other.example", true), ["other"]);
+        assert!(counted("example.com", true).is_empty());
+        assert!(counted("app.example.org", true).is_empty());
+    }
+
+    /// A page that waits is answered by the databases that set `autofill` for
+    /// its site alone, whatever the others hold, and a locked one that doesn't
+    /// is not among those that could not be read.
+    #[test]
+    fn a_page_that_waits_asks_only_the_databases_that_autofill_its_site() {
+        let fx = passkey_fixture_overriding(
+            &[("personal", true), ("work", true), ("archive", true)],
+            &[
+                ("personal", "example.org", autofilling()),
+                ("archive", "example.org", autofilling()),
+            ],
+        );
+        for (name, account) in [("personal", "p"), ("work", "w"), ("archive", "a")] {
+            fx.databases.install_for_test(
+                name,
+                vec![passkey_entry(
+                    account,
+                    "example.org",
+                    account,
+                    Algorithm::Es256,
+                )],
+            );
+        }
+
+        let (waiting, unread) = fx.api.candidates("example.org", &[], true);
+        assert_eq!(
+            accounts(&waiting),
+            [named("personal", "p"), named("archive", "a")]
+        );
+        assert!(unread.is_empty());
+        assert_eq!(
+            accounts(&candidates_of(&fx, "example.org", &[])),
+            [
+                named("personal", "p"),
+                named("work", "w"),
+                named("archive", "a")
+            ]
+        );
+
+        fx.databases.lock("work").expect("configured");
+        fx.databases.lock("archive").expect("configured");
+        let (waiting, unread) = fx.api.candidates("example.org", &[], true);
+        assert_eq!(accounts(&waiting), [named("personal", "p")]);
+        assert_eq!(unread, ["archive"]);
+        let (asking, unread) = fx.api.candidates("example.org", &[], false);
+        assert_eq!(accounts(&asking), [named("personal", "p")]);
+        assert_eq!(unread, ["work", "archive"]);
     }
 
     /// A passkey asks unless its `confirm` says otherwise: `"always"` every

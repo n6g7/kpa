@@ -69,13 +69,29 @@ impl<'a> Menu<'a> {
 /// authenticator` and `Deny`. Otherwise the user chooses: `Sign in to
 /// github.com with which account?`, with a line for each account, `alice
 /// [personal]`, then one for each database, `Unlock work`, then the last two.
+/// For a page that `waiting` for a passkey `Use another authenticator` is
+/// left out of both: the page is with the browser already, which a `Deny`
+/// leaves it to.
 /// The data a prompt program gets beside the message is `site`, `accounts`, the
 /// name and database of each, in the order of the lines, and `unlock`, the
 /// databases' names in the order of theirs, which is left out when there are
 /// none. An approval is about the one database that holds the passkey, so it
 /// has `database` too, as the config names it, the way every other prompt
 /// about one database gives it; a choice has none, each account naming its own.
-pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate], unlocks: &'a [String]) -> Menu<'a> {
+pub(super) fn menu<'a>(
+    site: &str,
+    candidates: &'a [Candidate],
+    unlocks: &'a [String],
+    waiting: bool,
+) -> Menu<'a> {
+    let endings: &[(&str, Pick<'a>)] = if waiting {
+        &[(DENY, Pick::Deny)]
+    } else {
+        &[
+            (ANOTHER_AUTHENTICATOR, Pick::AnotherAuthenticator),
+            (DENY, Pick::Deny),
+        ]
+    };
     let accounts: Vec<_> = candidates
         .iter()
         .map(|candidate| {
@@ -106,8 +122,10 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate], unlocks: &'a [St
                 quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
             ))
             .with("database", only.db.as_str())
-            .with_choices([ALLOW, ANOTHER_AUTHENTICATOR, DENY]),
-            picks: vec![Pick::Account(only), Pick::AnotherAuthenticator, Pick::Deny],
+            .with_choices(std::iter::once(ALLOW).chain(endings.iter().map(|(line, _)| *line))),
+            picks: std::iter::once(Pick::Account(only))
+                .chain(endings.iter().map(|(_, pick)| *pick))
+                .collect(),
         },
         _ => Menu {
             question: question(format!("Sign in to {site} with which account?")).with_choices(
@@ -121,13 +139,13 @@ pub(super) fn menu<'a>(site: &str, candidates: &'a [Candidate], unlocks: &'a [St
                         )
                     })
                     .chain(databases.iter().map(|db| format!("Unlock {db}")))
-                    .chain([ANOTHER_AUTHENTICATOR.to_string(), DENY.to_string()]),
+                    .chain(endings.iter().map(|(line, _)| line.to_string())),
             ),
             picks: candidates
                 .iter()
                 .map(Pick::Account)
                 .chain(unlocks.iter().map(|db| Pick::Unlock(db)))
-                .chain([Pick::AnotherAuthenticator, Pick::Deny])
+                .chain(endings.iter().map(|(_, pick)| *pick))
                 .collect(),
         },
     }
@@ -190,7 +208,7 @@ mod tests {
         let source = CancelSource::new();
         let candidates = [candidate("personal", "alice", &source.token())];
 
-        let menu = menu("github.com", &candidates, &[]);
+        let menu = menu("github.com", &candidates, &[], false);
 
         assert_eq!(
             menu.question.message,
@@ -223,7 +241,7 @@ mod tests {
             candidate("work", "a.martin", &token),
         ];
 
-        let menu = menu("github.com", &candidates, &[]);
+        let menu = menu("github.com", &candidates, &[], false);
 
         assert_eq!(
             menu.question.message,
@@ -263,10 +281,100 @@ mod tests {
     fn a_line_out_of_range_is_a_deny() {
         let source = CancelSource::new();
         let candidates = [candidate("personal", "alice", &source.token())];
-        let menu = menu("github.com", &candidates, &[]);
+        let menu = menu("github.com", &candidates, &[], false);
 
         for line in [3, 4, 100, usize::MAX] {
             assert!(matches!(menu.pick(line), Pick::Deny), "{line}");
+        }
+    }
+
+    /// A page that waits is with the browser already, so its prompts have no
+    /// line to hand the request back: the approval has `Allow` and `Deny`, a
+    /// choice ends with `Deny`, and a line past the end is a `Deny` too.
+    #[test]
+    fn a_page_that_waits_has_no_line_to_hand_the_request_back() {
+        let source = CancelSource::new();
+        let token = source.token();
+        let one = [candidate("personal", "alice", &token)];
+
+        let approval = menu("github.com", &one, &[], true);
+
+        assert_eq!(
+            approval.question.message,
+            r#"Approve sign-in to github.com as "alice"?"#
+        );
+        assert_eq!(approval.question.choices, ["Allow", "Deny"]);
+        assert_eq!(account_of(approval.pick(0)), Some("alice"));
+        for line in [1, 2, 100, usize::MAX] {
+            assert!(matches!(approval.pick(line), Pick::Deny), "{line}");
+        }
+
+        let two = [
+            candidate("personal", "alice", &token),
+            candidate("work", "a.martin", &token),
+        ];
+        let unlocks = names(&["archive"]);
+        let choice = menu("github.com", &two, &unlocks, true);
+        assert_eq!(
+            choice.question.choices,
+            [
+                "alice [personal]",
+                "a.martin [work]",
+                "Unlock archive",
+                "Deny"
+            ]
+        );
+        assert_eq!(account_of(choice.pick(1)), Some("a.martin"));
+        assert_eq!(unlocked_database(choice.pick(2)), Some("archive"));
+        for line in [3, 4, 100] {
+            assert!(matches!(choice.pick(line), Pick::Deny), "{line}");
+        }
+    }
+
+    /// Whether the page waits changes the last lines and nothing else: for
+    /// every number of accounts and locked databases the message and the data
+    /// are the same, no line of a waiting prompt hands the request back, and the
+    /// lines it has mean what they mean in the other.
+    #[test]
+    fn waiting_takes_one_line_away_and_changes_nothing_else() {
+        let source = CancelSource::new();
+        let token = source.token();
+        let accounts = [
+            candidate("personal", "alice", &token),
+            candidate("personal", "alice-ci", &token),
+        ];
+        let databases = names(&["work", "archive"]);
+
+        for found in 0..=2 {
+            for locked in 0..=2 {
+                let (candidates, unlocks) = (&accounts[..found], &databases[..locked]);
+                let asking = menu("github.com", candidates, unlocks, false);
+                let waiting = menu("github.com", candidates, unlocks, true);
+                let name = format!("{found} accounts, {locked} locked databases");
+
+                assert_eq!(asking.question.message, waiting.question.message, "{name}");
+                assert_eq!(asking.question.data, waiting.question.data, "{name}");
+                let mut lines = asking.question.choices.clone();
+                lines.retain(|line| line != "Use another authenticator");
+                assert_eq!(lines, waiting.question.choices, "{name}");
+                for line in 0..=asking.question.choices.len() {
+                    assert!(
+                        !matches!(waiting.pick(line), Pick::AnotherAuthenticator),
+                        "{name}, line {line}"
+                    );
+                }
+                let last = waiting.question.choices.len() - 1;
+                assert_eq!(waiting.question.choices[last], "Deny", "{name}");
+                assert!(matches!(waiting.pick(last), Pick::Deny), "{name}");
+                assert!(matches!(waiting.pick(last + 1), Pick::Deny), "{name}");
+                for line in 0..last {
+                    assert_eq!(
+                        format!("{:?}", waiting.pick(line)),
+                        format!("{:?}", asking.pick(line)),
+                        "{name}, line {line}"
+                    );
+                }
+            }
         }
     }
 
@@ -281,7 +389,7 @@ mod tests {
             .map(|name| candidate("personal", name, &token))
             .collect();
 
-        let menu = menu("example.org", &candidates, &[]);
+        let menu = menu("example.org", &candidates, &[], false);
 
         assert_eq!(menu.question.choices.len(), 22);
         for (line, name) in names.iter().enumerate() {
@@ -304,7 +412,7 @@ mod tests {
             candidate("work", hostile, &token),
         ];
 
-        let approval = menu("github.com", &one, &[]);
+        let approval = menu("github.com", &one, &[], false);
         assert_eq!(
             approval.question.message,
             "Approve sign-in to github.com as \"al\\\"ice\\u202e\\u000aDeny? \\\\ and then som\"?"
@@ -320,7 +428,7 @@ mod tests {
         assert_eq!(data["database"], "per\tsonal\u{200b}");
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 
-        let choice = menu("github.com", &two, &[]);
+        let choice = menu("github.com", &two, &[], false);
         for line in &choice.question.choices[..2] {
             assert!(!line.contains(['\n', '\t', '\u{202e}']), "{line}");
             assert!(
@@ -342,7 +450,7 @@ mod tests {
             candidate("personal", "Allow", &token),
         ];
 
-        let menu = menu("github.com", &candidates, &[]);
+        let menu = menu("github.com", &candidates, &[], false);
 
         let lines = &menu.question.choices;
         assert_eq!(lines[0], "Deny [personal]");
@@ -363,7 +471,7 @@ mod tests {
         // as two, so the account takes its whole budget.
         let candidates = [candidate("personal", &"\"".repeat(60), &source.token())];
 
-        let message = menu(&site, &candidates, &[]).question.message;
+        let message = menu(&site, &candidates, &[], false).question.message;
 
         assert!(message.contains(&site));
         assert_eq!(message.len(), 319, "{message}");
@@ -390,7 +498,7 @@ mod tests {
         let candidates = [candidate("personal", "alice", &source.token())];
         let unlocks = names(&["work"]);
 
-        let menu = menu("github.com", &candidates, &unlocks);
+        let menu = menu("github.com", &candidates, &unlocks, false);
 
         assert_eq!(
             menu.question.message,
@@ -426,7 +534,7 @@ mod tests {
     fn several_locked_databases_are_a_choice_of_unlocks() {
         let unlocks = names(&["work", "archive"]);
 
-        let menu = menu("github.com", &[], &unlocks);
+        let menu = menu("github.com", &[], &unlocks, false);
 
         assert_eq!(
             menu.question.message,
@@ -460,7 +568,7 @@ mod tests {
             candidate("work", "bob", &source.token()),
         ];
 
-        let menu = menu("github.com", &candidates, &[]);
+        let menu = menu("github.com", &candidates, &[], false);
 
         assert!(!menu.question.data.contains_key("unlock"));
     }
@@ -471,7 +579,7 @@ mod tests {
     fn what_comes_from_the_config_in_an_unlock_line_is_escaped_and_cut() {
         let hostile = names(&["wo\nrk\u{202e}", &"d".repeat(60)]);
 
-        let menu = menu("github.com", &[], &hostile);
+        let menu = menu("github.com", &[], &hostile, false);
 
         let lines = &menu.question.choices;
         assert_eq!(lines[0], "Unlock wo\\u000ark\\u202e");
@@ -493,7 +601,7 @@ mod tests {
         let candidates = [candidate("personal", "Unlock work", &source.token())];
         let unlocks = names(&["Deny", "work"]);
 
-        let menu = menu("github.com", &candidates, &unlocks);
+        let menu = menu("github.com", &candidates, &unlocks, false);
 
         assert_eq!(
             menu.question.choices,

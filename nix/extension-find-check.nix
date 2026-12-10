@@ -10,7 +10,8 @@
 }:
 
 # Runs the extension's find script on the test pages in headless Chromium and
-# Firefox, inside the build sandbox: extension/test/find/run.js says how.
+# Firefox, inside the build sandbox: extension/test/find/run.js says how. The
+# witness is shared with the end-to-end test.
 #
 # Both browsers always run, and each must start. What belongs to the test
 # alone is set here and in run.js: the browsers' sandboxes are off (the build
@@ -18,8 +19,11 @@
 # the window size are pinned, so a page lays out the same everywhere.
 let
   src = lib.fileset.toSource {
-    root = ../extension/test/find;
-    fileset = ../extension/test/find;
+    root = ../extension/test;
+    fileset = lib.fileset.unions [
+      ../extension/test/find
+      ../extension/test/witness.js
+    ];
   };
 in
 runCommand "kpa-extension-find-test"
@@ -37,6 +41,6 @@ runCommand "kpa-extension-find-test"
   }
   ''
     export HOME=$TMPDIR
-    node ${src}/run.js
+    node ${src}/find/run.js
     touch $out
   ''

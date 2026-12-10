@@ -1677,7 +1677,9 @@ mod passkeys {
             "{brief}"
         );
         assert!(
-            !brief.contains("ALGORITHM") && !brief.contains("CONFIRM"),
+            !brief.contains("ALGORITHM")
+                && !brief.contains("CONFIRM")
+                && !brief.contains("AUTOFILL"),
             "{brief}"
         );
 
@@ -1691,7 +1693,8 @@ mod passkeys {
                 "DATABASE",
                 "TITLE",
                 "ALGORITHM",
-                "CONFIRM"
+                "CONFIRM",
+                "AUTOFILL"
             ]
         );
         let github = full
@@ -1706,18 +1709,21 @@ mod passkeys {
                 "personal",
                 "GitHub",
                 "ES256",
-                "always"
+                "always",
+                "false"
             ]
         );
     }
 
-    /// A passkey says how a sign-in with it is approved, as its site's override
-    /// in its own database says, and `"always"` where none does: in another
-    /// database that holds the same passkey, too.
+    /// A passkey says how a sign-in with it is approved and whether a page that
+    /// waits is answered, as its site's override in its own database says, and
+    /// `"always"` without autofill where none does: in another database that
+    /// holds the same passkey, too.
     #[test]
-    fn a_passkey_says_how_a_sign_in_with_it_is_approved() {
+    fn a_passkey_says_how_its_site_is_set() {
         let daemon = daemon_with(
-            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\n\
+            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\
+             autofill = true\n\n\
              [[database.passkey]]\nrelying_party = \"git.example.org\"\nconfirm = \"never\"\n\n",
         );
         for name in ["personal", "work"] {
@@ -1726,23 +1732,30 @@ mod passkeys {
 
         let response = daemon.run(&["passkeys"]);
 
-        let confirm_of = |db: &str, site: &str| {
+        let setting_of = |db: &str, site: &str, setting: &str| {
             response["passkeys"]
                 .as_array()
                 .expect("passkeys")
                 .iter()
                 .find(|passkey| passkey["db"] == db && passkey["site"] == site)
-                .unwrap_or_else(|| panic!("no {site} in {db}: {response}"))["confirm"]
+                .unwrap_or_else(|| panic!("no {site} in {db}: {response}"))[setting]
                 .clone()
         };
+        let confirm_of = |db: &str, site: &str| setting_of(db, site, "confirm");
+        let autofill_of = |db: &str, site: &str| setting_of(db, site, "autofill");
         assert_eq!(confirm_of("personal", "github.com"), "once");
         assert_eq!(confirm_of("personal", "git.example.org"), "never");
         assert_eq!(confirm_of("personal", "mail.example.net"), "always");
         // `work` doesn't serve passkeys, and can't have an override.
         assert_eq!(confirm_of("work", "github.com"), "always");
         assert_eq!(confirm_of("work", "git.example.org"), "always");
+        assert_eq!(autofill_of("personal", "github.com"), true);
+        assert_eq!(autofill_of("personal", "git.example.org"), false);
+        assert_eq!(autofill_of("personal", "mail.example.net"), false);
+        assert_eq!(autofill_of("work", "github.com"), false);
         for passkey in response["passkeys"].as_array().expect("passkeys") {
             assert!(passkey.get("confirm").is_some(), "{passkey}");
+            assert!(passkey.get("autofill").is_some(), "{passkey}");
         }
 
         let full = stdout(&kpa(&daemon, &["passkeys", "--full"]));
@@ -1752,19 +1765,20 @@ mod passkeys {
                 .find(|cells| cells.first() == Some(&site) && cells.get(2) == Some(&db))
                 .unwrap_or_else(|| panic!("no {site} in {db}: {full}"))
         };
-        assert_eq!(row("github.com", "personal").last(), Some(&"once"));
-        assert_eq!(row("git.example.org", "personal").last(), Some(&"never"));
-        assert_eq!(row("github.com", "work").last(), Some(&"always"));
+        assert!(row("github.com", "personal").ends_with(&["once", "true"]));
+        assert!(row("git.example.org", "personal").ends_with(&["never", "false"]));
+        assert!(row("github.com", "work").ends_with(&["always", "false"]));
     }
 
     /// `--toml` prints the blocks to paste under a database, with the `confirm`
-    /// in force: pasted, they are a config that gives it back. A passkey whose
-    /// site is protected is counted and not named, and `--toml` is not for
-    /// `--json`.
+    /// and `autofill` in force: pasted, they are a config that gives them back.
+    /// A passkey whose site is protected is counted and not named, and `--toml`
+    /// is not for `--json`.
     #[test]
     fn toml_prints_the_blocks_to_paste_into_the_config() {
         let daemon = daemon_with(
-            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\n",
+            "[[database.passkey]]\nrelying_party = \"github.com\"\nconfirm = \"once\"\n\
+             autofill = true\n\n",
         );
         for name in ["personal", "work"] {
             assert_eq!(daemon.run(&["unlock", name])["ok"], true);
@@ -1796,11 +1810,19 @@ mod passkeys {
         let personal = &config.databases[0];
         assert_eq!(personal.passkeys.len(), 3, "{pasted}");
         use kpa::config::Confirm;
-        assert_eq!(personal.passkey_confirm("github.com"), Confirm::Once);
-        assert_eq!(personal.passkey_confirm("git.example.org"), Confirm::Always);
+        use kpa::config::PasskeySettings;
+        let in_force = |confirm, autofill| PasskeySettings { confirm, autofill };
         assert_eq!(
-            personal.passkey_confirm("mail.example.net"),
-            Confirm::Always
+            personal.passkey_settings("github.com"),
+            in_force(Confirm::Once, true)
+        );
+        assert_eq!(
+            personal.passkey_settings("git.example.org"),
+            in_force(Confirm::Always, false)
+        );
+        assert_eq!(
+            personal.passkey_settings("mail.example.net"),
+            in_force(Confirm::Always, false)
         );
 
         let refused = kpa(&daemon, &["passkeys", "--toml", "--json"]);

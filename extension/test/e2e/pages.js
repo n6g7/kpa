@@ -3,6 +3,42 @@
 // the test's databases have logins for.
 
 const form = (inner) => `<form>${inner}</form>`;
+
+// What a site's page does to sign in with a passkey, in a script: `signIn(site,
+// mediation)` gets a challenge from the server, asks the browser for a passkey
+// for `site`, and gives the server what it got to check. It reports the server's
+// verdict, or the error the browser gave, under the `key` of the page's URL.
+const PASSKEY_SIGN_IN = `const params = new URLSearchParams(location.search);
+    const key = params.get('key');
+    const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const decode = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+    const report = (value) => fetch('/result?page=' + encodeURIComponent(key), { method: 'POST', body: JSON.stringify(value) });
+    const signIn = async (site, mediation) => {
+      const issued = await (await fetch('/passkey/challenge', { method: 'POST' })).json();
+      let credential;
+      try {
+        credential = await navigator.credentials.get({
+          publicKey: { challenge: decode(issued.challenge), rpId: site, timeout: 120000 },
+          ...(mediation && { mediation }),
+        });
+      } catch (error) {
+        await report({ error: error.name });
+        return;
+      }
+      const verdict = await (await fetch('/passkey/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: issued.id,
+          rawId: encode(credential.rawId),
+          clientDataJSON: encode(credential.response.clientDataJSON),
+          authenticatorData: encode(credential.response.authenticatorData),
+          signature: encode(credential.response.signature),
+          userHandle: credential.response.userHandle && encode(credential.response.userHandle),
+        }),
+      })).json();
+      await report({ signedIn: verdict });
+    };`;
 const text = (id, attributes = '') => `<input type="text" id="${id}" ${attributes}>`;
 const password = (id, attributes = '') => `<input type="password" id="${id}" ${attributes}>`;
 const LOGIN = `${text('user', 'name="user"')}${password('pass')}<button>Log in</button>`;
@@ -32,36 +68,16 @@ const pages = {
   // or the error the browser gave, under the `key` of its URL. It asks for its
   // own host unless the `site` of its URL says another.
   'passkey-login': `<button id="signin">Sign in with a passkey</button><script>
-    const params = new URLSearchParams(location.search);
-    const key = params.get('key');
-    const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
-      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const decode = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
-    const report = (value) => fetch('/result?page=' + encodeURIComponent(key), { method: 'POST', body: JSON.stringify(value) });
-    document.getElementById('signin').addEventListener('click', async () => {
-      const issued = await (await fetch('/passkey/challenge', { method: 'POST' })).json();
-      let credential;
-      try {
-        credential = await navigator.credentials.get({
-          publicKey: { challenge: decode(issued.challenge), rpId: params.get('site') || location.hostname, timeout: 120000 },
-        });
-      } catch (error) {
-        await report({ error: error.name });
-        return;
-      }
-      const verdict = await (await fetch('/passkey/verify', {
-        method: 'POST',
-        body: JSON.stringify({
-          id: issued.id,
-          rawId: encode(credential.rawId),
-          clientDataJSON: encode(credential.response.clientDataJSON),
-          authenticatorData: encode(credential.response.authenticatorData),
-          signature: encode(credential.response.signature),
-          userHandle: credential.response.userHandle && encode(credential.response.userHandle),
-        }),
-      })).json();
-      await report({ signedIn: verdict });
-    });
+    ${PASSKEY_SIGN_IN}
+    document.getElementById('signin').addEventListener('click', () => signIn(params.get('site') || location.hostname));
+  </script>`,
+  // A login page that waits for a passkey, as one does that has passkey autofill:
+  // it asks as it loads, for its own host, with `mediation: "conditional"`, and
+  // reports as the button's page does. The browser's own request waits for a
+  // passkey to be picked, which no security key does in the test.
+  'passkey-waiting': `<p>Sign in with a passkey.</p><script>
+    ${PASSKEY_SIGN_IN}
+    signIn(location.hostname, 'conditional');
   </script>`,
   // A login form of the page's own, and a frame of another origin (an IP
   // address is another host to a browser) with a form that reports to the

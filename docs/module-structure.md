@@ -151,7 +151,8 @@ src/
         mod.rs          the module doc and its files
         site.rs         whether kpa serves a request, from the page's origin and the site it names
         client_data.rs  the client data kpa writes and signs
-        candidates.rs   the passkeys that can answer, where they are, and what decides whether each asks
+        candidates.rs   the passkeys that can answer, where they are, what decides whether each asks,
+                        and which databases a page that waits asks
         approvals.rs    the passkeys approved under `confirm = "once"`, which a lock ends
         locked.rs       which locked databases to offer, from the cache of hashes
         prompts.rs      the approval and unlock questions, what each line means, and whether anything is asked

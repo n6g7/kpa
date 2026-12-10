@@ -318,7 +318,8 @@ asked). They are different protocols with different refusals.
   it names, unlocks a database from the extension's popup, and signs a page in
   to a site with a passkey after the user approves it on screen, unless the
   site's `confirm` says otherwise, unlocking the database first if it is locked
-  and holds one. A protocol of
+  and holds one; a page that waits for a passkey is answered the same way for a
+  site whose `autofill` is on. A protocol of
   its own, with a version of its own, and its own matching rule and gate:
   [`browser.md`](./browser.md). It and `control` share `transport`, the
   one-request socket, and `authz`'s gate for a secret.
@@ -590,8 +591,9 @@ prompt has a setting named for it (`password_prompt`, `ssh_agent.confirm_prompt`
 or in a table, is an error naming the keys there are, so a setting under a
 wrong name can't stay at its default. A leading `~/` in `path` or `keyfile`
 expands to `$HOME`; `~user/` is refused, and other relative paths resolve
-against the daemon's working directory. A site's passkeys are approved as a
-`[[database.passkey]]` says ([`browser.md`](./browser.md) § 8).
+against the daemon's working directory. A site's passkeys are approved, and a
+page that waits for one is answered, as a `[[database.passkey]]` says
+([`browser.md`](./browser.md) § 8).
 
 **What a prompt program is given.** Every prompt kpa runs as a program
 (`password_prompt`, for `kpa unlock`, the tray, an unlock the SSH agent raises

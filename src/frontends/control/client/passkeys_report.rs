@@ -27,15 +27,16 @@ const UNTITLED: &str = "(untitled)";
 const MAX_SITE_LEN: usize = 253;
 
 /// The table's columns, in order: what a passkey is, by site, account and
-/// database, and with `full` the entry's title, the key's algorithm and how a
-/// sign-in with it is approved.
-const HEADER: [&str; 6] = [
+/// database, and with `full` the entry's title, the key's algorithm, how a
+/// sign-in with it is approved and whether a page that waits is answered.
+const HEADER: [&str; 7] = [
     "SITE",
     "ACCOUNT",
     "DATABASE",
     "TITLE",
     "ALGORITHM",
     "CONFIRM",
+    "AUTOFILL",
 ];
 const BRIEF: [usize; 3] = [0, 1, 2];
 
@@ -58,6 +59,7 @@ pub fn render(report: &PasskeysReport, toml: bool, full: bool) -> String {
                 passkey.title.as_deref().unwrap_or(UNTITLED),
                 passkey.algorithm.as_str(),
                 passkey.confirm.as_str(),
+                if passkey.autofill { "true" } else { "false" },
             ]
         });
         sections.push(render_columns(HEADER, BRIEF, full, rows));
@@ -102,11 +104,12 @@ pub fn render(report: &PasskeysReport, toml: bool, full: bool) -> String {
 
 /// One `[[database.passkey]]` block per site and database, under a comment
 /// naming the database it belongs under: a table joins the last `[[database]]`
-/// above it. Each shows the `confirm` in force, which a paste leaves as it is;
-/// a site that has several accounts in a database is one block. A database
-/// that doesn't set `serve_passkeys` says it must before the blocks are pasted
-/// there. A passkey whose site the user marked protected has no block, since
-/// its site can't be named, and the database's group says how many.
+/// above it. Each shows the `confirm` and `autofill` in force, which a paste
+/// leaves as they are; a site that has several accounts in a database is one
+/// block. A database that doesn't set `serve_passkeys` says it must before the
+/// blocks are pasted there. A passkey whose site the user marked protected has
+/// no block, since its site can't be named, and the database's group says how
+/// many.
 fn blocks(report: &PasskeysReport) -> String {
     let mut databases: Vec<&str> = Vec::new();
     for passkey in &report.passkeys {
@@ -146,9 +149,11 @@ fn blocks(report: &PasskeysReport) -> String {
                 out,
                 "\n[[database.passkey]]\n\
                  relying_party = \"{}\"\n\
-                 confirm = \"{}\"   # \"always\", \"once\" or \"never\"\n",
+                 confirm = \"{}\"   # \"always\", \"once\" or \"never\"\n\
+                 autofill = {}   # true answers a page of the site that waits for a passkey\n",
                 quoted(passkey.site.as_deref().unwrap_or_default(), MAX_SITE_LEN),
                 passkey.confirm,
+                passkey.autofill,
             );
         }
         match passkeys.iter().filter(|p| p.site.is_none()).count() {
@@ -176,7 +181,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::config::{Config, Confirm};
+    use crate::config::{Config, Confirm, PasskeySettings};
     use crate::frontends::control::proto::WireSkippedPasskey;
 
     fn passkey(db: &str, site: Option<&str>, account: &str) -> WirePasskey {
@@ -188,11 +193,19 @@ mod tests {
             title: Some("GitHub".to_string()),
             algorithm: "ES256".to_string(),
             confirm: Confirm::Always,
+            autofill: false,
         }
     }
 
     fn confirming(passkey: WirePasskey, confirm: Confirm) -> WirePasskey {
         WirePasskey { confirm, ..passkey }
+    }
+
+    fn autofilling(passkey: WirePasskey) -> WirePasskey {
+        WirePasskey {
+            autofill: true,
+            ..passkey
+        }
     }
 
     fn skipped(db: &str, title: Option<&str>, reason: &str) -> WireSkippedPasskey {
@@ -274,20 +287,21 @@ mod tests {
         );
     }
 
-    /// With `--full` the table has the entry's title, the key's algorithm and
-    /// how a sign-in with the passkey is approved too.
+    /// With `--full` the table has the entry's title, the key's algorithm, how a
+    /// sign-in with the passkey is approved and whether a page that waits is
+    /// answered too.
     #[test]
-    fn full_adds_the_title_the_algorithm_and_the_confirm() {
+    fn full_adds_the_title_the_algorithm_the_confirm_and_the_autofill() {
         let report = PasskeysReport {
             passkeys: vec![
                 passkey("personal", Some("github.com"), "alice"),
                 WirePasskey {
                     title: None,
                     algorithm: "EdDSA".to_string(),
-                    ..confirming(
+                    ..autofilling(confirming(
                         passkey("personal", Some("example.org"), "bob"),
                         Confirm::Once,
-                    )
+                    ))
                 },
                 confirming(passkey("work", None, "a.martin"), Confirm::Never),
             ],
@@ -296,17 +310,18 @@ mod tests {
 
         assert_eq!(
             render(&report, false, true),
-            "SITE         ACCOUNT   DATABASE  TITLE       ALGORITHM  CONFIRM\n\
-             github.com   alice     personal  GitHub      ES256      always\n\
-             example.org  bob       personal  (untitled)  EdDSA      once\n\
-             (protected)  a.martin  work      GitHub      ES256      never\n"
+            "SITE         ACCOUNT   DATABASE  TITLE       ALGORITHM  CONFIRM  AUTOFILL\n\
+             github.com   alice     personal  GitHub      ES256      always   false\n\
+             example.org  bob       personal  (untitled)  EdDSA      once     true\n\
+             (protected)  a.martin  work      GitHub      ES256      never    false\n"
         );
     }
 
     /// A report from a daemon that doesn't send `confirm`, which approves every
-    /// sign-in as `"always"` says, reads as `"always"`.
+    /// sign-in as `"always"` says, reads as `"always"`, and one that doesn't
+    /// send `autofill` reads as `false`.
     #[test]
-    fn a_report_without_confirm_reads_as_always() {
+    fn a_report_without_confirm_or_autofill_reads_as_always_and_false() {
         let report: PasskeysReport = serde_json::from_str(
             r#"{"passkeys":[{"db":"personal","entry":"00000000-0000-0000-0000-000000000001",
                 "site":"github.com","account":"alice","algorithm":"ES256"}],"skipped":[]}"#,
@@ -314,39 +329,42 @@ mod tests {
         .expect("an older daemon's report");
 
         assert_eq!(report.passkeys[0].confirm, Confirm::Always);
-        assert!(render(&report, false, true).ends_with("ES256      always\n"));
+        assert!(!report.passkeys[0].autofill);
+        assert!(render(&report, false, true).ends_with("ES256      always   false\n"));
     }
 
     /// The report says what is in force on the wire, in the words of the
     /// config.
     #[test]
-    fn the_wire_carries_the_confirm_in_the_words_of_the_config() {
-        let wire = serde_json::to_value(confirming(
+    fn the_wire_carries_the_confirm_and_autofill_in_the_words_of_the_config() {
+        let wire = serde_json::to_value(autofilling(confirming(
             passkey("personal", Some("github.com"), "alice"),
             Confirm::Once,
-        ))
+        )))
         .expect("serializes");
 
         assert_eq!(wire["confirm"], "once");
+        assert_eq!(wire["autofill"], true);
         assert_eq!(wire["site"], "github.com");
-        // The database, entry, site, account, title, algorithm and confirm:
-        // never a credential id, a user handle or a key.
-        assert_eq!(wire.as_object().map(|object| object.len()), Some(7));
+        // The database, entry, site, account, title, algorithm, confirm and
+        // autofill: never a credential id, a user handle or a key.
+        assert_eq!(wire.as_object().map(|object| object.len()), Some(8));
     }
 
     /// With `--toml`, one block for each site in each database, under a comment
-    /// naming the database, with the `confirm` in force: a site with several
-    /// accounts is one block, a database that doesn't serve passkeys says it
-    /// must, and a passkey whose site is protected is counted and not named.
+    /// naming the database, with the `confirm` and `autofill` in force: a site
+    /// with several accounts is one block, a database that doesn't serve
+    /// passkeys says it must, and a passkey whose site is protected is counted
+    /// and not named.
     #[test]
     fn toml_is_one_block_per_site_and_database() {
         let report = PasskeysReport {
             passkeys: vec![
                 passkey("personal", Some("github.com"), "alice"),
-                confirming(
+                autofilling(confirming(
                     passkey("personal", Some("git.example.org"), "alice-ci"),
                     Confirm::Once,
-                ),
+                )),
                 passkey("personal", Some("github.com"), "alice-two"),
                 passkey("personal", None, "hidden"),
                 confirming(
@@ -367,10 +385,12 @@ mod tests {
              [[database.passkey]]\n\
              relying_party = \"github.com\"\n\
              confirm = \"always\"   # \"always\", \"once\" or \"never\"\n\
+             autofill = false   # true answers a page of the site that waits for a passkey\n\
              \n\
              [[database.passkey]]\n\
              relying_party = \"git.example.org\"\n\
              confirm = \"once\"   # \"always\", \"once\" or \"never\"\n\
+             autofill = true   # true answers a page of the site that waits for a passkey\n\
              \n\
              # 1 passkey whose site id is marked protected is not listed\n\
              \n\
@@ -379,6 +399,7 @@ mod tests {
              [[database.passkey]]\n\
              relying_party = \"gitlab.com\"\n\
              confirm = \"never\"   # \"always\", \"once\" or \"never\"\n\
+             autofill = false   # true answers a page of the site that waits for a passkey\n\
              \n\
              # 2 passkeys whose site ids are marked protected are not listed\n"
         );
@@ -405,18 +426,23 @@ mod tests {
     }
 
     /// What `--toml` prints for a database, pasted under a `[[database]]` that
-    /// serves passkeys, is a config, and gives the `confirm` it printed back.
+    /// serves passkeys, is a config, and gives the `confirm` and `autofill` it
+    /// printed back.
     #[test]
-    fn the_blocks_are_config_that_gives_the_printed_confirm_back() {
+    fn the_blocks_are_config_that_gives_the_printed_settings_back() {
         let sites = [
-            ("github.com", Confirm::Always),
-            ("git.example.org", Confirm::Once),
-            ("gitlab.com", Confirm::Never),
+            ("github.com", Confirm::Always, false),
+            ("git.example.org", Confirm::Once, true),
+            ("gitlab.com", Confirm::Never, false),
+            ("example.org", Confirm::Never, true),
         ];
         let report = PasskeysReport {
             passkeys: sites
                 .iter()
-                .map(|(site, confirm)| confirming(passkey("personal", Some(site), "a"), *confirm))
+                .map(|(site, confirm, autofill)| WirePasskey {
+                    autofill: *autofill,
+                    ..confirming(passkey("personal", Some(site), "a"), *confirm)
+                })
                 .collect(),
             ..PasskeysReport::default()
         };
@@ -432,10 +458,14 @@ mod tests {
         config
             .validate(std::path::Path::new("config.toml"))
             .expect("the blocks validate");
-        for (site, confirm) in sites {
-            assert_eq!(config.databases[0].passkey_confirm(site), confirm, "{site}");
+        for (site, confirm, autofill) in sites {
+            assert_eq!(
+                config.databases[0].passkey_settings(site),
+                PasskeySettings { confirm, autofill },
+                "{site}"
+            );
         }
-        assert_eq!(config.databases[0].passkeys.len(), 3);
+        assert_eq!(config.databases[0].passkeys.len(), 4);
     }
 
     #[test]
@@ -507,6 +537,9 @@ mod tests {
         config
             .validate(std::path::Path::new("config.toml"))
             .expect("the block validates");
-        assert_eq!(config.databases[0].passkey_confirm(&site), Confirm::Never);
+        assert_eq!(
+            config.databases[0].passkey_settings(&site).confirm,
+            Confirm::Never
+        );
     }
 }

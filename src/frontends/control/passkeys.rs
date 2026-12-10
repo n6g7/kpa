@@ -25,17 +25,19 @@ impl Api {
                 .iter()
                 .find(|config| config.name == name)
                 .expect("`read_covered` reads configured databases");
-            report
-                .passkeys
-                .extend(scan.found.into_iter().map(|found| WirePasskey {
+            report.passkeys.extend(scan.found.into_iter().map(|found| {
+                let settings = config.passkey_settings(found.passkey.relying_party());
+                WirePasskey {
                     db: name.to_string(),
                     entry: found.passkey.entry,
                     site: found.passkey.shown_relying_party().map(str::to_owned),
-                    confirm: config.passkey_confirm(found.passkey.relying_party()),
+                    confirm: settings.confirm,
+                    autofill: settings.autofill,
                     account: found.passkey.account,
                     title: found.passkey.title,
                     algorithm: found.algorithm.to_string(),
-                }));
+                }
+            }));
             report
                 .skipped
                 .extend(scan.skipped.into_iter().map(|skipped| WireSkippedPasskey {
@@ -371,19 +373,24 @@ mod tests {
         assert!(!fx.databases.any_unlocked());
     }
 
-    /// Each passkey carries how a sign-in with it is approved: its site's
-    /// override in its own database, and `"always"` where there is none, in a
-    /// database that doesn't serve passkeys too, and whatever another database
-    /// says of the same site. A passkey whose site is protected, and so left out
-    /// of the report, has its site's override all the same.
+    /// Each passkey carries how a sign-in with it is approved and whether a page
+    /// that waits is answered: its site's override in its own database, and
+    /// `"always"` with its database's `autofill_passkeys` where there is none
+    /// (and where an override sets no `autofill`), in a database that doesn't
+    /// serve passkeys too, and whatever another database says of the same site.
+    /// A passkey whose site is protected, and so left out of the report, has its
+    /// site's override all the same.
     #[test]
-    fn each_passkey_says_how_a_sign_in_with_it_is_approved() {
+    fn each_passkey_says_how_its_site_is_set_in_its_database() {
         let fx = fixture_of(
             "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n\n\
-             [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"once\"\n\n\
+             [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"once\"\n\
+             autofill = true\n\n\
              [[database.passkey]]\nrelying_party = \"never.example\"\nconfirm = \"never\"\n\n\
-             [[database.passkey]]\nrelying_party = \"hidden.example\"\nconfirm = \"never\"\n\n\
-             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\n\
+             [[database.passkey]]\nrelying_party = \"hidden.example\"\nconfirm = \"never\"\n\
+             autofill = true\n\n\
+             [[database]]\nname = \"work\"\npath = \"b.kdbx\"\nserve_passkeys = true\n\
+             autofill_passkeys = true\n\n\
              [[database.passkey]]\nrelying_party = \"once.example\"\nconfirm = \"never\"\n\n\
              [[database]]\nname = \"spare\"\npath = \"c.kdbx\"\n",
         );
@@ -418,18 +425,18 @@ mod tests {
         let confirms: Vec<_> = report
             .passkeys
             .iter()
-            .map(|p| (p.db.as_str(), p.site.as_deref(), p.confirm))
+            .map(|p| (p.db.as_str(), p.site.as_deref(), p.confirm, p.autofill))
             .collect();
         assert_eq!(
             confirms,
             [
-                ("personal", Some("plain.example"), Confirm::Always),
-                ("personal", Some("once.example"), Confirm::Once),
-                ("personal", Some("never.example"), Confirm::Never),
-                ("personal", None, Confirm::Never),
-                ("work", Some("once.example"), Confirm::Never),
-                ("work", Some("never.example"), Confirm::Always),
-                ("spare", Some("never.example"), Confirm::Always),
+                ("personal", Some("plain.example"), Confirm::Always, false),
+                ("personal", Some("once.example"), Confirm::Once, true),
+                ("personal", Some("never.example"), Confirm::Never, false),
+                ("personal", None, Confirm::Never, true),
+                ("work", Some("once.example"), Confirm::Never, true),
+                ("work", Some("never.example"), Confirm::Always, true),
+                ("spare", Some("never.example"), Confirm::Always, false),
             ]
         );
     }

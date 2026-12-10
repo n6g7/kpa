@@ -247,6 +247,7 @@ mod tests {
             site: "example.com".to_string(),
             allow: Vec::new(),
             challenge: vec![1, 2, 3],
+            waiting: false,
         })
     }
 

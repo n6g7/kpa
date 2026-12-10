@@ -59,11 +59,28 @@ class FakeConnection {
 // `parents` is the windows above it, nearest first, each as its URL's origin or
 // 'cross' for one whose `location` this window can't read; `policy` is what
 // `document.featurePolicy.allowsFeature` says of passkeys, or none, for a
-// browser without the API.
+// browser without the API; `visible` and `focused` are what the document says
+// of itself, which a test changes with `show`, `hide`, `focus` and `blur`.
 function loadRelay({
   secure = true, location = 'https://github.com', origin = location, parents = [], policy,
+  visible = true, focused = true,
 } = {}) {
   const window = new EventTarget();
+  // The listeners of `focus` and `visibilitychange`, which a test calls with
+  // events of its own: a script can't make one the browser sent.
+  const listening = { window: new Map(), document: new Map() };
+  const track = (target, registry) => {
+    const { addEventListener, removeEventListener } = target;
+    target.addEventListener = (type, fn, ...rest) => {
+      registry.set(type, [...(registry.get(type) || []), fn]);
+      return addEventListener?.call(target, type, fn, ...rest);
+    };
+    target.removeEventListener = (type, fn, ...rest) => {
+      registry.set(type, (registry.get(type) || []).filter((each) => each !== fn));
+      return removeEventListener?.call(target, type, fn, ...rest);
+    };
+  };
+  track(window, listening.window);
   window.isSecureContext = secure;
   window.location = { origin: location };
   window.origin = origin;
@@ -84,9 +101,13 @@ function loadRelay({
     above = frame;
   }
   const asked = [];
-  const document = policy === undefined
-    ? {}
-    : { featurePolicy: { allowsFeature: (feature) => { asked.push(feature); return policy; } } };
+  const state = { visible, focused };
+  const document = {
+    get visibilityState() { return state.visible ? 'visible' : 'hidden'; },
+    hasFocus: () => state.focused,
+    ...(policy !== undefined && { featurePolicy: { allowsFeature: (feature) => { asked.push(feature); return policy; } } }),
+  };
+  track(document, listening.document);
   const background = { connections: [], onConnect: () => {} };
   const messageListeners = [];
   const chrome = {
@@ -128,6 +149,21 @@ function loadRelay({
     listeners: () => messageListeners.length,
     // What the relay asked the permissions policy about.
     policyAsked: asked,
+    // The page comes to the front, or goes away from it.
+    show: () => { state.visible = true; },
+    hide: () => { state.visible = false; },
+    focus: () => { state.focused = true; },
+    blur: () => { state.focused = false; },
+    // The browser sends `visibilitychange` and `focus`, or a script does.
+    visibilitychange: (isTrusted = true) => {
+      (listening.document.get('visibilitychange') || []).slice().forEach((fn) => fn({ type: 'visibilitychange', isTrusted }));
+    },
+    focusEvent: (isTrusted = true) => {
+      (listening.window.get('focus') || []).slice().forEach((fn) => fn({ type: 'focus', isTrusted }));
+    },
+    // How many listeners for them the relay has up.
+    watching: () => ['visibilitychange'].flatMap((type) => listening.document.get(type) || []).length
+      + (listening.window.get('focus') || []).length,
   };
 }
 
@@ -484,4 +520,381 @@ test('it uses nothing of the page but its events, and never throws into it', asy
   relay.background.connections[0].answer({ v: 3, ok: true, ...ASSERTION });
   await settle();
   assert.equal(relay.answers.length, 1);
+});
+
+// A page that waits for a passkey (`waiting`).
+
+const WAITING = { ...REQUEST_1, waiting: true };
+
+// The page is not in front: hidden, or visible without the focus.
+const NOT_IN_FRONT = [
+  { visible: false, focused: false },
+  { visible: false, focused: true },
+  { visible: true, focused: false },
+];
+
+test('a request that waits and finds its page in front is sent at once', async () => {
+  const relay = loadRelay();
+  relay.send({ ...WAITING, rpId: 'github.com' });
+  assert.equal(relay.background.connections.length, 1);
+  assert.equal(relay.background.connections[0].name, 'passkey');
+  assert.deepEqual(relay.background.connections[0].posted, [
+    { challenge: 'AQID', allow: ['aWQx'], rpId: 'github.com', waiting: true },
+  ]);
+  assert.deepEqual(relay.answers, []);
+  assert.equal(relay.watching(), 0, 'nothing is waited for');
+});
+
+test('a request that waits is held, with no connection at all, until its page is in front', async () => {
+  for (const front of NOT_IN_FRONT) {
+    const relay = loadRelay(front);
+    relay.send(WAITING);
+    assert.equal(relay.watching(), 2, 'held');
+    assert.equal(relay.background.connections.length, 0, JSON.stringify(front));
+    relay.focusEvent();
+    relay.visibilitychange();
+    if (!front.visible || !front.focused) {
+      assert.equal(relay.background.connections.length, 0, 'the state is read, not the event');
+    }
+  }
+});
+
+test('a held request is sent at the first trusted focus after which the page is in front, which is what comes last on a return to the tab', async () => {
+  const relay = loadRelay({ visible: false, focused: false });
+  relay.send(WAITING);
+  // A tab brought to the front: visibility first, the focus right after.
+  relay.show();
+  relay.visibilitychange();
+  assert.equal(relay.background.connections.length, 0, 'visible, and not focused yet');
+  relay.focus();
+  relay.focusEvent();
+  assert.equal(relay.background.connections.length, 1);
+  assert.deepEqual(relay.background.connections[0].posted, [{ challenge: 'AQID', allow: ['aWQx'], waiting: true }]);
+  assert.equal(relay.watching(), 0, 'and no longer watched');
+});
+
+test('a held request is sent at the visibility change if the focus came first', async () => {
+  const relay = loadRelay({ visible: false, focused: false });
+  relay.send(WAITING);
+  relay.focus();
+  relay.focusEvent();
+  assert.equal(relay.background.connections.length, 0, 'focused and hidden');
+  relay.show();
+  relay.visibilitychange();
+  assert.equal(relay.background.connections.length, 1);
+});
+
+test('an event a script made is not the browser\'s: it never sends a held request, even when the page is in front', async () => {
+  const relay = loadRelay({ visible: false, focused: false });
+  relay.send(WAITING);
+  relay.show();
+  relay.focus();
+  relay.visibilitychange(false);
+  relay.focusEvent(false);
+  relay.window.dispatchEvent(new Event('focus'));
+  assert.equal(relay.background.connections.length, 0);
+  relay.focusEvent();
+  assert.equal(relay.background.connections.length, 1, 'the browser\'s does');
+});
+
+test('what is read is the state: a trusted focus while the page is hidden, or a change that leaves it unfocused, sends nothing', async () => {
+  const relay = loadRelay({ visible: false, focused: false });
+  relay.send(WAITING);
+  relay.focus();
+  relay.focusEvent();
+  relay.show();
+  relay.blur();
+  relay.visibilitychange();
+  relay.focusEvent();
+  assert.equal(relay.background.connections.length, 0);
+});
+
+test('a held request ended by the page, by its going or by a stop never connects and leaves no listener', async () => {
+  const ends = {
+    'the page\'s end': (relay) => relay.cancel(1),
+    'pagehide': (relay) => relay.window.dispatchEvent(new Event('pagehide')),
+    'a stop': (relay) => relay.tell({ type: 'stop-passkeys' }),
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    const relay = loadRelay({ visible: false, focused: false });
+    relay.send(WAITING);
+    assert.equal(relay.watching(), 2, what);
+
+    end(relay);
+    relay.show();
+    relay.focus();
+    relay.visibilitychange();
+    relay.focusEvent();
+
+    assert.equal(relay.background.connections.length, 0, what);
+    assert.equal(relay.watching(), 0, what);
+    assert.deepEqual(relay.answers, [], `${what}: nothing is told`);
+  }
+});
+
+test('kpa answers a document one request that waits: whatever the answer, the next is not sent', async () => {
+  const answers = [
+    { v: 3, ok: true, ...ASSERTION },
+    { v: 3, ok: false, error: 'refused' },
+    { v: 3, ok: false, error: 'not_found' },
+    { v: 3, ok: false, error: 'another_authenticator' },
+    { v: 3, ok: false, error: 'site_mismatch' },
+    { v: 3, ok: false, error: 'no_display' },
+    { v: 3, ok: false, error: 'version_mismatch' },
+    { v: 3, ok: false, error: 'too_large' },
+  ];
+  for (const answer of answers) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+    relay.background.connections[0].answer(answer);
+
+    relay.send({ ...WAITING, id: 2 });
+
+    assert.equal(relay.background.connections.length, 1, `${JSON.stringify(answer)}: a \`Deny\` isn't asked again`);
+    assert.equal(relay.watching(), 0);
+    assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'a button\'s request is another thing');
+  }
+
+  // Another document has a relay of its own, and so a turn of its own.
+  const other = loadRelay();
+  other.send(WAITING);
+  assert.equal(other.background.connections.length, 1);
+});
+
+test('a reply that says kpa wasn\'t asked or couldn\'t be reached is no answer: the turn is left', async () => {
+  const replies = [
+    { v: 3, ok: false, error: 'busy' },
+    { v: 3, ok: false, error: 'unsupported_page' },
+    { v: 3, ok: false, error: 'host_unavailable', detail: 'Specified native messaging host not found.' },
+    { v: 3, ok: false, error: 'daemon_unreachable' },
+    { v: 3, ok: false },
+    { v: 3 },
+    null,
+    undefined,
+    'busy',
+  ];
+  for (const reply of replies) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+    relay.background.connections[0].answer(reply);
+    assert.deepEqual(relay.answers, [], 'the page is told nothing');
+
+    relay.send({ ...WAITING, id: 2 });
+
+    assert.equal(relay.background.connections.length, 2, JSON.stringify(reply));
+    assert.deepEqual(relay.background.connections[1].posted, [{ challenge: 'AQID', allow: ['aWQx'], waiting: true }]);
+  }
+});
+
+test('a request that waits and ends before kpa answers leaves the turn to the next', async () => {
+  const ends = {
+    'the page\'s end, while it is held': (relay) => relay.cancel(1),
+    'the page\'s end, while it is at kpa': (relay) => {
+      relay.show();
+      relay.focus();
+      relay.focusEvent();
+      relay.cancel(1);
+    },
+    'a close of the connection with no answer': (relay) => {
+      relay.show();
+      relay.focus();
+      relay.focusEvent();
+      relay.background.connections[0].hangUp();
+    },
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    const relay = loadRelay({ visible: false, focused: false });
+    relay.send(WAITING);
+
+    end(relay);
+    relay.send({ ...WAITING, id: 2 });
+    relay.show();
+    relay.focus();
+    relay.focusEvent();
+
+    const connections = relay.background.connections;
+    assert.equal(connections.at(-1).posted.length, 1, what);
+    assert.equal(relay.watching(), 0, what);
+    assert.equal(connections.filter((connection) => !connection.disconnected).length, 1, `${what}: the second is at kpa`);
+    const count = connections.length;
+    connections.at(-1).answer({ v: 3, ok: false, error: 'refused' });
+    relay.send({ ...WAITING, id: 3 });
+    assert.equal(connections.length, count, `${what}: kpa's answer to the second uses the turn`);
+    assert.equal(relay.watching(), 0, what);
+  }
+});
+
+test('a request that waits and can\'t be sent leaves the turn, and the page with the browser\'s own', async () => {
+  const relay = loadRelay();
+  let attempts = 0;
+  relay.background.onConnect = () => {
+    attempts += 1;
+    throw new Error('Extension context invalidated.');
+  };
+  relay.send(WAITING);
+  assert.equal(attempts, 1);
+  assert.deepEqual(relay.answers, [], 'nothing is told');
+  relay.background.onConnect = () => {};
+  relay.send({ ...WAITING, id: 2 });
+  assert.equal(relay.background.connections.length, 1, 'the next is sent: nothing answered');
+  assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'a button\'s request takes its place');
+});
+
+test('a button\'s request that takes the place of one that waits and is at kpa leaves the turn too', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true);
+  relay.background.connections[1].answer({ v: 3, ok: false, error: 'refused' });
+
+  relay.send({ ...WAITING, id: 3 });
+
+  assert.equal(relay.background.connections.length, 3, 'the page that waits is asked now');
+});
+
+test('only one request at a time: a request that waits is not taken over another, and a second is not taken over a held one', async () => {
+  const button = loadRelay();
+  button.send(REQUEST_1);
+  button.send({ ...WAITING, id: 2 });
+  assert.equal(button.background.connections.length, 1);
+  assert.equal(button.background.connections[0].disconnected, false);
+  assert.equal(button.watching(), 0, 'and nothing is held');
+
+  const held = loadRelay({ visible: false, focused: false });
+  held.send(WAITING);
+  held.send({ ...WAITING, id: 2 });
+  assert.equal(held.watching(), 2, 'one is held');
+});
+
+test('a button\'s request takes the place of one that waits: a held one is ended and never sent', async () => {
+  const relay = loadRelay({ visible: false, focused: false });
+  relay.send(WAITING);
+
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true);
+
+  assert.equal(relay.background.connections.length, 1, 'the button\'s alone');
+  assert.equal(relay.background.connections[0].posted.length, 1);
+  assert.equal('waiting' in relay.background.connections[0].posted[0], false);
+  assert.equal(relay.watching(), 0);
+  relay.show();
+  relay.focus();
+  relay.focusEvent();
+  relay.visibilitychange();
+  assert.equal(relay.background.connections.length, 1);
+  assert.deepEqual(relay.answers, []);
+  relay.background.connections[0].answer({ v: 3, ok: false, error: 'refused' });
+  assert.deepEqual(relay.answers, [{ id: 2, outcome: 'refused' }], 'the button is told as ever');
+});
+
+test('a button\'s request over one that waits and is at kpa closes its connection first and tells the page nothing of it', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  const [waiting] = relay.background.connections;
+
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true);
+
+  assert.equal(waiting.disconnected, true);
+  assert.equal(relay.background.connections.length, 2);
+  assert.deepEqual(relay.answers, []);
+  // What the closed connection does after that is nobody's.
+  waiting.answer({ v: 3, ok: true, ...ASSERTION });
+  waiting.hangUp();
+  assert.deepEqual(relay.answers, []);
+});
+
+test('a button\'s request that can\'t be sent leaves the one that waits ended, and is not taken', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  relay.background.onConnect = () => {
+    throw new Error('Extension context invalidated.');
+  };
+  assert.equal(relay.send({ ...REQUEST_1, id: 2 }), false);
+  relay.background.onConnect = () => {};
+  assert.equal(relay.send({ ...REQUEST_1, id: 3 }), true, 'nothing is left in the way');
+});
+
+test('the page is told of an assertion for a request that waits, with its five values and nothing else', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  const [connection] = relay.background.connections;
+  connection.answer({ v: 3, ok: true, ...ASSERTION, db: 'personal', detail: 'x' });
+  assert.deepEqual(relay.answers, [{ id: 1, outcome: 'signed', assertion: ASSERTION }]);
+  assert.equal(connection.disconnected, true);
+});
+
+test('nothing else of kpa\'s answer to a request that waits reaches the page, not even that there was one', async () => {
+  const answers = [
+    { v: 3, ok: false, error: 'refused' },
+    { v: 3, ok: false, error: 'not_found' },
+    { v: 3, ok: false, error: 'another_authenticator' },
+    { v: 3, ok: false, error: 'busy' },
+    { v: 3, ok: false, error: 'site_mismatch' },
+    { v: 3, ok: false, error: 'version_mismatch', detail: 'update kpa' },
+    { v: 3, ok: false, error: 'host_unavailable', detail: 'Specified native messaging host not found.' },
+    { v: 3, ok: false, error: 'no_display' },
+    { v: 3, ok: true },
+    { v: 3, ok: true, ...ASSERTION, signature: 7 },
+    null,
+    undefined,
+    'refused',
+  ];
+  for (const answer of answers) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+    const [connection] = relay.background.connections;
+
+    connection.answer(answer);
+
+    assert.deepEqual(relay.answers, [], JSON.stringify(answer));
+    assert.equal(connection.disconnected, true, 'the request is over');
+    assert.equal(relay.send({ ...REQUEST_1, id: 2 }), true, 'room for the next');
+  }
+});
+
+test('a connection that closes with no answer, a page that goes and a stop end a request that waits and tell the page nothing', async () => {
+  const ends = {
+    'a close': (relay) => relay.background.connections[0].hangUp(),
+    'pagehide': (relay) => relay.window.dispatchEvent(new Event('pagehide')),
+    'a stop': (relay) => relay.tell({ type: 'stop-passkeys' }),
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    const relay = loadRelay();
+    relay.send(WAITING);
+
+    end(relay);
+
+    assert.deepEqual(relay.answers, [], what);
+    assert.equal(relay.background.connections[0].disconnected, true, what);
+  }
+});
+
+test('an answer to a request that waits that comes after it ended tells the page nothing', async () => {
+  const relay = loadRelay();
+  relay.send(WAITING);
+  const [connection] = relay.background.connections;
+  relay.cancel(1);
+  connection.answer({ v: 3, ok: true, ...ASSERTION });
+  assert.deepEqual(relay.answers, []);
+});
+
+test('`waiting` is a boolean or not there, and `false` is a button\'s request', async () => {
+  for (const waiting of ['true', null, 1, 0, [], {}]) {
+    const relay = loadRelay();
+    assert.equal(relay.send({ ...REQUEST_1, waiting }), false, JSON.stringify(waiting));
+    assert.equal(relay.background.connections.length, 0);
+  }
+  const relay = loadRelay({ visible: false, focused: false });
+  assert.equal(relay.send({ ...REQUEST_1, waiting: false }), true);
+  assert.equal(relay.background.connections.length, 1, 'sent at once, not held');
+  assert.equal('waiting' in relay.background.connections[0].posted[0], false);
+});
+
+test('a request that waits from a document that may not ask is neither held nor sent', async () => {
+  for (const options of [{ secure: false }, { origin: 'null' }, { parents: ['https://other.example'] }, { policy: false }]) {
+    for (const front of [{ visible: false, focused: false }, { visible: true, focused: true }]) {
+      const relay = loadRelay({ ...options, ...front });
+      relay.send(WAITING);
+      assert.equal(relay.watching(), 0, JSON.stringify(options));
+      assert.equal(relay.background.connections.length, 0, JSON.stringify(options));
+    }
+  }
 });

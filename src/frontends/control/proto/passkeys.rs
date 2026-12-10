@@ -72,6 +72,12 @@ pub struct WirePasskey {
     /// that sends none applies, whatever the config's default is.
     #[serde(default = "always")]
     pub confirm: Confirm,
+    /// Whether a page of its site that waits for a passkey is answered by it:
+    /// the `autofill` of its site's `[[database.passkey]]` in its database,
+    /// `false` where there is none, as it is for a database that doesn't set
+    /// `serve_passkeys`. A report without one says `false`.
+    #[serde(default)]
+    pub autofill: bool,
 }
 
 fn always() -> Confirm {

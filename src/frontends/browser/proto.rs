@@ -50,6 +50,11 @@ pub struct SignInRequest {
     pub allow: Vec<Vec<u8>>,
     #[serde(deserialize_with = "base64url")]
     pub challenge: Vec<u8>,
+    /// The page asked as it loaded and waits for a passkey to be picked, with
+    /// no one asking for one now (`docs/browser.md` § 6.5). `false` unless
+    /// given.
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 /// Base64url without padding, as the alphabet writes it: a character outside
@@ -905,6 +910,7 @@ mod tests {
                 site: "github.com".to_string(),
                 allow: vec![vec![1, 2, 3], vec![0xfb, 0xff, 0xbf]],
                 challenge: vec![4, 5, 6],
+                waiting: false,
             }))
         );
         // No credential id on the list is a site that named none, and an empty
@@ -921,12 +927,41 @@ mod tests {
     fn a_sign_in_request_with_a_field_this_build_does_not_know_is_still_one() {
         let line = sign_in_line("github.com", "[]", "AQID").replace(
             r#""op":"passkey_sign_in","#,
-            r#""op":"passkey_sign_in","waiting":true,"#,
+            r#""op":"passkey_sign_in","pending":true,"#,
         );
         assert!(matches!(
             decode_request(&line),
             Ok(Request::PasskeySignIn(_))
         ));
+    }
+
+    /// `waiting` is a boolean, and a request without it, or with `false`, is the
+    /// same request: one from a page's button.
+    #[test]
+    fn a_sign_in_request_waits_only_when_it_says_so() {
+        let decode_with = |waiting: Option<serde_json::Value>| {
+            let mut value: serde_json::Value =
+                serde_json::from_str(&sign_in_line("github.com", "[]", "AQID")).unwrap();
+            if let Some(waiting) = waiting {
+                value["waiting"] = waiting;
+            }
+            decode_request(&value.to_string())
+        };
+        let waits = |waiting| match decode_with(waiting) {
+            Ok(Request::PasskeySignIn(request)) => request.waiting,
+            other => panic!("not a sign-in: {other:?}"),
+        };
+
+        assert!(!waits(None));
+        assert!(!waits(Some(json!(false))));
+        assert!(waits(Some(json!(true))));
+        for wrong in [json!("true"), json!(null), json!(1), json!([true])] {
+            assert_eq!(
+                decode_with(Some(wrong.clone())),
+                Err(Error::MalformedRequest),
+                "waiting {wrong}"
+            );
+        }
     }
 
     /// Base64url is read as the alphabet writes it, and nothing else: no

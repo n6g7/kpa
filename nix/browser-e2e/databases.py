@@ -3,10 +3,10 @@ logins for made-up hosts, with a throwaway password.
 
 `personal` is unlocked by the test before the browsers run, and `work` stays
 locked until a pick of the popup, or a passkey sign-in, unlocks it. `personal`
-holds one passkey, for `pass.localhost`, and `work` one for `lock.localhost`,
-each with a throwaway key made here; `passkeys.json` in the directory says what
-a site needs to check its assertions (the credential's id and the public key),
-which the test's server reads, by the site's host.
+holds two passkeys, for `pass.localhost` and `plain.localhost`, and `work` one
+for `lock.localhost`, each with a throwaway key made here; `passkeys.json` in
+the directory says what a site needs to check its assertions (the credential's id
+and the public key), which the test's server reads, by the site's host.
 
     python3 databases.py <directory> <password>
 """
@@ -68,6 +68,7 @@ def add_passkey(database, title, site, username):
 
 
 add_passkey(personal, "Pass site", "pass.localhost", "alice")
+add_passkey(personal, "Plain site", "plain.localhost", "bob")
 
 work = create_database(f"{directory}/work.kdbx", password=password)
 work.add_entry(work.root_group, "Work shop", "carol", "pw-work", url="http://work.localhost")

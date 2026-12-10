@@ -139,6 +139,7 @@ impl Databases {
                 keyfile: None,
                 serve_ssh_keys: false,
                 serve_passkeys: false,
+                autofill_passkeys: false,
                 serve_logins: true,
                 ssh_keys: Vec::new(),
                 passkeys: Vec::new(),

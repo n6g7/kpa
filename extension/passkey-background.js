@@ -17,16 +17,17 @@
 // to be there before the page's own; turning passkeys off tells the relays in
 // open pages to stop, and their pages' requests are the browser's from then on.
 //
-// A relay's connection carries one message, `{challenge, allow, rpId?}`,
-// base64url for the challenge and the credential ids, and `rpId` exactly as the
-// page wrote it. The answer is kpa's, `{v, ok, ...}`, or ours: an
-// `unsupported_page` (the frame's or the tab's page isn't http or https), a
-// `site_mismatch` (the frame is of another origin than the tab's, which kpa
-// would answer the same), a `busy` or a `malformed_request`. The relay takes
-// from it the assertion or a refusal, and for any other answer the page script
-// leaves the request to the browser. A request that comes while passkeys don't
-// run, or from anything but a relay, is dropped with no answer: its connection
-// closes.
+// A relay's connection carries one message, `{challenge, allow, rpId?,
+// waiting?}`, base64url for the challenge and the credential ids, `rpId` exactly
+// as the page wrote it, and `waiting` when the page asked as it loaded and waits
+// for a passkey to be picked, which kpa is told. The answer is kpa's, `{v, ok,
+// ...}`, or ours: an `unsupported_page` (the frame's or the tab's page isn't
+// http or https), a `site_mismatch` (the frame is of another origin than the
+// tab's, which kpa would answer the same), a `busy` or a `malformed_request`.
+// The relay takes from it the assertion or a refusal, and for any other answer
+// the page script leaves the request to the browser; for a page that waits it
+// takes the assertion alone. A request that comes while passkeys don't run, or
+// from anything but a relay, is dropped with no answer: its connection closes.
 //
 // The origins are the browser's: the frame's from the URL of the frame the
 // connection came from, the top-level page's from the tab. Both are sent to kpa,
@@ -119,7 +120,8 @@ function isSignIn(message) {
   return Boolean(message)
     && typeof message.challenge === 'string'
     && Array.isArray(message.allow) && message.allow.every((id) => typeof id === 'string')
-    && (message.rpId === undefined || typeof message.rpId === 'string');
+    && (message.rpId === undefined || typeof message.rpId === 'string')
+    && (message.waiting === undefined || message.waiting === true);
 }
 
 // What kpa is asked for a relay's message, from a frame of the tab's page.
@@ -134,6 +136,7 @@ function signInRequest(origin, message) {
     site: message.rpId === undefined ? new URL(origin).hostname : message.rpId,
     allow: message.allow,
     challenge: message.challenge,
+    ...(message.waiting === true && { waiting: true }),
   };
 }
 

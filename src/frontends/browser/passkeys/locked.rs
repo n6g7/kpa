@@ -35,10 +35,12 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use crate::config::PasskeySettings;
     use crate::databases::testing::TestEntry;
     use crate::databases::{Begin, Databases, Unlocking};
     use crate::frontends::browser::testing::{
-        Fixture, passkey_entry, passkey_fixture, passkey_fixture_without_a_cache_directory,
+        Fixture, passkey_entry, passkey_fixture, passkey_fixture_overriding,
+        passkey_fixture_without_a_cache_directory,
     };
     use crate::passkeys::Algorithm;
 
@@ -60,7 +62,7 @@ mod tests {
     /// the site accepts.
     fn offered(fx: &Fixture, site: &str, allow: &[&[u8]]) -> Vec<String> {
         let allow: Vec<Vec<u8>> = allow.iter().map(|id| id.to_vec()).collect();
-        let (candidates, locked) = fx.api.candidates(site, &allow);
+        let (candidates, locked) = fx.api.candidates(site, &allow, false);
         fx.api.locked_on_offer(locked, site, &allow, &candidates)
     }
 
@@ -90,6 +92,38 @@ mod tests {
         fx.databases
             .install_for_test("work", vec![github("alice", "id")]);
         assert!(offered(&fx, "github.com", &[]).is_empty());
+    }
+
+    /// For a page that waits only a locked database whose override for the site
+    /// sets `autofill` is offered, even when the cache of another holds a
+    /// passkey for the site: whether a database is asked is decided from the
+    /// config, before its cache is read.
+    #[test]
+    fn a_page_that_waits_is_offered_the_locked_databases_that_autofill_its_site() {
+        let autofill = PasskeySettings {
+            autofill: true,
+            ..PasskeySettings::default()
+        };
+        let fx = passkey_fixture_overriding(
+            &[("personal", true), ("work", true), ("archive", true)],
+            &[
+                ("work", "github.com", autofill),
+                ("archive", "github.com", PasskeySettings::default()),
+                ("personal", "example.org", autofill),
+            ],
+        );
+        for name in ["work", "archive", "personal"] {
+            fx.lock_holding(name, vec![github("alice", name)]);
+        }
+
+        let offered_to = |waiting: bool| {
+            let (candidates, locked) = fx.api.candidates("github.com", &[], waiting);
+            fx.api
+                .locked_on_offer(locked, "github.com", &[], &candidates)
+        };
+
+        assert_eq!(offered_to(true), ["work"]);
+        assert_eq!(offered_to(false), ["personal", "work", "archive"]);
     }
 
     /// Every locked database that qualifies is offered, in config order.

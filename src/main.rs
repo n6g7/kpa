@@ -112,8 +112,9 @@ enum Command {
         /// instead, to paste into the config.
         #[arg(long, conflicts_with = "json")]
         toml: bool,
-        /// Show every column: the entry's title, the key's algorithm and how
-        /// a sign-in with it is approved too.
+        /// Show every column: the entry's title, the key's algorithm, how a
+        /// sign-in with it is approved and whether a page that waits for a
+        /// passkey is answered too.
         #[arg(long)]
         full: bool,
     },

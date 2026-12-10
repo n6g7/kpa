@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use kpa::config::Confirm;
+use kpa::config::{Confirm, PasskeySettings};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use signature::Verifier as _;
@@ -253,11 +253,10 @@ impl Setup {
     ) -> Setup {
         Setup::built(
             top_level,
-            personal,
-            work,
-            private,
+            [personal, work, private],
             settings,
             on_desktop,
+            &[],
             &[],
         )
     }
@@ -271,17 +270,61 @@ impl Setup {
         private: &[Passkey<'_>],
         confirms: &[(&str, &str, Confirm)],
     ) -> Setup {
-        Setup::built("", personal, work, private, "", true, confirms)
+        let overrides: Vec<_> = confirms
+            .iter()
+            .map(|(database, site, confirm)| {
+                (
+                    *database,
+                    *site,
+                    PasskeySettings {
+                        confirm: *confirm,
+                        ..PasskeySettings::default()
+                    },
+                )
+            })
+            .collect();
+        Setup::locked_overriding(personal, work, private, &overrides)
+    }
+
+    /// Like `locked`, with `[[database.passkey]]` overrides: for each
+    /// `(database, site, settings)`, the passkeys of `site` in that database are
+    /// approved, and a page of `site` that waits is answered, as `settings` say.
+    pub fn locked_overriding(
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        overrides: &[(&str, &str, PasskeySettings)],
+    ) -> Setup {
+        Setup::built("", [personal, work, private], "", true, overrides, &[])
+    }
+
+    /// Like `locked_overriding`, with `autofill_passkeys` on for each database
+    /// of `autofilling`: its sites answer a page that waits unless an override
+    /// says otherwise.
+    pub fn locked_autofilling(
+        personal: &[Passkey<'_>],
+        work: &[Passkey<'_>],
+        private: &[Passkey<'_>],
+        autofilling: &[&str],
+        overrides: &[(&str, &str, PasskeySettings)],
+    ) -> Setup {
+        Setup::built(
+            "",
+            [personal, work, private],
+            "",
+            true,
+            overrides,
+            autofilling,
+        )
     }
 
     fn built(
         top_level: &str,
-        personal: &[Passkey<'_>],
-        work: &[Passkey<'_>],
-        private: &[Passkey<'_>],
+        [personal, work, private]: [&[Passkey<'_>]; 3],
         settings: &str,
         on_desktop: bool,
-        confirms: &[(&str, &str, Confirm)],
+        overrides: &[(&str, &str, PasskeySettings)],
+        autofilling: &[&str],
     ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
@@ -304,13 +347,21 @@ impl Setup {
         } else {
             format!("confirm_prompt = [\"/bin/sh\", \"-c\", {program:?}]\n")
         };
+        let serving = |name: &str| {
+            if autofilling.contains(&name) {
+                "serve_passkeys = true\nautofill_passkeys = true"
+            } else {
+                "serve_passkeys = true"
+            }
+        };
         let database = |name: &str, extra: &str| {
-            let overrides: String = confirms
+            let overrides: String = overrides
                 .iter()
                 .filter(|(database, _, _)| *database == name)
-                .map(|(_, site, confirm)| {
+                .map(|(_, site, PasskeySettings { confirm, autofill })| {
                     format!(
-                        "\n[[database.passkey]]\nrelying_party = {site:?}\nconfirm = \"{confirm}\"\n"
+                        "\n[[database.passkey]]\nrelying_party = {site:?}\n\
+                         confirm = \"{confirm}\"\nautofill = {autofill}\n"
                     )
                 })
                 .collect();
@@ -322,8 +373,8 @@ impl Setup {
         let config = kpa::config::Config::parse(&format!(
             "password_prompt = [\"/bin/sh\", \"-c\", {unlock_program:?}]\n{top_level}\n\
              [passkeys]\n{default_program}{settings}\n\n{}{}{}",
-            database("personal", "serve_passkeys = true"),
-            database("work", "serve_passkeys = true"),
+            database("personal", serving("personal")),
+            database("work", serving("work")),
             database("private", ""),
         ))
         .expect("valid config");
@@ -537,22 +588,40 @@ impl Setup {
     ) -> Value {
         ask_line(
             &self.socket.path,
-            &sign_in_line(origin, top_origin, site, allow),
+            &sign_in_request(origin, top_origin, site, allow).to_string(),
+        )
+    }
+
+    /// Like [`Setup::sign_in`], for a page that waits for a passkey: the
+    /// request has `waiting`.
+    pub fn sign_in_waiting(&self, origin: &str, site: &str, allow: &[&[u8]]) -> Value {
+        ask_line(
+            &self.socket.path,
+            &waiting(sign_in_request(origin, origin, site, allow)).to_string(),
         )
     }
 
     /// Sends a `passkey_sign_in` like [`Setup::sign_in`]'s and doesn't wait
     /// for the answer: the connection it went on, which closing is leaving.
     pub fn start_sign_in(&self, origin: &str, site: &str) -> UnixStream {
+        self.send(&sign_in_request(origin, origin, site, &[]))
+    }
+
+    /// Like [`Setup::start_sign_in`], for a page that waits for a passkey.
+    pub fn start_waiting_sign_in(&self, origin: &str, site: &str) -> UnixStream {
+        self.send(&waiting(sign_in_request(origin, origin, site, &[])))
+    }
+
+    fn send(&self, request: &Value) -> UnixStream {
         let mut connection = UnixStream::connect(&self.socket.path).expect("connect");
         connection
-            .write_all(format!("{}\n", sign_in_line(origin, origin, site, &[])).as_bytes())
+            .write_all(format!("{request}\n").as_bytes())
             .expect("send");
         connection
     }
 }
 
-fn sign_in_line(origin: &str, top_origin: &str, site: &str, allow: &[&[u8]]) -> String {
+fn sign_in_request(origin: &str, top_origin: &str, site: &str, allow: &[&[u8]]) -> Value {
     let allow: Vec<String> = allow.iter().map(|id| URL_SAFE_NO_PAD.encode(id)).collect();
     serde_json::json!({
         "v": 3,
@@ -563,5 +632,10 @@ fn sign_in_line(origin: &str, top_origin: &str, site: &str, allow: &[&[u8]]) -> 
         "allow": allow,
         "challenge": "AQID",
     })
-    .to_string()
+}
+
+/// `request` with `waiting`: the page asked as it loaded and waits.
+fn waiting(mut request: Value) -> Value {
+    request["waiting"] = Value::Bool(true);
+    request
 }

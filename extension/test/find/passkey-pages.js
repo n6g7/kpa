@@ -25,6 +25,32 @@ const TEXT = '(buffer) => new TextDecoder().decode(buffer)';
 // - `busy`: asks for a site the user never answers, and a second later embeds a
 //   frame of its own origin that asks;
 // - `replaced`: nothing, until the test asks (`__isReplaced()`).
+//
+// A page that waits for a passkey asks as it loads, with `mediation:
+// "conditional"`, for its own host, as the browser's own request must be. The
+// user's answer is the credential it accepts, which the test's kpa reads: `hold`
+// is never answered, and `deny` is refused. What it does is the `do` parameter
+// too:
+// - `waiting`: reports the credential it is given with what became of the
+//   browser's own request;
+// - `waiting-abort`: asks for the credential `hold`, aborts when the test says
+//   (`__abort()`), and reports the error;
+// - `waiting-denied`: asks for the credential `deny`, listens to what the relay
+//   tells it, and reports when the test asks (`__report()`) how many times it
+//   asked, whether the request settled and what it heard; when the test says
+//   (`__again()`) it ends that request and asks again;
+// - `waiting-both`: asks for the credential `first` and, in the same task, for
+//   the credential `second`, ending neither, which the browser answers its own
+//   way: Firefox aborts the first, Chromium refuses the second. Reports when the
+//   test asks (`__report()`) what each request became, and what kpa's answer to
+//   the one it signed in was made of;
+// - `waiting-button`: asks for the credential `hold`, and when the test says
+//   (`__button()`) asks for its own host the button's way, and reports the
+//   credential it is given;
+// - `waiting-hostile`: claims it is visible and has the focus, in every way it
+//   can, as it asks for its own host, and reports the credential;
+// - `waiting-frame`: asks for its own host, and reports what became of it after
+//   a while.
 const PAGE = `<script>
     window.__first = !String(navigator.credentials.get).includes('[native code]');
     window.__isReplaced = () => !String(navigator.credentials.get).includes('[native code]');
@@ -69,6 +95,36 @@ const PAGE = `<script>
       same: credential.rawId === credential.rawId,
     });
     const asked = (site) => ask(site).then(describe, (error) => ({ error: error.name }));
+    const askWaiting = (credential, signal) => navigator.credentials.get({
+      publicKey: {
+        challenge: new Uint8Array([1, 2, 3]),
+        rpId: location.hostname,
+        allowCredentials: [{
+          type: 'public-key',
+          id: credential === undefined ? new Uint8Array([7, 8]) : new TextEncoder().encode(credential),
+          transports: ['usb'],
+        }],
+      },
+      mediation: 'conditional',
+      signal,
+    });
+    // What the browser's own get was called with, as the witness saw it.
+    const nativeCalls = () => ({
+      nativeGets: window.__nativeGets,
+      nativeSignalsAborted: window.__nativeSignals.map((signal) => (signal ? signal.aborted : null)),
+    });
+    const waitingDescribe = (credential) => ({ ...describe(credential), ...nativeCalls() });
+    const waitingAsked = (credential, signal) => askWaiting(credential, signal).then(waitingDescribe, (error) => ({ error: error.name }));
+    // What a page that waits is told of kpa's answers: the events the relay
+    // sends, which a page can listen to.
+    const heard = [];
+    window.addEventListener('kpa-passkey-answer', (event) => heard.push(event.detail));
+    // Whether a request has settled, at the time it is asked.
+    const watch = (promise) => {
+      const state = { settled: false };
+      promise.then(() => { state.settled = true; }, () => { state.settled = true; });
+      return state;
+    };
 
     const action = params.get('do');
     if (action === 'object') {
@@ -109,6 +165,57 @@ const PAGE = `<script>
       );
     } else if (action === 'hold') {
       ask('hold').then(() => report({ error: 'none' }), (error) => report({ error: error.name }));
+    } else if (action === 'waiting') {
+      waitingAsked().then(report);
+    } else if (action === 'waiting-abort') {
+      const controller = new AbortController();
+      window.__abort = () => controller.abort();
+      askWaiting('hold', controller.signal).then(
+        () => report({ error: 'none' }),
+        (error) => report({ error: error.name, ...nativeCalls() }),
+      );
+    } else if (action === 'waiting-denied') {
+      let controller = new AbortController();
+      let state = watch(askWaiting('deny', controller.signal).catch(() => {}));
+      let asks = 1;
+      window.__again = () => {
+        controller.abort();
+        controller = new AbortController();
+        state = watch(askWaiting('deny', controller.signal).catch(() => {}));
+        asks += 1;
+      };
+      window.__report = () => report({ asks, settled: state.settled, heard: heard.length, ...nativeCalls() });
+    } else if (action === 'waiting-both') {
+      const outcomes = {};
+      for (const name of ['first', 'second']) {
+        askWaiting(name).then(
+          (credential) => { outcomes[name] = { signed: describe(credential).userHandle.allow }; },
+          (error) => { outcomes[name] = { error: error.name }; },
+        );
+      }
+      window.__report = () => report({ outcomes, ...nativeCalls() });
+    } else if (action === 'waiting-button') {
+      const first = askWaiting('hold');
+      first.catch(() => {});
+      window.__button = () => asked(location.hostname).then((got) => report({ ...got, ...nativeCalls() }));
+    } else if (action === 'waiting-hostile') {
+      // Every way a page can say it is in front: what the document says of
+      // itself, in every form, and the events the browser sends.
+      Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });
+      Object.defineProperty(document, 'hidden', { get: () => false });
+      document.hasFocus = () => true;
+      Document.prototype.hasFocus = () => true;
+      setInterval(() => {
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('visibilitychange'));
+      }, 100);
+      waitingAsked().then(report);
+    } else if (action === 'waiting-frame') {
+      Promise.race([
+        waitingAsked(),
+        new Promise((resolve) => setTimeout(() => resolve({ pending: true }), 4000)),
+      ]).then((outcome) => report({ ...outcome, first: window.__first }));
     } else if (action === 'busy') {
       ask('hold').catch(() => {});
       setTimeout(() => {

@@ -78,11 +78,21 @@ async function startChromium({ binary, tree, profile }) {
     name: 'chromium',
     extensionUrl: `chrome-extension://${extensionId(manifest)}`,
 
-    // Opens a tab on `url` and waits for it to load.
-    async visit(url) {
-      // The DevTools server takes the rest of its URL as the page's, after
-      // decoding it once, so what would end or split it is escaped.
-      const target = await api(`/json/new?${url.replace(/%/g, '%25').replace(/#/g, '%23').replace(/&/g, '%26')}`, 'PUT');
+    // Opens a tab on `url` and waits for it to load: in front, or with
+    // `background`, behind the tabs there are, where it stays hidden until its
+    // `focus`.
+    async visit(url, { background = false } = {}) {
+      let target;
+      if (background) {
+        const browser = await connect((await api('/json/version')).webSocketDebuggerUrl);
+        const { result } = await browser.send('Target.createTarget', { url, background: true });
+        browser.close();
+        target = (await api('/json/list')).find((each) => each.id === result.targetId);
+      } else {
+        // The DevTools server takes the rest of its URL as the page's, after
+        // decoding it once, so what would end or split it is escaped.
+        target = await api(`/json/new?${url.replace(/%/g, '%25').replace(/#/g, '%23').replace(/&/g, '%26')}`, 'PUT');
+      }
       const tab = await connect(target.webSocketDebuggerUrl);
       const evaluate = async (expression) => {
         const { result } = await tab.send('Runtime.evaluate', { expression, returnByValue: true });

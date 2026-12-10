@@ -119,10 +119,11 @@ function testTree(shipped, scratch, browser) {
     ? { service_worker: 'test-background.js' }
     : { scripts: ['background.js', 'passkey-background.js', 'hook.js'] };
   fs.writeFileSync(path.join(tree, 'manifest.json'), JSON.stringify(manifest));
-  const added = ['hook.js', 'witness.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
+  const added = ['hook.js', 'driver.html', 'driver.js', ...(browser === 'chromium' ? ['test-background.js'] : [])];
   for (const file of added) {
     fs.copyFileSync(path.join(__dirname, file), path.join(tree, file));
   }
+  fs.copyFileSync(path.join(__dirname, '..', 'witness.js'), path.join(tree, 'witness.js'));
   return tree;
 }
 
@@ -173,8 +174,11 @@ async function waitUntil(what, condition, seconds = 30) {
 }
 
 // How many times the page's `get` has reached the browser's own, which the
-// test's witness counts (witness.js).
+// test's witness counts (witness.js), and whether each call's signal has aborted.
 const nativeGets = (tab) => tab.evaluate('(window.wrappedJSObject || window).__nativeGets');
+const nativeSignalsAborted = (tab) => tab.evaluate(
+  'JSON.stringify((window.wrappedJSObject || window).__nativeSignals.map((signal) => (signal ? signal.aborted : null)))',
+).then(JSON.parse);
 
 // Moves the tab to `target`, as a link or a script of the page does, and waits
 // for the page there.
@@ -194,6 +198,13 @@ async function navigate(tab, target) {
 async function pressSignIn(tab) {
   await tab.focus();
   await tab.evaluate("void document.getElementById('signin').click()");
+}
+
+// The user looks at a login page that waits for a passkey, which asked as it
+// loaded: its tab is in front, and has the focus.
+async function lookAt(tab) {
+  await tab.focus();
+  await sleep(300);
 }
 
 let messages = 0;
@@ -692,6 +703,101 @@ const scenarios = {
     assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
   },
 
+  // A login page that waits for a passkey, as its page loads, for a site whose
+  // override sets `autofill`: it has the browser's own request at once, as it
+  // asked, kpa asks on screen as it does for the site's button, and the page
+  // gets an assertion that its server checks against the passkey it holds. The
+  // browser's request is ended when kpa signs the page in.
+  async 'a login page that waits for a passkey is signed in where autofill is on'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('pass', 'passkey-waiting')}?key=waiting`, async (tab) => {
+      await lookAt(tab);
+      assert.deepEqual(await server.result('waiting'), { signedIn: { ok: true } });
+      assert.equal(await nativeGets(tab), 1, 'the browser\'s own request was made once');
+      assert.deepEqual(await nativeSignalsAborted(tab), [true], 'and ended when kpa signed the page in');
+    });
+    assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'pass.localhost', ok: true }]);
+    const prompts = passkeyPromptsAsked().slice(asked);
+    assert.equal(prompts.length, 1, 'kpa asked once');
+    assert.equal(prompts[0].message, 'Approve sign-in to pass.localhost as "alice"?');
+    assert.deepEqual(prompts[0].data, {
+      v: 1,
+      database: 'personal',
+      site: 'pass.localhost',
+      accounts: [{ name: 'alice', database: 'personal' }],
+    });
+  },
+
+  // A site whose override doesn't set `autofill` is left to the browser: kpa
+  // raises no prompt, the page gets nothing from it, and the browser's own request
+  // is still the page's.
+  async 'a login page that waits for a passkey is left to the browser where autofill is off'({ browser, server, url, withTab }) {
+    answerPasskeysWith('allow');
+    const asked = passkeyPromptsAsked().length;
+    const unlocks = fileLines(required('KPA_E2E_ASKED')).length;
+    const verdicts = server.verdicts.length;
+    await withTab(`${url('plain', 'passkey-waiting')}?key=plain`, async (tab) => {
+      await lookAt(tab);
+      await sleep(3000);
+      assert.equal(await nativeGets(tab), 1, 'the browser has the page\'s request');
+      assert.deepEqual(await nativeSignalsAborted(tab), [false], 'and it is still up');
+    });
+    assert.equal(passkeyPromptsAsked().length, asked, 'kpa raised no prompt');
+    assert.equal(fileLines(required('KPA_E2E_ASKED')).length, unlocks, 'kpa asked for no password');
+    assert.equal(server.verdicts.length, verdicts, 'the site was given nothing to check');
+  },
+
+  // A deny is the user's answer to a page they didn't ask: the page keeps the
+  // browser's request, learns nothing, and kpa doesn't ask again.
+  async 'a login page that waits for a passkey still waits after a deny'({ browser, server, url, withTab }) {
+    answerPasskeysWith('deny');
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    try {
+      await withTab(`${url('pass', 'passkey-waiting')}?key=waiting-denied`, async (tab) => {
+        await lookAt(tab);
+        await waitUntil('asked for the passkey', () => passkeyPromptsAsked().length > asked);
+        await sleep(3000);
+        assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked once');
+        assert.equal(await nativeGets(tab), 1);
+        assert.deepEqual(await nativeSignalsAborted(tab), [false], 'the browser\'s request is still the page\'s');
+        await assert.rejects(server.result('waiting-denied', 1), /posted nothing/, 'the page was told nothing');
+      });
+    } finally {
+      answerPasskeysWith('allow');
+    }
+    assert.equal(server.verdicts.length, verdicts, 'the site was given nothing to check');
+  },
+
+  // The passkey is in `work`, which is locked: kpa asks for its password on
+  // screen as the page that waits is looked at, then for the approval, then the
+  // site checks the assertion.
+  async 'a login page that waits for a passkey unlocks a database on demand'({ browser, server, url, withTab }) {
+    kpa('unlock', 'work');
+    kpa('lock', 'work');
+    answerPasskeysWith('allow');
+    const unlocks = fileLines(required('KPA_E2E_ASKED')).length;
+    const asked = passkeyPromptsAsked().length;
+    const verdicts = server.verdicts.length;
+    try {
+      await withTab(`${url('lock', 'passkey-waiting')}?key=waiting-on-demand`, async (tab) => {
+        await lookAt(tab);
+        assert.deepEqual(await server.result('waiting-on-demand'), { signedIn: { ok: true } });
+      });
+      assert.deepEqual(server.verdicts.slice(verdicts), [{ host: 'lock.localhost', ok: true }]);
+      assert.equal(fileLines(required('KPA_E2E_ASKED')).length, unlocks + 1, 'kpa asked for the password once');
+      assert.deepEqual(lastAsked(), {
+        message: 'Unlock database work to sign in to lock.localhost?',
+        data: { v: 1, database: 'work', site: 'lock.localhost' },
+      });
+      assert.equal(passkeyPromptsAsked().length, asked + 1, 'kpa asked for the approval once');
+    } finally {
+      kpa('lock', 'work');
+    }
+  },
+
   // A page that is navigated away from, to a page of its own origin and to one
   // of another, ends the prompt, as a browser ends its own: kpa kills the
   // program, and the tab's next page can sign in. (A page the browser keeps for
@@ -797,6 +903,7 @@ async function main() {
     pass: 'pass.localhost',
     lock: 'lock.localhost',
     nopass: 'nopass.localhost',
+    plain: 'plain.localhost',
   };
   const pageBase = `http://${hosts.shop}:${server.port}`;
   const starts = [

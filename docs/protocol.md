@@ -166,7 +166,7 @@ ordinary fields.
 
 {"ok":true,"v":3,"passkeys":[{"db":"personal","entry":"…","site":"github.com",
                               "account":"alice","title":"GitHub","algorithm":"ES256",
-                              "confirm":"always"}],
+                              "confirm":"always","autofill":false}],
                 "skipped":[{"db":"personal","entry":"…","title":"Old forum",
                             "reason":"an algorithm kpa doesn't sign with"}],
                 "not_served":["work"],
@@ -296,9 +296,15 @@ said of them. Each passkey has a `confirm`, how a sign-in with it is approved:
 `always`, `once` or `never`, from its site's `[[database.passkey]]` in its
 database ([`browser.md`](./browser.md) § 8), else `always`; for a database
 that doesn't set `serve_passkeys`, which no override can name, it is `always`.
-A report without one reads as `always`. Like `list`, it returns titles to the
-caller and keeps them out of the daemon's log. Unlike `list` and `ssh_keys`, it
-is not activity: listing passkeys doesn't keep a database unlocked.
+A report without one reads as `always`. Each passkey also has an `autofill`:
+whether a page of its site that waits for a passkey is answered by it, from its
+site's `[[database.passkey]]` in its database, or the database's
+`autofill_passkeys` where there is none or it sets none
+([`browser.md`](./browser.md) § 8), else `false`, which is also what a database
+that doesn't set `serve_passkeys`, and a report without one, say. Like `list`,
+it returns titles to the caller and keeps them out of the daemon's log. Unlike
+`list` and `ssh_keys`, it is not activity: listing passkeys doesn't keep a
+database unlocked.
 
 A passkey is what a KeePass client stores on an entry, which may be a login too:
 a `KPEX_PASSKEY_RELYING_PARTY` (the site's id, such as `github.com`), a
