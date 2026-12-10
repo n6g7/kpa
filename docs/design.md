@@ -539,7 +539,10 @@ to the browser is logged at `debug` and without the site. For an unlock of a
 database that serves passkeys: at `debug`, each entry the scan skipped, by its
 uuid, the database and the reason in kpa's own words, never its title or its
 site's id; and at `warn`, each of its `[[database.passkey]]` overrides that
-found no passkey, by the site's id the config names and the database. For a signature: the
+found no passkey, by the site's id the config names and the database. For an
+unlock of a database that serves SSH keys, at `warn`, each of its
+`[[database.ssh_key]]` overrides that found no key, by the fingerprint the
+config names and the database. For a signature: the
 key's fingerprint and the `name` its `[[database.ssh_key]]` override gives it,
 never the entry's title; its purpose, connection class, destination and, on a
 forwarded connection, forwarding host (each by fingerprint, led by the name the
