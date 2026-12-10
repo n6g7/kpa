@@ -201,12 +201,17 @@ one clause.
      the dev shell, which has the tools it needs. It builds a vault per
      concern, among them one with hostile entry text, one with custom
      fields and TOTP, one with SSH keys, and one with passkeys
-     (`fixture-passkeys.kdbx`, with throwaway ES256, EdDSA and RS256 keys
-     made for the run, a passkey on a login entry, one whose site id is
-     protected, and entries kpa skips, each reason once). None has a protected custom
-     field, an entry history, a `ProtectInMemory`-only value, an attachment
-     that isn't a key, twin entries, an oversized title or a vault whose XML
-     fails to parse with embedded text, and none has what the browser
+     (`fixture-passkeys.kdbx`: throwaway ES256, EdDSA and RS256 keys made
+     for the run; a passkey on a login entry that also holds a TOTP seed;
+     one in an older client's attribute names with an unprotected key; one
+     whose site id is protected; three entries kpa skips, a P-384 key, an
+     RSA key of 1024 bits and a site id that is an IP address; a passkey
+     held only in an entry's history, and one in the recycle bin. Its
+     credential ids, user handles and keys are protected custom fields). No
+     other vault has a protected custom field or an entry history, and none
+     has a `ProtectInMemory`-only value, an attachment that isn't a key,
+     twin entries, an oversized title or a vault whose XML fails to parse
+     with embedded text, and none has what the browser
      socket reads beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
      `BrowserHideEntry` mark, a login in the recycle bin. If you need a
      crafted vault the script can't make, generate it from a *separate*
@@ -830,20 +835,23 @@ badge and a fill W8's.
 Set it up so that nothing of the user's is touched. `kpa serve` binds the
 browser socket under `$XDG_RUNTIME_DIR` and writes the passkey cache under
 `$XDG_CACHE_HOME`: start it under `env -i` with both set into the scratchpad
-(the first in `<run>`), `HOME` too, and a config whose databases are copies
-of the fixtures' passkey vault under other names, with `serve_passkeys = true`
-where the test needs it. A scripted `passkeys.confirm_prompt` and
-`password_prompt` give every outcome on demand: each writes what it was asked
-(the lines on its stdin, `KPA_PROMPT_MESSAGE`, `KPA_PROMPT_DATA`) and its
-process id to files, waits while a marker file exists, and prints a line from
-a queue file, a line kpa didn't offer, nothing, or exits with a failure.
-`tests/common/passkeys.rs` has both, and the check a site makes of an
-assertion, which a harness copies: it verifies the signature against the
-passkey's public key, and the client data's bytes, the hash of the site's id
-and the flags. The sites are made-up names and the passkeys the fixtures'
-throwaway ones, never a real vault, site or account. Drive the socket with
-raw request lines as `tests/browser.rs` does, in-process, with
-`authn::assume_cgroup` to place the requester outside the desktop, and the
+(the first in `<run>`), `HOME` too, the `DBUS_SESSION_BUS_ADDRESS` and
+`DBUS_SYSTEM_BUS_ADDRESS` of the two private `dbus-daemon`s the Rules ask for
+(without them it reaches the real logind), and a config whose databases are
+copies of the fixtures' passkey vault under other names, with
+`serve_passkeys = true` where the test needs it. A scripted
+`passkeys.confirm_prompt` and `password_prompt` give every outcome on demand:
+each writes what it was asked (the lines on its stdin, `KPA_PROMPT_MESSAGE`,
+`KPA_PROMPT_DATA`) and its process id to files, waits while a marker file
+exists, and prints a line from a queue file, a line kpa didn't offer, nothing,
+or exits with a failure. `tests/common/passkeys.rs` has both, and
+`Answer::verifies`, which checks a signature against the passkey's public key;
+`assert_signed` in `tests/browser.rs` checks the rest of an assertion as a site
+would (the credential id, the user handle, the hash of the site's id, the flags
+and the counter). A harness copies these. The sites are made-up names and the
+passkeys the fixtures' throwaway ones, never a real vault, site or account.
+Drive the socket with raw request lines as `tests/browser.rs` does, in-process,
+with `authn::assume_cgroup` to place the requester outside the desktop, and the
 host as `tests/browser_host.rs` does. Where a browser is needed, use the
 flake's checks (`extension-find`, `browser-e2e`) or a profile of your own in
 the scratchpad, as W8 does, never the user's browser: say so where one
@@ -878,7 +886,7 @@ couldn't run.
   one that comes as its database locks and is unlocked again; a lock between
   the decision and the signature. The same credential in two databases, the
   first locked. An override for a parent domain and a request from a page
-  under it (accepted: T-29). A prompt program that prints a line kpa didn't
+  under it (accepted: NG-10). A prompt program that prints a line kpa didn't
   offer, a case or white-space variant of `Allow`, exits with a failure, is
   killed, times out or prints nothing; accounts named `Deny`, `Allow` and
   `Use another authenticator`, twins, and more than 20 of them. Vault content
@@ -903,15 +911,17 @@ couldn't run.
   waiting one's place and ends its prompt; the page is told nothing of kpa's
   answer but an assertion. These bind a request that says it waits and not a
   page's own script, which can ask the button's way from a hidden tab
-  (T-23): that is accepted, not a finding.
+  (T-23, NG-10): that is accepted, not a finding.
 - **Unlock on demand** (G-12.7, G-17.1, G-5.10). One locked database alone,
   beside unlocked candidates, and several; a cache that lists a passkey the
   vault has lost (the typed password unlocks, nothing is signed, the answer
   is `refused`) and one that lacks one; a database whose unlock someone else
   has started, or finished meanwhile; a screen lock between the unlock's token
   and its gate; a request from outside the desktop, or while the screen is
-  locked, answered before any database or cache file is read
-  (`strace -f -e trace=openat`). A dismissed prompt that was the first and only
+  locked, answered before any database or cache file is read (trace the
+  in-process harness, or the daemon under `unshare -Ur`: kpa is non-dumpable,
+  so `strace` on it otherwise prints pointers, not paths, as W2's persistence
+  step says). A dismissed prompt that was the first and only
   question is `another_authenticator`, and a timeout, a lock, a wrong
   password, no output or a prompt that can't run is `refused`, as is a
   dismissal of an unlock picked from a choice. A requester that leaves while a
