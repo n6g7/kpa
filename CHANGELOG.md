@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.6.0](https://github.com/n6g7/kpa/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** the top-level settings prompt and prompt_timeout are renamed password_prompt and password_prompt_timeout. A config that still has the old names is refused, with an error naming the keys there are, until it uses the new ones.
+
+### Features
+
+* **browser:** a requester that leaves ends its passkey prompt ([#217](https://github.com/n6g7/kpa/issues/217)) ([4ce3246](https://github.com/n6g7/kpa/commit/4ce3246d39ed2d4127f73245a07170fc61ef6624))
+* **browser:** sign in with passkeys on the browser socket ([#216](https://github.com/n6g7/kpa/issues/216)) ([4cef4d9](https://github.com/n6g7/kpa/commit/4cef4d9ebf3ec228168ccd8db7a77da7b272448b))
+* **browser:** unlock a locked database to sign in with its passkey ([#220](https://github.com/n6g7/kpa/issues/220)) ([379b05e](https://github.com/n6g7/kpa/commit/379b05e418dc9976d409f39af592f12fc0339c0d))
+* **config:** name the password prompt's settings password_prompt and password_prompt_timeout ([#218](https://github.com/n6g7/kpa/issues/218)) ([6e268eb](https://github.com/n6g7/kpa/commit/6e268ebdf795da796b760277e11eb77c3039edf6))
+* **extension:** sign in with passkeys from kpa ([#219](https://github.com/n6g7/kpa/issues/219)) ([a56d2d6](https://github.com/n6g7/kpa/commit/a56d2d690ade7e6b91b4b0a01a323cf7dfa7949e))
+* **extension:** store the badge's switch as a setting ([#212](https://github.com/n6g7/kpa/issues/212)) ([7cdd384](https://github.com/n6g7/kpa/commit/7cdd384d5e85b3e95960fa79c8e4106bd126a71c))
+* **passkeys:** answer a login page that waits for a passkey where a site sets autofill ([#224](https://github.com/n6g7/kpa/issues/224)) ([5d24eff](https://github.com/n6g7/kpa/commit/5d24effbbfa27f320810b54fba89c4dc320a95ca))
+* **passkeys:** confirm per site: always, once or never ([#223](https://github.com/n6g7/kpa/issues/223)) ([1727e7d](https://github.com/n6g7/kpa/commit/1727e7d0f4ad1d5c1bfb96802960345087767829))
+* **passkeys:** list the passkeys kpa finds with kpa passkeys ([#213](https://github.com/n6g7/kpa/issues/213)) ([231d2a5](https://github.com/n6g7/kpa/commit/231d2a51345aefdb4492244b974ec093cff645c4))
+
+
+### Bug Fixes
+
+* **nix:** let the service write its cache under ProtectSystem=strict ([#222](https://github.com/n6g7/kpa/issues/222)) ([791e0d0](https://github.com/n6g7/kpa/commit/791e0d0339fcb52eae3e1a0218bb7b385010b537))
+* **ssh:** warn at unlock of an override that matches no key ([#226](https://github.com/n6g7/kpa/issues/226)) ([44ae8ed](https://github.com/n6g7/kpa/commit/44ae8ed833adb955060949520365f3ced7bdd5b3))
+
 ## [0.5.0](https://github.com/n6g7/kpa/compare/v0.4.0...v0.5.0) (2026-12-06)
 
 
