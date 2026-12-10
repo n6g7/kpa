@@ -16,7 +16,7 @@ the doc or the module that owns it:
 | [`headless.md`](./headless.md) | where a request is asked and where a copy lands, for a requester outside the desktop |
 | [`ssh-agent.md`](./ssh-agent.md) | the SSH agent: policy, approvals, the sign flow |
 | [`browser.md`](./browser.md) | the browser extension, its native messaging host and the browser socket: matching, filling, installing |
-| [`passkeys.md`](./passkeys.md) | passkey sign-in through the browser extension: what is served, why the extension is the route, and the reasons for each rule. `browser.md` is the reference for how it works |
+| [`passkeys.md`](./passkeys.md) | passkey sign-in as a whole: the path of a sign-in through the browser extension, how a passkey is read, cached and approved, why each rule is what it is, and where each part of the code lives. `browser.md` has the wire and the extension's rules |
 | [`threat-model.md`](./threat-model.md) | what kpa claims to protect, against whom |
 | [`portability.md`](./portability.md) | the OS seams, and the rules for keeping them replaceable |
 | [`config.example.toml`](../config.example.toml) | every config key |
@@ -531,7 +531,8 @@ of kpa.
 **What a log line may contain.** The operation, the database name, the error
 kind, and for a copy or a fill the field names and the entry's title (so the
 log says which secret left; never the site a fill was for, whose host is in the
-entry's URL). For a passkey sign-in that was signed, or refused: the site's id, which is the host the request asked to
+entry's URL). For a passkey sign-in that was signed, or refused: the site's
+id, which is the host the request asked to
 sign in to and not an entry's URL, the databases, the outcome and whether the
 user was asked (or the `confirm` that said not to), never the
 account's name, the entry's title or the credential id; a request handed back

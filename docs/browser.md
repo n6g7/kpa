@@ -62,7 +62,8 @@ extension sends that request for a user who turns passkeys on in its settings
   offers to unlock a locked database that holds one. A login page that waits
   for a passkey, for passkey autofill, is answered the same way for a site whose
   `autofill` is on (§ 6.5). Every other request stays the browser's (§ 6.5).
-  [`passkeys.md`](./passkeys.md) is the design and the reasons for it.
+  [`passkeys.md`](./passkeys.md) is the reference for passkey sign-in as a
+  whole.
 - **Every database serves logins unless it opts out** with
   `serve_logins = false` (§ 8).
 - **kpa decides what matches.** The extension sends the page's origin, as
@@ -1015,10 +1016,11 @@ page ──── navigator.credentials.get ────▶ page script   (the p
   only from a document the browser's own `get` would serve: a secure context,
   whose own origin is the URL's (a sandboxed document's is opaque, whatever its
   URL says), with no window of another origin above it, and whose permissions
-  policy, where the browser has one (`document.featurePolicy`), allows
-  `publickey-credentials-get`. Firefox has no such API and doesn't refuse its own
-  `get` for that policy, so a page of Firefox that turns it off is served. It
-  decides in its own world because the page can't reach it.
+  policy, where the browser has one (`document.permissionsPolicy`, or the
+  older name `document.featurePolicy`), allows `publickey-credentials-get`.
+  Firefox has neither and doesn't refuse its own `get` for that policy, so a
+  page of Firefox that turns it off is served. It decides in its own world
+  because the page can't reach it.
 - **The events.** The page script and the relay talk through events on the
   window, with JSON text as their data, which the page can see and send. That
   gives it nothing it couldn't have by calling `get` itself: the origin never
@@ -1670,8 +1672,8 @@ shouldn't asks, or with `"never"` signs in, as its page opens unless it says
 since the page chooses how it asks: with `"never"`, or `"once"` after its first
 approval in the unlock, opening the login page signs in with no prompt, and with
 `"always"` it asks as the page opens. Without it the browser alone answers a
-page that waits. It is a convenience, not a boundary: a page of the site can ask
-for a signature the button's way at any time, and `confirm` governs that alike.
+page that waits. That is a convenience, not a boundary (G-16.6), since
+`confirm` governs a signature asked for the button's way alike.
 kpa answers one waiting request for each page load: a `Deny` isn't asked again
 until the page is loaded again, and a request that ends before kpa has answered
 it, as the first of two does in Firefox, or is answered `busy` because the tab
@@ -1921,8 +1923,10 @@ everything it can do to the fields the extension reads and fills.
   or the TOTP seed), of an entry offered for the origin the request
   claims, in a database that doesn't opt out, for a requester on the
   desktop while the display session is active and unlocked. No other
-  response on any socket carries a secret, but a passkey sign-in's
-  assertion (G-3.8).
+  response on any socket carries a secret but an assertion's.
+- **A passkey sign-in's assertion is a third route** (G-3.8): the signature
+  with the credential id and user handle, which the site that made the
+  passkey holds already. The private key never leaves.
 - **The extension reaches only what the socket speaks** (G-16.1): a site's
   logins, a search, a fill, an unlock and a passkey sign-in, which kpa signs
   only after the user approves it on screen, unless the site's `confirm` says
@@ -1944,10 +1948,10 @@ everything it can do to the fields the extension reads and fills.
   domain, a parent domain and an `http` page of an `https` site get
   nothing. A fill of an entry the user found by a search skips that rule and
   nothing else (§ 5.5).
-- **No prompt where nobody can see it** (G-12.6, G-12.7). An unlock from the popup,
-  the unlock a passkey sign-in raises and the approval of a sign-in are asked
-  on screen only, for a requester on the desktop while the display session is
-  active and unlocked.
+- **No prompt where nobody can see it** (G-12.6, G-12.7). An unlock from the
+  popup, the unlock a passkey sign-in raises and the approval of a sign-in are
+  asked on screen only, for a requester on the desktop while the display
+  session is active and unlocked.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
   unlock prompt and an approval prompt in flight, and the approvals kept under
   `confirm = "once"` (§ 8). The answer's buffers in kpa and in the host are
@@ -2003,9 +2007,9 @@ everything it can do to the fields the extension reads and fills.
   never the page's (§ 6.5). A request that says its page waits for a passkey
   is sent only once the tab is in front, and none is sent for a document once
   kpa has answered one; kpa answers it only for a site whose `autofill` is on.
-  Those two are a convenience: the page's own script can ask the button's way
-  at any time, from a tab nobody sees. A page can tell the extension is
-  installed: the scripts it replaces `get` with aren't the browser's own.
+  Those two are a convenience, not a boundary (G-16.6). A page can tell the
+  extension is installed: the scripts it replaces `get` with aren't the
+  browser's own.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
   page's fields.
