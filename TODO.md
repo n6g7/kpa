@@ -18,8 +18,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.7.0: macOS
 
-- [ ] Design: the macOS side of each seam in `docs/portability.md`
-- [ ] Design: autofill and passkeys through a credential provider extension
+- [ ] Design: the macOS side of each seam in `docs/portability.md`, per `docs/macos.md` (in review)
 
 ### 0.8.0: Android
 

@@ -85,7 +85,7 @@ lands, by the rules of [`headless.md`](./headless.md) § 2. On a Mac:
   Firefox and the Chromium-based browsers are served by the extension
   (§ 13), and an app that signs in through a browser window with them.
 - **Creating a passkey, saving a login.** kpa is read-only
-  ([`passkeys.md`](./passkeys.md) § 9).
+  ([`design.md`](./design.md) § Scope).
 - **Unlocking with Touch ID.** Every unlock is the master password. Touch
   ID approves (§ 7); it doesn't unlock.
 - **Intel Macs.** kpa is built and tested on Apple silicon.
@@ -164,15 +164,15 @@ provider's folder or an external volume. A database kept there raises that
 question, in the name of kpa. macOS ties the answer to the program's
 signature, and a build from source is signed with nothing but its own
 bytes, so each update of kpa is a new program to macOS and is asked
-again. A database kpa is refused is `unlock_failed`, with a `detail` that
-says so. A database under the home directory outside those folders raises
+again. An unlock of a database kpa is refused fails with `io`, with a
+`detail` that says so. A database under the home directory outside those folders raises
 no question.
 
 **Files that aren't on the Mac.** iCloud Drive and other file providers
 replace a file they evict with a placeholder, and reading it downloads the
 file, for as long as the network takes. kpa never starts a download: the
 thread that reads a database or a keyfile asks macOS to fail the read of
-a placeholder. An unlock of one is `unlock_failed`, with a `detail` that
+a placeholder. An unlock of one fails with `io`, with a `detail` that
 says the file isn't downloaded. A database evicted while unlocked fails
 its next freshness check, which locks it
 ([`design.md`](./design.md) § Files and freshness).
@@ -204,9 +204,10 @@ there included (T-19).
 
 **A terminal passed with a request** arrives as on Linux, by
 `SCM_RIGHTS`. macOS can't mark a received descriptor close-on-exec in the
-same call, so kpa sets the flag right after, holding the lock under which
-it spawns prompt programs: none inherits a requester's terminal in
-between. A request with more than one descriptor is counted and refused,
+same call, so kpa sets the flag right after. On macOS a lock covers the
+receive and the flag, and every spawn of a prompt program takes it too:
+no program kpa starts inherits a requester's terminal in between. Linux
+needs no such lock. A request with more than one descriptor is counted and refused,
 as on Linux. A terminal from an SSH login works in the daemon, which sits
 in another session: it is read and written through the descriptor alone.
 
@@ -241,17 +242,17 @@ documents neither the lock notification nor the key, where on Linux a
 lost bus connection is seen and locks everything. So the state is also
 read at start, since a daemon restarted behind a locked screen must start
 marked locked, and on every tick, which bounds a missed notification to
-a second. The display
-session is written before anything is locked, as on Linux, so no prompt
+a second. The display session is written before anything is locked, as on Linux, so no prompt
 is raised behind the lock screen.
 
 **Sleep waits for kpa.** macOS holds a sleep up to 30 seconds for each
 program that registered for power messages, until it acknowledges. kpa
 registers once, for its whole life, and acknowledges only after
 `lock_all` has returned: the pasteboard is cleared and the agent's keys
-are gone before the Mac sleeps. Nothing is taken per unlock, so
-`SleepHold` has nothing to take on macOS and its release is the
-acknowledgement. A sleep that asks first whether it may happen is always
+are gone before the Mac sleeps. Nothing is taken per unlock: the sleep
+inhibitor `auto_lock` holds on Linux while a database is unlocked
+(`logind::Inhibitor`) has no counterpart, and where Linux releases it on
+suspend, macOS is sent the acknowledgement. A sleep that asks first whether it may happen is always
 allowed: kpa never keeps a Mac awake. Every wake reads the display
 session again.
 
@@ -265,17 +266,17 @@ session again.
 
 ## 7. Prompts
 
-Prompts are programs, as on Linux: `prompt` asks for the master password
-and the `confirm_prompt` settings ask for one of the lines kpa writes,
-each with its message and data in its environment
+Prompts are programs, as on Linux: `password_prompt` asks for the master
+password and the `confirm_prompt` settings ask for one of the lines kpa
+writes, each with its message and data in its environment
 ([`design.md`](./design.md) § Configuration and logging). kpa draws no
 window of its own on a Mac. One answer is built in: the device check.
 
 | Question | Asked by |
 | --- | --- |
-| The master password | `prompt` |
-| `Allow` or `Deny` and nothing else: an SSH signature, a passkey sign-in whose account is already picked | The device check. Where the Mac can't make one, or `device_check = false`, the `confirm_prompt` of `[ssh_agent]` or `[passkeys]` |
-| Any other set of lines: the passkey prompts that offer accounts, databases or another authenticator ([`passkeys.md`](./passkeys.md) § 5.3) | `passkeys.confirm_prompt` |
+| The master password | `password_prompt` |
+| An approval of one thing: an SSH signature (`Allow`, `Deny`), a passkey sign-in with one account (`Allow`, `Use another authenticator`, `Deny`, or no middle line for a page that waits, [`browser.md`](./browser.md) § 7.5) | The device check. Where the Mac can't make one, or `device_check = false`, the `confirm_prompt` of `[ssh_agent]` or `[passkeys]` |
+| A choice: the passkey prompt that lists accounts and locked databases ([`browser.md`](./browser.md) § 7.5) | `passkeys.confirm_prompt` |
 
 **The device check** is LocalAuthentication's: a fingerprint on Touch ID,
 or a tap on the user's watch. The system draws its sheet, which reads
@@ -283,10 +284,12 @@ or a tap on the user's watch. The system draws its sheet, which reads
 question carries its action in that form beside the message, made from
 the same pieces (T-25).
 
-- It answers allow or deny and nothing else. No program runs and no
-  string comes back.
+- A fingerprint is `Allow`. No program runs and no string comes back.
+- A passkey approval's `Use another authenticator` is the sheet's second
+  button, LocalAuthentication's fallback button under that title. The
+  question kpa asks with no such line shows no second button.
 - Its sheet offers no password in place of the fingerprint: a failed or
-  dismissed check is a deny.
+  dismissed check is a `Deny`.
 - A lock, the prompt's timeout and a requester that leaves end it.
 - macOS refuses it while the screen is locked, and outside a login
   session. Both are a deny.
@@ -295,11 +298,13 @@ the same pieces (T-25).
   is something a program can't give by sending a click (NG-8).
 
 **Where no device check can be made**, on a Mac with no reader or with
-its lid closed, an `Allow` or `Deny` goes to the `confirm_prompt`
-program. With none configured the approval is refused, and `kpa serve`
-says at start that approvals rest on Touch ID alone.
+its lid closed, an approval goes to the `confirm_prompt` program, with
+the same lines as on Linux. With none configured an SSH signature's
+approval is refused, and `kpa serve` says at start that approvals rest
+on Touch ID alone. `passkeys.confirm_prompt` is required, as on Linux,
+since a choice needs it.
 
-**With no `prompt` configured**, kpa asks with `osascript`: its `display
+**With no `password_prompt` configured**, kpa asks with `osascript`: its `display
 dialog`, with a hidden answer. It is the one prompt program every Mac
 has, as the built-in default on Linux is `fuzzel`. Its script reads the
 message from the environment, so nothing of the question is on its
@@ -386,7 +391,7 @@ What a launcher's scripts are given:
 - **`--json` is the stable shape**: the daemon's own answer, with its
   `v` ([`protocol.md`](./protocol.md) § CLI output).
 - **A launcher is on the desktop.** Its scripts run in the login session,
-  so a copy lands and an unlock is asked on screen, by `prompt`. It
+  so a copy lands and an unlock is asked on screen, by `password_prompt`. It
   passes no terminal.
 - **No secret crosses it.** `list` is an index, and `copy` puts the
   secret on the pasteboard from the daemon. What a launcher keeps of the
@@ -455,9 +460,10 @@ a locked database is unlocked with `kpa unlock` on that terminal
 ## 13. Browsers
 
 The extension and `kpa-browser-host` are Linux's
-([`browser.md`](./browser.md)), passkeys included
-([`passkeys.md`](./passkeys.md)). What differs is where a browser reads
-the host manifest:
+([`browser.md`](./browser.md)), passkeys included (§ 6.5, § 7.5). The
+cache of hashes a locked database's passkeys leave (§ 7.6) is under
+`~/Library/Caches/kpa/passkeys/` (§ 4). What differs is where a browser
+reads the host manifest:
 
 | Browser | Manifest directory, under `~/Library/Application Support/` |
 | --- | --- |
@@ -490,8 +496,8 @@ One setting is macOS's alone, and three have another default there:
 | Setting | On Linux | On macOS |
 | --- | --- | --- |
 | `device_check` | A config error | `true`: an `Allow` or `Deny` is a device check where the Mac can make one (§ 7) |
-| `prompt` | The built-in `fuzzel` command | The built-in `osascript` dialog (§ 7) |
-| `ssh_agent.confirm_prompt`, `passkeys.confirm_prompt` | Required once a database opts in | `ssh_agent`'s is optional: the device check answers. `passkeys`' is required once a database serves passkeys, for the prompts with more than two lines |
+| `password_prompt` | The built-in `fuzzel` command | The built-in `osascript` dialog (§ 7) |
+| `ssh_agent.confirm_prompt` | Required once a database opts in | Optional: the device check answers |
 | `ssh_agent.socket` | `$XDG_RUNTIME_DIR/kpa/ssh-agent` | `~/Library/Application Support/kpa/ssh-agent` |
 
 The home-manager module has the same options on both OSes. On macOS it
@@ -544,8 +550,9 @@ names, and the system's sheet for a device check.
   device check is started only for a requester in the login session
   while the screen isn't locked, and macOS itself refuses a device check
   behind the lock screen.
-- **An approval is a fingerprint** on a Mac that has a reader (G-13),
-  for an SSH signature and for a passkey sign-in.
+- **An approval is a fingerprint** on a Mac that has a reader, for an
+  SSH signature (G-13) and for a passkey sign-in that asks one
+  ([`browser.md`](./browser.md) § 7.5).
 
 **Accepted**
 
@@ -571,6 +578,9 @@ names, and the system's sheet for a device check.
 compile time ([`portability.md`](./portability.md)). No trait stands
 between them, and no macOS type is in a signature another module calls.
 
+A seam that is one file today (`authn.rs`, `frontends/tray.rs`, …)
+becomes a directory with a file per OS, named in the table below.
+
 | Seam | Module | Linux | macOS |
 | --- | --- | --- | --- |
 | The peer and where it runs | `authn/` | `SO_PEERCRED`, `SO_PEERPIDFD`, the cgroup | `getpeereid`, the audit token, the audit session |
@@ -581,12 +591,14 @@ between them, and no macOS type is in a signature another module calls.
 | The idle clock | `clock/` | `CLOCK_BOOTTIME` | `CLOCK_MONOTONIC_RAW`, which counts sleep on macOS. `Instant` doesn't |
 | The tray | `frontends/tray/` | `sni.rs` | `status_item.rs` |
 | Prompts | `prompt/` | Programs | Programs, and `device_check.rs` |
-| A descriptor with a request | `socket/` | `MSG_CMSG_CLOEXEC` | The flag set after, under the spawn lock |
+| A descriptor with a request | `socket/` | `MSG_CMSG_CLOEXEC` | The flag set after, under a lock every prompt spawn takes |
+| The host's wait on its stdin | `frontends/browser/host.rs` | `poll`, no events asked | `kqueue`, `EV_EOF` |
 | Host manifests | `frontends/browser/register.rs` | A table of directories | Another table |
 | Hardening | `hardening/` | `PR_SET_DUMPABLE` | `RLIMIT_CORE`, `PT_DENY_ATTACH` |
 | The main thread | `daemon/` | Waits | Runs AppKit |
 
-What the seams hand each other is kpa's own:
+What the seams hand each other is kpa's own, some of it added by the
+port:
 
 - **`Requester`** names the peer by its uid, an `Origin` and a command
   name. `Origin` is opaque: the cgroup's text on Linux, the audit
@@ -609,6 +621,16 @@ non-blocking mode, since macOS ignores `MSG_DONTWAIT` on a blocking Unix
 socket. And a request's first read leaves room for several descriptors,
 so that a second one is counted and refused, where macOS cuts short a
 control message that doesn't fit.
+
+A requester that leaves is seen as on Linux. The daemon's watch
+(`transport/departure.rs`) reads only once `poll` says the connection is
+readable, so its `MSG_DONTWAIT` never meets a read that would block. The
+browser host waits for kpa's answer while watching its stdin for the
+browser's hang-up, without reading the frames the browser sent ahead. On
+macOS it waits with `kqueue`: the read filter, edge-triggered, marks the
+browser's close of the pipe with `EV_EOF` and reads nothing, where
+Linux's `poll` with no events asked reports a hang-up that macOS's
+`poll` isn't relied on for.
 
 No subsystem is added, and none depends on another it didn't
 ([`module-structure.md`](./module-structure.md)).
