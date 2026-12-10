@@ -851,10 +851,15 @@ failed to recognize would make it a remote password-guessing oracle.
 | `serve` | `[[database.ssh_key]]` | `true` | `false` keeps the key out of the agent entirely |
 
 Overrides sit under the database that holds the key, and a fingerprint is
-matched within that database only. An override that matches no key found
-there is a warning in the log, not an error: the database may not have
-been unlocked on this machine yet. Overrides under a database without
-`serve_ssh_keys = true` are a config error.
+matched within that database only. An override that matches no key kpa can
+sign with in its database, whatever it sets, is a warning in the log at each
+unlock of it, not an error: the database may not have been unlocked on this
+machine yet. The line names the fingerprint the config gives and the
+database, as `ssh key scan: [[database.ssh_key]] for SHA256:… in "personal"
+matches no SSH key kpa can sign with`. A key the scan skips (§ 6.4) is not one
+kpa can sign with, so an override for it warns; a key an override marks
+`serve = false` was found, so that override doesn't. Overrides under a
+database without `serve_ssh_keys = true` are a config error.
 
 **Example.** Two databases, one of them serving SSH keys. Most keys need no
 override; the two below are the exceptions.

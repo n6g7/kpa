@@ -157,6 +157,60 @@ fn the_log_never_carries_what_ssh_keys_returns() {
     }
 }
 
+/// An `[[database.ssh_key]]` override that matches no SSH key kpa can sign with
+/// is a warning at each unlock of its database: the fingerprint the config
+/// names and the database, nothing of the vault. One that matches isn't, and
+/// neither is one for a key marked `serve = false`.
+#[test]
+fn an_ssh_override_that_matches_no_key_is_a_warning_at_each_unlock() {
+    // A fingerprint that no key of the fixture has (`ssh_key`'s own doc example).
+    const ABSENT: &str = "SHA256:Nh0Me49Zh9fDw/VYUfq43IJmI1T+XrjiYONPND8GzaM";
+    let ed25519 = common::ssh_fixture_fingerprint("Ed25519");
+    let rsa = common::ssh_fixture_fingerprint("Rsa");
+    let daemon = InProcessDaemon::start(&format!(
+        "password_prompt = [\"/bin/sh\", \"-c\", \"printf %s '{password}'\"]\n\n\
+         [ssh_agent]\n\
+         confirm_prompt = [\"/bin/sh\", \"-c\", \"head -n1\"]\n\n\
+         [[database]]\n\
+         name = \"personal\"\n\
+         path = \"{path}\"\n\
+         serve_ssh_keys = true\n\n\
+         [[database.ssh_key]]\nfingerprint = \"{ed25519}\"\nconfirm = \"always\"\n\n\
+         [[database.ssh_key]]\nfingerprint = \"{ABSENT}\"\n\n\
+         [[database.ssh_key]]\nfingerprint = \"{rsa}\"\nserve = false\n",
+        password = common::PASSWORD,
+        path = common::ssh_db().display(),
+    ));
+
+    let log = capture_stderr(|| {
+        assert_eq!(daemon.run(&["unlock", "personal"])["ok"], true);
+        assert_eq!(daemon.run(&["lock", "personal"])["ok"], true);
+        assert_eq!(daemon.run(&["unlock", "personal"])["ok"], true);
+    });
+
+    let warnings: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("[[database.ssh_key]]"))
+        .collect();
+    let expected = format!(
+        " WARN  ssh key scan: [[database.ssh_key]] for {ABSENT} in \"personal\" matches no SSH \
+         key kpa can sign with"
+    );
+    assert_eq!(warnings.len(), 2, "{log}");
+    for warning in warnings {
+        assert!(warning.ends_with(&expected), "{log}");
+    }
+    for matched in [&ed25519, &rsa] {
+        assert!(
+            !log.contains(matched.as_str()),
+            "{matched} in the log:\n{log}"
+        );
+    }
+    for secret in ["Ed25519", "Rsa", "id_ed25519", "id_rsa"] {
+        assert!(!log.contains(secret), "{secret:?} reached the log:\n{log}");
+    }
+}
+
 /// `kpa passkeys` hands entry titles, site ids and account names to its
 /// caller. The daemon's log, at the most verbose level, names none of them.
 #[test]

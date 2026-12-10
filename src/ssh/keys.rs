@@ -267,6 +267,19 @@ pub fn resolve(cfg: &DatabaseConfig, found: &[FoundKey]) -> Vec<ServedKey> {
         .collect()
 }
 
+/// The fingerprints of `cfg`'s `[[database.ssh_key]]` overrides that none of
+/// `found` has, in config order: overrides that do nothing, since a key is
+/// matched by its fingerprint within its database. A key that an override marks
+/// `serve = false` is among `found`, so that override matches. A key kpa
+/// doesn't read isn't, so an override for one doesn't. Pure.
+pub fn unmatched_overrides(cfg: &DatabaseConfig, found: &[FoundKey]) -> Vec<Fingerprint> {
+    cfg.ssh_keys
+        .iter()
+        .map(|key| key.fingerprint)
+        .filter(|fingerprint| found.iter().all(|key| key.fingerprint != *fingerprint))
+        .collect()
+}
+
 /// [`resolve`] for the keys a locked database's cache lists
 /// ([`read_cache`]). The cache holds no titles and no entries, so a key
 /// without a `name` override is named `<database> <fingerprint>`, and its
@@ -876,6 +889,61 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
         let served = resolve(&cfg, std::slice::from_ref(&key));
         assert_eq!(served[0].name, "prod-root");
         assert_eq!(served[0].confirm, Confirm::Always);
+    }
+
+    /// An override matches by fingerprint among the keys the scan found, so
+    /// one for a key under `serve = false` matches, and one for a key the scan
+    /// skipped (here an RSA key that is too small) or that no entry holds
+    /// doesn't.
+    #[test]
+    fn unmatched_overrides_are_the_fingerprints_no_found_key_has() {
+        let found = scan(&[
+            attachment("ed25519", ED25519),
+            attachment("small", RSA_1024),
+            attachment("rsa", RSA_3072),
+        ]);
+        assert_eq!(found.found.len(), 2);
+        assert_eq!(found.skipped.len(), 1);
+        let ed25519 = found.found[0].fingerprint;
+        let rsa = found.found[1].fingerprint;
+        let skipped = PrivateKey::from_openssh(RSA_1024)
+            .expect("plaintext test vector")
+            .public_key()
+            .fingerprint(HashAlg::Sha256);
+        let absent = test_public_fingerprint();
+        let override_for = |fingerprint, serve| SshKeyConfig {
+            fingerprint,
+            name: None,
+            confirm: Confirm::Once,
+            forwarded: true,
+            serve,
+        };
+
+        let cfg = |overrides| crate::ssh::testing::database("personal", overrides);
+        assert!(unmatched_overrides(&cfg(vec![]), &found.found).is_empty());
+        assert!(
+            unmatched_overrides(
+                &cfg(vec![override_for(ed25519, true), override_for(rsa, false)]),
+                &found.found
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            unmatched_overrides(
+                &cfg(vec![
+                    override_for(absent, true),
+                    override_for(ed25519, true),
+                    override_for(skipped, true),
+                    override_for(rsa, true),
+                ]),
+                &found.found
+            ),
+            [absent, skipped]
+        );
+        assert_eq!(
+            unmatched_overrides(&cfg(vec![override_for(ed25519, true)]), &[]),
+            [ed25519]
+        );
     }
 
     #[test]
