@@ -718,7 +718,8 @@ they are for:
 - A `[[database.passkey]]` is a site's override within one database:
   `relying_party` names the site, `confirm` says when a sign-in asks (§ 5.3)
   and `autofill` whether a page of the site that waits is answered (§ 6.5).
-  It is matched exactly and within its database only.
+  It is matched exactly and within its database only, so one that isn't a
+  host name in lower case, which could never match, is a config error.
 - `autofill_passkeys` on a database is the default for `autofill` in it, and
   needs `serve_passkeys`.
 
