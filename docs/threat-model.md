@@ -102,7 +102,7 @@ graph LR
 | --- | ------------------------------------------------------------------------------- | ----------- |
 | A-1 | Credentials: master password, keyfile contents, anything password-equivalent (e.g. derived keys) | Highest |
 | A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries | High |
-| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name (`passkeys` lists them and a prompt names them): custom field values, which A-2 would make secret, but they say which site and which account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. kpa's config `name` labels are not A-3 | Medium |
+| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. kpa's config `name` labels are not A-3 | Medium |
 | A-4 | Integrity of the `.kdbx` and keyfile on disk, and of their directories          | High        |
 | A-5 | The user's clipboard contents that kpa didn't put there                         | Low         |
 | A-6 | Signing capability: a signature the user didn't intend. It authenticates as the user elsewhere (an SSH signature, or a passkey assertion for a site), or signs commits and files | High |
@@ -166,13 +166,13 @@ kpa (see §9).
 - **ASM-2** — `$XDG_RUNTIME_DIR` is per-user, owned by the user, mode
   `0700`, and on a non-persistent filesystem.
 - **ASM-3** — The config file, the prompt programs it names (`password_prompt`, or
-  the built-in default, `ssh_agent.confirm_prompt` and `passkeys.confirm_prompt`), the `fzf` that
-  `kpa pick` runs, the `kpa-browser-host` a host manifest names, every
-  `$PATH` directory searched to find them, the paths
-  the config points to, the `known_hosts` files it lists (by default the
-  user's and the system's), kpa's cache directory and the native messaging
-  host manifests under the user's home are chosen by the user and writable
-  only by them, or by root. The prompt programs are trusted:
+  the built-in default, `ssh_agent.confirm_prompt` and
+  `passkeys.confirm_prompt`), the `fzf` that `kpa pick` runs, the
+  `kpa-browser-host` a host manifest names, every `$PATH` directory searched to
+  find them, the paths the config points to, the `known_hosts` files it lists
+  (by default the user's and the system's), kpa's cache directory and the native
+  messaging host manifests under the user's home are chosen by the user and
+  writable only by them, or by root. The prompt programs are trusted:
   the unlock prompt with the master password, which it doesn't store or
   send, and the confirm prompt to report the answer the user gave. Where
   their output channels lead is kpa's responsibility, not theirs (T-4).
@@ -349,19 +349,17 @@ for a channel and G-4 for anything persistent:
      writes it to its stdout, the pipe the browser reads, and nowhere else.
   8. A passkey's private key never leaves the process: only an assertion
      does, only on the browser socket, only for a database that opts in
-     (G-17). An assertion is the credential id, the user handle, the
-     authenticator data, the client data and the signature. The first two
-     are A-2 as the vault stores them (KeePass clients mark both
-     protected), and leave only in this answer: the site that made the
-     passkey holds both already and expects them back in its sign-in, and
-     the page that asked gets them as it would from any authenticator. No
-     other response carries a passkey's key, credential id or user handle:
-     `passkeys` returns neither. `databases` hands the private key's
-     attribute (`KPEX_PASSKEY_PRIVATE_KEY_PEM`) out only as a derive-only
-     value, in every database whether it opts in or not, so `list` leaves it
-     out of an entry's `fields` and `copy` answers `field_empty`, and the
-     code that parses a key and signs with it (`passkeys`) is the only
-     reader outside tests that the build allows (below).
+     (G-17). The answer also carries the passkey's credential id and user
+     handle, custom field values (A-2) like any other, which go out because
+     the site that made the passkey already holds both and expects them
+     back in its sign-in, and the page that asked gets them as it would
+     from any authenticator. `passkeys` answers neither them nor the key.
+     `databases` hands the private key's attribute
+     (`KPEX_PASSKEY_PRIVATE_KEY_PEM`) out only as a derive-only value, in
+     every database whether it opts in or not, so `list` leaves it out of
+     an entry's `fields` and `copy` answers `field_empty`, and the code
+     that parses a key and signs with it (`passkeys`) is the only reader
+     outside tests that the build allows (below).
 
   What makes clauses 5, 6 and 8 a rule of the build and not of review: a
   derive-only value is a `Secret`, which is not a reference to its contents
@@ -412,7 +410,9 @@ for a channel and G-4 for anything persistent:
      the site: the extension sends kpa the passkey requests of every site,
      and the log is no record of them. Of an SSH key, its
      fingerprint and the name config gives it. Nothing else from a vault is
-     logged, at any level (`docs/design.md` § Secrets). A signature's line
+     logged, at any level (`docs/design.md` § Secrets), but an entry the
+     passkey scan skipped, at `debug`, by its uuid, its database and the
+     reason (`docs/browser.md` § 7.6). A signature's line
      also says what it was for and names the hosts its connection is bound
      to, which are not assets (§ 2).
   2. The key cache holds public keys under config database names, none of
@@ -518,8 +518,8 @@ for a channel and G-4 for anything persistent:
   a `copy` or a `fill` resolves to. They
   decide which SSH keys exist and what they are called, never their policy
   (G-13), and which passkeys exist and what their accounts are called,
-  never their policy (G-17). In `kpa pick`, an entry's text stays inside its own line of the
-  list, and the entry and field copied are those of the line the user
+  never their policy (G-17). In `kpa pick`, an entry's text stays inside its own
+  line of the list, and the entry and field copied are those of the line the user
   chose. Nor can entry content crash or hang a request or an unlock, or
   make an unlock take memory out of proportion to its file. The same holds
   for the text a request carries (a database name, a login's user, a
@@ -682,8 +682,8 @@ for a channel and G-4 for anything persistent:
      before an answer leaving the turn to the next. These are a
      convenience, not a boundary: they bind a request that says it waits,
      and a page's own script can ask the button's way at any time, from a
-     document nobody sees. What bounds that is G-17's approval rule, clause
-     7 and the user's answer (T-23, T-28). Each frame has its own relay and
+     document nobody sees. What bounds that is G-17.3's approval rule, G-16.7's
+     bound and the user's answer (T-23, T-28). Each frame has its own relay and
      so its own turn.
   7. The background takes a passkey request only from this extension's
      relay, in a frame of a tab showing an `http` or `https` page, and only
@@ -790,8 +790,8 @@ the master password, and the CLI never holds it: the daemon reads it from
 the terminal with echo off, into a zeroizing buffer capped at
 `MAX_ANSWER_LEN` that never grows. In scope: a protected field, a TOTP
 seed or key material in any response (a `fill` answer with a field it
-wasn't asked for, a `logins` or `search` answer with a protected title or username,
-a `passkeys` answer with a credential id, a user handle or a key),
+wasn't asked for, a `logins` or `search` answer with a protected title or
+username, a `passkeys` answer with a credential id, a user handle or a key),
 identity comment, error message,
 `Debug`/`Display` output, panic message, log line, prompt message or
 data, tray tooltip, line `kpa pick` hands `fzf`, or a child process's
@@ -821,8 +821,8 @@ credential id is hashed because clients keep it protected. The same reader
 can edit it (T-18). In scope: a core
 file of the daemon, a CLI process or the host; any file kpa creates other
 than its sockets, the key cache, the passkey cache and the host manifests
-`kpa browser register` writes; anything in the key cache beyond public keys, or in the passkey cache
-beyond two hashes for each passkey kpa can sign with; a
+`kpa browser register` writes; anything in the key cache beyond public keys, or
+in the passkey cache beyond two hashes for each passkey kpa can sign with; a
 `kpa pick` whose `fzf` writes a history.
 
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  
@@ -882,8 +882,8 @@ than the activity G-5 names; a database's idle timer reset by activity on
 a different database; a request served or a signature made after lock; an
 unlock that installs after a lock; a prompt outliving a lock or its
 timeout; a clipboard offer, an approval (a passkey's `"once"` included), a
-pending request or a private key outliving its database's lock (an offer outlives it if a paste asked
-after the lock gets the secret).
+pending request or a private key outliving its database's lock (an offer
+outlives it if a paste asked after the lock gets the secret).
 
 **T-9 · Plaintext survives a lock in kpa-owned memory** (I) — ACT-7 · TB-7 · A-1, A-2 → G-6  
 Response: protected values and every kpa-made copy (prompt buffer,
@@ -1002,14 +1002,16 @@ it only if its period is 1 to 86400 seconds and its number of digits 1 to
 field outside those, or a `TimeOtp-*` setting or seed KeePass 2.x would
 refuse, answers as one with nothing to copy
 (`field_empty`), so the code library is never run on a period of 0 or on a
-digit count that overflows it. A passkey is entry content too: its site
-id and its account name reach prompts, `kpa passkeys` and the log as an SSH
-key's name does, escaped and cut to a budget of their own, and the
-account's name is also quoted in the approval's message with the `"` and
-the `\` inside it escaped. The lines of an account prompt are distinct, so
-none can equal `Deny`, and the answer is matched against the lines kpa
-wrote, never parsed. Each passkey's key is parsed when its database
-unlocks, and a crafted one is skipped (G-9). In scope:
+digit count that overflows it. A passkey is entry content too: its account
+name reaches the approval prompt and `kpa passkeys`, and its site id
+reaches `kpa passkeys` and the sign-in's log line (G-4.1). The account's name
+and the databases' are escaped and cut to a budget of their own, as an SSH key's
+name is, the account's name also quoted in the approval's message with the
+`"` and the `\` inside it escaped. A site id is shown whole, since the site
+check has proved it is the end of a page's host. The lines of an account
+prompt are distinct, so none can equal `Deny`, and the answer is matched
+against the lines kpa wrote, never parsed. Each passkey's key is parsed when its
+database unlocks, and a crafted one is skipped (G-9). In scope:
 terminal escape or control sequences reaching the CLI's terminal output,
 an identity comment or a prompt unescaped; a field breaking framing; a
 title or UUID collision across databases that makes a `copy` resolve to a
@@ -1018,20 +1020,20 @@ field's `copy` target, or a name `list` shows copying another field; entry
 text that adds a line to `kpa pick`'s list, or makes it copy from an entry or field other than
 those of the line chosen; entry text that reaches the extension's popup as
 markup, or an entry URL that makes a `fill` resolve to another entry than
-the one picked; a passkey's site id or account name reaching a prompt,
-a listing or the log unescaped, or an account line equal to another or to
-`Deny`; entry content that panics or hangs a request,
-an unlock or the key scan, or makes an unlock take memory out of
-proportion to its file (an attachment the scan parses, a passkey's key, a
-field `copy` computes from, a payload that inflates); vault content that
-makes a key forwardable, exempt from approval, or served from a database
-that doesn't opt in, and one that exempts a passkey from approval or has
-it served from a database that doesn't opt in (G-17). Residual: whoever writes a shared vault's entries decides which
-keys a database that opts in serves, and what they are called, so a title
-can imitate another key's. Config's `name` and `serve = false` are the
-user's answer. Likewise they decide which entries the browser socket
-offers for a page: an entry planted with a site's URL, or with a public
-suffix as its URL, is listed under the title its author chose, and filling
+the one picked; a passkey's account name reaching a prompt or a
+listing unescaped, or its site id reaching a listing unescaped, an account
+name in the log, or an account line equal to another or to `Deny`; entry content
+that panics or hangs a request, an unlock or the key scan, or makes an unlock
+take memory out of proportion to its file (an attachment the scan parses, a
+passkey's key, a field `copy` computes from, a payload that inflates); vault
+content that makes a key forwardable, exempt from approval, or served from a
+database that doesn't opt in, and one that exempts a passkey from approval or has
+it served from a database that doesn't opt in (G-17). Residual: whoever writes a
+shared vault's entries decides which keys a database that opts in serves, and
+what they are called, so a title can imitate another key's. Config's `name` and
+`serve = false` are the user's answer. Likewise they decide which entries the
+browser socket offers for a page: an entry planted with a site's URL, or with a
+public suffix as its URL, is listed under the title its author chose, and filling
 it gives the page its author's values, nothing of the user's (T-27).
 Whoever writes the entries of a database that serves passkeys decides in
 the same way which accounts a site has in a prompt and what they are
@@ -1072,10 +1074,10 @@ G-12). It reads no entry content.
 
 **T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-6 → —  
 Unaddressed: a `copy`, a `fill`, or a signature that an earlier approval
-covers or that a passkey's `confirm` doesn't ask for, produces no user-visible notification, so an unexpected one goes
-unnoticed. The operation log records each after the fact, and
-`kpa ssh grants` says how often each approval was used and when last:
-trails, not notifications. Not a goal; read notifications are in
+covers or that a passkey's `confirm` doesn't ask for, produces no user-visible
+notification, so an unexpected one goes unnoticed. The operation log records
+each after the fact, and `kpa ssh grants` says how often each approval was used
+and when last: trails, not notifications. Not a goal; read notifications are in
 `TODO.md`. Findings here are hardening.
 
 **T-17 · Substituted or rolled-back file** (S, T) — ACT-3 · TB-2 · A-2, A-3, A-6 → —  
@@ -1088,16 +1090,16 @@ G-8 covers only a change after unlock. Residual: NG-6.
 
 **T-18 · Short-lived code harvests an unlocked vault** (I, E) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-3, A-6 → G-5  
 Accepted risk. Response: time only — a locked database yields nothing but
-its public keys and the passkey cache's hashes, and unlocking takes its credentials: a password only the
-user can type, a keyfile, or both. The daemon is non-dumpable, so same-uid
-code cannot attach to it or read its memory: what ACT-10 gets is what the
-sockets serve. Residual: while a database is unlocked, ACT-10 can `list`
-and `copy` everything those two serve, and on the browser socket list the
-logins of any origin it names, search them and `fill` them (the username, password and
-current code of any entry of a database that serves logins), as it could
-`copy` them; list the passkeys of an unlocked database through the control
-socket's `passkeys`, as it can list every entry's username; and ask for a
-passkey sign-in for any origin it claims, which gets what the site's
+its public keys and the passkey cache's hashes, and unlocking takes its
+credentials: a password only the user can type, a keyfile, or both. The daemon
+is non-dumpable, so same-uid code cannot attach to it or read its memory: what
+ACT-10 gets is what the sockets serve. Residual: while a database is unlocked,
+ACT-10 can `list` and `copy` everything those two serve, and on the browser
+socket list the logins of any origin it names, search them and `fill` them (the
+username, password and current code of any entry of a database that serves
+logins), as it could `copy` them; list the passkeys of an unlocked database
+through the control socket's `passkeys`, as it can list every entry's username;
+and ask for a passkey sign-in for any origin it claims, which gets what the site's
 `confirm` allows: a prompt the user sees by default, and a silent
 signature for a `"never"` passkey and for a `"once"` one already approved
 (T-29); per-caller authorization is ruled
@@ -1263,37 +1265,29 @@ until they stop it. That is a nuisance: NG-7 for same-uid code, and for a
 forwarded host it ends with the `ssh -A` session the user gave it. A page
 of a site the vault has a passkey for can do the same through the
 extension, as often as the per-tab bound lets it (T-28), until the user
-closes the tab or turns passkeys off.
-Look-alike prompts and answers the user didn't give are NG-8's.
-
-Passkey autofill adds to what such a page can do, and is accepted. For a
-site whose `autofill` is on, its login page raises the prompt as it loads,
-unasked: when it is in front as it loads, or when a tab it loaded in the
-background is brought to the front, and again at each load after a `Deny`.
-With `confirm = "never"`, or `"once"` after an approval in this unlock,
-opening that page signs in with no prompt: the page gets an assertion for
-its own site, which its own script could have asked for the button's way.
-A database's `autofill_passkeys` makes that the behaviour of every site it
-holds a passkey for that doesn't say otherwise. The relay's hold until the
-page is in front, and its one waiting request answered for each document,
-are conveniences, not boundaries (G-16.6): they bind a request that says it
-waits, and a page's own script can ask the button's way at any time, from
-a tab nobody sees, as often as the per-tab bound lets it (T-28). Each
-frame has its own relay and so its own turn, and the turn is used when kpa
-answers, so a request that ended before an answer leaves it to the next.
-What bounds a page's asking is `confirm`, that bound, and the user's
-answer.
+closes the tab or turns passkeys off (NG-10). Passkey autofill makes it the
+site's usual behaviour, and is accepted on the same terms (NG-10): where a
+site's `autofill` is on, or its database's `autofill_passkeys` is and the
+site says nothing, its login page raises the prompt as it loads, unasked,
+when the page is in front or when a tab it loaded in the background is
+brought to the front, and again at each load after a `Deny`. With
+`confirm = "never"`, or `"once"` after an approval in this unlock, opening
+the page signs in with no prompt: an assertion for its own site, which its
+own script could have asked for the button's way. What bounds a page's
+asking is `confirm`, the per-tab bound and the user's answer; the relay's
+hold and its turn for each document are conveniences, not boundaries
+(G-16.6). Look-alike prompts and answers the user didn't give are NG-8's.
 
 **T-24 · Prompt message read by another uid** (I) — ACT-1 · TB-3, TB-5 · A-3 → G-2  
 A prompt's message names the database and, for the agent's prompts, the
 key, the remote user, the destination and the hosts a forwarded request
 came through, and, for an unlock from the browser extension, the host of the
-page, and, for a passkey sign-in, the site's id and the account's name. The data handed with it holds the same pieces, with the
-fingerprints of the key and the hosts. The key's name is its entry's
-title unless config gives it one. Response: kpa hands both to the prompt
-program in its environment (`KPA_PROMPT_MESSAGE`, `KPA_PROMPT_DATA`),
-which other uids cannot read, and never touches its argv. `kpa pick`
-hands each of its two `fzf`s their list on a pipe, the entry's title
+page, and, for a passkey sign-in, the site's id and the account's name. The data
+handed with it holds the same pieces, with the fingerprints of the key and the
+hosts. The key's name is its entry's title unless config gives it one. Response:
+kpa hands both to the prompt program in its environment (`KPA_PROMPT_MESSAGE`,
+`KPA_PROMPT_DATA`), which other uids cannot read, and never touches its argv.
+`kpa pick` hands each of its two `fzf`s their list on a pipe, the entry's title
 for the field chooser included, as the first line of its list, and turns
 off the preview a user's `fzf` options may name, which would put each line
 on a program's command line.
@@ -1399,8 +1393,8 @@ would serve (a secure context with an origin of its own, and no window of
 another origin above it), passes on the challenge, the credential ids and
 the site's id, and takes from kpa's answer the assertion's five values or a
 refusal, and nothing else. The extension's other scripts run in an isolated
-world, so the page's scripts can't see or call them, or read the values the fill script
-is handed before it writes them; setting a field's value there reaches the
+world, so the page's scripts can't see or call them, or read the values the fill
+script is handed before it writes them; setting a field's value there reaches the
 browser's own setter, below the one a framework puts on it. What the
 extension keeps between popups, an entry's database and uuid for five
 minutes, is in the browser's session storage, which no page or content
@@ -1426,23 +1420,23 @@ the page script sends, and it can start a passkey request, at most about
 twice a second (T-28). What a page does to the built-ins after the page
 script ran can break its own sign-in and nothing more: the origin never
 travels through the page's world, and what keeps a request from signing
-for another document is decided by the relay, the background and kpa. It can read every field it is given, whichever kpa chose; on
-Firefox 140 to 152, which name no document, a check of the page's origin
-before the write narrows the window in which a tab moves to another origin
-without closing it, and what reaches the other origin is in the extension's
-isolated world, where the fill script finds none of its fields and writes
-nothing. What a page does with a value once it is filled in is NG-5. In
-scope: a page, frame or script that learns the extension is installed
-before the popup is opened, with neither the badge nor passkeys on, or,
-with the badge on, from the content script; that starts a fill or reads a login before a pick; that, with
-passkeys on, reaches kpa by anything but a passkey request its own origin
-could make, makes the extension send kpa an origin that isn't the
-browser's report, or reads the origin or an account name out of the events
-it can see; that reads values out of the fill script's world; a value written
-into a field the user couldn't see or the popup didn't show, or into a
-frame of another origin; a value that reaches a document of another origin
-than the one listed, on a browser that names documents; a form that is
-submitted.
+for another document is decided by the relay, the background and kpa. It can
+read every field it is given, whichever kpa chose; on Firefox 140 to 152, which
+name no document, a check of the page's origin before the write narrows the
+window in which a tab moves to another origin without closing it, and what
+reaches the other origin is in the extension's isolated world, where the fill
+script finds none of its fields and writes nothing. What a page does with a
+value once it is filled in is NG-5. In scope: a page, frame or script that
+learns the extension is installed before the popup is opened, with neither the
+badge nor passkeys on, or, with the badge on, from the content script; that
+starts a fill or reads a login before a pick; that, with passkeys on, reaches
+kpa by anything but a passkey request its own origin could make, makes the
+extension send kpa an origin that isn't the browser's report, or reads the
+origin or an account name out of the events it can see; that reads values out of
+the fill script's world; a value written into a field the user couldn't see or
+the popup didn't show, or into a frame of another origin; a value that reaches a
+document of another origin than the one listed, on a browser that names
+documents; a form that is submitted.
 
 **T-27 · A login is offered to the wrong site** (S, I) — ACT-4, ACT-13 · TB-9, TB-10 · A-2 → G-16, G-3
 Response: one matching rule, in kpa and nowhere else. An entry's URLs, from
@@ -1523,32 +1517,30 @@ matching, in an unlocked database that opts in. How it is approved is
 config's: `confirm` per site, a choice always asked, an unlock approving
 nothing, vault content with no say. The signature is made in the unlock the
 passkey was found in, and a request that waits is answered only where
-`autofill` is on, under the same `confirm`. Residual: the origin is the
-browser's word (ASM-9), and any process of the user can claim any origin
-(NG-1, T-18). An override is for a site's id, and a page may name a parent
-domain of its host as its site, so `confirm = "never"` for `github.com`
-also covers a request from a page on `gist.github.com`, or on any host
-under it: whoever serves such a page gets an assertion with no prompt, for
-the passkey of the parent domain. The same credential in two databases is
-one candidate, from the first, whose `confirm` decides, and from the other
-copy while the first is locked, whose own applies, which can be `"never"`
-where the first said `"always"`. "User verified" is set on every sign-in,
-on the basis of the unlocked database and the user's approval where
-`confirm` asks for one, not a check for each sign-in. There is no public
-suffix list: a browser doesn't let a page use a public suffix as its site's
-id, so no passkey a browser made has one, and an entry planted with one
-holds a key its author made, so signing with it gives nothing away (T-13).
-In scope: a signature for a site that isn't the origin's host or a parent
-domain of it on a label boundary, for an IP host, for an `http` origin
-other than a `localhost` name, for an opaque origin or a frame of another
-origin than the tab's; client data that names another origin than the one
-checked, or another challenge than the request's; a candidate found by
-subdomain or suffix matching, or in a database that doesn't opt in or is
-locked; a signature without the approval `confirm` asks for, an approval
-that outlives its unlock or covers another passkey than the one it was given
-for, a signature after a lock, or one for a request that waits where
-`autofill` is off; vault content that changes a passkey's policy; an origin
-taken from the page.
+`autofill` is on, under the same `confirm`. There is no public suffix list: a
+browser doesn't let a page use a public suffix as its site's id, so no
+passkey a browser made has one, and an entry planted with one holds a key
+its author made, so signing with it gives nothing away (T-13). In scope: a
+signature for a site that isn't the origin's host or a parent domain of it on
+a label boundary, for an IP host, for an `http` origin other than a
+`localhost` name, for an opaque origin or a frame of another origin than the
+tab's; client data that names another origin than the one checked, or another
+challenge than the request's; a candidate found by subdomain or suffix
+matching, or in a database that doesn't opt in or is locked; a signature
+without the approval `confirm` asks for, an approval that outlives its unlock
+or covers another passkey than the one it was given for, a signature after a
+lock, or one for a request that waits where `autofill` is off; vault content
+that changes a passkey's policy; an origin taken from the page. Residual: the
+origin is the browser's word (ASM-9), and any process of the user can claim
+any origin (NG-1, T-18). What a site's setting allows is NG-10's: an override
+for a site's id covers a page on any host under it, which may name that id as
+its site, so `confirm = "never"` for `github.com` covers a request from
+`gist.github.com`; the same credential in two databases is one candidate, from
+the first, whose `confirm` decides, and from the other copy while the first is
+locked, whose own applies, which can be `"never"` where the first said
+`"always"`; and "user verified" is set on every sign-in on the basis of the
+unlocked database and the user's approval where `confirm` asks for one, not a
+check for each sign-in.
 
 ## 8. Non-goals
 
@@ -1617,6 +1609,18 @@ scope, or at most hardening.
   client: it gets what local use gets, under local approvals, for as long
   as it holds the connection. Deciding what to hand the socket to is the
   user's (`docs/ssh-agent.md` § 8).
+- **NG-10 What the user's own passkey settings allow.** `confirm` and
+  `autofill` are the user's to set, and kpa does what they say.
+  `confirm = "never"` signs with no prompt for whatever asks, and `"once"`
+  does after its first approval in an unlock. A site's override covers the
+  pages under it, since a page on a subdomain may name its parent domain as
+  its site: `confirm = "never"` for `github.com` also covers `gist.github.com`.
+  The same credential in two databases is governed by the first database's
+  settings, and by the other's while the first is locked. `autofill`, and a
+  database's `autofill_passkeys`, make a login page ask or sign in as it
+  opens. And "user verified" is set on every sign-in on the basis of the
+  unlocked database, with no check of the user for each one (G-17, T-23,
+  T-29).
 
 ## 9. Triage
 
@@ -1647,9 +1651,11 @@ Severity follows the asset and the actor's reach, not CVSS:
   from a search, or a value written where the user wasn't shown it (G-16); a lock that
   doesn't happen or doesn't hold (G-5), a signature from a locked database
   included; a signature without the approval its key's policy asks for
-  (G-13, G-14), or a passkey assertion without the approval its site's
-  `confirm` asks for or for a site the browser's origin doesn't name
-  (G-17); memory corruption from file or socket input.
+  (G-13, G-14), or a passkey assertion made without the approval its site's
+  `confirm` asks for, or for a site the browser's origin doesn't name
+  (G-17): the signature is the harm, as an SSH signature's is, and not the
+  credential id and user handle that go out with it; memory corruption from file
+  or socket input.
 - **Medium** — A-3 across the uid boundary, to a page (ACT-13) or to disk;
   kpa-owned secret copies surviving lock (G-6);
   stale or tampered data served (G-8, G-9);
@@ -1658,8 +1664,9 @@ Severity follows the asset and the actor's reach, not CVSS:
 - **Low** — crash, hang, or resource exhaustion from file or socket input;
   a prompt raised where G-12 forbids one; anything reachable only by ACT-6
   that can neither read data nor sign; anything a page (ACT-13) can do to
-  the extension that gets it neither data nor a fill (G-16.2, G-16.3,
-  G-16.5 to G-16.7).
+  the extension that gets it neither data nor a fill (G-16.2, G-16.3), and
+  a page learning or asking more than G-16.5 to G-16.7 allow, which is never
+  an assertion: one made wrongly is G-17's, at High.
 
 Request content that is no asset (a page's origin, a passkey request's
 site, a typed search query, a uuid) gives a finding no severity above Low.
