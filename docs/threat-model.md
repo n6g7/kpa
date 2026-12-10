@@ -404,8 +404,8 @@ for a channel and G-4 for anything persistent:
      operation log names the operation, the database and how it ended. Of a
      vault it carries an entry's UUID and, for a `copy` or a `fill`, the
      names of the fields and the entry's unprotected title, never the site
-     a fill was for. A passkey sign-in that was signed, or was refused
-     after its prompt was up, is the exception: its line carries the site's
+     a fill was for. A passkey sign-in that was signed, or was refused,
+     is the exception: its line carries the site's
      id (the host the request asked to sign in to, not an entry's URL),
      never the account, the entry's title or the credential id. A request
      kpa hands back to the browser is logged at `debug` only, and without

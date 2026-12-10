@@ -531,8 +531,7 @@ of kpa.
 **What a log line may contain.** The operation, the database name, the error
 kind, and for a copy or a fill the field names and the entry's title (so the
 log says which secret left; never the site a fill was for, whose host is in the
-entry's URL). For a passkey sign-in that was signed, or refused after a
-prompt was up: the site's id, which is the host the request asked to
+entry's URL). For a passkey sign-in that was signed, or refused: the site's id, which is the host the request asked to
 sign in to and not an entry's URL, the databases, the outcome and whether the
 user was asked (or the `confirm` that said not to), never the
 account's name, the entry's title or the credential id; a request handed back

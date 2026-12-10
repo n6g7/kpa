@@ -662,8 +662,8 @@ does.
   it isn't logged and isn't activity. A fill of a searched entry says so in
   its line (`filled password of "Shop" from "personal", found by search`),
   still without the site.
-- A passkey sign-in that was signed is logged at `info`, and one refused
-  after a prompt was up at `warn`, each with the site's id, the databases and
+- A passkey sign-in that was signed is logged at `info`, and one refused at
+  `warn`, each with the site's id, the databases and
   how it ended (`passkey sign-in signed: github.com in "personal", approved on
   screen`, or, where the site's `confirm` didn't ask, `passkey sign-in signed:
   github.com in "personal", not asked (confirm = "never")`). The databases are
