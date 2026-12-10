@@ -704,7 +704,7 @@ for a channel and G-4 for anything persistent:
      site the request names, and that site is the origin's host or a parent
      domain of it, on a label boundary. The origin is an `https` one, or an
      `http` one on `localhost` or a name under it, of a host that isn't an
-     IP address, and a frame's is the tab's. It is the browser's report as
+     IP address, and a frame's origin is the tab's. It is the browser's report as
      the extension relays it, and kpa checks it again. Anything else is
      `site_mismatch`, and kpa signs nothing. kpa writes the client data it
      signs, and it names the origin it checked, so a site rejects an
@@ -718,8 +718,8 @@ for a channel and G-4 for anything persistent:
      choice to make, between several accounts or beside a locked database
      that could answer, kpa asks whatever `confirm` says. An approval is the
      user's `Allow`, or an account picked from the choice. A `Deny`, a
-     failure to ask, a timeout, any answer but a line kpa offered and a
-     requester that has left sign nothing.
+     failure to ask, a timeout, any answer but a line kpa offered, and an
+     approval that comes after its requester left, sign nothing.
   4. A sign-in is signed only in the unlock its passkey was found in: a lock
      between the approval, or the decision to ask nothing, and the signature
      refuses it, and a lock ends the database's `"once"` approvals.
