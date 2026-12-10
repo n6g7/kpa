@@ -1433,8 +1433,8 @@ without closing it, and what reaches the other origin is in the extension's
 isolated world, where the fill script finds none of its fields and writes
 nothing. What a page does with a value once it is filled in is NG-5. In
 scope: a page, frame or script that learns the extension is installed
-before the popup is opened, or, with the badge on, from the content
-script; that starts a fill or reads a login before a pick; that, with
+before the popup is opened, with neither the badge nor passkeys on, or,
+with the badge on, from the content script; that starts a fill or reads a login before a pick; that, with
 passkeys on, reaches kpa by anything but a passkey request its own origin
 could make, makes the extension send kpa an origin that isn't the
 browser's report, or reads the origin or an account name out of the events
