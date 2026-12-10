@@ -62,6 +62,7 @@ extension sends that request for a user who turns passkeys on in its settings
   offers to unlock a locked database that holds one. A login page that waits
   for a passkey, for passkey autofill, is answered the same way for a site whose
   `autofill` is on (§ 6.5). Every other request stays the browser's (§ 6.5).
+  [`passkeys.md`](./passkeys.md) is the design and the reasons for it.
 - **Every database serves logins unless it opts out** with
   `serve_logins = false` (§ 8).
 - **kpa decides what matches.** The extension sends the page's origin, as
@@ -1900,8 +1901,8 @@ installed. kpa doesn't support them.
 ## 10. Claims
 
 What kpa claims here and what it accepts, in the terms of
-[`threat-model.md`](./threat-model.md), which carries them as G-3.7, G-12.6
-and G-16, and in the clauses and threats those cite.
+[`threat-model.md`](./threat-model.md), which carries them as G-3.7, G-3.8,
+G-12.6, G-12.7, G-16 and G-17, and in the clauses and threats those cite.
 
 **The boundaries.** kpa's browser socket (TB-9), whose untrusted side is
 every process of the user: the host a browser starts, and anything else
@@ -1920,7 +1921,8 @@ everything it can do to the fields the extension reads and fills.
   or the TOTP seed), of an entry offered for the origin the request
   claims, in a database that doesn't opt out, for a requester on the
   desktop while the display session is active and unlocked. No other
-  response on any socket carries a secret.
+  response on any socket carries a secret, but a passkey sign-in's
+  assertion (G-3.8).
 - **The extension reaches only what the socket speaks** (G-16.1): a site's
   logins, a search, a fill, an unlock and a passkey sign-in, which kpa signs
   only after the user approves it on screen, unless the site's `confirm` says
@@ -1942,7 +1944,7 @@ everything it can do to the fields the extension reads and fills.
   domain, a parent domain and an `http` page of an `https` site get
   nothing. A fill of an entry the user found by a search skips that rule and
   nothing else (§ 5.5).
-- **No prompt where nobody can see it** (G-12.6). An unlock from the popup,
+- **No prompt where nobody can see it** (G-12.6, G-12.7). An unlock from the popup,
   the unlock a passkey sign-in raises and the approval of a sign-in are asked
   on screen only, for a requester on the desktop while the display session is
   active and unlocked.
@@ -1992,16 +1994,18 @@ everything it can do to the fields the extension reads and fills.
   kpa for the logins of the origin of those that have one, at most about
   twice a second for a page that adds and removes a form. The count goes to
   the icon and never to the page.
-- **A page can start a passkey request.** With passkeys on, a page
-  can call `navigator.credentials.get` as often as it likes, and the extension
-  asks kpa for at most two requests a second of a tab, each answered
+- **A page can start a passkey request** (T-23, T-28, T-29). With passkeys on,
+  a page can call `navigator.credentials.get` as often as it likes, and the
+  extension asks kpa for at most two requests a second of a tab, each answered
   `not_found` unless kpa holds a passkey for the site. kpa signs only for a site
   it holds a passkey for, and asks the user on screen unless the site's
   `confirm` says otherwise (§ 8); the origin it signs for is the browser's,
-  never the page's (§ 6.5). A request of a page that waits for a passkey is sent
-  only once its tab is in front, and none is sent for a document once kpa has
-  answered one; kpa answers it only for a site whose `autofill` is on. A page can tell the extension
-  is installed: the scripts it replaces `get` with aren't the browser's own.
+  never the page's (§ 6.5). A request that says its page waits for a passkey
+  is sent only once the tab is in front, and none is sent for a document once
+  kpa has answered one; kpa answers it only for a site whose `autofill` is on.
+  Those two are a convenience: the page's own script can ask the button's way
+  at any time, from a tab nobody sees. A page can tell the extension is
+  installed: the scripts it replaces `get` with aren't the browser's own.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
   page's fields.
