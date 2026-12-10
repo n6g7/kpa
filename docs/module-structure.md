@@ -231,8 +231,10 @@ test-support crate.
   mutex standing in for the service's lock, since a unit test has no session bus.
 - **`browser` and `passkeys`** are tested against a real `Databases` too, the
   first through its socket with scripted prompts and the second alone, with
-  throwaway passkey keys that `tests/fixture.sh` makes for each run
-  ([`browser.md`](./browser.md) § 11 lists the tests).
+  the fixed throwaway keys of `src/passkeys/testing.rs`. `tests/fixture.sh`
+  makes a passkey database and keys for each run, for `tests/browser.rs`,
+  `tests/log.rs` and `tests/control.rs` ([`browser.md`](./browser.md) § 11
+  lists the tests).
 - **`auto_lock`** is tested by unit tests of `react`, `watch_idle` and
   `SleepHold` on a `Databases` with an `Event` channel the test reads; the logind
   watcher and `auto_lock::start` by `tests/logind.rs` against a private bus,
