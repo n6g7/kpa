@@ -1763,8 +1763,8 @@ Each release builds two packages:
   Developer Edition, Nightly and ESR builds with signature checks turned
   off.
 
-`.github/workflows/extension-release.yml` runs when a release is published,
-and by hand. It builds both trees and checks that the version in each is
+The extension job of `.github/workflows/release.yml` runs when a release
+is published, and by hand. It builds both trees and checks that the version in each is
 the release's tag, so a tag on a commit that wasn't bumped fails before
 anything is attached or signed. It packs the Chromium zip, checks that it
 is a zip whose manifest has the right version and its `key`, and attaches
@@ -1786,13 +1786,13 @@ the job has no permission beyond writing the release's assets. Without the
 credentials, as in a fork, the signing is skipped and the release carries
 the Chromium zip alone: an unsigned Firefox package is never attached.
 
-Run by hand without a tag, the workflow builds and checks both packages
+Run by hand without a tag, the job builds and checks both packages
 and signs and uploads nothing. Run with the `tag` input, which names an
 existing release, it checks out that tag, builds and checks both packages
 (the version must be the tag's) and attaches the Chromium zip to that
 release, replacing one already there. It signs nothing, since AMO refuses
 a version it has already been sent: that release's Firefox package is
-attached by hand, as above. It is a workflow of its own, apart from
+attached by hand, as above. The release workflow is apart from
 release-please's, so that a run by hand doesn't run release-please.
 
 The extension doesn't update itself: a new kpa release comes with new
@@ -2062,8 +2062,8 @@ nix/
   extension.nix         each browser's tree
   package.nix           the host's manifests and the unpacked extension, in the package
   hm-module.nix         services.kpa.browsers
-.github/workflows/extension-release.yml
-                        the release's packages
+.github/workflows/release.yml
+                        the release's packages (its extension job)
 ```
 
 - **`databases`** knows the two KeePass conventions the front end needs
