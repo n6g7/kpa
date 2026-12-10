@@ -4,26 +4,18 @@
 
 Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milestone gets its design written before its implementation.
 
-### 0.5.0: Login autofill in browsers
-
-- [x] Design: the browser extension and its native messaging host, per `docs/browser.md`
-- [x] The browser socket, the native messaging host and `kpa browser register`
-- [x] The extension: finding a page's fields, filling them, and unlocking a database from its popup
-- [x] The extension's packages on each release, the Nix package and home-manager module that install it, and the end-to-end test in Chromium and Firefox
-- [x] Security audit of the browser surface, against `docs/threat-model.md`
-
 ### 0.6.0: Passkey sign-in on Linux
 
-- [ ] Design: passkeys through the browser extension, per `docs/passkeys.md` (in review)
-- [ ] `kpa passkeys`: find the passkeys in a database and list them, and keep the private key out of `copy` and `list`
-- [ ] Sign-in on the browser socket from an unlocked database: `serve_passkeys`, `passkey_sign_in`, the origin check and the client data, the approval and account prompts, `Use another authenticator`
-- [ ] A requester that leaves ends its prompt: the browser socket's connection, and the host's stdin
-- [ ] The extension's settings: store the badge's switch, so that passkeys can share its site access
-- [ ] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
-- [ ] Unlock on demand, with the cache of hashes
-- [ ] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
-- [ ] `autofill` per site: a page that waits for a passkey, answered as the site's button is
-- [ ] The other docs and the threat model: `threat-model.md`, `design.md`, `browser.md`, `protocol.md`, `module-structure.md`, `config.example.toml`, the README
+- [x] Design: passkeys through the browser extension, per `docs/passkeys.md`
+- [x] `kpa passkeys`: find the passkeys in a database and list them, and keep the private key out of `copy` and `list`
+- [x] Sign-in on the browser socket from an unlocked database: `serve_passkeys`, `passkey_sign_in`, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+- [x] A requester that leaves ends its prompt: the browser socket's connection, and the host's stdin
+- [x] The extension's settings: store the badge's switch, so that passkeys can share its site access
+- [x] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
+- [x] Unlock on demand, with the cache of hashes
+- [x] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
+- [x] `autofill` per site, and `autofill_passkeys` per database: a page that waits for a passkey, answered as the site's button is
+- [x] The docs and the threat model: `passkeys.md`, `threat-model.md` and the security audit skill cover passkey sign-in
 - [ ] Security audit of the passkey surface, against `docs/threat-model.md`
 
 ### 0.7.0: macOS
@@ -87,6 +79,12 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
   - [x] Threat model: cover the agent's prompt data, host naming through `known_hosts` and certificates, and the forwarding chain
   - [x] Fix the high and medium findings of the final security audit
 - [x] `Cargo.toml` and `fuzz/Cargo.toml` use the released `ssh-key` 0.7.0
+- [x] Login autofill in browsers, per `docs/browser.md`
+  - [x] Design: the browser extension and its native messaging host
+  - [x] The browser socket, the native messaging host and `kpa browser register`
+  - [x] The extension: finding a page's fields, filling them, and unlocking a database from its popup
+  - [x] The extension's packages on each release, the Nix package and home-manager module that install it, and the end-to-end test in Chromium and Firefox
+  - [x] Security audit of the browser surface, against `docs/threat-model.md`
 - [x] A nicer browser extension popup, with square corners
 - [x] More and better keyboard shortcuts in the browser extension popup
 - [x] A search bar in the browser extension popup, for logins with no URL field or the wrong one
