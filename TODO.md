@@ -18,8 +18,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.7.0: macOS
 
-- [ ] Design: the macOS side of each seam in `docs/portability.md`
-- [ ] Design: autofill and passkeys through a credential provider extension
+- [ ] Design: the macOS side of each seam in `docs/portability.md`, per `docs/macos.md` (in review)
 
 ### 0.8.0: Android
 
@@ -28,6 +27,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 1.0.0
 
 - [ ] List the browser extension on the Chrome Web Store and addons.mozilla.org, so it installs and updates from there
+- [ ] Document example prompt integrations (unlock and confirm prompts) for Linux and macOS
 
 ### Unscheduled
 
@@ -44,6 +44,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider PGP agent support
 - [ ] Passkey support via credentialsd, once it has a provider interface a password manager can implement
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
+- [ ] Quick unlock on macOS: keep the master password behind Touch ID, with a TTL, to make unlocking easier (`docs/macos.md` § 2)
 
 ## Done
 

@@ -19,8 +19,8 @@ over the same file.
 |---|---|---|---|
 | Search and copy: the CLI, `kpa pick`, the tray | Built | 0.7.0 | Not planned: autofill covers it |
 | SSH agent | Built | 0.7.0 | Unscheduled: few SSH clients there use another app's keys |
-| Login autofill | 0.5.0: a browser extension | 0.7.0: the same extension, and the credential provider extension | 0.8.0: the Autofill service and Credential Manager |
-| Passkey sign-in | 0.6.0: an emulated security key | 0.7.0: a credential provider extension | 0.8.0: Credential Manager |
+| Login autofill | 0.5.0: a browser extension | 0.7.0: the same extension | 0.8.0: the Autofill service and Credential Manager |
+| Passkey sign-in | 0.6.0: an emulated security key | 0.7.0: the browser extension | 0.8.0: Credential Manager |
 
 Windows is out of scope ([`docs/portability.md`](./docs/portability.md)).
 
@@ -65,20 +65,23 @@ emulated USB security key that unmodified Chromium and Firefox use. Design:
 
 ## 0.7.0: macOS
 
-In two steps:
+kpa on a Mac: `kpa serve` as a launchd agent, the CLI and `kpa pick`, the
+clipboard, prompts, auto-lock, the menu bar icon, the SSH agent and the
+browser extension's host. Each seam in
+[`docs/portability.md`](./docs/portability.md) gets its macOS side.
+Design: `docs/macos.md`, in review on
+[#211](https://github.com/n6g7/kpa/pull/211).
 
-1. **kpa on a Mac:** `kpa serve` as a launchd agent, the CLI and `kpa
-   pick`, the clipboard, prompts, auto-lock, the tray, the SSH agent and
-   the browser extension's host. Each seam in
-   [`docs/portability.md`](./docs/portability.md) gets its macOS side.
-2. **Autofill and passkeys across the OS**, through a credential provider
-   extension (AuthenticationServices), which Safari and native apps use.
-   It needs a signed app bundle and a paid Apple Developer Program
-   membership.
-
-The emulated security key stays Linux-only. The milestone comes after the
-browser work because the extension and its host carry over, and on a Mac
-an existing KeePass client already covers autofill and passkeys.
+- **Logins and passkeys in Firefox and the Chromium-based browsers**,
+  through the browser extension, as on Linux.
+- **Prompts are programs**, as on Linux, and an approval is a fingerprint
+  where the Mac has Touch ID.
+- **Built from source**, with `cargo` or Nix. Nothing needs Apple's
+  signature or a developer account.
+- **No Safari, and no autofill in native apps.** Both take credentials
+  only from a credential provider extension, which needs a signed app
+  bundle, a paid Apple Developer Program membership, and an index of
+  sites and usernames kept on disk outside the database.
 
 ## 0.8.0: Android
 
@@ -97,11 +100,16 @@ through Credential Manager. Design: `docs/android.md`, in review on
 
 ## 1.0.0
 
-1.0.0 follows the milestones above and waits for one thing. It has no
-design of its own, and its task is in [`TODO.md`](./TODO.md) under the
+1.0.0 follows the milestones above and waits for two things. It has no
+design of its own, and its tasks are in [`TODO.md`](./TODO.md) under the
 same name.
 
 - **The browser extension in the stores.** The extension is published on
   the Chrome Web Store and addons.mozilla.org, so it installs and updates
   from there, in place of the unpacked Chromium build and the unlisted
   signed Firefox package that each release attaches.
+- **Example prompt integrations, on Linux and macOS.** kpa runs any
+  program that keeps the prompt contract (`docs/design.md`
+  § Configuration and logging). The docs show working examples of the
+  unlock and confirm prompts with programs people already use on each
+  OS, none of which kpa requires.

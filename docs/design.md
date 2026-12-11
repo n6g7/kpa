@@ -18,6 +18,7 @@ the doc or the module that owns it:
 | [`browser.md`](./browser.md) | the browser extension, its native messaging host and the browser socket: matching, filling, installing |
 | [`threat-model.md`](./threat-model.md) | what kpa claims to protect, against whom |
 | [`portability.md`](./portability.md) | the OS seams, and the rules for keeping them replaceable |
+| [`macos.md`](./macos.md) | kpa on macOS, not built yet: the macOS side of each seam |
 | [`config.example.toml`](../config.example.toml) | every config key |
 
 ## Scope
