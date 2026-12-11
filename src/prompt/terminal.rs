@@ -18,7 +18,7 @@ use std::time::Instant;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
 
 use super::{Backend, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
@@ -117,9 +117,9 @@ impl Backend<Zeroizing<String>> for SecretTerminal {
 }
 
 /// A terminal with its echo off, and reads and writes that never block, for
-/// as long as this lives. Dropping it puts back what this prompt changed, once
-/// no other prompt is on a terminal of the same device number, on every way
-/// out of a prompt.
+/// as long as this lives. Dropping it puts back what this prompt changed, on
+/// every way out of a prompt: the description's flags at once, echo once no
+/// other prompt is on a terminal of the same device number.
 ///
 /// Non-blocking so that a terminal the requester has stopped (`^S`) or never
 /// reads from can't hold a write forever, and with it the unlock that is
@@ -127,24 +127,28 @@ impl Backend<Zeroizing<String>> for SecretTerminal {
 ///
 /// Each prompt looks at its own descriptor and changes only what is not as it
 /// needs: echo on is turned off, a blocking description is made
-/// non-blocking. What it changes goes into [`ACTIVE`] with a duplicate of its
-/// descriptor, a [`Change`], to be put back through that descriptor. A prompt
-/// that finds echo already off, because another prompt on the same terminal
-/// turned it off or because the user did, records nothing for it and puts
-/// nothing back. So two prompts on one terminal (two unlocks passed the same
-/// one) keep echo off until the last ends, and the terminal gets back what the
-/// one that found it echoing saved, never what another prompt left.
+/// non-blocking. The flags belong to the open file description, so the
+/// prompt puts them back through its own descriptor when it ends. Echo
+/// belongs to the terminal, which other prompts may be on: a prompt that
+/// turns it off keeps a duplicate of its descriptor in [`ACTIVE`], to turn it
+/// back on once the last prompt on the terminal has ended. A prompt that
+/// finds echo already off, because another prompt on the same terminal turned
+/// it off or because the user did, keeps nothing and turns nothing on.
 ///
 /// Prompts are counted per device number, since a device number does not
 /// identify a terminal: two pty file systems (a container's, say) can each
 /// have a terminal of the same number, and no descriptor says which file
 /// system it is in. Two terminals with the same number each have a prompt
 /// that finds its own terminal's echo on, so each has echo off while it is
-/// read from, and each gets back its own modes through its own descriptor. The
-/// price is that they are put back together, when the last prompt on either
-/// ends.
-struct TerminalMode {
+/// read from. The price is that echo comes back on both together, when the
+/// last prompt on either ends, and not when the prompt of the first ends.
+struct TerminalMode<'a> {
+    registry: &'a Registry,
+    tty: BorrowedFd<'a>,
     key: TerminalId,
+    /// The description's flags before it was made non-blocking, if this
+    /// prompt did.
+    flags: Option<OFlags>,
 }
 
 /// A device number, as [`terminal_id`] reads it from a descriptor. Terminals
@@ -171,118 +175,120 @@ fn terminal_id(tty: BorrowedFd<'_>) -> io::Result<TerminalId> {
     Ok(TerminalId::from(device))
 }
 
-/// What one prompt changed on its terminal, and how to put it back.
-struct Change {
-    /// A duplicate of the prompt's descriptor, close-on-exec so that a prompt
-    /// program never inherits it, of the same open file description. It
-    /// outlives the prompt, and so the request, until the last prompt on its
-    /// device number ends: at most as long as the longest of their deadlines.
-    tty: OwnedFd,
-    /// The modes before echo was turned off, if the prompt turned it off.
-    modes: Option<Termios>,
-    /// The description's flags before it was made non-blocking, if the prompt
-    /// did.
-    flags: Option<OFlags>,
-}
+/// The most duplicated descriptors the daemon holds at once, one per terminal
+/// whose echo a prompt turned off and that is not yet back on. As many as it
+/// takes connections to ask on that many terminals at once, so no more is held
+/// than the prompts that are up can account for.
+const MAX_HELD: usize = 64;
 
-impl Change {
-    /// Turns echo off if `modes` has it on, and makes the description
-    /// non-blocking if `flags` says it is not, recording each as it is done.
-    fn make(&mut self, modes: Termios, flags: OFlags) -> io::Result<()> {
-        if modes.local_modes.contains(LocalModes::ECHO) {
-            let mut quiet = modes.clone();
-            quiet.local_modes.remove(LocalModes::ECHO);
-            tcsetattr(&self.tty, OptionalActions::Now, &quiet)?;
-            self.modes = Some(modes);
-        }
-        if !flags.contains(OFlags::NONBLOCK) {
-            fcntl_setfl(&self.tty, flags | OFlags::NONBLOCK)?;
-            self.flags = Some(flags);
-        }
-        Ok(())
-    }
-
-    /// Puts back what was changed. A terminal that has hung up refuses, and
-    /// there is nothing to protect on it then.
-    fn undo(self) {
-        if let Some(flags) = self.flags {
-            let _ = fcntl_setfl(&self.tty, flags);
-        }
-        if let Some(modes) = &self.modes {
-            let _ = tcsetattr(&self.tty, OptionalActions::Now, modes);
-        }
-    }
-}
-
-/// The prompts on terminals of one device number, and what they changed.
+/// The prompts on terminals of one device number, and the terminals whose
+/// echo they turned off.
 #[derive(Default)]
 struct Prompts {
     count: usize,
-    changes: Vec<Change>,
+    /// A duplicate of the descriptor of the prompt that turned echo off, for
+    /// each such terminal: close-on-exec, so a prompt program never inherits
+    /// it. It outlives its prompt, and so its request, until the last prompt
+    /// on the device number ends.
+    echo_off: Vec<OwnedFd>,
 }
 
 /// The device numbers with a prompt on them.
-static ACTIVE: Mutex<BTreeMap<TerminalId, Prompts>> = Mutex::new(BTreeMap::new());
-
-fn active() -> MutexGuard<'static, BTreeMap<TerminalId, Prompts>> {
-    // The map is consistent between statements, so a panic while it was held
-    // leaves it usable.
-    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+struct Registry {
+    groups: Mutex<BTreeMap<TerminalId, Prompts>>,
+    max_held: usize,
 }
 
-impl TerminalMode {
-    fn set(tty: BorrowedFd<'_>) -> io::Result<TerminalMode> {
-        TerminalMode::set_with(tty, terminal_id(tty)?)
-    }
+static ACTIVE: Registry = Registry::new(MAX_HELD);
 
-    /// [`set`](TerminalMode::set) for a terminal of device number `key`.
-    fn set_with(tty: BorrowedFd<'_>, key: TerminalId) -> io::Result<TerminalMode> {
-        let taken = {
-            let mut active = active();
-            let prompts = active.entry(key).or_default();
-            prompts.count += 1;
-            prompts.take_over(tty)
-        };
-        // From here the guard puts back what was changed, including when
-        // taking over failed part of the way.
-        let mode = TerminalMode { key };
-        taken?;
-        Ok(mode)
-    }
-}
-
-impl Prompts {
-    fn take_over(&mut self, tty: BorrowedFd<'_>) -> io::Result<()> {
-        let modes = tcgetattr(tty)?;
-        let flags = fcntl_getfl(tty)?;
-        if !modes.local_modes.contains(LocalModes::ECHO) && flags.contains(OFlags::NONBLOCK) {
-            return Ok(());
+impl Registry {
+    const fn new(max_held: usize) -> Registry {
+        Registry {
+            groups: Mutex::new(BTreeMap::new()),
+            max_held,
         }
-        let mut change = Change {
-            tty: tty.try_clone_to_owned()?,
-            modes: None,
-            flags: None,
-        };
-        let made = change.make(modes, flags);
-        self.changes.push(change);
-        made
+    }
+
+    fn groups(&self) -> MutexGuard<'_, BTreeMap<TerminalId, Prompts>> {
+        // The map is consistent between statements, so a panic while it was
+        // held leaves it usable.
+        self.groups.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl Drop for TerminalMode {
+/// Turns echo on again, leaving every other mode as it is now.
+fn echo_on(tty: impl AsFd) {
+    if let Ok(mut modes) = tcgetattr(&tty) {
+        modes.local_modes.insert(LocalModes::ECHO);
+        let _ = tcsetattr(&tty, OptionalActions::Now, &modes);
+    }
+}
+
+impl<'a> TerminalMode<'a> {
+    fn set(tty: BorrowedFd<'a>) -> io::Result<TerminalMode<'a>> {
+        TerminalMode::set_with(&ACTIVE, tty, terminal_id(tty)?)
+    }
+
+    /// [`set`](TerminalMode::set) for a terminal of device number `key`,
+    /// counted in `registry`. Refused when echo has to be turned off and the
+    /// registry already holds as many duplicated descriptors as it may.
+    fn set_with(
+        registry: &'a Registry,
+        tty: BorrowedFd<'a>,
+        key: TerminalId,
+    ) -> io::Result<TerminalMode<'a>> {
+        let mut modes = tcgetattr(tty)?;
+        let flags = fcntl_getfl(tty)?;
+        let mut groups = registry.groups();
+        let echo_off = if modes.local_modes.contains(LocalModes::ECHO) {
+            let held: usize = groups.values().map(|prompts| prompts.echo_off.len()).sum();
+            if held >= registry.max_held {
+                return Err(io::Error::other("too many terminals are being asked on"));
+            }
+            let duplicate = tty.try_clone_to_owned()?;
+            modes.local_modes.remove(LocalModes::ECHO);
+            tcsetattr(tty, OptionalActions::Now, &modes)?;
+            Some(duplicate)
+        } else {
+            None
+        };
+        let blocking = !flags.contains(OFlags::NONBLOCK);
+        if blocking && let Err(err) = fcntl_setfl(tty, flags | OFlags::NONBLOCK) {
+            if echo_off.is_some() {
+                echo_on(tty);
+            }
+            return Err(err.into());
+        }
+        let prompts = groups.entry(key).or_default();
+        prompts.count += 1;
+        prompts.echo_off.extend(echo_off);
+        Ok(TerminalMode {
+            registry,
+            tty,
+            key,
+            flags: blocking.then_some(flags),
+        })
+    }
+}
+
+impl Drop for TerminalMode<'_> {
     fn drop(&mut self) {
-        let mut active = active();
-        let Some(prompts) = active.get_mut(&self.key) else {
+        if let Some(flags) = self.flags {
+            let _ = fcntl_setfl(self.tty, flags);
+        }
+        let mut groups = self.registry.groups();
+        let Some(prompts) = groups.get_mut(&self.key) else {
             return;
         };
         prompts.count -= 1;
         if prompts.count > 0 {
             return;
         }
-        if let Some(prompts) = active.remove(&self.key) {
-            // The first change saved the most, so it goes back last.
-            for change in prompts.changes.into_iter().rev() {
-                change.undo();
+        if let Some(prompts) = groups.remove(&self.key) {
+            // A terminal that hung up refuses, and there is nothing to
+            // protect on it then.
+            for tty in prompts.echo_off {
+                echo_on(tty);
             }
         }
     }
@@ -509,12 +515,14 @@ mod tests {
             SecretTerminal::new(Terminal::new(slave, &second_connection).expect("a terminal"));
         let source = CancelSource::new();
         let token = source.token();
+        // So that a failed assertion ends the prompts instead of hanging.
+        let deadline = Some(Instant::now() + Duration::from_secs(10));
         assert!(echoing(&master));
 
         std::thread::scope(|scope| {
-            let asking_first = scope.spawn(|| first.show(&question("First"), None, &token));
+            let asking_first = scope.spawn(|| first.show(&question("First"), deadline, &token));
             read_until(&mut master, "First: ");
-            let asking_second = scope.spawn(|| second.show(&question("Second"), None, &token));
+            let asking_second = scope.spawn(|| second.show(&question("Second"), deadline, &token));
             read_until(&mut master, "Second: ");
             assert!(!echoing(&master), "echo is off while both prompts are up");
 
@@ -638,20 +646,29 @@ mod tests {
         !fcntl_getfl(tty).expect("flags").contains(OFlags::NONBLOCK)
     }
 
+    /// How many duplicated descriptors `registry` holds.
+    fn held(registry: &Registry) -> usize {
+        registry
+            .groups()
+            .values()
+            .map(|prompts| prompts.echo_off.len())
+            .sum()
+    }
+
     /// Two terminals that report one device number, as two in different pty
     /// file systems do: each has echo off while a prompt is on it, each has
-    /// its own modes back and neither is given the other's, and they are put
-    /// back together when the last prompt on either ends.
+    /// its own modes back and neither is given the other's, and echo comes
+    /// back on both when the last prompt on either ends.
     fn two_terminals_of_one_number(first_ends_first: bool) {
+        let registry = Registry::new(MAX_HELD);
         let (master_1, slave_1) = pty();
         let (master_2, slave_2) = pty();
         mark(&master_1, true);
         mark(&master_2, false);
         let (before_1, before_2) = (modes(&master_1), modes(&master_2));
-        let key = u64::MAX - u64::from(first_ends_first);
 
-        let prompt_1 = TerminalMode::set_with(slave_1.as_fd(), key).expect("first");
-        let prompt_2 = TerminalMode::set_with(slave_2.as_fd(), key).expect("second");
+        let prompt_1 = TerminalMode::set_with(&registry, slave_1.as_fd(), 7).expect("first");
+        let prompt_2 = TerminalMode::set_with(&registry, slave_2.as_fd(), 7).expect("second");
         assert!(!echoing(&master_1), "echo is off on the first terminal");
         assert!(!echoing(&master_2), "echo is off on the second terminal");
         assert!(!blocking(&slave_1) && !blocking(&slave_2));
@@ -666,11 +683,15 @@ mod tests {
             !echoing(&master_1) && !echoing(&master_2),
             "echo stays off while a prompt is still on a terminal of that number"
         );
+        assert!(
+            blocking(if first_ends_first { &slave_1 } else { &slave_2 }),
+            "the description of the prompt that ended is blocking again at once"
+        );
         drop(last);
         assert_eq!(modes(&master_1), before_1);
         assert_eq!(modes(&master_2), before_2);
         assert!(blocking(&slave_1) && blocking(&slave_2));
-        assert!(!active().contains_key(&key));
+        assert!(registry.groups().is_empty());
     }
 
     #[test]
@@ -683,9 +704,29 @@ mod tests {
         two_terminals_of_one_number(false);
     }
 
+    /// What someone sets on a terminal while its echo is held off survives
+    /// the restore: only echo is turned back on.
+    #[test]
+    fn a_late_restore_turns_only_echo_back_on() {
+        let registry = Registry::new(MAX_HELD);
+        let (master_1, slave_1) = pty();
+        let (_master_2, slave_2) = pty();
+        let first = TerminalMode::set_with(&registry, slave_1.as_fd(), 7).expect("first");
+        let second = TerminalMode::set_with(&registry, slave_2.as_fd(), 7).expect("second");
+        drop(first);
+        mark(&master_1, true);
+        let marked = modes(&master_1).0;
+
+        drop(second);
+
+        let (input, local) = modes(&master_1);
+        assert_eq!(input, marked, "a mode set meanwhile is kept");
+        assert!(local.contains(LocalModes::ECHO), "echo is back");
+    }
+
     /// One terminal reached through `/dev/tty` and through its pts node: one
-    /// shared entry, echo off until the last prompt ends, and both
-    /// descriptors blocking again.
+    /// count, echo off until the last prompt ends, and each description
+    /// blocking again when its own prompt ends.
     #[test]
     fn a_dev_tty_open_and_a_pts_node_open_of_one_terminal_share_their_prompts() {
         let (master, slave) = pty();
@@ -706,6 +747,7 @@ mod tests {
 
         drop(first);
         assert!(!echoing(&master), "echo stays off for the prompt still up");
+        assert!(blocking(through_dev_tty) && !blocking(through_node));
         drop(second);
         assert_eq!(modes(&master), before);
         assert!(blocking(through_dev_tty) && blocking(through_node));
@@ -715,14 +757,16 @@ mod tests {
     /// nothing is put back that the prompt did not take.
     #[test]
     fn a_terminal_that_was_not_echoing_is_left_that_way() {
+        let registry = Registry::new(MAX_HELD);
         let (master, slave) = pty();
         let mut quiet = tcgetattr(&master).expect("tcgetattr");
         quiet.local_modes.remove(LocalModes::ECHO);
         tcsetattr(&master, OptionalActions::Now, &quiet).expect("tcsetattr");
         let before = modes(&master);
 
-        let prompt = TerminalMode::set(slave.as_fd()).expect("prompt");
+        let prompt = TerminalMode::set_with(&registry, slave.as_fd(), 7).expect("prompt");
         assert!(!blocking(&slave));
+        assert_eq!(held(&registry), 0, "nothing to turn echo back on");
         drop(prompt);
 
         assert_eq!(modes(&master), before);
@@ -734,12 +778,49 @@ mod tests {
     /// and ending the prompt still clears its entry.
     #[test]
     fn a_terminal_that_hung_up_is_not_a_problem_for_the_restore() {
+        let registry = Registry::new(MAX_HELD);
         let (master, slave) = pty();
-        let key = terminal_id(slave.as_fd()).expect("id");
-        let prompt = TerminalMode::set(slave.as_fd()).expect("prompt");
+        let prompt = TerminalMode::set_with(&registry, slave.as_fd(), 7).expect("prompt");
         drop(master);
         drop(prompt);
-        assert!(!active().contains_key(&key));
+        assert!(registry.groups().is_empty());
+    }
+
+    /// While one prompt stays up on a device number, prompts that come and go
+    /// on other terminals of that number leave their duplicated descriptors
+    /// behind until it ends, up to a limit: past it a prompt that would turn
+    /// echo off is refused and its terminal is left alone, and what was held
+    /// is released when the last prompt ends.
+    #[test]
+    fn the_descriptors_held_for_a_device_number_are_bounded() {
+        const MAX: usize = 4;
+        let registry = Registry::new(MAX);
+        let (holder_master, holder_slave) = pty();
+        let holder = TerminalMode::set_with(&registry, holder_slave.as_fd(), 7).expect("holder");
+        let mut others = Vec::new();
+        for _ in 1..MAX {
+            let (master, slave) = pty();
+            TerminalMode::set_with(&registry, slave.as_fd(), 7).expect("a prompt that ends");
+            others.push((master, slave));
+        }
+        assert_eq!(held(&registry), MAX);
+
+        let (master, slave) = pty();
+        assert!(TerminalMode::set_with(&registry, slave.as_fd(), 7).is_err());
+        assert!(echoing(&master) && blocking(&slave), "left alone");
+        assert_eq!(held(&registry), MAX);
+        // A terminal that is not echoing needs nothing held.
+        let mut quiet = tcgetattr(&master).expect("tcgetattr");
+        quiet.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(&master, OptionalActions::Now, &quiet).expect("tcsetattr");
+        drop(TerminalMode::set_with(&registry, slave.as_fd(), 7).expect("nothing to hold"));
+
+        assert!(!echoing(&holder_master));
+        drop(holder);
+        assert_eq!(held(&registry), 0);
+        assert!(registry.groups().is_empty());
+        assert!(echoing(&holder_master));
+        assert!(others.iter().all(|(master, _)| echoing(master)));
     }
 
     #[test]

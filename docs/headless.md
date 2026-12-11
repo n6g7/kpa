@@ -126,30 +126,44 @@ behaves like a screen prompt:
 
 The daemon never blocks on a terminal it doesn't own: it writes without
 blocking, and every wait ends at the deadline, on a lock, when the
-connection closes and when the terminal hangs up, with the modes put back on
-each of those paths.
+connection closes and when the terminal hangs up, with what the prompt
+changed put back on each of those paths.
 
-Each prompt looks at the descriptor it was passed. If echo is on, it turns
-it off and keeps what the terminal had, with a duplicate of the
-descriptor to put it back through; if echo is already off, because another
-prompt on the same terminal turned it off or because the user did, it keeps
-nothing and puts nothing back. So two prompts can be on one terminal at
-once, when two unlocks passed the same one (the same descriptor, two opens
-of `/dev/tty`, or one of `/dev/tty` and one of the terminal's own node):
-echo goes off with the first and comes back, as it was, only when the last
-one ends, and a terminal that was not echoing before any prompt is left not
-echoing. Prompts on two different terminals each turn their own terminal's
-echo off, and each terminal gets back its own modes, written through a
-descriptor of that terminal.
+Each prompt looks at the descriptor it was passed and changes only what is
+not as it needs. If echo is on, it turns it off. If the open file
+description is blocking, it makes it non-blocking, and puts it back through
+its own descriptor when it ends: the flag belongs to the description, not to
+the terminal. Echo belongs to the terminal, which other prompts may be on, so
+a prompt that turned it off keeps a duplicate of its descriptor, and echo is
+turned back on, and only echo, once the last prompt on the terminal has
+ended. A prompt that finds echo already off, because another prompt on the
+same terminal turned it off or because the user did, keeps nothing and turns
+nothing on. So two prompts can be on one terminal at once, when two unlocks
+passed the same one (the same descriptor, two opens of `/dev/tty`, or one of
+`/dev/tty` and one of the terminal's own node): echo goes off with the first
+and comes back only when the last one ends, and a terminal that was not
+echoing before any prompt is left not echoing. Prompts on two different
+terminals each turn their own terminal's echo off, and each terminal's echo
+is turned back on through a descriptor of that terminal.
 
 The daemon counts prompts per device number of the terminal (`TIOCGDEV`, which
 gives a descriptor opened on `/dev/tty` its terminal's real device, where
 `fstat` gives every one `/dev/tty`'s). A device number does not identify a
 terminal: a requester in another pty file system, such as a container's, can
 pass a terminal that has the same number as another's. Such terminals are
-each protected the same way, and they get their modes back together, when the
-last prompt on either ends. The duplicates of their descriptors stay open
-until then, for at most as long as the longest of the prompts' deadlines.
+each protected the same way: each has echo off while a prompt is on it. The
+price is that echo comes back on all of them together, when the last prompt
+on any of them ends, and not when the prompt on that terminal ends. That can
+be as late as the other prompts' deadlines (`password_prompt_timeout`), or as
+long as new prompts keep arriving on the number, and it turns echo on under a
+program that turned it off on the terminal in the meantime. What was changed
+on the terminal in the meantime besides echo is kept.
+
+The duplicated descriptors stay open until then, so the daemon holds at most
+64 of them at once, as many as it has connections. A prompt that would turn
+echo off while that many are held is refused, as an `io` error, and its
+terminal is left as it was; one on a terminal that is not echoing needs
+nothing held and is not refused.
 
 **Interrupts.** While the daemon reads, `^C`, `^Z` and a terminal hang-up
 reach the CLI, not the daemon. The CLI doesn't exit at once. It shuts the
