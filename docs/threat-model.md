@@ -105,7 +105,7 @@ graph LR
 | ID  | Asset                                                                           | Sensitivity |
 | --- | ------------------------------------------------------------------------------- | ----------- |
 | A-1 | Credentials: master password, keyfile contents, anything password-equivalent (e.g. derived keys) | Highest |
-| A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries | High |
+| A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries. What a request carries is not A-2, even where it equals one of these, such as a credential id on a passkey request's allow list (§ 9) | High |
 | A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. kpa's config `name` labels are not A-3 | Medium |
 | A-4 | Integrity of the `.kdbx` and keyfile on disk, and of their directories          | High        |
 | A-5 | The user's clipboard contents that kpa didn't put there                         | Low         |
@@ -500,7 +500,10 @@ for a channel and G-4 for anything persistent:
   place before the database is dropped, which every lock, every unlock thrown
   away and every reload does. Old versions of entries are the exception: the
   `keepass` crate gives no mutable access to an entry's history. A-1 is not
-  held that long: kpa's copies go once the key is derived. (Copies inside
+  held that long: kpa's copies go once the key is derived. What a request
+  carries is request content, not a copy kpa made, even where it equals a
+  vault value: a passkey request's allow list holds the credential ids the
+  site sent, and kpa does not wipe a request's buffers. (Copies inside
   dependencies: NG-4.)
 - **G-7 Clipboard hygiene.** Every copy carries the
   `x-kde-passwordManagerHint: secret` tag; expiry never clears a clipboard
@@ -597,7 +600,9 @@ for a channel and G-4 for anything persistent:
      connection is bound to.
 - **G-14 Forwarded signatures are confined.**
   1. A connection whose first session-bind claims forwarding is forwarded,
-     whether or not that bind verifies, and no later bind makes it local.
+     whether or not that bind verifies or its host key decodes, and no later
+     bind makes it local. A claim is a message that decodes as a session-bind
+     with `is_forwarding` set, whatever its host key blob holds.
   2. A key with `forwarded = false` is never listed or used over a
      forwarded connection. The others are listed, by public key and name.
   3. They sign SSH logins only, for a session the destination has bound,
@@ -662,7 +667,7 @@ for a channel and G-4 for anything persistent:
      the tab's URL, never the page's word. Where the browser names
      documents (Chromium 106 and later, Firefox 153 and later), a tab that
      has moved on to another origin since the logins were listed gets
-     nothing.
+     nothing written into it (T-26).
   4. An entry is offered, and filled from the page's list, only for the
      pages its URLs name: the
      page's host is the URL's host or a subdomain of it on a label
@@ -908,9 +913,11 @@ getters that copy a protected value into an unprotected type, kpa's own
 use of `keepass` types whose `Clone`, `Debug` or `Serialize` expose
 protected values, and a private key or the attachment it came from copied
 into a buffer nobody wipes. Residual: the values of old versions of
-entries, which stay as they were until the allocator reuses them; copies
-inside `keepass` and `ssh-key`, and what they leave on a thread's stack
-(NG-4).
+entries, which stay as they were until the allocator reuses them; what a
+request carries, which is request content and not a copy kpa made, even where
+it equals a vault value (a passkey request's allow list holds the credential
+ids the site sent), and whose buffers kpa does not wipe; copies inside
+`keepass` and `ssh-key`, and what they leave on a thread's stack (NG-4).
 
 **T-10 · Spoofed D-Bus input** (S, D) — ACT-1, ACT-6 · TB-6 · A-2, A-3 → G-5, G-12  
 Response: logind's signals are accepted only from the unique name that owns
@@ -1192,7 +1199,9 @@ forwarding host and the destination, asked on this machine's screen;
 of it rests on the user's `ssh` marking a connection it opens for a
 forwarded channel before the remote side can send on it (ASM-8); a first
 bind that claims forwarding marks the connection even if it fails to
-verify. The forwarding session is that first bind's session identifier,
+verify or its host key can't be decoded, and a connection whose forwarding
+host's key kpa cannot read signs nothing and lists no key with
+`forwarded = false`. The forwarding session is that first bind's session identifier,
 so a remote host cannot put its requests under another session's
 approval. In scope: signing over a forwarded connection without a
 matching approval; forwarded signing of non-login data, of a login for a
@@ -1331,8 +1340,9 @@ prompt's message and data, or, for a request kept pending, what
   not that the session is with that key's holder, so on a forwarded
   connection a login is signed only as a
   `publickey-hostbound-v00@openssh.com` request whose host key is the
-  destination: a server accepts it only if that is its own host key. The
-  forwarding host is the first
+  destination, and on a bound connection a hostbound login must name the
+  destination's host key too: a server accepts it only if that is its own
+  host key. The forwarding host is the first
   bind's, sent by the local `ssh`. Neither is taken from what the request
   says.
 - A host is shown by a name only where the `known_hosts` files vouch for
@@ -1401,6 +1411,12 @@ continues the sentence. Residual:
 - An account's name is the vault author's word (T-13): it can imitate
   another account's, and the prompt shows a passkey's name, not which of
   two entries it is.
+- A bind proves that its sender holds the host key and signed the session
+  identifier, not that the session is with that key's holder, and a plain
+  `publickey` login names no host. So same-uid code that binds a key of its
+  own to the session of a real connection to another server can have that
+  login signed under a prompt, and an approval, that name its own key. That is
+  accepted on T-18's terms.
 
 **T-26 · A page reads or steers what the extension fills or sends** (I, S, E) — ACT-13 · TB-10 · A-2, A-3 → G-16
 Response: nothing of the extension is in a page until the popup is opened
@@ -1429,8 +1445,12 @@ field that is still in the page, still passes the visibility check and is
 in a document of the matched origin, and never submits (the field written
 last keeps the focus, for the user's Enter). Only the top frame
 and the frames of its own origin are read. The values go to the document
-the logins were listed for: both injections name its `documentId`, so an
-injection into another document is refused. Residual: the page can see
+the logins were listed for: both injections name its `documentId`. Firefox
+refuses an injection pinned to a replaced document. Chromium refuses one after
+a reload and delivers it to the replacing document after a navigation to
+another origin or another page, or after history back and forward. The
+extension checks the document the first injection, which carries no values,
+landed in, and sends no values unless it is the listed one. Residual: the page can see
 the highlight, so it can tell the popup is open on its tab, and it can
 remove it; with the badge on, it can make the extension ask kpa about its
 own origin, at most about twice a second, by adding and removing a login
@@ -1449,8 +1469,11 @@ read every field it is given, whichever kpa chose; on Firefox 140 to 152, which
 name no document, a check of the page's origin before the write narrows the
 window in which a tab moves to another origin without closing it, and what
 reaches the other origin is in the extension's isolated world, where the fill
-script finds none of its fields and writes nothing. What a page does with a
-value once it is filled in is NG-5. In scope: a page, frame or script that
+script finds none of its fields and writes nothing. On Chromium, a page that
+navigates between the two injections, and can lengthen that time, gets the
+values into its document's isolated world, where nothing is written and the
+page's scripts cannot read them. What a page does with a value once it is
+filled in is NG-5. In scope: a page, frame or script that
 learns the extension is installed before the popup is opened, with neither the
 badge nor passkeys on, or, with the badge on, from the content script; that
 starts a fill or reads a login before a pick; that, with passkeys on, reaches
@@ -1458,9 +1481,9 @@ kpa by anything but a passkey request its own origin could make, makes the
 extension send kpa an origin that isn't the browser's report, or reads the
 origin or an account name out of the events it can see; that reads values out of
 the fill script's world; a value written into a field the user couldn't see or
-the popup didn't show, or into a frame of another origin; a value that reaches a
-document of another origin than the one listed, on a browser that names
-documents; a form that is submitted.
+the popup didn't show, or into a frame of another origin; a value written into
+a document of another origin than the one listed, or, on Firefox 153 and
+later, that reaches one; a form that is submitted.
 
 **T-27 · A login is offered to the wrong site** (S, I) — ACT-4, ACT-13 · TB-9, TB-10 · A-2 → G-16, G-3
 Response: one matching rule, in kpa and nowhere else. An entry's URLs, from
@@ -1700,7 +1723,8 @@ Severity follows the asset and the actor's reach, not CVSS:
   an assertion: one made wrongly is G-17's, at High.
 
 Request content that is no asset (a page's origin, a passkey request's
-site, a typed search query, a uuid) gives a finding no severity above Low.
+site and the credential ids on its allow list, a typed search query, a uuid)
+gives a finding no severity above Low.
 
 How likely the conditions are does not move the level: a finding that
 needs rare ones says so and keeps its severity.
