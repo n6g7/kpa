@@ -6,7 +6,6 @@
 use std::fmt;
 
 use base64::Engine as _;
-use base64::display::Base64Display;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -461,14 +460,25 @@ impl Serialize for Response {
     }
 }
 
-/// Bytes as the base64url text of a sign-in's secret parts, encoded straight
-/// into the writer: no `String` of the text is made, so none is freed holding
-/// it.
+/// Bytes as the base64url text of a sign-in's secret parts. The text is made
+/// once, into a buffer sized to it that is wiped when dropped: `encode_slice`
+/// writes into the buffer itself, where `encode` makes a `String` that is freed
+/// unwiped, and `encode_string` and `Base64Display` write through a 1 KiB
+/// buffer on the stack, which keeps the text of the last part after they
+/// return.
 struct WireBase64Url<'a>(&'a [u8]);
 
 impl Serialize for WireBase64Url<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&Base64Display::new(self.0, &URL_SAFE_NO_PAD))
+        use serde::ser::Error;
+
+        let len =
+            base64::encoded_len(self.0.len(), false).ok_or_else(|| S::Error::custom("too long"))?;
+        let mut text = Zeroizing::new(vec![0; len]);
+        let written = URL_SAFE_NO_PAD
+            .encode_slice(self.0, &mut text)
+            .map_err(S::Error::custom)?;
+        serializer.serialize_str(std::str::from_utf8(&text[..written]).map_err(S::Error::custom)?)
     }
 }
 
