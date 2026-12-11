@@ -10,13 +10,13 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, poll};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl, fstat};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
@@ -135,9 +135,26 @@ struct TerminalMode<'a> {
     key: TerminalId,
 }
 
-/// Which terminal: the device a descriptor refers to, however many times it
-/// was opened or duplicated.
-type TerminalId = (u64, u64);
+/// Which terminal: its device number, however many times or through whatever
+/// node it was opened or duplicated.
+type TerminalId = u64;
+
+/// Which terminal `tty` is.
+///
+/// Not the `st_rdev` of the descriptor: every descriptor opened on
+/// `/dev/tty`, as `kpa unlock` opens its own, has the same one whichever
+/// terminal it is the controlling terminal of. `TIOCGDEV` asks the terminal
+/// for its real device.
+fn terminal_id(tty: BorrowedFd<'_>) -> io::Result<TerminalId> {
+    let mut device: libc::c_uint = 0;
+    // SAFETY: `TIOCGDEV` writes one `unsigned int` through the pointer, which
+    // is `device`, a live one. The descriptor is borrowed, so it is open.
+    let rc = unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCGDEV, &mut device) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(TerminalId::from(device))
+}
 
 /// What the first prompt on a terminal found, and how many prompts are on it.
 struct Saved {
@@ -157,8 +174,7 @@ fn active() -> MutexGuard<'static, BTreeMap<TerminalId, Saved>> {
 
 impl<'a> TerminalMode<'a> {
     fn set(tty: BorrowedFd<'a>) -> io::Result<TerminalMode<'a>> {
-        let stat = fstat(tty)?;
-        let key = (stat.st_dev, stat.st_rdev);
+        let key = terminal_id(tty)?;
         let flags = fcntl_getfl(tty)?;
         {
             let mut active = active();
@@ -346,7 +362,8 @@ mod tests {
     use super::super::{Prompt, PromptQueue};
     use super::*;
     use crate::cancel::CancelSource;
-    use crate::prompt::testing::{echoing, pty, question, read_until};
+    use crate::prompt::testing::{ClientTty, echoing, pty, question, read_until};
+    use rustix::fs::fstat;
 
     const MESSAGE: &str = "Unlock personal";
 
@@ -452,6 +469,84 @@ mod tests {
         });
 
         assert!(echoing(&master), "echo is back once both have ended");
+    }
+
+    /// Two prompts on two terminals, each passed as a descriptor opened on
+    /// `/dev/tty` from a session of its own, as `kpa unlock` passes its
+    /// terminal. Both descriptors have the same `st_rdev`, so only the
+    /// terminal's own device tells them apart. Echo is off on both while both
+    /// wait, and each terminal has its own modes back when its own prompt
+    /// ends, whichever ends first.
+    fn two_terminals_through_dev_tty(first_ends_first: bool) {
+        let (mut master_1, slave_1) = pty();
+        let (mut master_2, slave_2) = pty();
+        let client_1 = ClientTty::start(slave_1);
+        let client_2 = ClientTty::start(slave_2);
+        assert_eq!(
+            fstat(&client_1.fd).expect("fstat").st_rdev,
+            fstat(&client_2.fd).expect("fstat").st_rdev,
+            "descriptors opened on /dev/tty look the same to fstat"
+        );
+        let (leaves_1, connection_1) = UnixStream::pair().expect("connection");
+        let (leaves_2, connection_2) = UnixStream::pair().expect("connection");
+        let prompt_1 = SecretTerminal::new(
+            Terminal::new(client_1.fd.try_clone().expect("dup"), &connection_1).expect("terminal"),
+        );
+        let prompt_2 = SecretTerminal::new(
+            Terminal::new(client_2.fd.try_clone().expect("dup"), &connection_2).expect("terminal"),
+        );
+        let source = CancelSource::new();
+        let token = source.token();
+        // So that a failed assertion ends the prompts instead of hanging.
+        let deadline = Some(Instant::now() + Duration::from_secs(10));
+        assert!(echoing(&master_1) && echoing(&master_2));
+
+        std::thread::scope(|scope| {
+            let asking_1 = scope.spawn(|| prompt_1.show(&question("First"), deadline, &token));
+            read_until(&mut master_1, "First: ");
+            let asking_2 = scope.spawn(|| prompt_2.show(&question("Second"), deadline, &token));
+            read_until(&mut master_2, "Second: ");
+            assert!(!echoing(&master_1), "echo is off on the first terminal");
+            assert!(!echoing(&master_2), "echo is off on the second terminal");
+
+            let (leaves, asking, ended, other) = if first_ends_first {
+                (&leaves_1, asking_1, &master_1, (&master_2, asking_2))
+            } else {
+                (&leaves_2, asking_2, &master_2, (&master_1, asking_1))
+            };
+            leaves.shutdown(Shutdown::Write).expect("shutdown");
+            let outcome = asking.join().expect("prompt thread");
+            assert!(
+                matches!(outcome, Ok(PromptOutcome::Cancelled)),
+                "{outcome:?}"
+            );
+            assert!(echoing(ended), "echo is back on the terminal that ended");
+            assert!(!echoing(other.0), "echo stays off on the other terminal");
+
+            let (leaves, ended) = if first_ends_first {
+                (&leaves_2, &master_2)
+            } else {
+                (&leaves_1, &master_1)
+            };
+            leaves.shutdown(Shutdown::Write).expect("shutdown");
+            let outcome = other.1.join().expect("prompt thread");
+            assert!(
+                matches!(outcome, Ok(PromptOutcome::Cancelled)),
+                "{outcome:?}"
+            );
+            assert!(echoing(ended), "echo is back on the other terminal");
+        });
+        assert!(echoing(&master_1) && echoing(&master_2));
+    }
+
+    #[test]
+    fn prompts_on_two_terminals_each_keep_their_own_modes_first_ending_first() {
+        two_terminals_through_dev_tty(true);
+    }
+
+    #[test]
+    fn prompts_on_two_terminals_each_keep_their_own_modes_second_ending_first() {
+        two_terminals_through_dev_tty(false);
     }
 
     #[test]

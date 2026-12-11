@@ -130,7 +130,12 @@ connection closes and when the terminal hangs up, with the modes put back on
 each of those paths. Two prompts can be on one terminal at once, when two
 unlocks passed the same one: the modes belong to the terminal, so echo goes
 off with the first prompt and comes back, as it was, only when the last one
-on that terminal ends.
+on that terminal ends. Prompts on two different terminals are independent:
+each terminal has echo off while a prompt is on it and gets back its own
+modes when its own last prompt ends, whichever terminal's prompt ends first.
+The daemon tells terminals apart by the terminal's own device, not by the
+node the passed descriptor was opened through: every descriptor opened on
+`/dev/tty`, as `kpa unlock` opens its own, looks alike to `fstat`.
 
 **Interrupts.** While the daemon reads, `^C`, `^Z` and a terminal hang-up
 reach the CLI, not the daemon. The CLI doesn't exit at once. It shuts the

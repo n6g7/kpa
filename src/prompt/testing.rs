@@ -2,12 +2,15 @@
 //! message, and a pseudo-terminal for what asks on one.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::fd::OwnedFd;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, open};
+use rustix::process::{Pid, PidfdFlags, PidfdGetfdFlags, pidfd_getfd, pidfd_open};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{LocalModes, tcgetattr};
 
@@ -33,6 +36,60 @@ pub(crate) fn pty() -> (File, OwnedFd) {
     )
     .expect("open the slave");
     (File::from(master), slave)
+}
+
+/// A descriptor opened on `/dev/tty` by a process whose controlling terminal
+/// is a pty's slave, as `kpa unlock` opens the terminal it passes. The
+/// process leads a session of its own and lives as long as this does.
+pub(crate) struct ClientTty {
+    process: Child,
+    /// The process's own open file description of `/dev/tty`, duplicated into
+    /// this process as passing it on a socket would.
+    pub(crate) fd: OwnedFd,
+}
+
+impl ClientTty {
+    /// Starts the client of `slave`.
+    pub(crate) fn start(slave: OwnedFd) -> ClientTty {
+        let mut command = Command::new("sleep");
+        command
+            .arg("600")
+            .stdin(Stdio::from(slave))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: only async-signal-safe calls run between `fork` and `exec`:
+        // `setsid`, `ioctl`, `open`, `dup2` and `close`. Standard input is
+        // the slave, which becomes the controlling terminal of the new
+        // session, so `/dev/tty` opens to it. That descriptor replaces
+        // standard input.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                let tty = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR);
+                if tty == -1 || libc::dup2(tty, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                if tty != 0 {
+                    libc::close(tty);
+                }
+                Ok(())
+            });
+        }
+        let process = command.spawn().expect("start the client");
+        let pid = Pid::from_raw(process.id().try_into().expect("pid")).expect("pid");
+        let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+        let fd = pidfd_getfd(&pidfd, 0, PidfdGetfdFlags::empty()).expect("pidfd_getfd");
+        ClientTty { process, fd }
+    }
+}
+
+impl Drop for ClientTty {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
 }
 
 /// Whether the terminal echoes what is typed, as its master end sees it.
