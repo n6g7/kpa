@@ -38,7 +38,7 @@ pub enum Refusal {
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("forwarded login is not hostbound")]
     ForwardedNotHostbound,
-    /// A forwarded login's own host key isn't the connection's destination
+    /// A hostbound login's own host key isn't the connection's destination
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("login host key is not the destination")]
     HostKeyMismatch,
@@ -94,10 +94,19 @@ pub fn authorize_sign(
             }));
         }
         ConnectionClass::LocalBound { dest } => {
-            if let Purpose::Login(login) = purpose
-                && Some(login.session_id.as_slice()) != login_session_id
-            {
-                return Err(Refusal::SessionMismatch);
+            if let Purpose::Login(login) = purpose {
+                if Some(login.session_id.as_slice()) != login_session_id {
+                    return Err(Refusal::SessionMismatch);
+                }
+                // The prompt and the approval name the destination, so a
+                // hostbound login, which a server accepts only if the host
+                // key in it is its own, has to name that one. A plain login
+                // names no host.
+                if let Some(hostkey) = &login.hostbound_hostkey
+                    && plain_key(hostkey) != dest.key()
+                {
+                    return Err(Refusal::HostKeyMismatch);
+                }
             }
             Scope::local(key, Some(dest.key()))
         }
@@ -238,6 +247,37 @@ mod tests {
         assert_eq!(
             authorize_sign(&key, &bound(), &login(b"sid"), None),
             Err(Refusal::SessionMismatch)
+        );
+    }
+
+    /// A hostbound login on a bound connection must name the bound host key:
+    /// the prompt and the approval name the destination, and a server
+    /// accepts the signature only if the host key in it is its own. A plain
+    /// login names no host, and an unbound connection has no destination to
+    /// compare.
+    #[test]
+    fn s1_a_hostbound_login_on_a_bound_connection_must_name_the_destination() {
+        let key = key(Confirm::Once);
+        assert_eq!(
+            authorize_sign(&key, &bound(), &hostbound(b"sid", 7), Some(b"sid")),
+            Err(Refusal::HostKeyMismatch)
+        );
+        assert_eq!(
+            authorize_sign(&key, &bound(), &hostbound(b"sid", 2), Some(b"sid")),
+            Ok(approval(&key, Some(&host_key(2)), true))
+        );
+        assert_eq!(
+            authorize_sign(&key, &bound(), &login(b"sid"), Some(b"sid")),
+            Ok(approval(&key, Some(&host_key(2)), true))
+        );
+        assert_eq!(
+            authorize_sign(
+                &key,
+                &ConnectionClass::LocalUnbound,
+                &hostbound(b"sid", 7),
+                None
+            ),
+            Ok(approval(&key, None, true))
         );
     }
 

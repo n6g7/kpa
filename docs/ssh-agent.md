@@ -323,7 +323,12 @@ Rules:
   forwarded key either. Current distributions ship newer, so this rarely
   bites.
 - **Local, bound**: an SSH login must match the last binding's session
-  identifier.
+  identifier, and a hostbound login must name the destination's host key,
+  as on a forwarded connection: the prompt and the approval name the
+  destination, and a server accepts a hostbound login only if the host key
+  in it is its own. A plain `publickey` login names no host and is not
+  compared. The check comes before any prompt, so a refused login raises
+  none and is not pending.
 - **Local, unbound**: any purpose. Git signing lives here.
 
 ### 6.4 Which keys
