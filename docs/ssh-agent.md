@@ -280,13 +280,17 @@ Each connection is classified as one of:
   session identifier. The **forwarding chain** is the forwarding host and
   the hosts of the verified forwarding bindings after it, in the order they
   arrived (a connection that only has the unverified forwarding claim has
-  the one host, and none if the claim's host key didn't decode). The destination is the non-forwarding binding, if the
-  remote `ssh` sent one.
+  the one host, and none if the claim's host key didn't decode). The
+  destination is the non-forwarding binding, if the remote `ssh` sent one.
 
 A first binding that claims `is_forwarding` marks the connection forwarded
-whether or not it verifies or its host key decodes, with that binding's host
-and session as the forwarding host and session, and no later binding,
-forwarding or not, can unmark it. A later binding that verifies is a hop
+whether or not it verifies, and whatever its host key blob holds, with that
+binding's host and session as the forwarding host and session, and no later
+binding, forwarding or not, can unmark it. A binding here is a message that
+decodes as a `session-bind@openssh.com` extension: its four fields, nothing
+after them. A message that doesn't decode as one is no binding at all (the
+agent answers `FAILURE`, as for any unsupported request), and it claims
+nothing. OpenSSH's `ssh` sends no such message. A later binding that verifies is a hop
 (forwarding) or the destination (not), whatever the first did. Failure
 always errs toward the strict side.
 

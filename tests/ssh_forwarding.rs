@@ -551,7 +551,8 @@ fn a_forwarded_connection_signs_only_logins_with_keys_allowed_on_it() {
 /// A host whose certificate for its own host key is one `ssh` accepts and
 /// kpa cannot read (a key ID that is not UTF-8) is still a forwarding host:
 /// the connection it forwards is held to the forwarded rules, so a key with
-/// `forwarded = false` is not listed and nothing is signed, whatever the data.
+/// `forwarded = false` is not listed and nothing is signed, whatever the data
+/// and whatever the login.
 #[test]
 fn a_forwarding_host_with_a_certificate_kpa_cannot_read_is_still_forwarding() {
     let ecdsa = common::ssh_fixture_fingerprint("Ecdsa");
@@ -598,7 +599,37 @@ fn a_forwarding_host_with_a_certificate_kpa_cannot_read_is_still_forwarding() {
         assert!(!sign.status.success(), "{title}: {}", output_text(&sign));
     }
     assert!(!data.with_extension("sig").exists());
+
+    // Nor is a login signed, with a key allowed on forwarded connections, from
+    // that host to another `sshd`: refused without asking.
+    let login = rig.forwarded_to(host.port, &rig.second_hop("Ed25519"));
+    assert!(!login.status.success(), "{}", output_text(&login));
     assert_eq!(rig.confirmations(), Vec::<String>::new());
+}
+
+/// The login the test above has refused, the same way through a forwarding
+/// host whose certificate kpa reads, asks about the forwarding host and signs.
+#[test]
+fn the_same_login_through_a_forwarding_host_with_a_readable_certificate_signs() {
+    let Some(rig) = Rig::start("30m", "") else {
+        return;
+    };
+    let host = rig.start_certified_destination_with(false, OsStr::new("build-box"));
+
+    let login = rig.forwarded_to(host.port, &rig.second_hop("Ed25519"));
+
+    assert!(login.status.success(), "{}", output_text(&login));
+    let (via, dest) = (
+        format!("[127.0.0.1]:{}", host.port),
+        format!("[127.0.0.1]:{}", rig.sshd.port),
+    );
+    assert_eq!(
+        rig.confirmations(),
+        [format!(
+            "Approve use of key \"Ed25519\" on {via} to log in to {}@{dest}?",
+            rig.user
+        )]
+    );
 }
 
 /// A destination that presents a host certificate is bound by the key the

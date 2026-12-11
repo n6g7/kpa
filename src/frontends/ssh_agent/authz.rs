@@ -24,7 +24,7 @@ pub enum Refusal {
     /// A forwarded connection whose forwarding host's key kpa could not
     /// read: nothing names the host an approval would be for
     /// (`docs/ssh-agent.md` § 6.2).
-    #[error("forwarded connection whose forwarding host key is unreadable")]
+    #[error("forwarding host's key (or certificate) is one kpa cannot read")]
     UnreadableForwardingHost,
     /// A forwarded connection signs SSH logins only
     /// (`docs/ssh-agent.md` § 6.3).

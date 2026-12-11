@@ -20,16 +20,19 @@
 //! - Once a binding for authentication (not forwarding) is recorded, no
 //!   later binding — forwarding or not — is accepted.
 //! - *kpa's addition*: a first binding attempt that claims `is_forwarding`
-//!   marks the connection forwarded whether or not it verifies or its host
-//!   key decodes. OpenSSH's own agent simply refuses such a message and
-//!   forgets it; kpa can't afford to, since forwarded connections are held
-//!   to the stricter rules in § 6.3 and § 6.7 — a forged or unverifiable
-//!   first message must not be able to make those rules disappear by
-//!   failing to verify, and a host key `ssh-key` cannot read (OpenSSH
-//!   accepts host certificates it rejects) must not either. Nothing that
-//!   verifies afterwards, forwarding or not, unmarks the connection or
-//!   replaces the forwarding host and session the claim names: a verified
-//!   later binding is a hop (forwarding) or the destination (not).
+//!   marks the connection forwarded whether or not it verifies, and
+//!   whatever its host key blob holds. An attempt is a message that decodes
+//!   as a session-bind (`wire::decode_request`); one that doesn't is no
+//!   attempt and claims nothing. OpenSSH's own agent simply refuses such a
+//!   message and forgets it; kpa can't afford to, since forwarded
+//!   connections are held to the stricter rules in § 6.3 and § 6.7 — a
+//!   forged or unverifiable first message must not be able to make those
+//!   rules disappear by failing to verify, and a host key `ssh-key` cannot
+//!   read (OpenSSH accepts host certificates it rejects) must not either.
+//!   Nothing that verifies afterwards, forwarding or not, unmarks the
+//!   connection or replaces the forwarding host and session the claim
+//!   names: a verified later binding is a hop (forwarding) or the
+//!   destination (not).
 
 use signature::Verifier;
 use ssh_key::encoding::{Decode, Decoder};
@@ -150,13 +153,13 @@ pub enum ConnectionClass {
     /// further binding can follow it) binding's host.
     LocalBound { dest: BoundHost },
     /// The first binding attempt has `is_forwarding`, verified or not,
-    /// decoded or not. `host` is that attempt's host, if its host key blob
-    /// decoded (OpenSSH accepts host certificates `ssh-key` rejects, so a
-    /// host can present one kpa cannot read), and `session` its session
-    /// identifier; `onward` are the hosts of the verified forwarding bindings after it,
-    /// in the order they arrived, which the first host relayed on
-    /// (`docs/ssh-agent.md` § 6.7); `dest` is the non-forwarding binding, if
-    /// the remote `ssh` sent one.
+    /// whatever its host key blob holds. `host` is that attempt's host, if
+    /// its host key blob decoded (OpenSSH accepts host certificates
+    /// `ssh-key` rejects, so a host can present one kpa cannot read), and
+    /// `session` its session identifier; `onward` are the hosts of the
+    /// verified forwarding bindings after it, in the order they arrived,
+    /// which the first host relayed on (`docs/ssh-agent.md` § 6.7); `dest`
+    /// is the non-forwarding binding, if the remote `ssh` sent one.
     Forwarded {
         host: Option<BoundHost>,
         session: Vec<u8>,
