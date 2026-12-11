@@ -1300,7 +1300,10 @@ protected. A search is a read: it counts as no activity. The gate is
 `logins`'s.
 
 **`passkey_sign_in`** signs a page in to a site with a passkey a database
-holds (§ 7.5).
+holds (§ 7.5). Its answer is serialized into a zeroizing buffer, like
+`fill`'s. The credential id and the user handle in it are held in zeroizing
+buffers and encoded into that buffer directly, with no text of either made
+on the way, and are never shown by `Debug`.
 
 `fill` checks again that the entry is offered for the origin (§ 4.4), with
 the rule `logins` uses, or, with `from_search`, that it can be filled at
