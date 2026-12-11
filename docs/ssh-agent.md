@@ -280,15 +280,27 @@ Each connection is classified as one of:
   session identifier. The **forwarding chain** is the forwarding host and
   the hosts of the verified forwarding bindings after it, in the order they
   arrived (a connection that only has the unverified forwarding claim has
-  the one host). The destination is the non-forwarding binding, if the
-  remote `ssh` sent one.
+  the one host, and none if the claim's host key didn't decode). The
+  destination is the non-forwarding binding, if the remote `ssh` sent one.
 
-A first binding that fails verification but claims `is_forwarding` still
-marks the connection forwarded, with that binding's host and session as the
-forwarding host and session, and no later binding, forwarding or not, can
-unmark it. A later binding that verifies is a hop (forwarding) or the
-destination (not), whatever the first did. Failure always errs toward the
-strict side.
+A first binding that claims `is_forwarding` marks the connection forwarded
+whether or not it verifies, and whatever its host key blob holds, with that
+binding's host and session as the forwarding host and session, and no later
+binding, forwarding or not, can unmark it. A binding here is a message that
+decodes as a `session-bind@openssh.com` extension: its four fields, nothing
+after them. A message that doesn't decode as one is no binding at all (the
+agent answers `FAILURE`, as for any unsupported request), and it claims
+nothing. OpenSSH's `ssh` sends no such message. A later binding that verifies is a hop
+(forwarding) or the destination (not), whatever the first did. Failure
+always errs toward the strict side.
+
+A host key that doesn't decode comes from a host whose certificate kpa
+reads more strictly than OpenSSH does (a key ID or principal that isn't
+UTF-8, options out of order or repeated), and `ssh` accepts such a
+certificate for the host key of the server it connects to. The connection
+is forwarded and has no forwarding host to name: kpa signs nothing on it,
+as an approval is for a forwarding host's key, and lists no key with
+`forwarded = false`.
 
 Limit: forwarding that bypasses the OpenSSH client looks local. That covers
 an `ssh` older than 8.9, and tools that relay `SSH_AUTH_SOCK` themselves
@@ -310,7 +322,8 @@ kpa parses the data to be signed the way `ssh-agent`'s
 
 Rules:
 
-- **Forwarded**: SSH logins only. The session identifier must equal the
+- **Forwarded**: SSH logins only, and none on a connection with no
+  forwarding host (§ 6.2). The session identifier must equal the
   last binding's, and that binding must name a destination, and the login
   must be a hostbound one naming that destination's host key, so the
   signature is accepted only by the host the confirm prompt names. A bind

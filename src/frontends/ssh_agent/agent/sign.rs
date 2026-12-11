@@ -1234,7 +1234,7 @@ mod tests {
     /// key 9, bound to host key 8.
     fn forwarded(session: u8) -> ConnectionClass {
         ConnectionClass::Forwarded {
-            host: test_key(9).public_key().key_data().clone().into(),
+            host: Some(test_key(9).public_key().key_data().clone().into()),
             session: vec![session],
             onward: Vec::new(),
             dest: Some(test_key(8).public_key().key_data().clone().into()),
@@ -1344,7 +1344,7 @@ mod tests {
         )));
         assert!(!signed(&sign_as(&fx, &key, &forwarded(1))));
         let unbound = ConnectionClass::Forwarded {
-            host: test_key(9).public_key().key_data().clone().into(),
+            host: Some(test_key(9).public_key().key_data().clone().into()),
             session: vec![1],
             onward: Vec::new(),
             dest: None,
@@ -1646,7 +1646,7 @@ mod tests {
             sign_line("personal", None, &request, &Ok(Vec::new()))
         };
         let forwarded = |host: &PublicKey, dest: &PublicKey| ConnectionClass::Forwarded {
-            host: host.key_data().clone().into(),
+            host: Some(host.key_data().clone().into()),
             session: vec![1],
             onward: Vec::new(),
             dest: Some(dest.key_data().clone().into()),
