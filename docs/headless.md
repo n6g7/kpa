@@ -242,7 +242,9 @@ for a prompt on a terminal as for one on screen (§ 4).
   locker until the user returns.
 - **The requester leaving ends a terminal prompt.** A requester that closes
   its connection, or whose terminal hangs up, can't answer, so the prompt
-  ends as `prompt_cancelled` and the terminal is put back.
+  ends as `prompt_cancelled` and the terminal is put back. The prompts a
+  passkey sign-in raises on screen end when their requester leaves too
+  ([`browser.md`](./browser.md) § 7.3).
 - **No prompt on screen while the screen is known to be locked.** A locker
   that only sends the `Lock` signal never reports the unlock (ASM-7). Then
   kpa doesn't know the screen is locked, and the timeout bounds the cost.
