@@ -50,7 +50,9 @@ pub(super) struct Scanned {
     /// § 6.4), kept until lock. `ssh-key`'s private key types zeroize their
     /// secret material when they drop (Ed25519, ECDSA and RSA alike), and an
     /// RSA signature's per-signature `rsa::PrivateKey`, built from the key
-    /// for that one signature, zeroizes on drop too. The keys are boxed: an
+    /// for that one signature, zeroizes its own fields when it drops. The
+    /// temporaries `rsa` precomputes with are not wiped:
+    /// `docs/threat-model.md` NG-4 accepts them. The keys are boxed: an
     /// Ed25519 seed or an ECDSA scalar sits inline in a `PrivateKey`, and
     /// the map moves its entries without wiping the old table when it
     /// grows. A box moves as a pointer, and the key stays where it was
