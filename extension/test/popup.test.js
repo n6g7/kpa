@@ -465,6 +465,16 @@ for (const [answer, text] of [
   });
 }
 
+test('an answer that went well and names no fields left alone is no success', async () => {
+  for (const answer of [{ v: 3, ok: true }, { v: 3, ok: true, written: ['password'] }, { v: 3, ok: true, left: 'password' }]) {
+    const popup = await pickingPopup(TWO, ['username', 'password'], () => answer);
+    popup.press('Enter');
+    await settle();
+    assert.match(popup.status(), /couldn't write into this page/, JSON.stringify(answer));
+    assert.equal(popup.closed(), false);
+  }
+});
+
 test('a pick that throws is shown, and the next one still works', async () => {
   let first = true;
   const popup = await pickingPopup(TWO, ['username', 'password'], () => {

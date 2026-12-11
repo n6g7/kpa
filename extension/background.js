@@ -205,23 +205,63 @@ async function pageIsAt(tabId, origin) {
   return injection.result === origin;
 }
 
+// What an injection that failed says: both browsers report a script that threw
+// as a result with an `error`, not as a rejection.
+function injectionFailure(injection) {
+  const error = injection && injection.error;
+  const text = typeof error === 'string' ? error : error && error.message;
+  return failure('fill_failed', text || 'the script did not run');
+}
+
+// Whether an injection's result is what `kpaFill` answers.
+function isWritten(result) {
+  return Boolean(result) && Array.isArray(result.written) && Array.isArray(result.left);
+}
+
 // Writes the values into the page. The popup gets which kinds were written and
-// which left alone, never the values. The values are sent to the document the
-// logins were listed for: an injection into another document fails, so they
-// never reach another origin's process. Where the browser names no document,
-// the page's origin is checked first.
+// which left alone, never the values.
+//
+// The values are meant for the document the logins were listed for. Both
+// injections name it as their target, which Firefox honours: an injection into
+// a document the tab has replaced fails. Chromium refuses one after a reload
+// and delivers one after a navigation to another page, to another origin, or
+// through the history, to the document that replaced it. So the injection that
+// carries no values goes first and reports which document it landed in, and if
+// that isn't the listed one the values are never sent. What stays open is the
+// time from that injection's dispatch to the one that carries the values,
+// which a page that keeps its thread busy can lengthen: if the tab moves on in
+// it, the injection that carries the values reports the other document and the
+// answer is `origin_changed`, after the values have arrived there. Where the
+// browser names no document, the page's origin is checked first, in a script
+// of its own, which narrows the time in which the tab can move to another
+// origin before the values arrive, and doesn't close it.
+//
+// An answer is a failure unless the injection that carries the values came
+// back with what `kpaFill` returns.
 async function writeValues(tabId, origin, documentId, values) {
   const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
   try {
     if (!documentId && !(await pageIsAt(tabId, origin))) {
       return failure('origin_changed');
     }
-    await chrome.scripting.executeScript({ target, files: ['fill.js'] });
+    const [loaded] = await chrome.scripting.executeScript({ target, files: ['fill.js'] });
+    if (documentId && (!loaded || loaded.documentId !== documentId)) {
+      return failure('origin_changed');
+    }
+    if (!loaded || loaded.error) {
+      return injectionFailure(loaded);
+    }
     const [injection] = await chrome.scripting.executeScript({
       target,
       func: (input) => globalThis.kpaFill(input),
       args: [{ origin, values }],
     });
+    if (documentId && (!injection || injection.documentId !== documentId)) {
+      return failure('origin_changed');
+    }
+    if (!injection || injection.error || !isWritten(injection.result)) {
+      return injectionFailure(injection);
+    }
     return { v: PROTOCOL_VERSION, ok: true, ...injection.result };
   } catch (e) {
     // A tab that moved to another origin is the likely reason.
