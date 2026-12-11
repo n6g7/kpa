@@ -117,29 +117,44 @@ impl Backend<Zeroizing<String>> for SecretTerminal {
 }
 
 /// A terminal with its echo off, and reads and writes that never block, for
-/// as long as this lives. Dropping it puts back what the terminal had once no
-/// other prompt is on the terminal, on every way out of a prompt.
+/// as long as this lives. Dropping it puts back what this prompt changed, once
+/// no other prompt is on a terminal of the same device number, on every way
+/// out of a prompt.
 ///
 /// Non-blocking so that a terminal the requester has stopped (`^S`) or never
 /// reads from can't hold a write forever, and with it the unlock that is
 /// waiting on this prompt.
 ///
-/// The modes belong to the terminal, not to the prompt. Two prompts can be on
-/// one terminal at once (two unlocks passed the same one), and the second
-/// would save "echo off" as what to put back: the first to end would turn
-/// echo on under the other's password, and the last to end would leave it
-/// off. So the first prompt on a terminal saves its modes in [`ACTIVE`] and
-/// the last one puts them back.
-struct TerminalMode<'a> {
-    tty: BorrowedFd<'a>,
+/// Each prompt looks at its own descriptor and changes only what is not as it
+/// needs: echo on is turned off, a blocking description is made
+/// non-blocking. What it changes goes into [`ACTIVE`] with a duplicate of its
+/// descriptor, a [`Change`], to be put back through that descriptor. A prompt
+/// that finds echo already off, because another prompt on the same terminal
+/// turned it off or because the user did, records nothing for it and puts
+/// nothing back. So two prompts on one terminal (two unlocks passed the same
+/// one) keep echo off until the last ends, and the terminal gets back what the
+/// one that found it echoing saved, never what another prompt left.
+///
+/// Prompts are counted per device number, since a device number does not
+/// identify a terminal: two pty file systems (a container's, say) can each
+/// have a terminal of the same number, and no descriptor says which file
+/// system it is in. Two terminals with the same number each have a prompt
+/// that finds its own terminal's echo on, so each has echo off while it is
+/// read from, and each gets back its own modes through its own descriptor. The
+/// price is that they are put back together, when the last prompt on either
+/// ends.
+struct TerminalMode {
     key: TerminalId,
 }
 
-/// Which terminal: its device number, however many times or through whatever
-/// node it was opened or duplicated.
+/// A device number, as [`terminal_id`] reads it from a descriptor. Terminals
+/// opened through different nodes (`/dev/tty`, the pts node, a duplicate)
+/// have the same one. Two terminals in different pty file systems can also
+/// have the same one, so it groups the prompts that may be on one terminal
+/// and does not say they are.
 type TerminalId = u64;
 
-/// Which terminal `tty` is.
+/// The device number of the terminal `tty` is open on.
 ///
 /// Not the `st_rdev` of the descriptor: every descriptor opened on
 /// `/dev/tty`, as `kpa unlock` opens its own, has the same one whichever
@@ -156,64 +171,119 @@ fn terminal_id(tty: BorrowedFd<'_>) -> io::Result<TerminalId> {
     Ok(TerminalId::from(device))
 }
 
-/// What the first prompt on a terminal found, and how many prompts are on it.
-struct Saved {
-    prompts: usize,
-    modes: Termios,
-    flags: OFlags,
+/// What one prompt changed on its terminal, and how to put it back.
+struct Change {
+    /// A duplicate of the prompt's descriptor, close-on-exec so that a prompt
+    /// program never inherits it, of the same open file description. It
+    /// outlives the prompt, and so the request, until the last prompt on its
+    /// device number ends: at most as long as the longest of their deadlines.
+    tty: OwnedFd,
+    /// The modes before echo was turned off, if the prompt turned it off.
+    modes: Option<Termios>,
+    /// The description's flags before it was made non-blocking, if the prompt
+    /// did.
+    flags: Option<OFlags>,
 }
 
-/// The terminals with a prompt on them.
-static ACTIVE: Mutex<BTreeMap<TerminalId, Saved>> = Mutex::new(BTreeMap::new());
+impl Change {
+    /// Turns echo off if `modes` has it on, and makes the description
+    /// non-blocking if `flags` says it is not, recording each as it is done.
+    fn make(&mut self, modes: Termios, flags: OFlags) -> io::Result<()> {
+        if modes.local_modes.contains(LocalModes::ECHO) {
+            let mut quiet = modes.clone();
+            quiet.local_modes.remove(LocalModes::ECHO);
+            tcsetattr(&self.tty, OptionalActions::Now, &quiet)?;
+            self.modes = Some(modes);
+        }
+        if !flags.contains(OFlags::NONBLOCK) {
+            fcntl_setfl(&self.tty, flags | OFlags::NONBLOCK)?;
+            self.flags = Some(flags);
+        }
+        Ok(())
+    }
 
-fn active() -> MutexGuard<'static, BTreeMap<TerminalId, Saved>> {
+    /// Puts back what was changed. A terminal that has hung up refuses, and
+    /// there is nothing to protect on it then.
+    fn undo(self) {
+        if let Some(flags) = self.flags {
+            let _ = fcntl_setfl(&self.tty, flags);
+        }
+        if let Some(modes) = &self.modes {
+            let _ = tcsetattr(&self.tty, OptionalActions::Now, modes);
+        }
+    }
+}
+
+/// The prompts on terminals of one device number, and what they changed.
+#[derive(Default)]
+struct Prompts {
+    count: usize,
+    changes: Vec<Change>,
+}
+
+/// The device numbers with a prompt on them.
+static ACTIVE: Mutex<BTreeMap<TerminalId, Prompts>> = Mutex::new(BTreeMap::new());
+
+fn active() -> MutexGuard<'static, BTreeMap<TerminalId, Prompts>> {
     // The map is consistent between statements, so a panic while it was held
     // leaves it usable.
     ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<'a> TerminalMode<'a> {
-    fn set(tty: BorrowedFd<'a>) -> io::Result<TerminalMode<'a>> {
-        let key = terminal_id(tty)?;
-        let flags = fcntl_getfl(tty)?;
-        {
+impl TerminalMode {
+    fn set(tty: BorrowedFd<'_>) -> io::Result<TerminalMode> {
+        TerminalMode::set_with(tty, terminal_id(tty)?)
+    }
+
+    /// [`set`](TerminalMode::set) for a terminal of device number `key`.
+    fn set_with(tty: BorrowedFd<'_>, key: TerminalId) -> io::Result<TerminalMode> {
+        let taken = {
             let mut active = active();
-            match active.get_mut(&key) {
-                Some(saved) => saved.prompts += 1,
-                None => {
-                    let modes = tcgetattr(tty)?;
-                    let mut quiet = modes.clone();
-                    quiet.local_modes.remove(LocalModes::ECHO);
-                    tcsetattr(tty, OptionalActions::Now, &quiet)?;
-                    let saved = Saved {
-                        prompts: 1,
-                        modes,
-                        flags,
-                    };
-                    active.insert(key, saved);
-                }
-            }
-        }
-        // From here the guard puts the modes back, including when this fails.
-        let mode = TerminalMode { tty, key };
-        fcntl_setfl(tty, flags | OFlags::NONBLOCK)?;
+            let prompts = active.entry(key).or_default();
+            prompts.count += 1;
+            prompts.take_over(tty)
+        };
+        // From here the guard puts back what was changed, including when
+        // taking over failed part of the way.
+        let mode = TerminalMode { key };
+        taken?;
         Ok(mode)
     }
 }
 
-impl Drop for TerminalMode<'_> {
+impl Prompts {
+    fn take_over(&mut self, tty: BorrowedFd<'_>) -> io::Result<()> {
+        let modes = tcgetattr(tty)?;
+        let flags = fcntl_getfl(tty)?;
+        if !modes.local_modes.contains(LocalModes::ECHO) && flags.contains(OFlags::NONBLOCK) {
+            return Ok(());
+        }
+        let mut change = Change {
+            tty: tty.try_clone_to_owned()?,
+            modes: None,
+            flags: None,
+        };
+        let made = change.make(modes, flags);
+        self.changes.push(change);
+        made
+    }
+}
+
+impl Drop for TerminalMode {
     fn drop(&mut self) {
         let mut active = active();
-        let Some(saved) = active.get_mut(&self.key) else {
+        let Some(prompts) = active.get_mut(&self.key) else {
             return;
         };
-        saved.prompts -= 1;
-        if saved.prompts > 0 {
+        prompts.count -= 1;
+        if prompts.count > 0 {
             return;
         }
-        if let Some(saved) = active.remove(&self.key) {
-            let _ = fcntl_setfl(self.tty, saved.flags);
-            let _ = tcsetattr(self.tty, OptionalActions::Now, &saved.modes);
+        if let Some(prompts) = active.remove(&self.key) {
+            // The first change saved the most, so it goes back last.
+            for change in prompts.changes.into_iter().rev() {
+                change.undo();
+            }
         }
     }
 }
@@ -364,6 +434,7 @@ mod tests {
     use crate::cancel::CancelSource;
     use crate::prompt::testing::{ClientTty, echoing, pty, question, read_until};
     use rustix::fs::fstat;
+    use rustix::termios::InputModes;
 
     const MESSAGE: &str = "Unlock personal";
 
@@ -547,6 +618,128 @@ mod tests {
     #[test]
     fn prompts_on_two_terminals_each_keep_their_own_modes_second_ending_first() {
         two_terminals_through_dev_tty(false);
+    }
+
+    /// Makes `master`'s terminal differ from any other's in a mode no prompt
+    /// touches, so that putting back the wrong terminal's modes shows.
+    fn mark(master: &File, on: bool) {
+        let mut modes = tcgetattr(master).expect("tcgetattr");
+        modes.input_modes.set(InputModes::INPCK, on);
+        tcsetattr(master, OptionalActions::Now, &modes).expect("tcsetattr");
+    }
+
+    /// The modes a prompt may change or has to keep, as the master sees them.
+    fn modes(master: &File) -> (InputModes, LocalModes) {
+        let modes = tcgetattr(master).expect("tcgetattr");
+        (modes.input_modes, modes.local_modes)
+    }
+
+    fn blocking(tty: impl AsFd) -> bool {
+        !fcntl_getfl(tty).expect("flags").contains(OFlags::NONBLOCK)
+    }
+
+    /// Two terminals that report one device number, as two in different pty
+    /// file systems do: each has echo off while a prompt is on it, each has
+    /// its own modes back and neither is given the other's, and they are put
+    /// back together when the last prompt on either ends.
+    fn two_terminals_of_one_number(first_ends_first: bool) {
+        let (master_1, slave_1) = pty();
+        let (master_2, slave_2) = pty();
+        mark(&master_1, true);
+        mark(&master_2, false);
+        let (before_1, before_2) = (modes(&master_1), modes(&master_2));
+        let key = u64::MAX - u64::from(first_ends_first);
+
+        let prompt_1 = TerminalMode::set_with(slave_1.as_fd(), key).expect("first");
+        let prompt_2 = TerminalMode::set_with(slave_2.as_fd(), key).expect("second");
+        assert!(!echoing(&master_1), "echo is off on the first terminal");
+        assert!(!echoing(&master_2), "echo is off on the second terminal");
+        assert!(!blocking(&slave_1) && !blocking(&slave_2));
+
+        let (first, last) = if first_ends_first {
+            (prompt_1, prompt_2)
+        } else {
+            (prompt_2, prompt_1)
+        };
+        drop(first);
+        assert!(
+            !echoing(&master_1) && !echoing(&master_2),
+            "echo stays off while a prompt is still on a terminal of that number"
+        );
+        drop(last);
+        assert_eq!(modes(&master_1), before_1);
+        assert_eq!(modes(&master_2), before_2);
+        assert!(blocking(&slave_1) && blocking(&slave_2));
+        assert!(!active().contains_key(&key));
+    }
+
+    #[test]
+    fn terminals_of_one_device_number_each_get_their_own_modes_back_first_ending_first() {
+        two_terminals_of_one_number(true);
+    }
+
+    #[test]
+    fn terminals_of_one_device_number_each_get_their_own_modes_back_second_ending_first() {
+        two_terminals_of_one_number(false);
+    }
+
+    /// One terminal reached through `/dev/tty` and through its pts node: one
+    /// shared entry, echo off until the last prompt ends, and both
+    /// descriptors blocking again.
+    #[test]
+    fn a_dev_tty_open_and_a_pts_node_open_of_one_terminal_share_their_prompts() {
+        let (master, slave) = pty();
+        let client = ClientTty::start(slave.try_clone().expect("dup"));
+        let (through_dev_tty, through_node) = (client.fd.as_fd(), slave.as_fd());
+        assert_eq!(
+            terminal_id(through_dev_tty).expect("id"),
+            terminal_id(through_node).expect("id"),
+            "one terminal has one device number whichever node it is opened through"
+        );
+        mark(&master, true);
+        let before = modes(&master);
+
+        let first = TerminalMode::set(through_dev_tty).expect("first");
+        let second = TerminalMode::set(through_node).expect("second");
+        assert!(!echoing(&master));
+        assert!(!blocking(through_dev_tty) && !blocking(through_node));
+
+        drop(first);
+        assert!(!echoing(&master), "echo stays off for the prompt still up");
+        drop(second);
+        assert_eq!(modes(&master), before);
+        assert!(blocking(through_dev_tty) && blocking(through_node));
+    }
+
+    /// A terminal that did not echo before any prompt is left not echoing:
+    /// nothing is put back that the prompt did not take.
+    #[test]
+    fn a_terminal_that_was_not_echoing_is_left_that_way() {
+        let (master, slave) = pty();
+        let mut quiet = tcgetattr(&master).expect("tcgetattr");
+        quiet.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(&master, OptionalActions::Now, &quiet).expect("tcsetattr");
+        let before = modes(&master);
+
+        let prompt = TerminalMode::set(slave.as_fd()).expect("prompt");
+        assert!(!blocking(&slave));
+        drop(prompt);
+
+        assert_eq!(modes(&master), before);
+        assert!(!echoing(&master));
+        assert!(blocking(&slave));
+    }
+
+    /// A terminal that hung up before its prompt ended can't be written to,
+    /// and ending the prompt still clears its entry.
+    #[test]
+    fn a_terminal_that_hung_up_is_not_a_problem_for_the_restore() {
+        let (master, slave) = pty();
+        let key = terminal_id(slave.as_fd()).expect("id");
+        let prompt = TerminalMode::set(slave.as_fd()).expect("prompt");
+        drop(master);
+        drop(prompt);
+        assert!(!active().contains_key(&key));
     }
 
     #[test]

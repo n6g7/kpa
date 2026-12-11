@@ -127,15 +127,29 @@ behaves like a screen prompt:
 The daemon never blocks on a terminal it doesn't own: it writes without
 blocking, and every wait ends at the deadline, on a lock, when the
 connection closes and when the terminal hangs up, with the modes put back on
-each of those paths. Two prompts can be on one terminal at once, when two
-unlocks passed the same one: the modes belong to the terminal, so echo goes
-off with the first prompt and comes back, as it was, only when the last one
-on that terminal ends. Prompts on two different terminals are independent:
-each terminal has echo off while a prompt is on it and gets back its own
-modes when its own last prompt ends, whichever terminal's prompt ends first.
-The daemon tells terminals apart by the terminal's own device, not by the
-node the passed descriptor was opened through: every descriptor opened on
-`/dev/tty`, as `kpa unlock` opens its own, looks alike to `fstat`.
+each of those paths.
+
+Each prompt looks at the descriptor it was passed. If echo is on, it turns
+it off and keeps what the terminal had, with a duplicate of the
+descriptor to put it back through; if echo is already off, because another
+prompt on the same terminal turned it off or because the user did, it keeps
+nothing and puts nothing back. So two prompts can be on one terminal at
+once, when two unlocks passed the same one (the same descriptor, two opens
+of `/dev/tty`, or one of `/dev/tty` and one of the terminal's own node):
+echo goes off with the first and comes back, as it was, only when the last
+one ends, and a terminal that was not echoing before any prompt is left not
+echoing. Prompts on two different terminals each turn their own terminal's
+echo off, and each terminal gets back its own modes, written through a
+descriptor of that terminal.
+
+The daemon counts prompts per device number of the terminal (`TIOCGDEV`, which
+gives a descriptor opened on `/dev/tty` its terminal's real device, where
+`fstat` gives every one `/dev/tty`'s). A device number does not identify a
+terminal: a requester in another pty file system, such as a container's, can
+pass a terminal that has the same number as another's. Such terminals are
+each protected the same way, and they get their modes back together, when the
+last prompt on either ends. The duplicates of their descriptors stay open
+until then, for at most as long as the longest of the prompts' deadlines.
 
 **Interrupts.** While the daemon reads, `^C`, `^Z` and a terminal hang-up
 reach the CLI, not the daemon. The CLI doesn't exit at once. It shuts the
