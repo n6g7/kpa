@@ -38,9 +38,10 @@ The browser extension is the one client that writes a secret into a page.
 Opened from the browser's toolbar on a tab, it asks for the logins of the
 tab's origin or searches every entry by what the user types, highlights the
 fields a pick would fill, and on a pick writes
-the values kpa answers into those fields. A user who turns on its badge
-also has it read every page for a login form, and show on the toolbar icon
-how many logins kpa has for the origin of those that have one. It reaches
+the values kpa answers into those fields. A user who turns on its badge, or
+who allows it to look at every page in the browser's own settings, also has
+it read every page for a login form, and show on the toolbar icon how many
+logins kpa has for the origin of those that have one (G-16.2). It reaches
 kpa through `kpa-browser-host`, a program the browser starts for it, which relays each
 request line to the browser socket without reading it.
 
@@ -74,7 +75,10 @@ that holds one. `kpa browser
 register`, which the user runs, writes the host manifest a browser reads, in
 the browser's own directory. Besides its config, the databases
 and their keyfiles, the files it reads are the `known_hosts` files config
-lists, to show the host a signature is for by its name.
+lists, to show the host a signature is for by its name; its own two caches (a
+locked database's public keys and passkey hashes); and, for each requester, its
+`/proc/<pid>/cgroup` (`docs/headless.md` § 3) and `comm`, its command name. The
+system's time zone file and the C library are read as for any process.
 
 ```mermaid
 graph LR
@@ -102,7 +106,7 @@ graph LR
 | --- | ------------------------------------------------------------------------------- | ----------- |
 | A-1 | Credentials: master password, keyfile contents, anything password-equivalent (e.g. derived keys) | Highest |
 | A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries | High |
-| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. kpa's config `name` labels are not A-3 | Medium |
+| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. kpa's config `name` labels are not A-3 | Medium |
 | A-4 | Integrity of the `.kdbx` and keyfile on disk, and of their directories          | High        |
 | A-5 | The user's clipboard contents that kpa didn't put there                         | Low         |
 | A-6 | Signing capability: a signature the user didn't intend. It authenticates as the user elsewhere (an SSH signature, or a passkey assertion for a site), or signs commits and files | High |
@@ -266,7 +270,7 @@ for a channel and G-4 for anything persistent:
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
 | A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3). A passkey's credential id and user handle also reach the extension, in the assertion of a sign-in (G-3.8), and from it the page that asked (G-16.5) |
 | A-2 TOTP seeds, attachments, SSH private keys, passkey private keys, old versions of entries | Nothing outside the process |
-| A-3 | The answers to `list`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data; a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
+| A-3 | The answers to `list`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
 | A-6 | Signatures on the agent socket, under G-13 and G-14, and passkey assertions on the browser socket, under G-17 |
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
@@ -403,12 +407,13 @@ for a channel and G-4 for anything persistent:
      vault it carries an entry's UUID and, for a `copy` or a `fill`, the
      names of the fields and the entry's unprotected title, never the site
      a fill was for. A passkey sign-in that was signed, or was refused,
-     is the exception: its line carries the site's
-     id (the host the request asked to sign in to, not an entry's URL),
-     never the account, the entry's title or the credential id. A request
-     kpa hands back to the browser is logged at `debug` only, and without
-     the site: the extension sends kpa the passkey requests of every site,
-     and the log is no record of them. Of an SSH key, its
+     is the exception: its line carries the site's id, never the account,
+     the entry's title or the credential id. The id is the host the request
+     asked to sign in to, not an entry's URL, so the line carries it whether
+     or not the passkey's site id is protected: the host is the page's and
+     not the entry's. A request kpa hands back to the browser is logged at
+     `debug` only, and without the site: the extension sends kpa the passkey
+     requests of every site, and the log is no record of them. Of an SSH key, its
      fingerprint and the name config gives it. Nothing else from a vault is
      logged, at any level (`docs/design.md` § Secrets), but an entry the
      passkey scan skipped, at `debug`, by its uuid, its database and the
@@ -534,11 +539,12 @@ for a channel and G-4 for anything persistent:
   protected.
 - **G-11 Robust sockets.** Malformed, oversized, slow, or flooding clients,
   on the control socket, the agent socket or the browser socket, are
-  refused without crashing the daemon or starving other clients, and
-  forwarded connections cannot take every slot on the agent socket. The
-  native messaging host is bounded the same way: a frame over the socket's
-  cap, a frame cut short, no daemon to ask and an answer over what a
-  browser takes end in an answer or a clean exit, never a crash or a hang.
+  refused without crashing the daemon or starving other clients, except
+  that a same-uid client that holds its socket's connection cap holds up that
+  socket (NG-7, T-21); and forwarded connections cannot take every slot on the
+  agent socket. The native messaging host is bounded the same way: a frame over
+  the socket's cap, a frame cut short, no daemon to ask and an answer over what
+  a browser takes end in an answer or a clean exit, never a crash or a hang.
 - **G-12 No prompt where nobody can see it.**
   1. A request from outside the desktop, or one that arrives while the
      screen is known to be locked, never raises a prompt on screen.
@@ -627,20 +633,24 @@ for a channel and G-4 for anything persistent:
      and no host permission, only `activeTab` for the tab the popup was
      opened on. A page can't start a fill or list logins, and can't tell the
      extension is installed before then. There are two exceptions, each a
-     switch the user turns on in the extension's settings by allowing it to
-     look at every `http` and `https` page. The badge: the background then
-     registers a content script that reads the page for a login form,
-     changes nothing in it, and sends the background only that its answer
-     changed. It runs in the top frame, in the extension's isolated world,
-     and the background accepts its message from that frame alone. A page
-     still can't start a fill or read a login, and the count goes to the
-     toolbar icon, never to the page. Passkeys: the background then
-     registers a page script, which runs in the page's own world and
-     replaces the page's call for a passkey, and a relay beside it, in the
-     extension's isolated world, in every frame of every `https` page and of
-     every `http` page of `localhost` and the names under it. The page
-     script holds nothing the page doesn't have: the options of the page's
-     own call, and the answer it gets. A page can then tell the extension is
+     switch the user turns on by allowing the extension to look at every
+     `http` and `https` page, which its settings page asks the browser for.
+     The badge: the background then registers a content script that reads the
+     page for a login form, changes nothing in it, and sends the background
+     only that its answer changed. It runs in the top frame, in the
+     extension's isolated world, and the background accepts its message from
+     that frame alone. A page still can't start a fill or read a login, and
+     the count goes to the toolbar icon, never to the page. A badge setting
+     that was never stored counts as on, so a user who allows the extension to
+     look at every page in the browser's own settings, without opening its
+     settings page, has the badge too; the settings page stores both settings
+     with each click. Passkeys: the background then registers a page script,
+     which runs in the page's own world and replaces the page's call for a
+     passkey, and a relay beside it, in the extension's isolated world, in
+     every frame of every `https` page and of every `http` page of
+     `localhost` and the names under it. The page script holds nothing the
+     page doesn't have: the options of the page's own call, and the answer it
+     gets. A page can then tell the extension is
      installed, since the call it makes isn't the browser's own, and can
      start a passkey request (clause 5); it still can't start a fill or read
      a login.
@@ -1038,12 +1048,15 @@ it gives the page its author's values, nothing of the user's (T-27).
 Whoever writes the entries of a database that serves passkeys decides in
 the same way which accounts a site has in a prompt and what they are
 called: an entry planted with a site's id shows up as one more account for
-it, under the name its author chose, and the key it holds is its author's
-(T-29). An entry's title can imitate an entry of another database
-the same way: in `kpa pick` the database's name ends each line, and a
-long enough title pushes it out of view. Another residual: `keepass`
-decompresses without a limit, so a compressed vault's inflated size is
-bounded only by the file ceiling (T-11) times its compression ratio.
+it, under the name its author chose, and the key it holds is its author's.
+One planted with the credential id of a passkey in another database can
+take that passkey's place in a sign-in, and the site then rejects the
+assertion, made with its author's key (T-29). An entry's title can imitate
+an entry of another database the same way: in `kpa pick` the database's
+name ends each line, and a long enough title pushes it out of view. Another
+residual: `keepass` decompresses without a limit, so a compressed vault's
+inflated size is bounded only by the file ceiling (T-11) times its
+compression ratio.
 
 **T-14 · Socket abuse** (D) — ACT-5 · TB-1, TB-9 · — → G-11  
 Response: 64 KiB line cap, 5 s total deadline per request and per
@@ -1059,13 +1072,17 @@ T-21.
 
 **T-15 · Sandboxed process reaches kpa** (E, I) — ACT-6 · TB-1, TB-6, TB-8, TB-9 · A-1–A-3, A-6 → G-2, G-13  
 Response: the sockets are filesystem paths, absent from a sandbox unless
-granted. A sandbox granted the agent socket alone is a local agent client
-(NG-9): it lists the keys and their names, and gets signatures under each
-key's approval policy. There the approval is a gate it cannot open by
-itself: it has no control socket, and no way to answer a prompt unless
-the compositor gives it one (NG-8). It cannot unlock, list entries, copy
-or fill a login. Residual: an approval is per key and destination, not per client,
-so what the user approved for themselves serves the sandbox too until
+granted. The three share `$XDG_RUNTIME_DIR/kpa/` unless `ssh_agent.socket`
+moves the agent's. A sandbox gets the agent socket alone only through a grant
+of that one file, or of a directory that holds only it; a grant of the shared
+directory is a grant of the control and browser sockets too, and such a
+sandbox is a same-uid client (NG-1). A sandbox granted the agent socket alone
+is a local agent client (NG-9): it lists the keys and their names, and gets
+signatures under each key's approval policy. There the approval is a gate it
+cannot open by itself: it has no control socket, and no way to answer a prompt
+unless the compositor gives it one (NG-8). It cannot unlock, list entries, copy
+or fill a login. Residual: an approval is per key and destination, not per
+client, so what the user approved for themselves serves the sandbox too until
 lock. A sandbox with session-bus access can read the tray's state
 (config names, lock state, entry counts, the code of the last failed
 unlock) and activate tray menu items — lock, quit, or raise an unlock
@@ -1235,7 +1252,8 @@ scope: a private key, a passkey's included, that outlives its database's
 lock; a key recoverable from
 signatures, failures or the time either takes. Residual: decoding a key
 and signing with it leave bytes of it on the stack of the thread that did
-so, which no lock wipes (NG-4).
+so, which no lock wipes, and an RSA key's signature leaves the primes in
+`rsa`'s temporaries (NG-4).
 
 **T-23 · Prompts on demand** (S, D) — ACT-6, ACT-10, ACT-11, ACT-12, ACT-13 · TB-5, TB-8, TB-9, TB-10 · A-1, A-6 → G-12, G-13, G-17  
 Anything that can reach the agent can raise an unlock or approval prompt,
@@ -1246,29 +1264,33 @@ cache of a locked one, holds a passkey for raises an unlock or an approval
 prompt too: from any process of the user, and from a page of that site
 through the extension, a hostile script on it included (T-28).
 Response: the prompt names its reason (T-25), and answering the unlock
-prompt approves nothing; backoff after a cancel; one prompt at a time,
-and one signature at a time asking about a database, the rest finding
-what it got; timeouts; no prompt while the screen is known to be locked
-or for a requester outside the desktop. For a passkey sign-in also: a
-request that no passkey answers raises no prompt, a passkey whose site's
-`confirm` asks nothing raises none, a prompt ends when the page or the
-browser ends its request, and the extension has one request of a tab at
-kpa at a time, at least 500 ms apart. In scope: a prompt that approves
-more than it says; a prompt raised during backoff; a second prompt on
+prompt approves nothing; backoff after a cancel of an agent prompt (per
+database, ended by an unlock); one prompt at a time, and one signature at a
+time asking about a database, the rest finding what it got; timeouts; no
+prompt while the screen is known to be locked or for a requester outside the
+desktop. For a passkey sign-in also: a request that no passkey answers raises
+no prompt, a passkey whose site's `confirm` asks nothing raises none, a prompt
+ends when the page or the browser ends its request, and the extension has one
+request of a tab at kpa at a time, at least 500 ms apart. In scope: a prompt
+that approves more than it says; an agent prompt raised during backoff; a second prompt on
 screen; a confirm prompt that approves by failing, being killed, timing
 out or printing anything but `Allow` (a passkey's: anything but a line kpa
 offered); a passkey prompt for a request the gate turned away, or for a
 site that no passkey of a database that opts in answers; a passkey prompt
 that outlives its requester. Residual: a `Deny` starts no
-backoff, so a requester can ask again at once, and the user is asked
-until they stop it. That is a nuisance: NG-7 for same-uid code, and for a
-forwarded host it ends with the `ssh -A` session the user gave it. A page
-of a site the vault has a passkey for can do the same through the
-extension, as often as the per-tab bound lets it (T-28), until the user
-closes the tab or turns passkeys off (NG-10). Passkey autofill makes it the
-site's usual behaviour, and is accepted on the same terms (NG-10): where a
-site's `autofill` is on, or its database's `autofill_passkeys` is and the
-site says nothing, its login page raises the prompt as it loads, unasked,
+backoff, so an agent requester can ask again at once, and a passkey sign-in has
+none at all: after a `Deny`, a cancelled or timed-out prompt or a dismissed
+unlock prompt, its next request raises its prompt at once, and neither kind's
+cancel holds the other's prompts back. What bounds the asking is the prompt
+queue, the socket's connection cap, the prompt's timeout and, through the
+extension, one request of a tab at a time, 500 ms apart (T-28). The user is
+asked until they stop it. That is a nuisance: NG-7 for same-uid code, and for a
+forwarded host it ends with the `ssh -A` session the user gave it. A page of a
+site the vault has a passkey for can do the same through the extension, until
+the user closes the tab or turns passkeys off (NG-10). Passkey autofill makes
+it the site's usual behaviour, and is accepted on the same terms (NG-10):
+where a site's `autofill` is on, or its database's `autofill_passkeys` is and
+the site says nothing, its login page raises the prompt as it loads, unasked,
 when the page is in front or when a tab it loaded in the background is
 brought to the front, and again at each load after a `Deny`. With
 `confirm = "never"`, or `"once"` after an approval in this unlock, opening
@@ -1386,8 +1408,10 @@ on its tab: no content script, no web-accessible resource, no host
 permission. The exceptions are the badge and passkeys, which the user may
 turn on (G-16.2). The badge is a content script that the background
 registers then, which reads each page for a login form and changes nothing
-in it. Passkeys are a page script in the page's own world, which replaces
-the page's call for a passkey, and a relay beside it in the isolated world.
+in it. A badge setting that was never stored counts as on, so allowing the
+extension to look at every page in the browser's own settings turns the badge
+on too (G-16.2). Passkeys are a page script in the page's own world, which
+replaces the page's call for a passkey, and a relay beside it in the isolated world.
 The relay takes a request only from a document the browser's own `get`
 would serve (a secure context with an origin of its own, and no window of
 another origin above it), passes on the challenge, the credential ids and
@@ -1540,7 +1564,13 @@ the first, whose `confirm` decides, and from the other copy while the first is
 locked, whose own applies, which can be `"never"` where the first said
 `"always"`; and "user verified" is set on every sign-in on the basis of the
 unlocked database and the user's approval where `confirm` asks for one, not a
-check for each sign-in.
+check for each sign-in. A credential id is no secret, since every site that
+issued it returns it, so whoever writes a database that serves passkeys can
+plant an entry that carries another database's credential id: while the
+entry's database is unlocked and earlier in config it replaces that passkey in
+a sign-in, and it hides the other database's unlock from the prompt. The
+assertion is made with the planted key, which the site rejects, so its author
+can make a sign-in fail, and nothing more (T-13).
 
 ## 8. Non-goals
 
@@ -1567,8 +1597,9 @@ scope, or at most hardening.
   parser copies, and keeps the unprotected values of an entry's old
   versions as plain strings, out of reach of kpa's wipe; these can survive
   a lock. So can whatever `ssh-key` allocates while it decodes a private
-  key, whatever `rsa`, `p256` and `ed25519-dalek` allocate while they decode
-  a passkey's (`rsa` leaves copies of the primes it precomputes with), and
+  key or signs with it, whatever `rsa`, `p256` and `ed25519-dalek` allocate
+  while they decode a passkey's or sign with it (`rsa` leaves copies of the
+  primes it precomputes with, for an SSH key's signatures too), and
   what the `url` crate allocates while it parses an entry's URL for the
   browser socket, and what `ssh-key` leaves on a thread's stack while it
   decodes a key or signs with it: kpa does not wipe stacks. This covers
