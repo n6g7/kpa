@@ -439,7 +439,11 @@ async function fill(row) {
     // A result of a search needn't be for the page's URL.
     ...(row.fromSearch && { fromSearch: true }),
   });
-  if (answer.ok && answer.left.length === 0) {
+  // An answer that went well says which kinds were left alone; one that
+  // doesn't is no success, whatever it says.
+  if (answer.ok && !Array.isArray(answer.left)) {
+    setStatus(failureText({ error: 'fill_failed' }), 'error');
+  } else if (answer.ok && answer.left.length === 0) {
     window.close();
   } else if (answer.ok) {
     setStatus(leftText(answer.left), 'warn');

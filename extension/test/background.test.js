@@ -435,12 +435,94 @@ test('the listing says which document its logins are for', async () => {
 
 test('a fill goes to the document the logins were listed for, and nowhere else', async () => {
   const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
   const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
   assert.deepEqual(background.chrome.injections, [
     { tabId: 3, documentIds: [DOCUMENT], files: ['fill.js'] },
     { tabId: 3, documentIds: [DOCUMENT], args: [{ origin: 'https://example.com', values: FILL_ANSWER.values }] },
   ]);
   assert.deepEqual(reply, { v: 3, ok: true, ...WRITTEN });
+});
+
+// Chromium delivers an injection pinned to a replaced document to the document
+// that replaced it, and says so in the result's `documentId`.
+test('a first injection that landed in another document gets no values, and the popup lists again', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.documentId = 'D4E5F6';
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'origin_changed' });
+  assert.deepEqual(background.chrome.injections, [
+    { tabId: 3, documentIds: [DOCUMENT], files: ['fill.js'] },
+  ]);
+});
+
+test('a first injection that names no document is not taken for the listed one', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'origin_changed' });
+  assert.equal(background.chrome.injections.some((injection) => injection.args), false);
+});
+
+// Both browsers report a script that threw as a result with an `error`, not as
+// a rejection: `answers(injection)` is what `executeScript` answers for the
+// injection (`injection.args` set for the one that carries the values).
+function answeringWith(background, answers) {
+  const executeScript = background.chrome.scripting.executeScript;
+  background.chrome.scripting.executeScript = async (details) => {
+    const [reported] = await executeScript(details);
+    const answer = answers({ values: Boolean(details.args), reported });
+    return [answer === undefined ? reported : { ...reported, ...answer }];
+  };
+}
+
+test('a values injection that landed in another document says the tab moved, and does not say it wrote', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
+  // The tab moved on after the first injection: the one with the values lands
+  // in the new document, whose world has no `kpaFill`.
+  answeringWith(background, ({ values }) => (values
+    ? { documentId: 'D4E5F6', result: null, error: { message: 'globalThis.kpaFill is not a function' } }
+    : undefined));
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'origin_changed' });
+});
+
+test('a values injection that threw in the listed document is a failed fill, with what it said', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
+  answeringWith(background, ({ values }) => (values
+    ? { result: null, error: { message: 'Cannot read properties of null (reading \'origin\')' } }
+    : undefined));
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'fill_failed', detail: 'Cannot read properties of null (reading \'origin\')' });
+});
+
+test('a values injection that says nothing of what was written is a failed fill', async () => {
+  for (const answer of [{ result: null }, { result: undefined }, { result: {} }, { result: { written: [] } }, { result: { written: 'username', left: [] } }]) {
+    const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+    background.chrome.documentId = DOCUMENT;
+    answeringWith(background, ({ values }) => (values ? answer : undefined));
+    const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+    assert.equal(reply.ok, false, JSON.stringify(answer));
+    assert.equal(reply.error, 'fill_failed', JSON.stringify(answer));
+    assert.equal(JSON.stringify(reply).includes(SECRET), false);
+  }
+});
+
+test('a first injection that reports an error is a failed fill, and sends no values', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  background.chrome.documentId = DOCUMENT;
+  answeringWith(background, ({ values }) => (values ? undefined : { error: 'The script did not load.' }));
+  const { reply } = await exchange(background, { ...PICK, documentId: DOCUMENT }, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'fill_failed', detail: 'The script did not load.' });
+  assert.equal(background.chrome.injections.some((injection) => injection.args), false);
+});
+
+test('without document ids a values injection that threw is a failed fill', async () => {
+  const background = loadBackgroundForFill({ 3: 'https://example.com/' });
+  answeringWith(background, ({ values }) => (values ? { result: null, error: { message: 'kpaFill is not a function' } } : undefined));
+  const { reply } = await exchange(background, PICK, FILL_ANSWER);
+  assert.deepEqual(reply, { v: 3, ok: false, error: 'fill_failed', detail: 'kpaFill is not a function' });
 });
 
 test('a document that is gone when the values arrive gets none, and the popup lists again', async () => {
