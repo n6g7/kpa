@@ -20,11 +20,13 @@
 //! - Once a binding for authentication (not forwarding) is recorded, no
 //!   later binding — forwarding or not — is accepted.
 //! - *kpa's addition*: a first binding attempt that claims `is_forwarding`
-//!   marks the connection forwarded whether or not it verifies. OpenSSH's
-//!   own agent simply refuses such a message and forgets it; kpa can't
-//!   afford to, since forwarded connections are held to the stricter rules
-//!   in § 6.3 and § 6.7 — a forged or unverifiable first message must not be
-//!   able to make those rules disappear by failing to verify. Nothing that
+//!   marks the connection forwarded whether or not it verifies or its host
+//!   key decodes. OpenSSH's own agent simply refuses such a message and
+//!   forgets it; kpa can't afford to, since forwarded connections are held
+//!   to the stricter rules in § 6.3 and § 6.7 — a forged or unverifiable
+//!   first message must not be able to make those rules disappear by
+//!   failing to verify, and a host key `ssh-key` cannot read (OpenSSH
+//!   accepts host certificates it rejects) must not either. Nothing that
 //!   verifies afterwards, forwarding or not, unmarks the connection or
 //!   replaces the forwarding host and session the claim names: a verified
 //!   later binding is a hop (forwarding) or the destination (not).
@@ -97,10 +99,11 @@ struct Binding {
 }
 
 /// The first binding attempt's claim to be forwarding, kept whether or not
-/// the attempt verified — see the module doc.
+/// the attempt verified or its host key decoded — see the module doc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ForwardingClaim {
-    host_key: BoundHost,
+    /// The claim's host, if its host key blob decoded.
+    host_key: Option<BoundHost>,
     session_id: Vec<u8>,
 }
 
@@ -146,14 +149,16 @@ pub enum ConnectionClass {
     /// Authentication bindings only. `dest` is the (one and only, since no
     /// further binding can follow it) binding's host.
     LocalBound { dest: BoundHost },
-    /// The first binding attempt has `is_forwarding`, verified or not.
-    /// `host` is that attempt's host and `session` its session identifier;
-    /// `onward` are the hosts of the verified forwarding bindings after it,
+    /// The first binding attempt has `is_forwarding`, verified or not,
+    /// decoded or not. `host` is that attempt's host, if its host key blob
+    /// decoded (OpenSSH accepts host certificates `ssh-key` rejects, so a
+    /// host can present one kpa cannot read), and `session` its session
+    /// identifier; `onward` are the hosts of the verified forwarding bindings after it,
     /// in the order they arrived, which the first host relayed on
     /// (`docs/ssh-agent.md` § 6.7); `dest` is the non-forwarding binding, if
     /// the remote `ssh` sent one.
     Forwarded {
-        host: BoundHost,
+        host: Option<BoundHost>,
         session: Vec<u8>,
         onward: Vec<BoundHost>,
         dest: Option<BoundHost>,
@@ -167,13 +172,19 @@ impl ConnectionClass {
 
     /// The hosts the agent was forwarded through, in the order their
     /// bindings arrived: the forwarding host first, then the hosts it
-    /// relayed on. Empty for a connection that isn't forwarded.
+    /// relayed on. Empty for a connection that isn't forwarded, and for one
+    /// whose forwarding host is unknown: a chain that doesn't start at the
+    /// first host is no chain.
     pub fn forwarding_chain(&self) -> Vec<&BoundHost> {
         match self {
-            ConnectionClass::Forwarded { host, onward, .. } => {
-                std::iter::once(host).chain(onward).collect()
-            }
-            ConnectionClass::LocalUnbound | ConnectionClass::LocalBound { .. } => Vec::new(),
+            ConnectionClass::Forwarded {
+                host: Some(host),
+                onward,
+                ..
+            } => std::iter::once(host).chain(onward).collect(),
+            ConnectionClass::Forwarded { host: None, .. }
+            | ConnectionClass::LocalUnbound
+            | ConnectionClass::LocalBound { .. } => Vec::new(),
         }
     }
 
@@ -204,17 +215,13 @@ impl SessionBindState {
         let host_key = host_key_from_bytes(&msg.hostkey);
 
         // The claim is recorded from the very first attempt regardless of
-        // whether it goes on to verify — see the module doc. It needs the
-        // hostkey to at least parse: without a key there is nothing to
-        // name as "the forwarding host" at all.
-        if is_first_attempt
-            && msg.is_forwarding
-            && let Ok(key) = &host_key
-        {
+        // whether it goes on to verify or its host key decodes — see the
+        // module doc. A host key that doesn't decode names no host.
+        if is_first_attempt && msg.is_forwarding {
             // The claim's signature is never checked, so what it presents
             // names nothing: only its key is kept.
             self.forwarding_claim = Some(ForwardingClaim {
-                host_key: key.key().clone().into(),
+                host_key: host_key.as_ref().ok().map(|host| host.key().clone().into()),
                 session_id: msg.session_id.clone(),
             });
         }
@@ -278,9 +285,9 @@ impl SessionBindState {
     /// This connection's class, per `docs/ssh-agent.md` § 6.2.
     ///
     /// The first attempt decides once whether the connection is forwarded:
-    /// it is when that attempt claimed forwarding (verified or not), or when
-    /// the first binding that did verify is a forwarding one. Nothing that
-    /// verifies later changes that.
+    /// it is when that attempt claimed forwarding (verified or not, decoded
+    /// or not), or when the first binding that did verify is a forwarding
+    /// one. Nothing that verifies later changes that.
     pub fn class(&self) -> ConnectionClass {
         // The forwarding host and session are the claim's when there is one.
         // A verified binding that is the claim itself stands in for it, to
@@ -290,14 +297,20 @@ impl SessionBindState {
             (Some(claim), Some(binding))
                 if binding.is_forwarding
                     && binding.session_id == claim.session_id
-                    && binding.host_key == claim.host_key =>
+                    && claim.host_key.as_ref() == Some(&binding.host_key) =>
             {
-                (binding.host_key.clone(), binding.session_id.clone(), true)
+                (
+                    Some(binding.host_key.clone()),
+                    binding.session_id.clone(),
+                    true,
+                )
             }
             (Some(claim), _) => (claim.host_key.clone(), claim.session_id.clone(), false),
-            (None, Some(binding)) if binding.is_forwarding => {
-                (binding.host_key.clone(), binding.session_id.clone(), true)
-            }
+            (None, Some(binding)) if binding.is_forwarding => (
+                Some(binding.host_key.clone()),
+                binding.session_id.clone(),
+                true,
+            ),
             // Only one binding can ever exist here: recording a
             // non-forwarding binding blocks every binding after it.
             (None, Some(binding)) => {
@@ -346,17 +359,20 @@ fn host_key_from_bytes(bytes: &[u8]) -> ssh_key::Result<BoundHost> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::authz::{Refusal, authorize_sign, may_list};
+    use super::super::classify::{LoginRequest, Purpose};
     use super::super::testing::{certified_bind, signed_bind};
     use super::super::wire::AgentRequest;
     use ssh_key::PrivateKey;
     use ssh_key::certificate::{Builder, CertType};
 
     use super::*;
-    use crate::ssh::testing::test_key;
+    use crate::ssh::keys::ServedKey;
+    use crate::ssh::testing::{served_key, test_key};
 
     fn verified_host(class: &ConnectionClass) -> &KeyData {
         match class {
-            ConnectionClass::Forwarded { host, .. } => host.key(),
+            ConnectionClass::Forwarded { host, .. } => host.as_ref().expect("a decoded host").key(),
             other => panic!("expected Forwarded, got {other:?}"),
         }
     }
@@ -390,7 +406,7 @@ mod tests {
         assert_eq!(
             bindings.class(),
             ConnectionClass::Forwarded {
-                host: host.public_key().key_data().clone().into(),
+                host: Some(host.public_key().key_data().clone().into()),
                 session: b"session-id".to_vec(),
                 onward: Vec::new(),
                 dest: None,
@@ -414,7 +430,7 @@ mod tests {
         assert_eq!(
             bindings.class(),
             ConnectionClass::Forwarded {
-                host: forwarding_host.public_key().key_data().clone().into(),
+                host: Some(forwarding_host.public_key().key_data().clone().into()),
                 session: b"sid".to_vec(),
                 onward: Vec::new(),
                 dest: Some(dest_host.public_key().key_data().clone().into()),
@@ -515,7 +531,7 @@ mod tests {
         assert_eq!(
             class,
             ConnectionClass::Forwarded {
-                host: host.public_key().key_data().clone().into(),
+                host: Some(host.public_key().key_data().clone().into()),
                 session: b"sid".to_vec(),
                 onward: Vec::new(),
                 dest: None,
@@ -564,7 +580,7 @@ mod tests {
         assert_eq!(
             bindings.class(),
             ConnectionClass::Forwarded {
-                host: claimed.public_key().key_data().clone().into(),
+                host: Some(claimed.public_key().key_data().clone().into()),
                 session: b"claimed-sid".to_vec(),
                 onward: Vec::new(),
                 dest: Some(dest_host.public_key().key_data().clone().into()),
@@ -596,7 +612,7 @@ mod tests {
         assert_eq!(
             bindings.class(),
             ConnectionClass::Forwarded {
-                host: claimed.public_key().key_data().clone().into(),
+                host: Some(claimed.public_key().key_data().clone().into()),
                 session: b"claimed-sid".to_vec(),
                 onward: vec![other.public_key().key_data().clone().into()],
                 dest: None,
@@ -617,7 +633,7 @@ mod tests {
         let ConnectionClass::Forwarded { host, dest, .. } = bindings.class() else {
             panic!("expected a forwarded connection");
         };
-        assert_eq!(host.key(), claimed.public_key().key_data());
+        assert_eq!(host.expect("a host").key(), claimed.public_key().key_data());
         assert_eq!(
             dest.expect("a destination").key(),
             dest_host.public_key().key_data()
@@ -642,16 +658,19 @@ mod tests {
         else {
             panic!("expected a forwarded connection");
         };
-        assert!(forwarding.certificate().is_some());
+        assert!(forwarding.expect("a host").certificate().is_some());
         assert!(onward.is_empty());
     }
 
+    /// A first bind that claims forwarding with a host key that doesn't decode
+    /// (a host certificate OpenSSH accepts and `ssh-key` rejects, say) marks
+    /// the connection forwarded, with no forwarding host to name. A verified
+    /// non-forwarding bind after it is the destination: it doesn't make the
+    /// connection local, so a key with `forwarded = false` is neither listed
+    /// nor signed with.
     #[test]
-    fn a_verified_binding_after_a_failed_forwarding_claim_takes_precedence() {
-        // The very first attempt (garbage hostkey) can never be pinned
-        // down as a key, so no claim is recorded at all; the connection
-        // ends up classified by whatever verifies afterwards.
-        let host = test_key(17);
+    fn a_first_forwarding_claim_whose_host_key_does_not_decode_marks_the_connection_forwarded() {
+        let dest_host = test_key(17);
         let mut bindings = SessionBindState::new();
         let garbage = SessionBind {
             hostkey: b"not a key".to_vec(),
@@ -660,16 +679,74 @@ mod tests {
             is_forwarding: true,
         };
         assert_eq!(bindings.apply(&garbage), BindOutcome::Refused);
-        assert_eq!(bindings.class(), ConnectionClass::LocalUnbound);
+        assert_eq!(
+            bindings.class(),
+            ConnectionClass::Forwarded {
+                host: None,
+                session: b"sid".to_vec(),
+                onward: Vec::new(),
+                dest: None,
+            }
+        );
 
         assert_eq!(
-            bindings.apply(&signed_bind(&host, b"sid2", false)),
+            bindings.apply(&signed_bind(&dest_host, b"sid2", false)),
+            BindOutcome::Accepted
+        );
+        let class = bindings.class();
+        assert_eq!(
+            class,
+            ConnectionClass::Forwarded {
+                host: None,
+                session: b"sid".to_vec(),
+                onward: Vec::new(),
+                dest: Some(dest_host.public_key().key_data().clone().into()),
+            }
+        );
+        assert!(chain_keys(&class).is_empty());
+
+        assert!(!may_list(&class, false));
+        assert!(may_list(&class, true));
+        let local_only = ServedKey {
+            forwarded: false,
+            ..served_key(1)
+        };
+        let login = Purpose::Login(LoginRequest {
+            session_id: b"sid2".to_vec(),
+            user: "alice".to_string(),
+            hostbound_hostkey: Some(dest_host.public_key().key_data().clone()),
+        });
+        let sign =
+            |key: &ServedKey| authorize_sign(key, &class, &login, bindings.login_session_id());
+        assert_eq!(sign(&local_only), Err(Refusal::NotForwardable));
+        // Not even a key that may be forwarded is signed with.
+        assert_eq!(sign(&served_key(1)), Err(Refusal::UnreadableForwardingHost));
+    }
+
+    /// A forwarding bind that verifies after a claim whose host key didn't
+    /// decode is a hop, and doesn't take the claim's place.
+    #[test]
+    fn a_verified_forwarding_binding_after_an_undecodable_claim_is_a_hop() {
+        let other = test_key(37);
+        let mut bindings = SessionBindState::new();
+        let garbage = SessionBind {
+            hostkey: b"not a key".to_vec(),
+            session_id: b"sid".to_vec(),
+            signature: b"not a signature".to_vec(),
+            is_forwarding: true,
+        };
+        assert_eq!(bindings.apply(&garbage), BindOutcome::Refused);
+        assert_eq!(
+            bindings.apply(&signed_bind(&other, b"other-sid", true)),
             BindOutcome::Accepted
         );
         assert_eq!(
             bindings.class(),
-            ConnectionClass::LocalBound {
-                dest: host.public_key().key_data().clone().into()
+            ConnectionClass::Forwarded {
+                host: None,
+                session: b"sid".to_vec(),
+                onward: vec![other.public_key().key_data().clone().into()],
+                dest: None,
             }
         );
     }
@@ -829,7 +906,7 @@ mod tests {
         assert_eq!(
             forwarded.class(),
             ConnectionClass::Forwarded {
-                host: certified.clone().into(),
+                host: Some(certified.clone().into()),
                 session: b"first".to_vec(),
                 onward: Vec::new(),
                 dest: Some(certified.into()),
@@ -944,7 +1021,7 @@ mod tests {
         let ConnectionClass::Forwarded { host: claimed, .. } = bindings.class() else {
             panic!("expected a forwarded connection");
         };
-        assert!(claimed.certificate().is_none());
+        assert!(claimed.expect("a host").certificate().is_none());
     }
 
     fn chain_keys(class: &ConnectionClass) -> Vec<KeyData> {
@@ -991,7 +1068,7 @@ mod tests {
         else {
             panic!("expected a forwarded connection");
         };
-        assert_eq!(host.key(), hops[0].public_key().key_data());
+        assert_eq!(host.expect("a host").key(), hops[0].public_key().key_data());
         assert_eq!(onward.len(), 2);
         assert_eq!(
             bound.expect("a destination").key(),

@@ -10,7 +10,9 @@
 mod common;
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -238,13 +240,8 @@ impl Rig {
         })
     }
 
-    /// The options both `ssh` clients run with: no configuration file, the
-    /// private `sshd`, and the `known_hosts` kpa reads too.
-    fn ssh_options(&self) -> Vec<String> {
-        self.ssh_options_to(self.sshd.port)
-    }
-
-    /// `ssh_options` for an `sshd` on `port`.
+    /// The options both `ssh` clients run with, for the `sshd` on `port`: no
+    /// configuration file, and the `known_hosts` kpa reads too.
     fn ssh_options_to(&self, port: u16) -> Vec<String> {
         let known_hosts = self.daemon.known_hosts.clone();
         let mut options: Vec<String> = ["-F", "/dev/null", "-p"]
@@ -272,8 +269,14 @@ impl Rig {
     /// agent into that session; the session logs in with its own key, not
     /// kpa's.
     fn forwarded(&self, remote: &str) -> Output {
+        self.forwarded_to(self.sshd.port, remote)
+    }
+
+    /// `forwarded` to the `sshd` on `port`.
+    fn forwarded_to(&self, port: u16, remote: &str) -> Output {
+        let options = self.ssh_options_to(port);
         Command::new(&self.tools.ssh)
-            .args(&self.ssh_options()[..self.ssh_options().len() - 1])
+            .args(&options[..options.len() - 1])
             .args(["-A", "-o", "IdentitiesOnly=yes", "-i"])
             .arg(&self.client_key)
             .arg("127.0.0.1")
@@ -348,6 +351,12 @@ impl Rig {
     /// `*.example` if `trust_ca`: then the certificate's principal names the
     /// host, and without the line the plain entry does.
     fn start_certified_destination(&self, trust_ca: bool) -> Sshd {
+        self.start_certified_destination_with(trust_ca, OsStr::new("build-box"))
+    }
+
+    /// `start_certified_destination` with `key_id` as the certificate's key
+    /// ID, taken as the bytes `ssh-keygen` is given.
+    fn start_certified_destination_with(&self, trust_ca: bool, key_id: &OsStr) -> Sshd {
         let dir = self.dir.path();
         let (ca, host_key) = (dir.join("ca"), dir.join("certified_host_key"));
         generate_key(&self.tools, &ca);
@@ -355,15 +364,9 @@ impl Rig {
         let signed = Command::new(&self.tools.ssh_keygen)
             .args(["-q", "-s"])
             .arg(&ca)
-            .args([
-                "-I",
-                "build-box",
-                "-h",
-                "-n",
-                "build-box.example,127.0.0.1",
-                "-V",
-                "-5m:+1h",
-            ])
+            .arg("-I")
+            .arg(key_id)
+            .args(["-h", "-n", "build-box.example,127.0.0.1", "-V", "-5m:+1h"])
             .arg(host_key.with_extension("pub"))
             .status()
             .expect("spawn ssh-keygen -s");
@@ -542,6 +545,59 @@ fn a_forwarded_connection_signs_only_logins_with_keys_allowed_on_it() {
     assert!(!sign.status.success(), "{}", output_text(&sign));
     assert!(!data.with_extension("sig").exists());
 
+    assert_eq!(rig.confirmations(), Vec::<String>::new());
+}
+
+/// A host whose certificate for its own host key is one `ssh` accepts and
+/// kpa cannot read (a key ID that is not UTF-8) is still a forwarding host:
+/// the connection it forwards is held to the forwarded rules, so a key with
+/// `forwarded = false` is not listed and nothing is signed, whatever the data.
+#[test]
+fn a_forwarding_host_with_a_certificate_kpa_cannot_read_is_still_forwarding() {
+    let ecdsa = common::ssh_fixture_fingerprint("Ecdsa");
+    let Some(rig) = Rig::start(
+        "30m",
+        &format!("\n[[database.ssh_key]]\nfingerprint = \"{ecdsa}\"\nforwarded = false\n"),
+    ) else {
+        return;
+    };
+    let host = rig.start_certified_destination_with(false, OsStr::from_bytes(b"x\xff"));
+
+    let listing = rig.forwarded_to(
+        host.port,
+        &format!(
+            "SSH_AUTH_SOCK=\"$SSH_AUTH_SOCK\" {} -L",
+            quoted(rig.tools.ssh_add.to_str().expect("utf-8 path"))
+        ),
+    );
+    assert!(listing.status.success(), "{}", output_text(&listing));
+    let remote_listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    let remote = blobs(&remote_listing);
+    let blob = |title: &str| {
+        key_line(&rig.listed, title)
+            .split_whitespace()
+            .nth(1)
+            .expect("a key blob")
+    };
+    assert!(remote.contains(blob("Ed25519")), "listed: {remote_listing}");
+    assert!(!remote.contains(blob("Ecdsa")), "listed: {remote_listing}");
+
+    let data = rig.dir.path().join("data");
+    std::fs::write(&data, "data").expect("write data");
+    for title in ["Ecdsa", "Ed25519"] {
+        let public = rig.public_key_file(title);
+        let sign = rig.forwarded_to(
+            host.port,
+            &format!(
+                "{} -Y sign -f {} -n test {}",
+                quoted(rig.tools.ssh_keygen.to_str().expect("utf-8 path")),
+                quoted(public.to_str().expect("utf-8 path")),
+                quoted(data.to_str().expect("utf-8 path")),
+            ),
+        );
+        assert!(!sign.status.success(), "{title}: {}", output_text(&sign));
+    }
+    assert!(!data.with_extension("sig").exists());
     assert_eq!(rig.confirmations(), Vec::<String>::new());
 }
 
