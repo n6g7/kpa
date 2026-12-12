@@ -623,8 +623,8 @@ mod tests {
             );
             assert_eq!(signed.client_data, CLIENT_DATA.as_bytes());
             let assertion = &signed;
-            assert_eq!(assertion.credential_id, b"the-id");
-            assert_eq!(assertion.user_handle, b"user-handle");
+            assert_eq!(*assertion.credential_id, b"the-id");
+            assert_eq!(*assertion.user_handle, b"user-handle");
             assert_eq!(
                 assertion.authenticator_data[..32],
                 Sha256::digest(b"github.com")[..]
@@ -796,7 +796,7 @@ mod tests {
 
             let signed = sign_in(&fx, &request()).expect("signed");
 
-            assert_eq!(signed.credential_id, id.as_bytes());
+            assert_eq!(*signed.credential_id, id.as_bytes());
             assert_eq!(
                 fx.passkey_prompts.shown(),
                 ["Sign in to github.com with which account?"]
@@ -861,7 +861,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"second");
+        assert_eq!(*signed.credential_id, b"second");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.choices,
@@ -897,7 +897,7 @@ mod tests {
 
         let signed = sign_in(&fx, &asked).expect("signed");
 
-        assert_eq!(signed.credential_id, b"alice-ci-id");
+        assert_eq!(*signed.credential_id, b"alice-ci-id");
         assert_eq!(
             fx.passkey_prompts.shown(),
             [r#"Approve sign-in to github.com as "alice-ci"?"#]
@@ -949,7 +949,7 @@ mod tests {
         assert_eq!(question.choices[19], "w04 [work]");
         assert_eq!(question.choices[20], "Use another authenticator");
         assert_eq!(question.choices[21], "Deny");
-        assert_eq!(signed.credential_id, b"w04");
+        assert_eq!(*signed.credential_id, b"w04");
         let data = serde_json::Value::Object(question.data.clone());
         assert_eq!(data["accounts"].as_array().map(Vec::len), Some(20));
     }
@@ -1356,7 +1356,7 @@ mod tests {
                 "accounts": [{"name": "alice", "database": "work"}],
             })
         );
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         assert!(verifies(
             Algorithm::Es256,
             &signed_bytes(&signed),
@@ -1375,7 +1375,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"id");
+        assert_eq!(*signed.credential_id, b"id");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.message,
@@ -1415,7 +1415,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         assert_eq!(
             fx.prompts.shown(),
             ["Unlock database work to sign in to github.com?"]
@@ -1452,7 +1452,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"ci-id");
+        assert_eq!(*signed.credential_id, b"ci-id");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.choices,
@@ -1484,7 +1484,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         let first = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(first.message, "Sign in to github.com with which account?");
         assert_eq!(
@@ -1771,7 +1771,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         assert!(fx.prompts.shown().is_empty());
     }
 
@@ -2059,8 +2059,8 @@ mod tests {
 
             assert!(fx.passkey_prompts.shown().is_empty());
             assert_eq!(signed.client_data, CLIENT_DATA.as_bytes());
-            assert_eq!(signed.credential_id, b"the-id");
-            assert_eq!(signed.user_handle, b"user-handle");
+            assert_eq!(*signed.credential_id, b"the-id");
+            assert_eq!(*signed.user_handle, b"user-handle");
             assert_eq!(
                 signed.authenticator_data[..32],
                 Sha256::digest(b"github.com")[..]
@@ -2325,7 +2325,7 @@ mod tests {
         fx.passkey_prompts.push(picked(1));
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"id-b");
+        assert_eq!(*signed.credential_id, b"id-b");
         assert_eq!(
             fx.passkey_prompts.shown()[1],
             "Sign in to github.com with which account?"
@@ -2349,7 +2349,7 @@ mod tests {
 
         let signed = sign_in(&fx, &allowing).expect("signed with no prompt");
 
-        assert_eq!(signed.credential_id, b"id-b");
+        assert_eq!(*signed.credential_id, b"id-b");
         assert!(fx.passkey_prompts.shown().is_empty());
     }
 
@@ -2366,7 +2366,7 @@ mod tests {
 
         let signed = sign_in(&fx, &request()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"id");
+        assert_eq!(*signed.credential_id, b"id");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.choices,
@@ -2402,7 +2402,7 @@ mod tests {
 
             let signed = sign_in(&fx, &request()).expect("signed");
 
-            assert_eq!(signed.credential_id, b"work-id", "{confirm}");
+            assert_eq!(*signed.credential_id, b"work-id", "{confirm}");
             assert_eq!(
                 fx.prompts.shown(),
                 ["Unlock database work to sign in to github.com?"]
@@ -2746,7 +2746,7 @@ mod tests {
         let signed = sign_in(&fx, &waiting()).expect("signed");
         sign_in(&fx, &request()).expect("signed for a button");
 
-        assert_eq!(signed.credential_id, b"id");
+        assert_eq!(*signed.credential_id, b"id");
         assert!(verifies(
             Algorithm::Es256,
             &signed_bytes(&signed),
@@ -2842,7 +2842,7 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         let question = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(
             question.message,
@@ -2868,7 +2868,7 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         assert_eq!(
             fx.passkey_prompts.shown_questions()[0].choices,
             ["alice [personal]", "bob [work]", "Deny"]
@@ -2945,7 +2945,7 @@ mod tests {
 
             let signed = sign_in(&fx, &waiting()).expect("signed");
 
-            assert_eq!(signed.credential_id, b"id-b", "{confirm}");
+            assert_eq!(*signed.credential_id, b"id-b", "{confirm}");
             let question = &fx.passkey_prompts.shown_questions()[0];
             assert_eq!(
                 question.message,
@@ -2990,7 +2990,7 @@ mod tests {
 
             let signed = sign_in(&fx, &waiting()).expect("signed");
 
-            assert_eq!(signed.credential_id, b"work-id", "{confirm}");
+            assert_eq!(*signed.credential_id, b"work-id", "{confirm}");
             assert_eq!(
                 fx.prompts.shown(),
                 ["Unlock database work to sign in to github.com?"]
@@ -3052,7 +3052,7 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed");
 
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         let questions = fx.passkey_prompts.shown_questions();
         assert_eq!(
             questions[0].choices,
@@ -3088,7 +3088,7 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
 
-        assert_eq!(signed.credential_id, b"id");
+        assert_eq!(*signed.credential_id, b"id");
         assert!(fx.passkey_prompts.shown().is_empty());
         assert!(fx.prompts.shown().is_empty());
         assert!(is_locked(&fx, "work"));
@@ -3109,12 +3109,12 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
 
-        assert_eq!(signed.credential_id, b"id");
+        assert_eq!(*signed.credential_id, b"id");
         assert!(fx.passkey_prompts.shown().is_empty());
 
         fx.passkey_prompts.push(picked(1));
         let signed = sign_in(&fx, &request()).expect("signed");
-        assert_eq!(signed.credential_id, b"work-id");
+        assert_eq!(*signed.credential_id, b"work-id");
         assert_eq!(
             fx.passkey_prompts.shown_questions()[0].choices,
             [
@@ -3143,7 +3143,7 @@ mod tests {
 
         let signed = sign_in(&fx, &waiting()).expect("signed with no prompt");
 
-        assert_eq!(signed.credential_id, b"same");
+        assert_eq!(*signed.credential_id, b"same");
         assert!(
             fx.passkey_prompts.shown().is_empty(),
             "work's `confirm` decides"

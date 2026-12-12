@@ -237,16 +237,17 @@ impl fmt::Debug for Values {
 }
 
 /// The answer to `passkey_sign_in`: what the page hands to the site, each part
-/// as bytes that go on the wire in base64url. Its `Debug` shows how long each
-/// part is, never what it holds.
+/// as bytes that go on the wire in base64url. The credential id and the user
+/// handle are vault content, wiped when dropped. Its `Debug` shows how long
+/// each part is, never what it holds.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SignedIn {
-    pub credential_id: Vec<u8>,
+    pub credential_id: Zeroizing<Vec<u8>>,
     /// The client data kpa wrote and signed.
     pub client_data: Vec<u8>,
     pub authenticator_data: Vec<u8>,
     pub signature: Vec<u8>,
-    pub user_handle: Vec<u8>,
+    pub user_handle: Zeroizing<Vec<u8>>,
 }
 
 impl fmt::Debug for SignedIn {
@@ -431,17 +432,14 @@ impl Serialize for Response {
             Response::Unlocked => map.serialize_entry("ok", &true)?,
             Response::PasskeySignIn(signed) => {
                 map.serialize_entry("ok", &true)?;
-                map.serialize_entry(
-                    "credential_id",
-                    &URL_SAFE_NO_PAD.encode(&signed.credential_id),
-                )?;
+                map.serialize_entry("credential_id", &WireBase64Url(&signed.credential_id))?;
                 map.serialize_entry("client_data", &URL_SAFE_NO_PAD.encode(&signed.client_data))?;
                 map.serialize_entry(
                     "authenticator_data",
                     &URL_SAFE_NO_PAD.encode(&signed.authenticator_data),
                 )?;
                 map.serialize_entry("signature", &URL_SAFE_NO_PAD.encode(&signed.signature))?;
-                map.serialize_entry("user_handle", &URL_SAFE_NO_PAD.encode(&signed.user_handle))?;
+                map.serialize_entry("user_handle", &WireBase64Url(&signed.user_handle))?;
             }
             Response::Fill(values) => {
                 map.serialize_entry("ok", &true)?;
@@ -459,6 +457,28 @@ impl Serialize for Response {
             }
         }
         map.end()
+    }
+}
+
+/// Bytes as the base64url text of a sign-in's secret parts. The text is made
+/// once, into a buffer sized to it that is wiped when dropped: `encode_slice`
+/// writes into the buffer itself, where `encode` makes a `String` that is freed
+/// unwiped, and `encode_string` and `Base64Display` write through a 1 KiB
+/// buffer on the stack, which keeps the text of the last part after they
+/// return.
+struct WireBase64Url<'a>(&'a [u8]);
+
+impl Serialize for WireBase64Url<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+
+        let len =
+            base64::encoded_len(self.0.len(), false).ok_or_else(|| S::Error::custom("too long"))?;
+        let mut text = Zeroizing::new(vec![0; len]);
+        let written = URL_SAFE_NO_PAD
+            .encode_slice(self.0, &mut text)
+            .map_err(S::Error::custom)?;
+        serializer.serialize_str(std::str::from_utf8(&text[..written]).map_err(S::Error::custom)?)
     }
 }
 
@@ -1053,11 +1073,11 @@ mod tests {
     #[test]
     fn a_sign_in_answers_with_its_five_parts_in_base64url() {
         let answer = Response::PasskeySignIn(SignedIn {
-            credential_id: vec![0xfb, 0xff, 0xbf],
+            credential_id: Zeroizing::new(vec![0xfb, 0xff, 0xbf]),
             client_data: b"{}".to_vec(),
             authenticator_data: vec![1, 2, 3, 4],
             signature: vec![5, 6],
-            user_handle: vec![7],
+            user_handle: Zeroizing::new(vec![7]),
         });
 
         assert_eq!(
@@ -1066,15 +1086,36 @@ mod tests {
         );
     }
 
+    /// The credential id and the user handle are vault content kpa wipes: a
+    /// sign-in's answer holds both in buffers that are wiped when dropped.
+    #[test]
+    fn a_sign_in_holds_the_credential_id_and_the_user_handle_wiped() {
+        fn wiped(_: &Zeroizing<Vec<u8>>) {}
+        let SignedIn {
+            credential_id,
+            user_handle,
+            ..
+        } = SignedIn {
+            credential_id: Zeroizing::new(vec![1]),
+            client_data: vec![],
+            authenticator_data: vec![],
+            signature: vec![],
+            user_handle: Zeroizing::new(vec![2]),
+        };
+
+        wiped(&credential_id);
+        wiped(&user_handle);
+    }
+
     /// What a sign-in holds is not shown by its `Debug`, only how long it is.
     #[test]
     fn a_signed_in_is_never_shown_by_debug() {
         let signed = SignedIn {
-            credential_id: b"CREDENTIAL-ID".to_vec(),
+            credential_id: Zeroizing::new(b"CREDENTIAL-ID".to_vec()),
             client_data: b"CLIENT-DATA".to_vec(),
             authenticator_data: vec![0; 37],
             signature: b"SIGNATURE".to_vec(),
-            user_handle: b"USER-HANDLE".to_vec(),
+            user_handle: Zeroizing::new(b"USER-HANDLE".to_vec()),
         };
 
         let shown = format!("{:?}", Response::PasskeySignIn(signed));
