@@ -1117,6 +1117,40 @@ mod tests {
         assert!(fx.pending().is_empty());
     }
 
+    /// A hostbound login on a bound connection that names another host key
+    /// than the bound one is refused outright: no prompt on screen, nothing
+    /// pending, whoever asks. One that names the bound host key is asked
+    /// about as any login is.
+    #[test]
+    fn a_hostbound_login_naming_another_host_than_the_bound_one_is_refused_without_a_prompt() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
+        let bound = ConnectionClass::LocalBound {
+            dest: test_key(2).public_key().key_data().clone().into(),
+        };
+        let login = |naming: u64, requester: &Requester| {
+            let sign = SignRequest {
+                data: hostbound_login_data(
+                    &key,
+                    b"sid",
+                    "alice",
+                    test_key(naming).public_key().key_data(),
+                ),
+                ..request_with(&key, 0)
+            };
+            fx.agent.sign(&bound, &sign, Some(b"sid"), requester)
+        };
+
+        assert!(!signed(&login(3, &requester())));
+        assert!(!signed(&login(3, &outside())));
+        assert!(fx.confirms.shown().is_empty());
+        assert!(fx.pending().is_empty());
+
+        fx.confirms.push(Step::allow());
+        assert!(signed(&login(2, &requester())));
+        assert_eq!(fx.confirms.shown().len(), 1);
+    }
+
     /// A lock while the prompt is up ends it, signs nothing and leaves no
     /// approval behind for the next unlock.
     #[test]
