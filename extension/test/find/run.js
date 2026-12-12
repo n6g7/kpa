@@ -99,12 +99,25 @@ chrome.scripting.registerContentScripts([{
 chrome.storage.local.set({ passkeys: true });
 `;
 
+// The code put after the test tree's background: the driver page asks for the
+// background's own `writeValues`, as `fillLogin` calls it once kpa has
+// answered, with the values it names.
+const writeHook = `
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message && message.type === '__write') {
+    writeValues(message.tabId, message.origin, message.documentId, message.values).then(sendResponse);
+    return true;
+  }
+  return false;
+});
+`;
+
 // The shipped tree with the test's additions, in a directory of its own.
 function testTree(shipped, scratch, pageBase) {
   const tree = fs.mkdtempSync(path.join(scratch, 'tree-'));
   copyTree(shipped, tree);
   const background = path.join(tree, 'background.js');
-  fs.writeFileSync(background, countAsks(pageBase) + fakeKpa(pageBase) + fs.readFileSync(background, 'utf8'));
+  fs.writeFileSync(background, countAsks(pageBase) + fakeKpa(pageBase) + fs.readFileSync(background, 'utf8') + writeHook);
   const manifest = JSON.parse(fs.readFileSync(path.join(shipped, 'manifest.json'), 'utf8'));
   manifest.host_permissions = manifest.optional_host_permissions;
   delete manifest.optional_host_permissions;
@@ -290,12 +303,28 @@ const PAGE_STATE = `JSON.stringify((() => {
 const TYPING = ['focus', 'input', 'change', 'blur'];
 
 // What fill.js wrote, which kinds it left alone, and what the page saw.
-async function checkFill(expect, filled, tab) {
-  if (expect.moved) {
-    // The browser refuses the injection, or delivers it to the old document,
-    // which it may keep for the Back button; either way the page that replaced
-    // it, which the checks below read, gets nothing.
-    assert.ok(filled.refused || filled.written, 'the fill is refused or goes to the old document');
+async function checkFill(browser, expect, filled, tab) {
+  if (expect.background) {
+    // The background's write for a tab that moved: the answer tells the popup
+    // to list again, and the page that replaced the document was sent nothing.
+    assert.deepEqual(
+      filled.control.got,
+      [{ origin: 'control', values: { username: 'alice', password: 'hunter2' } }],
+      'the stand-in records what it is called with',
+    );
+    assert.deepEqual(filled.answer, { v: 3, ok: false, error: 'origin_changed' }, 'the answer');
+    assert.equal(filled.seen.origin, `http://127.0.0.1:${new URL(browser.pageBase).port}`, 'the page that replaced the document');
+    assert.deepEqual(filled.seen.got, [], 'what the page that replaced the document was sent');
+  } else if (expect.moved) {
+    // Firefox refuses an injection pinned to the document the page replaced.
+    // Chromium delivers it to the document that replaced it, where nothing is
+    // written: the fields it looks for were found in another one. It never
+    // lands in the old document.
+    if (filled.refused === undefined) {
+      assert.ok(filled.landed !== undefined, 'the injection says where it landed');
+      assert.notEqual(filled.landed, filled.listed, 'the injection landed in the document that replaced the listed one');
+      assert.deepEqual(filled.written, [], 'written');
+    }
   } else {
     assert.equal(filled.refused, undefined, filled.refused);
     assert.deepEqual(filled.written, expect.written, 'written');
@@ -364,7 +393,7 @@ async function checkPage(browser, server, name, page) {
     await withDriver(browser, server, pageUrl, page, async (output) => {
       check(page, output);
       if (page.fill) {
-        await checkFill(page.fill.expect, output.filled, tab);
+        await checkFill(browser, page.fill.expect, output.filled, tab);
       }
       const { hide, remove } = (page.fill && page.fill.between) || {};
       await checkOutlinesGo(tab, output.before, [hide, remove].filter(Boolean));

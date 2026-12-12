@@ -37,10 +37,16 @@ function outlined(properties) {
   }));
 }
 
-async function inject(tabId, details, documentId) {
+// The injection's result, with the document it landed in, when the browser
+// says.
+async function injectInto(tabId, details, documentId) {
   const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
   const [injection] = await chrome.scripting.executeScript({ target, ...details });
-  return injection.result;
+  return injection;
+}
+
+async function inject(tabId, details, documentId) {
+  return (await injectInto(tabId, details, documentId)).result;
 }
 
 // Injected: makes the extension's world report that the user asked for less
@@ -108,28 +114,79 @@ function otherOrigin(pageUrl) {
   return url.origin;
 }
 
+// Moves the tab to the other origin, as `between` says, and waits for it.
+async function moveTab(tabId, pageUrl, between) {
+  const navigate = between.navigate && `${otherOrigin(pageUrl)}${new URL(pageUrl).pathname}`;
+  await inject(tabId, { func: happen, args: [{ ...between, navigate }] });
+  if (navigate) {
+    await waitForPageAt(tabId, otherOrigin(pageUrl));
+  }
+}
+
 // What the page is filled with, as the background does with kpa's answer:
 // fill.js is injected, then called with the origin kpa matched, the page's
 // own unless the test says otherwise, and the values, both into the document
-// the fields were found in. If that document is gone, the injection is
-// refused and nothing is sent to the page that replaced it.
+// the fields were found in. Where that document has been replaced, Firefox
+// refuses the injection, and Chromium delivers it to the document that
+// replaced it: the result says which document the values reached.
 async function fillPage(tabId, pageUrl, documentId, { values, origin, between }) {
   if (between) {
-    const navigate = between.navigate && `${otherOrigin(pageUrl)}${new URL(pageUrl).pathname}`;
-    await inject(tabId, { func: happen, args: [{ ...between, navigate }] });
-    if (navigate) {
-      await waitForPageAt(tabId, otherOrigin(pageUrl));
-    }
+    await moveTab(tabId, pageUrl, between);
   }
   try {
     await inject(tabId, { files: ['fill.js'] }, documentId);
-    return await inject(tabId, {
+    const injection = await injectInto(tabId, {
       func: (input) => globalThis.kpaFill(input),
       args: [{ origin: origin || new URL(pageUrl).origin, values }],
     }, documentId);
+    return { ...injection.result, listed: documentId, landed: injection.documentId };
   } catch (error) {
     return { refused: String(error) };
   }
+}
+
+// Injected: a stand-in for fill.js's `kpaFill` in the extension's world of the
+// page, which records what it is called with and keeps any other `kpaFill`
+// from taking its place.
+function recordFills() {
+  globalThis.fillsGot = [];
+  Object.defineProperty(globalThis, 'kpaFill', {
+    configurable: true,
+    set() {},
+    get() {
+      return (input) => {
+        globalThis.fillsGot.push(JSON.parse(JSON.stringify(input)));
+        return { written: [], left: [] };
+      };
+    },
+  });
+}
+
+// Injected: where the stand-in is, and what it was called with.
+function fillsRecorded() {
+  return { origin: location.origin, got: globalThis.fillsGot };
+}
+
+// The background's own `writeValues`, as `fillLogin` calls it once kpa has
+// answered (the test tree's background answers `__write` with it), for a tab
+// that has moved to another origin since its fields were found. A stand-in
+// `kpaFill` in the page that replaced the document records what it is called
+// with, so that a value that reached it shows, and a call made by the test
+// first shows that it would.
+async function writeAfterMove(tabId, pageUrl, documentId, { values, between }) {
+  await moveTab(tabId, pageUrl, between);
+  await inject(tabId, { func: recordFills });
+  await inject(tabId, { func: (input) => globalThis.kpaFill(input), args: [{ origin: 'control', values }] });
+  const control = await inject(tabId, { func: fillsRecorded });
+  await inject(tabId, { func: () => { globalThis.fillsGot.length = 0; } });
+  const answer = await chrome.runtime.sendMessage({
+    type: '__write',
+    tabId,
+    origin: new URL(pageUrl).origin,
+    documentId,
+    values,
+  });
+  return { answer, control, seen: await inject(tabId, { func: fillsRecorded }) };
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -214,7 +271,10 @@ async function run() {
   const foundAgain = await inject(tabId, { files: ['finder.js', 'find.js'] });
   const fields = await inject(tabId, { func: outlined, args: [OUTLINE] });
   const fill = params.get('fill');
-  const filled = fill ? await fillPage(tabId, pageUrl, documentId, JSON.parse(fill)) : null;
+  const filling = fill && JSON.parse(fill);
+  const filled = !filling ? null
+    : filling.through === 'background' ? await writeAfterMove(tabId, pageUrl, documentId, filling)
+      : await fillPage(tabId, pageUrl, documentId, filling);
   return { found, foundAgain, fields, before, filled };
 }
 
