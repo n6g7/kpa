@@ -433,7 +433,8 @@ for a channel and G-4 for anything persistent:
      `fzf` through a pipe, and `fzf` keeps no history of what is typed into
      it, whatever the user's `fzf` options say.
   4. A-1 typed on a terminal is not echoed: the daemon turns echo off for
-     the read and puts it back.
+     the read, and puts it back once the last prompt on that terminal has
+     ended (`docs/headless.md` § 4).
   5. Keeping memory out of swap is the host's (ASM-6): kpa does not lock
      its memory.
   6. The browser extension stores no cache and no logins. Its two
@@ -597,12 +598,15 @@ for a channel and G-4 for anything persistent:
      the certificate certifies. The name a host is shown by is no part of
      an approval.
   4. A login signed on a bound connection is for the session that
-     connection is bound to.
+     connection is bound to, and a hostbound login on it must name that
+     connection's destination host key.
 - **G-14 Forwarded signatures are confined.**
   1. A connection whose first session-bind claims forwarding is forwarded,
      whether or not that bind verifies or its host key decodes, and no later
      bind makes it local. A claim is a message that decodes as a session-bind
-     with `is_forwarding` set, whatever its host key blob holds.
+     with `is_forwarding` set, whatever its host key blob holds. A
+     forwarded connection whose claim's host key does not decode has no
+     forwarding host, and signs nothing.
   2. A key with `forwarded = false` is never listed or used over a
      forwarded connection. The others are listed, by public key and name.
   3. They sign SSH logins only, for a session the destination has bound,
@@ -1164,7 +1168,11 @@ fall back to, so outside the desktop they are refused with `no_display`
 and the browser handles the sign-in; an unanswered prompt times out
 (G-5); a lock ends any prompt still open; a terminal prompt ends when its
 requester leaves or the terminal hangs up, and `kpa unlock` waits for the
-daemon after `^C`, so the terminal is back before the shell has it. For a
+daemon after `^C`, so the terminal is back before the shell has it, unless
+another prompt is still up on a terminal of the same device number: the
+last one to end puts it back (`docs/headless.md` § 4). A prompt that has
+to change a terminal while 64 descriptors are held to put terminals back is
+refused as `io`, and the terminal is left as found. For a
 forwarded request the requester is the local `ssh`, so what counts is
 where that `ssh` runs. Residual: a multiplexer attached over SSH runs in
 the desktop's cgroup, so an unlock or a signature from it still raises a
@@ -1177,7 +1185,8 @@ says where to ask, not who may ask: same-uid code can move itself into
 the desktop's cgroup, and gets a prompt on screen for it (NG-7). And a
 same-uid client can aim a prompt at any terminal it can open, including
 one the user is typing in: the daemon switches its echo off, takes one
-line and puts it back. The client learns only whether that line unlocked
+line and puts it back once the last prompt on that terminal has ended.
+The client learns only whether that line unlocked
 the database, never what it was, unless it opened the terminal itself:
 then it holds the other end and can type the line too (T-18). That is no
 more than a same-uid process can already do to a terminal it can open
@@ -1190,7 +1199,8 @@ not mean a person asked: a timer unit under the user's service manager is
 on the desktop, and its request raises a prompt on screen. In scope: a
 prompt on screen for a requester outside the desktop, or while the screen
 is known to be locked; a prompt written to a passed descriptor that isn't
-a terminal; a terminal left with its echo off.
+a terminal; a terminal left with its echo off once the last prompt on it
+has ended.
 
 **T-20 · Forwarded-agent abuse** (S, E) — ACT-11 · TB-8 · A-6, A-3 → G-14  
 Response: logins only; an approval scoped to the forwarding session, the

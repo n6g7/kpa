@@ -143,12 +143,12 @@ impl Api {
     /// A sign-in the user approved on screen counts as activity for its
     /// database, and with `confirm = "once"` is kept for its passkey until the
     /// database locks. A refusal, and a sign-in that asked nothing, do neither.
-    /// One sign-in that was signed, and one refused after a prompt was up, are
-    /// logged with the site's id and the databases, and how a signed one was
-    /// approved; a request handed back to the browser, and one whose requester
-    /// left, are logged at `debug` and without the site: a client is expected
-    /// to send kpa the passkey requests of every site, and the log is no record
-    /// of them.
+    /// One sign-in that was signed, and any that was refused, whether or not a
+    /// prompt was up, are logged with the site's id and the databases, and how
+    /// a signed one was approved; a request handed back to the browser, and
+    /// one whose requester left, are logged at `debug` and without the site: a
+    /// client is expected to send kpa the passkey requests of every site, and
+    /// the log is no record of them.
     pub(in crate::frontends::browser) fn passkey_sign_in(
         &self,
         request: &SignInRequest,
