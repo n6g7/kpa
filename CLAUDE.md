@@ -2,7 +2,8 @@
 
 ## Design for Linux and macOS
 
-kpa runs on Linux, and macOS support is planned. Every interface you add
+kpa runs on Linux, and macOS support is under way, designed in
+`docs/macos.md` on PR #211. Every interface you add
 or change must be one a macOS implementation could sit behind without its
 callers changing. Read [`docs/portability.md`](docs/portability.md) before
 working on any OS seam it lists: socket peer identity, request origin, file
@@ -13,8 +14,14 @@ process hardening and the service manager.
   and keep Linux types inside the module that uses them.
 - Apply this to the code your task touches. Don't rewrite other code just
   to make it portable.
-- Don't write macOS code: no `#[cfg(target_os = "macos")]`, no macOS-only
-  dependencies, no stub modules. Windows is out of scope.
+- macOS code lives only behind the seams in `docs/portability.md`: a module
+  with one API and a file per OS, chosen with `#[cfg(target_os = …)]` at the
+  module boundary, never inside callers.
+- macOS-only dependencies are macOS-target dependencies, and Linux-only ones
+  Linux-target dependencies.
+- No stub modules: a macOS file implements its seam, or the module isn't
+  built on macOS yet.
+- Windows stays out of scope.
 
 ## Keep subsystem dependencies a DAG
 
