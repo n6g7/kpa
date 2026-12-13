@@ -28,6 +28,9 @@ use crate::display_session::DisplaySession;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// Whether `requester` may talk to the daemon at all: only `owner`, the
 /// daemon's own user, may.

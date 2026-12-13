@@ -99,21 +99,10 @@
             # support are actually exercised by the test suite.
             keepassxc
             (python3.withPackages (ps: [ ps.pykeepass ]))
-            # tests/logind.rs starts a private dbus-daemon for its mock logind.
-            dbus
             # ssh-keygen and ssh-add: tests/fixture.sh generates the SSH
             # agent fixture's keys with ssh-keygen, and the SSH agent's
             # integration tests drive kpa with ssh-add and ssh-keygen -Y.
             openssh
-            # wl-copy/wl-paste, for driving the clipboard by hand and in
-            # tests/clipboard.rs — kpa itself doesn't use them (its own
-            # client is src/clipboard/wayland/).
-            wl-clipboard
-            # A StatusNotifierItem host, for trying the tray by hand — not a
-            # Rust dependency (that's ksni, in Cargo.toml). Any host that advertises
-            # org.kde.StatusNotifierWatcher on the session bus works; this
-            # is just a small, scriptable one to run for that.
-            waybar
             # Renders the icon's SVGs to the PNGs the tray embeds and the
             # extension ships — see assets/icon/generate.py, which runs on
             # the python3 above. Not a Rust dependency, and not needed for a
@@ -122,7 +111,25 @@
             # extension/'s tests: `node --test "extension/test/*.test.js"`. The extension itself
             # has no dependencies; Node is only its test runner.
             nodejs
-          ];
+          ]
+          # What only Linux has (D-Bus, Wayland, the tray), so what drives
+          # those by hand and in tests is Linux's too.
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (
+            with pkgs;
+            [
+              # tests/logind.rs starts a private dbus-daemon for its mock logind.
+              dbus
+              # wl-copy/wl-paste, for driving the clipboard by hand and in
+              # tests/clipboard.rs — kpa itself doesn't use them (its own
+              # client is src/clipboard/wayland/).
+              wl-clipboard
+              # A StatusNotifierItem host, for trying the tray by hand — not a
+              # Rust dependency (that's ksni, in Cargo.toml). Any host that advertises
+              # org.kde.StatusNotifierWatcher on the session bus works; this
+              # is just a small, scriptable one to run for that.
+              waybar
+            ]
+          );
 
           # rust-analyzer and clippy both want to find the sysroot's source;
           # RUST_SRC_PATH keeps that working without a separate rustup install.

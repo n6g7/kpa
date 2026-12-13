@@ -22,11 +22,11 @@ fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn set_umask(mask: u32) -> Mode {
+fn set_umask(mask: rustix::fs::RawMode) -> Mode {
     rustix::process::umask(Mode::from_raw_mode(mask))
 }
 
-fn current_umask() -> u32 {
+fn current_umask() -> rustix::fs::RawMode {
     let mask = set_umask(0o022);
     set_umask(mask.as_raw_mode());
     mask.as_raw_mode()

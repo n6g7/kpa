@@ -22,8 +22,14 @@
 //! menu callback, and a menu "Lock" runs [`Databases::lock`], which tells the
 //! observer.
 
+// What the status item shows and does is for the OS side to use; macOS draws
+// none yet, so on macOS none of it is.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
 mod unlock;
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "linux")]
 mod sni;
 #[cfg(test)]
@@ -35,6 +41,8 @@ use std::thread;
 
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "macos")]
+use self::macos as imp;
 #[cfg(target_os = "linux")]
 use self::sni as imp;
 use crate::cancel::CancelToken;

@@ -265,6 +265,7 @@ impl InProcessDaemon {
     /// (a private bus a test runs a mock logind on), and whose display
     /// session is whatever that bus reports; its connections run on the
     /// desktop.
+    #[cfg(target_os = "linux")]
     pub fn on_bus(config: kpa::config::Config, address: &str) -> InProcessDaemon {
         let (writer, display) = kpa::display_session::channel();
         let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(
@@ -481,8 +482,9 @@ impl Pty {
         // this master too, across `fork` — tests run as threads of one
         // process, and `exec` is the only place a leftover fd like that
         // gets closed.
-        let master =
-            openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).expect("openpt");
+        // macOS's `openpt` has no flag for it, so it is set right after.
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("openpt");
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).expect("cloexec");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let slave_path = ptsname(&master, Vec::new()).expect("ptsname");

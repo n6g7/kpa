@@ -289,7 +289,9 @@ fn journal_attached() -> bool {
             return false;
         };
         match rustix::fs::fstat(std::io::stderr()) {
-            Ok(stat) => matches_journal_stream(&var, stat.st_dev, stat.st_ino),
+            // `st_dev` is narrower than 64 bits on some OSes.
+            #[allow(clippy::unnecessary_cast)]
+            Ok(stat) => matches_journal_stream(&var, stat.st_dev as u64, stat.st_ino),
             Err(_) => false,
         }
     })

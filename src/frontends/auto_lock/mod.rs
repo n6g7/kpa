@@ -16,6 +16,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod logind;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -24,7 +26,8 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use self::logind as os;
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+use self::macos as os;
 use self::os::{Bus, Inhibitor};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
@@ -42,6 +45,7 @@ impl Source {
     }
 
     /// A private message bus at `address`, for tests.
+    #[cfg(target_os = "linux")]
     pub fn at(address: impl Into<String>) -> Source {
         Source(Bus::Address(address.into()))
     }

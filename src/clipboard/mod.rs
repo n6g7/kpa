@@ -31,6 +31,8 @@
 //! data source: the compositor clears the selection only if that source
 //! still holds it. So a copy landing between `is_live` and `end` survives.
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod offer;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -44,6 +46,8 @@ use zeroize::Zeroizing;
 use crate::cancel::CancelToken;
 use crate::display_session::DisplaySession;
 
+#[cfg(target_os = "macos")]
+use macos as system;
 #[cfg(target_os = "linux")]
 use wayland as system;
 

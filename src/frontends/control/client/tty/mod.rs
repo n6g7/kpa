@@ -4,12 +4,19 @@
 //! the password itself. No socket or protocol code — `client/mod.rs` calls these
 //! and handles the request.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// The signals a terminal sends to the job in its foreground, or on hanging
 /// up: `^C`, `^Z` and the hang-up of the terminal's own session.
@@ -25,13 +32,10 @@ const DAEMON_CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// This process's controlling terminal, opened for reading and writing, or
 /// `None` where it has none (a cron job) or can't open it. Redirecting stdin
-/// or stdout doesn't change which terminal this is.
+/// or stdout doesn't change which terminal this is. The descriptor goes to
+/// the daemon, which can use it from a session of its own.
 pub(super) fn controlling_terminal() -> Option<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .ok()
+    imp::controlling_terminal()
 }
 
 /// From now on `^C`, `^Z` and a terminal hang-up don't end this process at

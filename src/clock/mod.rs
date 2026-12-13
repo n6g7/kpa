@@ -18,6 +18,9 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// A point on a clock that keeps counting while the machine sleeps. Only
 /// differences between two of them mean anything.

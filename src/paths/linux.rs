@@ -6,6 +6,10 @@ use std::ffi::OsString;
 
 use super::{Paths, absolute};
 
+/// The longest socket path `bind` takes: `sun_path` is 108 bytes, one of
+/// them the terminating NUL.
+pub(super) const MAX_SOCKET_PATH_LEN: usize = 107;
+
 /// Every location, read through `var`: `$XDG_RUNTIME_DIR`, `$XDG_CACHE_HOME`
 /// or `$HOME/.cache`, `$XDG_CONFIG_HOME` or `$HOME/.config`, and `$HOME`.
 /// `var` is a parameter so tests don't read or change the process's own

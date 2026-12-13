@@ -65,6 +65,33 @@ jobs:
       - name: cargo build --release
         run: nix develop -c cargo build --release
 
+  # The same checks on macOS, with the runner's own Rust toolchain: the OS
+  # sides of the seams (`docs/portability.md`) build and pass their tests
+  # there. The runner has no display session.
+  macos:
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-nodebug-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: cargo fmt --check
+        run: cargo fmt -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test
+
   # The browser extension is plain JavaScript with no dependencies; Node is
   # only its test runner. Its own job, beside the Rust one, since neither
   # needs the other.

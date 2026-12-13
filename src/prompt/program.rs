@@ -15,7 +15,9 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{Backend, ConfirmAnswer, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
+use super::{
+    Backend, ConfirmAnswer, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout, spawn_gate,
+};
 use crate::cancel::CancelToken;
 
 /// The environment variable a prompt program finds its message in
@@ -190,6 +192,9 @@ fn run(
     let mut data = question.data.clone();
     data.insert("v".to_string(), DATA_VERSION.into());
     let data = serde_json::Value::Object(data).to_string();
+    // No descriptor a request brought and that isn't close-on-exec yet is
+    // inherited by the program (`socket`).
+    let gate = spawn_gate();
     let mut child = Command::new(program)
         .args(args)
         .env(PROMPT_MESSAGE_ENV, &question.message)
@@ -205,6 +210,7 @@ fn run(
         // started too, such as a wrapper script's real prompt window.
         .process_group(0)
         .spawn()?;
+    drop(gate);
 
     if let Some(bytes) = stdin {
         // Their asker keeps the lines few and short: the passkey prompt has at
