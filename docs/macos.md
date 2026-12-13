@@ -161,12 +161,16 @@ removed at the next start, as on Linux.
 **Folders macOS protects.** macOS asks the user before a program first
 reads `~/Documents`, `~/Desktop`, `~/Downloads`, iCloud Drive, a cloud
 provider's folder or an external volume. A database kept there raises that
-question, in the name of kpa. macOS ties the answer to the program's
-signature, and a build from source is signed with nothing but its own
-bytes, so each update of kpa is a new program to macOS and is asked
-again. An unlock of a database kpa is refused fails with `io`, with a
-`detail` that says so. A database under the home directory outside those folders raises
-no question.
+question, in the name of the program that reads it: the launch agent's
+`kpa`, and `kpa serve` started from a terminal borrows the terminal's
+answer and asks nothing of its own. The read waits for the answer, and
+nothing bounds the wait, not the prompt timeout either: an unlock of such
+a database stays pending until the user answers. macOS ties the answer to
+the program's signature, and a build from source is signed with nothing
+but its own bytes, so each update of kpa is a new program to macOS and is
+asked again. An unlock of a database kpa is refused fails with `io`, with
+a `detail` that says so. A database under the home directory outside
+those folders raises no question.
 
 **Files that aren't on the Mac.** iCloud Drive and other file providers
 replace a file they evict with a placeholder, and reading it downloads the
@@ -221,16 +225,21 @@ daemon's own login session.
   desktop, no prompt goes on screen and no copy lands, as on a Linux
   machine with no display session.
 - **It is locked** when the session's dictionary
-  (`CGSessionCopyCurrentDictionary`) carries the screen-locked key.
+  (`CGSessionCopyCurrentDictionary`) carries the screen-locked key,
+  `CGSSessionScreenIsLocked`, with the value 1. An unlocked screen has no
+  such key.
 - **It is active** when that dictionary says the session is on the
-  console. A user who switches to another account leaves theirs off the
-  console.
+  console (`kCGSSessionOnConsoleKey` is 1). A user who switches to
+  another account leaves theirs off the console, where the dictionary
+  shows no locked key either. A session is one a prompt can go to only
+  when it is on the console and unlocked, never on the lack of a locked
+  key alone.
 
 | Trigger | Source on macOS |
 | --- | --- |
 | Screen lock | The `com.apple.screenIsLocked` notification, and the session dictionary read at start and on every tick of the idle clock, at most a second apart. Whichever shows the lock first locks every database |
-| Switching to another user | The workspace's session-resigned notification, and the same read. It locks every database: the Mac is in someone else's hands |
-| Sleep | IOKit's will-sleep message. kpa locks everything, then acknowledges it |
+| Switching to another user | The workspace's session-resigned notification, and the same read. It locks every database: the Mac is in someone else's hands. The screen's lock notification comes first, then `com.apple.screenIsUnlocked` as the other user takes over, with the session already off the console, then the resignation |
+| Sleep | IOKit's will-sleep message. kpa locks everything, then acknowledges it. A lid close sends the will-sleep message first, and the lock notification about 170 ms later |
 | Idle, explicit, file changed | As on Linux |
 
 **The notification, and a read behind it.** The notification locks at
@@ -242,7 +251,9 @@ documents neither the lock notification nor the key, where on Linux a
 lost bus connection is seen and locks everything. So the state is also
 read at start, since a daemon restarted behind a locked screen must start
 marked locked, and on every tick, which bounds a missed notification to
-a second. The display session is written before anything is locked, as on Linux, so no prompt
+a second. A `com.apple.screenIsUnlocked` notification doesn't reopen a
+session: kpa reads the dictionary, which says whether the session is on the
+console. The display session is written before anything is locked, as on Linux, so no prompt
 is raised behind the lock screen.
 
 **Sleep waits for kpa.** macOS holds a sleep up to 30 seconds for each
@@ -253,7 +264,8 @@ are gone before the Mac sleeps. Nothing is taken per unlock: the sleep
 inhibitor `auto_lock` holds on Linux while a database is unlocked
 (`logind::Inhibitor`) has no counterpart, and where Linux releases it on
 suspend, macOS is sent the acknowledgement. A sleep that asks first whether it may happen is always
-allowed: kpa never keeps a Mac awake. Every wake reads the display
+allowed: kpa never keeps a Mac awake. A will-sleep message left
+unacknowledged for 5 seconds held the sleep for that long. Every wake reads the display
 session again.
 
 **What macOS has no counterpart for.**
@@ -279,18 +291,29 @@ window of its own on a Mac. One answer is built in: the device check.
 | A choice: the passkey prompt that lists accounts and locked databases ([`browser.md`](./browser.md) § 7.5) | `passkeys.confirm_prompt` |
 
 **The device check** is LocalAuthentication's: a fingerprint on Touch ID,
-or a tap on the user's watch. The system draws its sheet, which reads
-`kpa is trying to use key "github" to log in to git@github.com`, so a
-question carries its action in that form beside the message, made from
-the same pieces (T-25).
+or a tap on the user's watch. The system draws its sheet, which names the
+program (`kpa`) and goes on with kpa's reason: it reads as
+`"kpa" wants to use key "github" to log in to git@github.com`. The reason
+is the verb phrase that follows the name, `use key "github" to log in to
+git@github.com`, and a question carries its action in that form beside the
+message, made from the same pieces (T-25). The sheet's fixed second line
+tells the user to use Touch ID or to enter a password, and the sheet has
+no password field.
 
 - A fingerprint is `Allow`. No program runs and no string comes back.
 - A passkey approval's `Use another authenticator` is the sheet's second
-  button, LocalAuthentication's fallback button under that title. The
-  question kpa asks with no such line shows no second button.
+  button, LocalAuthentication's fallback button under that title. It shows
+  from the start, beside `Cancel`, and clicking it ends the check with
+  `LAError.userFallback`; `Cancel` ends it with `userCancel`. A wrong
+  finger adds no button. The question kpa asks with no such line sets the
+  fallback title to the empty string, which shows `Cancel` alone: kpa
+  always sets the title, since leaving it unset makes macOS add its own
+  password button.
 - Its sheet offers no password in place of the fingerprint: a failed or
   dismissed check is a `Deny`.
-- A lock, the prompt's timeout and a requester that leaves end it.
+- A lock, the prompt's timeout and a requester that leaves end it, kpa
+  calling `invalidate()` from another thread, which closes the sheet and
+  fails the check with `LAError.appCancel`.
 - macOS refuses it while the screen is locked, and outside a login
   session. Both are a deny.
 - It takes the screen, so it waits its turn in the one prompt queue.
@@ -306,7 +329,11 @@ since a choice needs it.
 
 **With no `password_prompt` configured**, kpa asks with `osascript`: its `display
 dialog`, with a hidden answer. It is the one prompt program every Mac
-has, as the built-in default on Linux is `fuzzel`. Its script reads the
+has, as the built-in default on Linux is `fuzzel`. Started from a detached
+process with no window in front, its dialog and a launcher's dmenu mode
+(`vicinae dmenu --password`, which prints the typed text) both come to the
+front and take the keystrokes without a click, whether started from a
+shell or by a launch agent. Its script reads the
 message from the environment, so nothing of the question is on its
 command line.
 
@@ -372,8 +399,13 @@ is rebuilt on the main thread. An `Unlock` is asked on screen, behind the
 tray's gate (G-12.3).
 
 macOS lets the user hide a program's status item (System Settings, Menu
-Bar). A hidden icon changes nothing else: locking and unlocking stay
-with the CLI.
+Bar). The item is listed there under Allow in the Menu Bar, with a switch
+that hides and shows it, in the name of the process macOS holds
+responsible for the program: the terminal a `kpa serve` was started from,
+with the terminal's icon, and the entry stays listed after the program
+quits. A bare binary needs no app bundle for its item to show and its
+menu to work. A hidden icon changes nothing else: locking and unlocking
+stay with the CLI.
 
 ## 10. Launchers
 
@@ -629,8 +661,9 @@ browser host waits for kpa's answer while watching its stdin for the
 browser's hang-up, without reading the frames the browser sent ahead. On
 macOS it waits with `kqueue`: the read filter, edge-triggered, marks the
 browser's close of the pipe with `EV_EOF` and reads nothing, where
-Linux's `poll` with no events asked reports a hang-up that macOS's
-`poll` isn't relied on for.
+Linux's `poll` with no events asked reports a hang-up, which macOS's
+doesn't, for an empty pipe or one with frames left unread. Only `poll`
+asked for readability reports it there.
 
 No subsystem is added, and none depends on another it didn't
 ([`module-structure.md`](./module-structure.md)).
