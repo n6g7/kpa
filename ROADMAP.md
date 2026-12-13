@@ -61,7 +61,7 @@ through Credential Manager. Design: `docs/android.md`, in review on
 
 ## 1.0.0
 
-1.0.0 follows the milestones above and waits for two things. It has no
+1.0.0 follows the milestones above and waits for three things. It has no
 design of its own, and its tasks are in [`TODO.md`](./TODO.md) under the
 same name.
 
@@ -74,3 +74,6 @@ same name.
   § Configuration and logging). The docs show working examples of the
   unlock and confirm prompts with programs people already use on each
   OS, none of which kpa requires.
+- **Prompts in more than one language.** The messages kpa writes for its
+  prompts, and the lines a confirm prompt offers, follow the user's
+  language rather than always being English.
