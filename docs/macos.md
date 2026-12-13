@@ -213,7 +213,12 @@ receive and the flag, and every spawn of a prompt program takes it too:
 no program kpa starts inherits a requester's terminal in between. Linux
 needs no such lock. A request with more than one descriptor is counted and refused,
 as on Linux. A terminal from an SSH login works in the daemon, which sits
-in another session: it is read and written through the descriptor alone.
+in another session, if the descriptor is on the terminal's own node. A
+descriptor opened on `/dev/tty` fails every call with `EIO` once it is in
+another session, so the CLI finds its controlling terminal's device
+(`e_tdev` of `proc_pidinfo`), opens that node, `/dev/ttysNNN`, and passes
+it. Such a descriptor is read and written through itself alone, across
+sessions.
 
 ## 6. The display session
 
@@ -624,6 +629,7 @@ becomes a directory with a file per OS, named in the table below.
 | The tray | `frontends/tray/` | `sni.rs` | `status_item.rs` |
 | Prompts | `prompt/` | Programs | Programs, and `device_check.rs` |
 | A descriptor with a request | `socket/` | `MSG_CMSG_CLOEXEC` | The flag set after, under a lock every prompt spawn takes |
+| The terminal a request passes | the CLI | `/dev/tty` | The controlling terminal's own node, found through `proc_pidinfo`, since `/dev/tty` fails with `EIO` in another session |
 | The host's wait on its stdin | `frontends/browser/host.rs` | `poll`, no events asked | `kqueue`, `EV_EOF` |
 | Host manifests | `frontends/browser/register.rs` | A table of directories | Another table |
 | Hardening | `hardening/` | `PR_SET_DUMPABLE` | `RLIMIT_CORE`, `PT_DENY_ATTACH` |
