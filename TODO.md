@@ -6,8 +6,19 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.7.0: macOS
 
-- [ ] Design: the macOS side of each seam in `docs/portability.md`
-- [ ] Design: autofill and passkeys through a credential provider extension
+- [ ] Design: the macOS side of each seam in `docs/portability.md`, per `docs/macos.md` (in review)
+- [ ] Spikes: check the design's assumptions about macOS on a Mac
+- [ ] Split each OS seam into a module with a Linux side, and the Linux-only crates into Linux-target dependencies
+- [ ] kpa builds and serves on macOS with no display session: paths, peer uid, clock, hardening, descriptors, transport fixes, a macOS CI job
+- [ ] The display session and locking on macOS: audit session, screen-lock read and notification, user switch, sleep, the event loop
+- [ ] Prompts on macOS, and the launch agent in the home-manager module
+- [ ] Touch ID approvals for SSH signatures and passkey sign-ins
+- [ ] The clipboard on macOS: the pasteboard, its markers and the change-count guard
+- [ ] The browser extension on macOS: manifest directories, the host's wait on stdin, passkey approvals
+- [ ] The menu bar icon on macOS
+- [ ] SSH and Nix wiring on macOS: ssh_config, SSH_AUTH_SOCK for shells and apps, the hardened runtime
+- [ ] Security audit of the macOS surface, and the threat model for both OSes
+- [ ] Fold docs/macos.md into the existing docs, per OS
 
 ### 0.8.0: Android
 
@@ -16,6 +27,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 1.0.0
 
 - [ ] List the browser extension on the Chrome Web Store and addons.mozilla.org, so it installs and updates from there
+- [ ] Document example prompt integrations (unlock and confirm prompts) for Linux and macOS
 
 ### Unscheduled
 
@@ -34,6 +46,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider creating passkeys, which needs a way to write a database (`docs/passkeys.md` § 9)
 - [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
+- [ ] Quick unlock on macOS: keep the master password behind Touch ID, with a TTL, to make unlocking easier
 
 ## Done
 
