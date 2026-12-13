@@ -19,49 +19,10 @@ over the same file.
 |---|---|---|---|
 | Search and copy: the CLI, `kpa pick`, the tray | Built | 0.7.0 | Not planned: autofill covers it |
 | SSH agent | Built | 0.7.0 | Unscheduled: few SSH clients there use another app's keys |
-| Login autofill | 0.5.0: a browser extension | 0.7.0: the same extension, and the credential provider extension | 0.8.0: the Autofill service and Credential Manager |
-| Passkey sign-in | 0.6.0: an emulated security key | 0.7.0: a credential provider extension | 0.8.0: Credential Manager |
+| Login autofill | Built | 0.7.0: the same extension, and the credential provider extension | 0.8.0: the Autofill service and Credential Manager |
+| Passkey sign-in | Built | 0.7.0: the same extension, and the credential provider extension | 0.8.0: Credential Manager |
 
 Windows is out of scope ([`docs/portability.md`](./docs/portability.md)).
-
-## 0.5.0: Login autofill in browsers
-
-A browser extension for Chromium and Firefox, and the native messaging host
-it starts, which relays to kpa's browser socket. The extension fills
-usernames, passwords and TOTP codes into a site's login form, from the
-entries whose URL matches the page. Design: [`docs/browser.md`](./docs/browser.md).
-The code is done.
-
-- **Gate:** met. The security audit of the browser surface against
-  [`docs/threat-model.md`](./docs/threat-model.md) has run, and its high and
-  medium findings are fixed.
-- **Why an extension:** desktop browsers on Linux take no outside password
-  provider. Their own password managers keep their own stores, and the
-  routes below the browser (the emulated key, `credentialsd`) carry
-  passkeys, never passwords.
-- **Passwords only.** Passkeys come with the emulated key (0.6.0).
-- **Scope:** `docs/design.md` § Scope covers the extension's logins. Saving
-  a login stays out: kpa stays read-only.
-- **No store listings.** Chromium-based browsers load the extension
-  unpacked, and Firefox installs an unlisted package Mozilla has signed,
-  attached to each release. Listings on the Chrome Web Store and
-  addons.mozilla.org wait for 1.0.0.
-- **Unsandboxed browsers only.** Flatpak and Snap browsers are unscheduled.
-- The extension and host follow [`docs/portability.md`](./docs/portability.md),
-  so they carry over to macOS.
-
-## 0.6.0: Passkey sign-in on Linux
-
-kpa signs in to websites with the passkeys stored in its databases, as an
-emulated USB security key that unmodified Chromium and Firefox use. Design:
-`docs/passkeys.md`, in review on
-[#45](https://github.com/n6g7/kpa/pull/45).
-
-- Sign-in only, following the SSH agent's rules: a database opts in, every
-  use is approved on screen, a locked database is unlocked on demand.
-- The browser shows its security-key dialog. Passkey autofill under a
-  username field is out of reach for a USB key.
-- Linux only: the key is created through `/dev/uhid`.
 
 ## 0.7.0: macOS
 
@@ -76,9 +37,9 @@ In two steps:
    It needs a signed app bundle and a paid Apple Developer Program
    membership.
 
-The emulated security key stays Linux-only. The milestone comes after the
-browser work because the extension and its host carry over, and on a Mac
-an existing KeePass client already covers autofill and passkeys.
+The browser extension and its host carry over to a Mac, so the first step
+brings logins and passkeys in Chromium and Firefox. On a Mac an existing
+KeePass client already covers autofill and passkeys across the OS.
 
 ## 0.8.0: Android
 

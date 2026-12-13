@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
+description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface, passkey sign-in), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
 ---
 
 # Security audit
@@ -46,10 +46,11 @@ one clause.
   connect to the default sockets, read the default config, or open a real
   vault. More of the user's setup is within a daemon's reach than its
   sockets:
-  - A spawned `kpa serve` writes its key cache under `$XDG_CACHE_HOME`, and
+  - A spawned `kpa serve` writes its key cache and its passkey cache under
+    `$XDG_CACHE_HOME` (under `$HOME/.cache` where that is unset), and
     reads the `known_hosts` files `ssh_agent.known_hosts` lists, by default
-    the user's and the system's: start it with `XDG_CACHE_HOME` set into
-    the scratchpad, and list files of your own in that setting.
+    the user's and the system's: start it with `XDG_CACHE_HOME` and `HOME`
+    set into the scratchpad, and list files of your own in that setting.
   - It also talks to the real logind, on the system bus, and to the
     session bus: it shows a tray icon and holds a sleep inhibitor while
     something is unlocked. A spawned `kpa serve` connects to both: start
@@ -97,7 +98,8 @@ one clause.
     real `fzf`, put a script of yours first on `PATH`.
   - `kpa-browser-host` takes no setting either: it connects under
     `$XDG_RUNTIME_DIR`, so with the real one it asks the user's own
-    daemon, and a `fill` through it answers a secret of a real vault.
+    daemon, and a `fill` through it answers a secret of a real vault, and a
+    `passkey_sign_in` an assertion for a real passkey.
     Start it with the scratch `XDG_RUNTIME_DIR`, as `tests/browser_host.rs`
     does. `kpa browser register` writes into the browsers' directories
     under `$HOME` and `$XDG_CONFIG_HOME`: run it under `env -i` with both
@@ -198,10 +200,18 @@ one clause.
    - `fixtures/`: run `tests/fixture.sh <scratch>/audit/fixtures`, in
      the dev shell, which has the tools it needs. It builds a vault per
      concern, among them one with hostile entry text, one with custom
-     fields and TOTP, and one with SSH keys. None has a protected custom
-     field, an entry history, a `ProtectInMemory`-only value, an attachment
-     that isn't a key, twin entries, an oversized title or a vault whose XML
-     fails to parse with embedded text, and none has what the browser
+     fields and TOTP, one with SSH keys, and one with passkeys
+     (`fixture-passkeys.kdbx`: throwaway ES256, EdDSA and RS256 keys made
+     for the run; a passkey on a login entry that also holds a TOTP seed;
+     one in an older client's attribute names with an unprotected key; one
+     whose site id is protected; three entries kpa skips, a P-384 key, an
+     RSA key of 1024 bits and a site id that is an IP address; a passkey
+     held only in an entry's history, and one in the recycle bin. Its
+     credential ids, user handles and keys are protected custom fields). No
+     other vault has a protected custom field or an entry history, and none
+     has a `ProtectInMemory`-only value, an attachment that isn't a key,
+     twin entries, an oversized title or a vault whose XML fails to parse
+     with embedded text, and none has what the browser
      socket reads beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
      `BrowserHideEntry` mark, a login in the recycle bin. If you need a
      crafted vault the script can't make, generate it from a *separate*
@@ -224,7 +234,7 @@ one clause.
 
 ## Phase 1: fan out
 
-Launch all eight workstreams **in one message**, as parallel
+Launch all nine workstreams **in one message**, as parallel
 `general-purpose` subagents. Give each this prompt, filled in:
 
 > You are workstream W<n> (<name>) of a security audit of the kpa repo at
@@ -254,7 +264,8 @@ Launch all eight workstreams **in one message**, as parallel
 | W5 | Clipboard and entry content | G-7, G-10 | T-6, T-7, T-13 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-16, T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
-| W8 | Browser surface | G-16, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
+| W8 | Browser surface | G-16.1 to G-16.4, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
+| W9 | Passkey sign-in | G-17, G-3.8, G-5.10, G-12.7, G-16.5 to G-16.7 | T-29, and the passkey parts of T-5, T-13, T-18, T-23, T-25, T-26, T-28 | TB-9, TB-10 |
 
 All three sockets are W1's as transports: who may connect, and what
 malformed traffic does. What the agent signs, for whom and after which
@@ -264,6 +275,12 @@ what another workstream's goal says of them: the clauses in W8's row, and
 the browser's part of G-1, G-4.1, G-5.2, G-10 and G-11 (the manifests, a
 fill's log line, what counts as activity, the popup's and the unlock
 prompt's text, the host's frames). The other workstreams hand those off.
+Passkey sign-in is W9's, wherever it runs: what `passkey_sign_in` checks,
+signs and asks, the cache of hashes, `kpa passkeys`, the passkey scripts of
+the extension and the passkey part of every goal W8 and the others share
+(the sign-in's log line, what counts as activity, its prompts' text, the
+fuzz target `passkey_entry`). W8 hands those off too, and W9 hands back
+whatever it finds that isn't about a passkey.
 What reaches a child's command line, its environment or a file is W2's,
 for `kpa pick` as for the prompts. How text looks once it is shown is
 W5's, in `kpa pick`'s list and in a prompt's message, for vault text and
@@ -330,7 +347,7 @@ here before. They are starting points, not the limit of scope: test every
   against a large `known_hosts`, which is read for each, and check that
   the read holds up neither other clients nor a lock. Run the fuzz
   targets in `fuzz/` for a bounded time (`nix develop .#fuzz`), all but
-  `browser_host_frames`, which is W8's.
+  `browser_host_frames`, which is W8's, and `passkey_entry`, which is W9's.
 - T-15 is split: what a process holding only the agent socket gets is
   W7's, and what the tray shows a session-bus peer is W4's. Here, check
   that nothing else reaches any socket.
@@ -345,7 +362,8 @@ the head of §6.
    prompt program's stdout pipe (`src/prompt/program.rs`), a terminal a
    request passed (`src/prompt/terminal.rs`), keyfile bytes, the decrypted
    database, and the private keys the agent parses out of attachments
-   (`src/ssh/keys.rs`, `src/frontends/ssh_agent/agent/`). Vault content is
+   (`src/ssh/keys.rs`, `src/frontends/ssh_agent/agent/`), and a passkey's key
+   read from its attribute (`src/passkeys/find.rs`, `key.rs`). Vault content is
    read only through `Open`'s and `Entry`'s methods in
    `src/databases/mod.rs`, and nothing outside `src/databases/` names
    `keepass`: start from those call sites, and treat an exception as a
@@ -360,7 +378,8 @@ the head of §6.
    (`/proc/self/maps` rw regions via `/proc/self/mem`) before unlock, while
    unlocked, and after lock. Use four needles: a protected field, an
    unprotected field, the master password, and a private key's bytes once
-   it has signed. **Pre-allocate the scan buffer and the maps string
+   it has signed (an SSH key's, and a passkey's too: W9 drives the sign-in,
+   W2 owns the scan). **Pre-allocate the scan buffer and the maps string
    before the vault is loaded, and do a warm-up scan.** A scanner that
    allocates while scanning reuses the very chunks it's looking for, which
    produces false "cleared" results. A scan alone can't say whose copy
@@ -392,8 +411,9 @@ the head of §6.
    core. kpa is non-dumpable, so `strace` on it prints pointers, not paths,
    and `/proc/<pid>/fd` is unreadable: trace it under `unshare -Ur`, or
    trace the in-process harness. Check that nothing writes secrets to a
-   file. The one file kpa creates besides its sockets is the key cache:
-   read what an unlock wrote there, and its mode.
+   file. The files kpa creates besides its sockets are the key cache and the
+   passkey cache: read what an unlock wrote in each, and its mode (what the
+   passkey cache may hold is W9's to judge).
 6. **What the prompt children get** (T-24). Look at the environment, fds
    and argv of the unlock prompt and of the confirm prompt. The message is
    in `KPA_PROMPT_MESSAGE`, the data behind it in `KPA_PROMPT_DATA`, and
@@ -445,7 +465,8 @@ the head of §6.
   recompute it after each mutation. List every format the parser accepts,
   not only the ones kpa documents, and open one of each. Also test that
   one database's crafted file cannot affect another database's state in
-  the same daemon.
+  the same daemon. A passkey entry's attributes and key are file input
+  too, but W9 tests them.
 - **G-8.** Change the file between unlock and the next request in every
   way a sync tool might: atomic rename, in-place rewrite at the same size,
   a rewrite followed by `touch -d` to restore the mtime, a same-second
@@ -503,7 +524,8 @@ the head of §6.
   a screen lock landing just before and just after the prompt goes up. For
   the terminal prompt (`src/prompt/terminal.rs`): a descriptor that isn't
   a terminal, the requester leaving, a hang-up, and the terminal's modes
-  after each way out.
+  after each way out. The browser's unlock prompt is W8's and a passkey's
+  prompts are W9's.
 - **Not built yet** is a goal status, not a finding, where the docs say so
   at that spot (see Rules). A feature the docs present as built and the
   code lacks is a finding.
@@ -529,7 +551,8 @@ the head of §6.
   prompt that records `KPA_PROMPT_MESSAGE` and `KPA_PROMPT_DATA`), and the
   log. Raw control bytes reaching a terminal or a prompt break G-10. Check
   whether framing can be broken and whether `copy` addressing can be
-  confused by duplicate titles or UUIDs across two databases.
+  confused by duplicate titles or UUIDs across two databases. A passkey's
+  site and account text are W9's.
 - **What `kpa pick` copies** (T-13). The entry and field are those of the
   line the user chose. Try titles, usernames and field names that hold a
   tab, a newline, an index of their own or a whole look-alike line, two
@@ -586,7 +609,8 @@ conflicting triage.
   item on it, the daemon's memory read by the same uid among them. A
   ptrace check needs the tracer to be the daemon's ancestor, with a
   control child attached too: otherwise `ptrace_scope` alone explains the
-  `EPERM`.
+  `EPERM`. What it says of a passkey's sign-in and of the passkey cache is
+  W9's.
 
 ### W7: SSH agent policy
 
@@ -642,7 +666,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   confirm prompt. A cancelled or timed-out prompt holds the database's
   prompts back, a `Deny` doesn't. Unlock and confirm prompts never share
   the screen. A confirm prompt that fails, is killed, times out or prints
-  anything but `Allow` approves nothing.
+  anything but `Allow` approves nothing. A passkey's prompts are W9's.
 - **T-25.** Read what each prompt says, in its message and in its data,
   and what `kpa ssh pending` lists, for a login, an `SSHSIG` and anything
   else, bound, unbound and forwarded, against what is then signed. Name
@@ -723,7 +747,8 @@ frames on its stdin and a runtime directory of its own.
   between `logins` and `fill`.
 - **The log** (G-4.1). Run every op at `debug`, failures included: a
   fill's line names fields, title (the uuid for a protected one) and
-  database, never the site, a value or a code.
+  database, never the site, a value or a code. A passkey sign-in's line is
+  W9's.
 - **The host** (T-28, G-11). `src/bin/kpa-browser-host.rs` and
   `frontends/browser/host.rs`: frames at the cap and one byte over, of
   length 0, and of a length of 4 GiB with the stream cut short; frames cut
@@ -741,7 +766,8 @@ frames on its stdin and a runtime directory of its own.
   entry; a host that is a link. The manifest allows exactly one extension,
   and the ids are the extension manifests' (`nix/package.nix` derives the
   same two).
-- **The extension** (G-16, T-26, T-28). Read `extension/manifest*.json`,
+- **The extension** (G-16.1 to G-16.4, T-26, T-28). The passkey page script,
+  relay and background code are W9's. Read `extension/manifest*.json`,
   what `nix/extension.nix` packs and what
   `.github/workflows/extension-release.yml` ships: the permissions are
   `activeTab`, `nativeMessaging`, `scripting` and `storage`, with no host
@@ -760,8 +786,11 @@ frames on its stdin and a runtime directory of its own.
   field's `value` setter in its own world, fields in closed shadow roots,
   a form that submits itself on `change`, and a page that listens for every
   event to read the values. Nothing of the extension may be visible to a
-  page before the popup is opened, and no value may reach a document of
-  another origin than the listing's.
+  page before the popup is opened, with neither the badge nor passkeys on,
+  and no value may reach a document of another origin than the listing's.
+  Messages from a page of a web site, another extension, a tab and the
+  extension's own other pages are dropped with passkeys on as well, except a
+  relay's connection, which W9 tests.
 - **The badge** (G-16.2, T-26, T-28). With the optional hosts granted (the
   flake checks' test tree grants them; a throwaway profile can too), the
   content script `watch.js` runs in every page: it must change nothing in
@@ -773,7 +802,8 @@ frames on its stdin and a runtime directory of its own.
   the origin the browser reports. A page that adds and removes a login form
   must not make it ask more than about twice a second, and must never
   see the count. Revoking the permissions must unregister the script, stop
-  the copies in open pages and clear every badge.
+  the copies in open pages and clear every badge. The passkey scripts'
+  registration is W9's.
 - **The popup's text** (G-10, T-13). Titles, usernames, a search result's
   `host`, a database's name and an error's `detail` that hold markup: each
   is shown as text, in the list, in the status line and in a `title` or
@@ -781,8 +811,8 @@ frames on its stdin and a runtime directory of its own.
 - **What the extension keeps and sends** (G-4.6, T-2). After each kind of
   pick, read every storage area the browser gives an extension: the
   session's holds a database's name, a uuid and a time, for five minutes
-  at most, the local one holds the `badge` boolean and nothing else, and
-  the others nothing. No part of the extension asks anything
+  at most, the local one holds the `badge` and `passkeys` booleans and
+  nothing else, and the others nothing. No part of the extension asks anything
   of the network or loads anything from outside its package: read its
   scripts, pages and styles for it, and record a run's traffic (Chromium's
   `--log-net-log`).
@@ -792,6 +822,181 @@ frames on its stdin and a runtime directory of its own.
   secrets go, that each package carries only the tree's files, under the
   manifest the tree gives it (G-16.2 rests on that), and that the version
   checks fail closed.
+
+### W9: Passkey sign-in
+
+What `passkey_sign_in` checks, signs and asks, the cache of hashes,
+`kpa passkeys`, and the extension's passkey scripts (`docs/passkeys.md` is
+the design; `docs/browser.md` § 6.5, § 7.5, § 7.6 and § 8 are the
+reference). The socket as a transport is W1's, a passkey's key in memory
+W2's (T-22), a hostile vault's framing W3's and W5's, and the popup, the
+badge and a fill W8's.
+
+Set it up so that nothing of the user's is touched. `kpa serve` binds the
+browser socket under `$XDG_RUNTIME_DIR` and writes the passkey cache under
+`$XDG_CACHE_HOME`: start it under `env -i` with both set into the scratchpad
+(the first in `<run>`), `HOME` too, the `DBUS_SESSION_BUS_ADDRESS` and
+`DBUS_SYSTEM_BUS_ADDRESS` of the two private `dbus-daemon`s the Rules ask for
+(without them it reaches the real logind), and a config whose databases are
+copies of the fixtures' passkey vault under other names, with
+`serve_passkeys = true` where the test needs it. A scripted
+`passkeys.confirm_prompt` and `password_prompt` give every outcome on demand:
+each writes what it was asked (the lines on its stdin, `KPA_PROMPT_MESSAGE`,
+`KPA_PROMPT_DATA`) and its process id to files, waits while a marker file
+exists, and prints a line from a queue file, a line kpa didn't offer, nothing,
+or exits with a failure. `tests/common/passkeys.rs` has both, and
+`Answer::verifies`, which checks a signature against the passkey's public key;
+`assert_signed` in `tests/browser.rs` checks the rest of an assertion as a site
+would (the credential id, the user handle, the hash of the site's id, the flags
+and the counter). A harness copies these. The sites are made-up names and the
+passkeys the fixtures' throwaway ones, never a real vault, site or account.
+Drive the socket with raw request lines as `tests/browser.rs` does, in-process,
+with `authn::assume_cgroup` to place the requester outside the desktop, and the
+host as `tests/browser_host.rs` does. Where a browser is needed, use the
+flake's checks (`extension-find`, `browser-e2e`) or a profile of your own in
+the scratchpad, as W8 does, never the user's browser: say so where one
+couldn't run.
+
+- **The origin and the site** (G-17.2, T-29). Drive § 7.5 step 2 with an
+  origin of each kind: `https`, `http` on `localhost`, on a name under it and
+  on another name, an IP host, a host in upper case or with a trailing dot, an
+  IDN host in Unicode and as punycode, a port, userinfo and a path, and one
+  that isn't `http` or `https`; and a `site` that is the host, a parent domain,
+  a look-alike (`evilgithub.com`), a public suffix (with an entry planted for
+  it), not in the form a host is read in, over 253 bytes, or empty; and a frame
+  whose origin differs from the tab's in scheme, host or port. Anything kpa
+  doesn't serve is `site_mismatch` (or `malformed_request`), with no prompt,
+  nothing signed and nothing in the log above `debug`. Then what a served
+  request signs: for each algorithm, the assertion verified against the
+  public key, the client data byte for byte
+  (`{"type":"webauthn.get","challenge":…,"origin":…,"crossOrigin":false}`),
+  the hash of the site's id, user present and user verified set, the entry's
+  backup flags, a counter of 0, the signature's form; a challenge or an
+  allow list that isn't base64url read strictly (padding, another alphabet,
+  spare bits, white space), a list that fills the 64 KiB line, and a
+  credential id on the list that is no candidate.
+- **The approval and its bypasses** (G-17.3, T-23, T-25, T-29). Each
+  `confirm` value, and what each keeps: `"once"` per passkey and not per
+  site, across a lock and an unlock, after an account was picked, after an
+  unlock on demand (the passkey asks), and `"never"` right after the password
+  is typed. A choice that asks whatever `confirm` says: two accounts, a locked
+  database on offer beside a site that never asks, an allow list that leaves
+  one. An approval for one passkey covering another, of the same site, in
+  another database, or for another origin or frame; one from before a lock;
+  one that comes as its database locks and is unlocked again; a lock between
+  the decision and the signature. The same credential in two databases, the
+  first locked. An override for a parent domain and a request from a page
+  under it (accepted: NG-10). A prompt program that prints a line kpa didn't
+  offer, a case or white-space variant of `Allow`, exits with a failure, is
+  killed, times out or prints nothing; accounts named `Deny`, `Allow` and
+  `Use another authenticator`, twins, and more than 20 of them. Vault content
+  that might steer the policy (attributes or custom data named like a
+  setting). A sign-in that asked nothing is no activity, one the user
+  approved is, and a refusal isn't (G-5.2).
+- **A page that waits** (G-17.5, G-16.6). A request with `waiting` under
+  each setting: no `autofill` anywhere, a site's `autofill = true` and
+  `false`, a database's `autofill_passkeys` with and without an override,
+  and two databases of which one counts (an account in the other is no
+  choice: `"never"` signs where a button would ask which). It never gets
+  `Use another authenticator`, a deny is `refused`, a dismissed lone unlock
+  prompt is `another_authenticator`, and a locked database that counts is
+  offered. The config errors: `autofill_passkeys` or an override under a
+  database without `serve_passkeys`, a `relying_party` given twice or not in
+  lower case. In a browser, from the extension's world and not the page's: the
+  relay holds a waiting request until its document is visible and has the
+  focus, and a page that overrides `document.hasFocus`, `visibilityState` or
+  fires events can't release it; one waiting request is answered for each
+  document, and one that ended before an answer leaves the turn (Firefox
+  aborts the first of two conditional requests); a button request takes a
+  waiting one's place and ends its prompt; the page is told nothing of kpa's
+  answer but an assertion. These bind a request that says it waits and not a
+  page's own script, which can ask the button's way from a hidden tab
+  (T-23, NG-10): that is accepted, not a finding.
+- **Unlock on demand** (G-12.7, G-17.1, G-5.10). One locked database alone,
+  beside unlocked candidates, and several; a cache that lists a passkey the
+  vault has lost (the typed password unlocks, nothing is signed, the answer
+  is `refused`) and one that lacks one; a database whose unlock someone else
+  has started, or finished meanwhile; a screen lock between the unlock's token
+  and its gate; a request from outside the desktop, or while the screen is
+  locked, answered before any database or cache file is read (trace the
+  in-process harness, or the daemon under `unshare -Ur`: kpa is non-dumpable,
+  so `strace` on it otherwise prints pointers, not paths, as W2's persistence
+  step says). A dismissed prompt that was the first and only
+  question is `another_authenticator`, and a timeout, a lock, a wrong
+  password, no output or a prompt that can't run is `refused`, as is a
+  dismissal of an unlock picked from a choice. A requester that leaves while a
+  prompt is up (close its connection): the program is killed and nothing is
+  signed; one that leaves as the password is typed still unlocks; a sign-in
+  that asks nothing watches nobody.
+- **The cache of hashes** (G-4.2, T-5, T-18). After each unlock read
+  `$XDG_CACHE_HOME/kpa/passkeys/`: mode 0600, a line for each passkey kpa can
+  sign with and none for one it skips, two 64-digit hex digests and nothing
+  else (no site, account, title, uuid, count, time or database name), replaced
+  whole, an empty file for a database that holds none. Edit it: added,
+  removed, malformed and duplicate lines, a file over 4 MiB, a symlink or a
+  directory at its path, a missing or read-only cache directory (the unlock
+  still works, with a `warn`), a file left by a database that no longer serves
+  passkeys (never read).
+- **What leaves, and what is shown** (G-3.8, G-4.1, G-10, T-4, T-13, T-25).
+  The credential id and user handle leave only in a `passkey_sign_in` answer,
+  for the passkey signed with, and the private key nowhere: run `list`,
+  `copy` of the key's attribute, `passkeys` (also `--json`, `--full` and
+  `--toml`), a sign-in and a refusal, at `debug`, against a vault whose
+  values are recognizable strings, and search every response, the log, the
+  prompt data and every error for them. The sign-in lines name the site and
+  the databases and never the account, the title or the credential id, and a
+  request handed back is logged at `debug` without the site. A site or an
+  account with escapes, bidi marks, quotes, backslashes, newlines and
+  terminal sequences, an account name of 40 bytes and one over, a database
+  name of 24 and one over, a site of 253 bytes, a passkey whose site id or
+  account is protected (`(protected)`, the uuid): in the message, the data,
+  `kpa passkeys` and a `--toml` block, which must paste as TOML. The `reveal`
+  calls outside tests are the allow list `docs/threat-model.md` G-3 names.
+- **The extension's passkey scripts and background** (G-16.2, G-16.5 to
+  G-16.7, T-26, T-28). Read `extension/passkey-*.js`, `options.js` and the
+  manifests: the scripts are registered for `https` pages and `http` pages of
+  `localhost` names, in every frame, at `document_start`, the page script in
+  the page's world and the relay in the extension's, only while the
+  `passkeys` setting is on and the optional hosts are held, and unregistered,
+  with the relays told to stop, when either goes (both orders, and the access
+  taken back in the browser's settings). The background takes a connection
+  only from this extension's relay, named `passkey`, in a frame of a tab that
+  shows an `http` or `https` page, and drops anything else: a page, another
+  extension, the extension's own other pages, a tab of another kind, a
+  message while passkeys are off. The origin comes from the sender's URL and
+  the tab's; a frame of another origin is `site_mismatch` without kpa being
+  asked; one request of a tab at kpa at a time, 500 ms apart (`busy`); the
+  relay's close closes the native connection. From a hostile page, in the
+  flake's browsers or a profile of your own: redefine `Event`, `CustomEvent`,
+  `JSON`, `Promise`, `ArrayBuffer`, `AbortSignal`, `addEventListener`,
+  `Object.prototype` and `Array.prototype` setters, `navigator.credentials` and
+  `PublicKeyCredential`; read and send the events between the page script and
+  the relay (they carry no origin and no account name, and a forged one makes
+  no signature for another origin or site); a sandboxed frame (an opaque
+  origin), frames of another origin above and below, a permissions policy that
+  turns `publickey-credentials-get` off (Chromium), a page that isn't a secure
+  context, a navigation into the back-forward cache and a closed tab (each ends
+  the prompt); options in odd shapes (a challenge or id that isn't a buffer, a
+  timeout that isn't a number, an allow list over the 48 KiB bound, an
+  extension kpa can't answer such as `prf`), which go to the browser; and the
+  credential the page is given. That a page can tell the extension is
+  installed is accepted. The shipped manifests keep `activeTab`,
+  `nativeMessaging`, `scripting` and `storage`, no host permission, optional
+  hosts of exactly `http://*/*` and `https://*/*`, and no declared content
+  script.
+- **`kpa passkeys` and the config** (G-3.8, T-13). It is no activity and
+  doesn't keep a database unlocked; a locked database named in `--database` is
+  `locked`; a protected title or site is left out; `--toml` blocks are valid
+  TOML whatever the site holds. Diff every key `docs/browser.md` § 8 and
+  `config.example.toml` name for passkeys against `src/config.rs`, and try an
+  unknown key in `[passkeys]` and `[[database.passkey]]`, a missing
+  `confirm_prompt` with a database that serves passkeys, and an override that
+  matches nothing (a `warn`, not an error).
+- **Fuzzing.** Run `passkey_entry` (a passkey's attributes and key) for a
+  bounded time; `browser_request`, which decodes the request, is W1's. A
+  passkey's key is file input: one too large, truncated, of another
+  algorithm or in a PEM that breaks the armour must be skipped, never crash
+  or hang an unlock.
 
 ## Phase 2: verify
 
