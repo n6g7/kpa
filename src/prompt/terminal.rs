@@ -252,8 +252,8 @@ fn echo_on(tty: impl AsFd) {
     }
 }
 
-/// The places in [`TerminalMode::set_with`] a test can pause at, or make fail
-/// by returning an error from.
+/// The places in [`TerminalMode::set_with`] and [`TerminalMode::end_with`] a
+/// test can pause at, or make fail by returning an error from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     /// The terminal's modes and flags have been read.
@@ -262,6 +262,9 @@ enum Step {
     Flags,
     /// Echo is about to be turned off.
     Echo,
+    /// The last prompt on a device number has ended, and what the prompts
+    /// changed is about to be put back.
+    Restore,
 }
 
 impl<'a> TerminalMode<'a> {
@@ -323,8 +326,11 @@ impl<'a> TerminalMode<'a> {
     }
 }
 
-impl Drop for TerminalMode<'_> {
-    fn drop(&mut self) {
+impl TerminalMode<'_> {
+    /// Ends the prompt, calling `seam` at [`Step::Restore`] if it is the last
+    /// on its device number. Called once: by `drop`, or by a test that then
+    /// forgets the prompt.
+    fn end_with(&self, seam: &dyn Fn(Step) -> io::Result<()>) {
         let mut groups = self.registry.groups();
         let Some(prompts) = groups.get_mut(&self.key) else {
             return;
@@ -334,10 +340,17 @@ impl Drop for TerminalMode<'_> {
             return;
         }
         if let Some(prompts) = groups.remove(&self.key) {
+            let _ = seam(Step::Restore);
             for change in prompts.changes {
                 change.undo();
             }
         }
+    }
+}
+
+impl Drop for TerminalMode<'_> {
+    fn drop(&mut self) {
+        self.end_with(&|_| Ok(()));
     }
 }
 
@@ -932,6 +945,97 @@ mod tests {
         assert!(others.iter().all(|(master, _)| echoing(master)));
     }
 
+    /// A prompt that has only to make its description non-blocking counts
+    /// against the limit and is refused at it, as one that turns echo off is.
+    #[test]
+    fn a_prompt_that_only_needs_the_flag_change_is_refused_at_the_limit() {
+        let registry = Registry::new(1);
+        let quiet = |master: &File| {
+            let mut modes = tcgetattr(master).expect("tcgetattr");
+            modes.local_modes.remove(LocalModes::ECHO);
+            tcsetattr(master, OptionalActions::Now, &modes).expect("tcsetattr");
+        };
+        let (holder_master, holder_slave) = pty();
+        quiet(&holder_master);
+        let holder = set(&registry, holder_slave.as_fd(), 7).expect("holder");
+        assert_eq!(held(&registry), 1, "only the flag was changed");
+        let (master, slave) = pty();
+        quiet(&master);
+
+        let refused = set(&registry, slave.as_fd(), 7);
+
+        assert!(refused.is_err());
+        assert!(blocking(&slave), "left alone");
+        assert_eq!(held(&registry), 1);
+        drop(holder);
+        assert!(blocking(&holder_slave));
+    }
+
+    /// Only the non-blocking flag is cleared when it is put back: a flag set
+    /// on the description meanwhile stays.
+    #[test]
+    fn only_the_non_blocking_flag_is_cleared_when_it_is_put_back() {
+        let registry = Registry::new(MAX_HELD);
+        let (_master, slave) = pty();
+        let prompt = set(&registry, slave.as_fd(), 7).expect("prompt");
+        let flags = fcntl_getfl(&slave).expect("flags");
+        fcntl_setfl(&slave, flags | OFlags::APPEND).expect("append");
+
+        drop(prompt);
+
+        let flags = fcntl_getfl(&slave).expect("flags");
+        assert!(flags.contains(OFlags::APPEND), "{flags:?}");
+        assert!(!flags.contains(OFlags::NONBLOCK), "{flags:?}");
+    }
+
+    /// The end of the last prompt on a device number puts things back while
+    /// holding the lock that a starting prompt takes to read the terminal:
+    /// a prompt that starts meanwhile waits, then finds echo on and turns it
+    /// off, instead of reading "off" and having it turned on under it.
+    #[test]
+    fn a_prompt_that_starts_while_the_last_one_ends_waits_for_the_restore() {
+        let registry = Registry::new(MAX_HELD);
+        let (master, slave) = pty();
+        let twin = slave.try_clone().expect("dup");
+        let first = set(&registry, slave.as_fd(), 7).expect("first");
+        let (restoring_tx, restoring_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let (registry, twin) = (&registry, &twin);
+            let ending = scope.spawn(move || {
+                first.end_with(&|step| {
+                    if step == Step::Restore {
+                        restoring_tx.send(()).expect("announce");
+                        go_rx.recv().expect("go");
+                    }
+                    Ok(())
+                });
+                std::mem::forget(first);
+            });
+            restoring_rx.recv().expect("the last prompt is restoring");
+            let starting = scope.spawn(move || {
+                let second = set(registry, twin.as_fd(), 7).expect("second");
+                started_tx.send(()).expect("started");
+                second
+            });
+            let started_early = started_rx.recv_timeout(Duration::from_millis(300)).is_ok();
+            // Released before the assertion, so that a failure fails the test
+            // instead of leaving the restoring prompt waiting.
+            go_tx.send(()).expect("go");
+            ending.join().expect("the first prompt ends");
+            let second = starting.join().expect("the second prompt starts");
+            assert!(
+                !started_early,
+                "a prompt started while the last one was restoring"
+            );
+            assert!(!echoing(&master), "echo is off for the prompt that started");
+            drop(second);
+        });
+        assert!(echoing(&master));
+    }
+
     #[test]
     fn an_empty_line_is_an_empty_answer() {
         let Rig {
@@ -1275,7 +1379,12 @@ mod tests {
             let deadline = Some(Instant::now() + Duration::from_millis(500));
             let _ = done_tx.send(backend.show(&question("Held"), deadline, &token));
         });
-        std::thread::sleep(Duration::from_millis(200));
+        // The prompt is up once it has made the description non-blocking.
+        let up = Instant::now() + Duration::from_secs(5);
+        while blocking(&peers) {
+            assert!(Instant::now() < up, "the prompt never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let flags = fcntl_getfl(&peers).expect("flags");
         fcntl_setfl(&peers, flags - OFlags::NONBLOCK).expect("blocking");
 
