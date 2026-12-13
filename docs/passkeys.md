@@ -972,7 +972,7 @@ src/
   prompt/                     ChoiceProgram, Question with lines to pick among, distinct lines
   cancel.rs                   CancelToken::any: a prompt ends with any of several
   transport/departure.rs      Departure: a token cancelled when the requester leaves
-  daemon.rs                   wires HashCache and PasskeyApprovals as observers, and the prompt
+  daemon/mod.rs               wires HashCache and PasskeyApprovals as observers, and the prompt
   main.rs                     the `passkeys` subcommand (alias `pk`)
 extension/
   passkey-page.js             the page script, in the page's world
