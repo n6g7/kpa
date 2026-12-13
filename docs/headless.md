@@ -109,8 +109,8 @@ No other command passes one.
 
 **What the daemon does on the terminal.** It writes the prompt's message (the
 one a screen prompt shows, such as `Unlock personal`, escaped the same way)
-with echo off, reads one line, and puts the terminal's modes back. It
-behaves like a screen prompt:
+with echo off and reads one line. The terminal's modes are put back when the
+last prompt on it ends (below). The prompt behaves like a screen prompt:
 
 - any lock ends it (§ 6), and `password_prompt_timeout` applies;
 - the requester closing its connection ends it too, as `prompt_cancelled`,
@@ -182,12 +182,14 @@ refused.
 **Interrupts.** While the daemon reads, `^C`, `^Z` and a terminal hang-up
 reach the CLI, not the daemon. The CLI doesn't exit at once. It shuts the
 write side of its connection and waits for the daemon to close it, which the
-daemon does once the terminal is back as it was, then exits. Without that
-wait the shell takes the terminal over while the daemon still reads from
-it, and the daemon restores modes the shell has changed since. If the daemon
-hasn't closed within 2 seconds (an estimate), the CLI exits anyway. A daemon
-asking on screen takes no notice of the interrupt, so the CLI lingers that
-long after `^C` there.
+daemon does once the prompt has ended; the CLI then exits. By then the
+terminal is back as it was, unless another prompt is still up on its device
+number: the last prompt to end puts it back. Without that wait the shell
+takes the terminal over while the daemon still reads from it, and the daemon
+restores modes the shell has changed since. If the daemon hasn't closed
+within 2 seconds (an estimate), the CLI exits anyway. A daemon asking on
+screen takes no notice of the interrupt, so the CLI lingers that long after
+`^C` there.
 
 **Wrong passwords** fail with `wrong_credentials`, as from a screen prompt.
 kpa adds no backoff: any same-uid process can already read the `.kdbx` and
@@ -282,16 +284,18 @@ for a prompt on a terminal as for one on screen (§ 4).
 
 - **Timeout.** A prompt left unanswered for `password_prompt_timeout` (default 60 s)
   is ended, and the unlock fails with `prompt_cancelled`. A screen prompt is
-  killed; a terminal prompt stops reading and puts the terminal back.
+  killed; a terminal prompt stops reading and ends, which puts the terminal
+  back unless another prompt is still up on it (§ 4).
 - **A lock ends an open prompt.** Any lock (screen lock, suspend, explicit)
   ends a prompt still open for that database, on screen or on a terminal.
   A prompt raised just before a screen lock would otherwise wait behind the
   locker until the user returns.
 - **The requester leaving ends a terminal prompt.** A requester that closes
   its connection, or whose terminal hangs up, can't answer, so the prompt
-  ends as `prompt_cancelled` and the terminal is put back. The prompts a
-  passkey sign-in raises on screen end when their requester leaves too
-  ([`browser.md`](./browser.md) § 7.3).
+  ends as `prompt_cancelled`, and the terminal is put back once the last
+  prompt on it has ended (§ 4). The prompts a passkey sign-in raises on
+  screen end when their requester leaves too ([`browser.md`](./browser.md)
+  § 7.3).
 - **No prompt on screen while the screen is known to be locked.** A locker
   that only sends the `Lock` signal never reports the unlock (ASM-7). Then
   kpa doesn't know the screen is locked, and the timeout bounds the cost.
