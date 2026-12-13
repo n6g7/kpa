@@ -19,6 +19,14 @@ slot in behind each OS-specific part without its callers changing.
 - **No macOS code yet**: no `#[cfg(target_os = "macos")]`, no macOS-only
   dependencies, no stub modules. Those come with the macOS work itself.
 
+## Unix assumed
+
+kpa assumes a Unix (POSIX) system, not Linux alone. Unix sockets and their
+permissions, file modes and umask, `SCM_RIGHTS`, `poll`, termios and
+`geteuid` are used throughout, outside the seams too. What is Linux-only
+(`/proc`, `SO_PEERPIDFD`, D-Bus, Wayland, `CLOCK_BOOTTIME` and the rest of
+the seam table) is behind a seam, in its `linux.rs`. Windows is out of scope.
+
 ## Structuring OS-specific code
 
 **The OS switch is a compile-time module choice, not a trait.** Each seam is

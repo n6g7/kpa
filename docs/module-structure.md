@@ -104,113 +104,33 @@ goes to `daemon::serve`, and every client subcommand goes to `control`'s client.
 
 ```
 src/
-  main.rs               arguments, hardening, dispatch
-  bin/kpa-browser-host.rs  hardening, then the host's relay
-  lib.rs
-  hardening/            forbid_core_dumps, the first call of both binaries
-    mod.rs              the API
-    linux.rs            PR_SET_DUMPABLE
-  host_name.rs          is_canonical: whether text is a host name in the one form hosts are compared in
-  daemon/               wiring: builds everything, starts the threads
-    mod.rs              Backends, Daemon, build, serve
-    linux.rs            what the main thread does for the daemon's life: serve kpa's socket
-    tests.rs
-  databases/            the core
-    mod.rs              Databases and its slots; Open, the guard with the read methods
-    entry.rs            Entry, Field, Attachment: an entry's fields and attachments, borrowed from the open database
-    secret.rs           Value (shareable, or derive-only) and Secret
-    decrypted.rs        Decrypted: the open database, wiped when it is dropped
-    unlock.rs           begin_unlock, Unlocking, finish
-    observer.rs         Observer, and telling observers in their order
-    freshness.rs        the freshness guard: a changed file locks the database
-    vault.rs            reading a .kdbx (private to databases)
-    testing.rs          in-memory databases, and files to unlock, for other subsystems' tests
+  main.rs, bin/kpa-browser-host.rs   the two binaries
+  daemon/        wiring: builds everything, starts the threads
+  databases/     the core: databases, their lifecycle, entries, `vault` (reading a .kdbx)
+  passkeys/      finding and signing with passkeys; the cache of hashes
+  ssh/           what control and ssh_agent share about SSH: keys, approvals
+  otp.rs         the code of the moment from an entry's seed
   frontends/
-    mod.rs
-    control/            kpa's own socket
-      mod.rs            Api (what the handlers share) and the small handlers:
-                        status, lock, list, ssh keys / pending / approve
-      handler.rs        the transport's Handler for Api: decode, answer, log
-      unlock.rs         the unlock handler: begin, choose where to ask, ask, finish
-      copy.rs           the copy handler, and CopyState (ends offers on lock)
-      passkeys.rs       the passkeys handler: scan the unlocked databases, report what was found
-      read.rs           reading the unlocked databases a request covers: list, ssh keys and passkeys share it
-      offer.rs          what `copy` offers of an entry, and under which names: `list` and `copy` both ask it
-      authz.rs          authorize_copy, choose_unlock_prompt
-      proto/            the wire types
-      client/           the CLI's side: mod.rs, tty.rs, status_report.rs,
-                        ssh_keys_report.rs, ssh_requests_report.rs, passkeys_report.rs; pick/ is `kpa pick` (the
-                        flow, the keys, what fzf is shown, running fzf)
-    browser/            the browser socket
-      mod.rs            Api (what the handlers share), the socket's path
-      proto.rs          requests, answers and errors; the protocol's own version
-      origin.rs         the page's origin, and an entry URL's scheme, host and port
-      matching.rs       which entries are offered for an origin, and how closely
-      logins.rs         the `logins` op: the listing and its order
-      search.rs         the `search` op: the entries a typed query finds, and whether each matches the page
-      host.rs           kpa-browser-host's relay: frames in and out, one connection each
-      fill.rs           the `fill` op: the values of the fields asked for
-      unlock.rs         the `unlock` op, and the unlock on screen a passkey sign-in shares:
-                        begin, the gate, ask on screen, finish
-      passkeys/         the `passkey_sign_in` op
-        mod.rs          the module doc and its files
-        site.rs         whether kpa serves a request, from the page's origin and the site it names
-        client_data.rs  the client data kpa writes and signs
-        candidates.rs   the passkeys that can answer, where they are, what decides whether each asks,
-                        and which databases a page that waits asks
-        approvals.rs    the passkeys approved under `confirm = "once"`, which a lock ends
-        locked.rs       which locked databases to offer, from the cache of hashes
-        prompts.rs      the approval and unlock questions, what each line means, and whether anything is asked
-        sign_in.rs      the flow: checks, candidates, approval, unlock, signature, the log line
-      register.rs       the host manifests, and the browsers' directories for them
-      cli.rs            kpa browser register: find the host on PATH, register, say what was done
-    ssh_agent/          the agent socket: wire, bind, classify, authz, serve
-      agent/            the agent's logic: SshState (state.rs), Hold (hold.rs),
-                        identities, the sign flow, prompts, signing
-    tray/               the status icon
-      mod.rs            Tray, Changed (its observer), Controls (what its entries do), what it shows
-      unlock.rs         what a click on Unlock comes to
-      sni.rs            the item itself: a StatusNotifierItem over D-Bus (Linux)
-    auto_lock/
-      mod.rs            react, watch_idle, SleepHold (OS-neutral)
-      logind.rs         the logind watcher and the sleep inhibitor (Linux)
-  otp.rs                the code of the moment from an entry's seed
-  passkeys/             the passkeys of an open database
-    mod.rs              Passkey, and what the subsystem exports
-    find.rs             finding passkeys in an open database: an entry's attributes, then its key;
-                        the ones that answer a request for one site
-    assertion.rs        Assertion: the authenticator data and the signature of a sign-in
-    cache.rs            the cache of hashes: its files, the observer that writes them at an unlock,
-                        and the pure test of what a cache holds that answers a request
-    reason.rs           SkipReason: why an entry that holds a passkey isn't served
-    key.rs              the private key: PKCS#8 in, what it signs with and its signature out
-    decode.rs           reading the base64 the ids and the key are stored in
-    testing.rs          throwaway keys and entries that hold passkeys, for other tests
-  ssh/                  what control and ssh_agent share about SSH
-    keys.rs             finding keys, their config, the public-key cache
-    approvals/          approvals and pending requests, and their state per unlock
-      mod.rs            Approvals (the state and its observer), Scope,
-                        SignatureApproval, RequestDetails, PendingRequest
-      granted.rs        GrantedApprovals: what is approved
-      pending.rs        PendingRequests: what was refused
-  display_session.rs    DisplaySession, SessionId, DisplayWriter, DisplayHandle
-  clipboard/            mod.rs (Backend), offer.rs (Offer), and wayland/ (Linux)
-  transport/            one line in, one answer out, per connection
-    mod.rs              Handler, serve: listener, connection cap, one connection
-    request.rs          reading one request line, bounded in size and time
-    response.rs         writing one response line from a zeroizing buffer
-    deadline.rs         reads and writes that end by one deadline
-    departure.rs        Departure: a token cancelled once the requester closes the connection
-  authn/    mod.rs (Requester, Origin), linux.rs
-  authz/    mod.rs (the checks), linux.rs (the desktop test)
-  paths/    mod.rs (Paths), linux.rs (XDG)
-  socket/   bind.rs (the owner-only bind), fd.rs (a descriptor with a request), linux.rs (receiving it)
-  clock/    mod.rs (Moment), linux.rs (CLOCK_BOOTTIME)
-  prompt/  config.rs  cache_file.rs  cancel.rs  log.rs  output/
-tests/                  integration tests, each named for what it drives
-                        (control.rs, databases.rs, logind.rs, ssh_agent_serve.rs, ...)
-fuzz/                   the fuzz targets, their own package
+    control/     kpa's own socket, its handlers, wire types (`proto/`) and the CLI's client
+    browser/     the browser socket, the native messaging host (`host.rs`) and its manifests (`register.rs`)
+    ssh_agent/   the SSH agent's socket: wire, policy, the sign flow
+    tray/        the status icon and its menu
+    auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
+  prompt/        the prompt queue, backends and outcomes
+  clipboard/     the clipboard: `Backend`, `Offer`
+  transport/     one line in, one answer out, per connection
+  authn/  authz/ who is on the other end of a socket, and what they may do
+  display_session.rs   DisplaySession, its writer and read-only handles
+  socket/  paths/  clock/  hardening/   OS seams
+  config.rs  host_name.rs  cache_file.rs  cancel.rs  log.rs  output/
+tests/           integration tests, each named for what it drives
+fuzz/            the fuzz targets, their own package
 ```
+
+A seam (`authn/`, `authz/`, `socket/`, `paths/`, `clock/`, `hardening/`,
+`daemon/`, `clipboard/`, `frontends/tray/`, `frontends/auto_lock/`) is a
+module with one OS-neutral API and a file per OS behind it
+([`portability.md`](./portability.md)).
 
 There is no `states/`, `util/` or `os/` directory. It is one package rather
 than a workspace: the dependency rules between subsystems are kept by review
