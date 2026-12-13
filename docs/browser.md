@@ -262,8 +262,9 @@ decides an order; then by the databases' order in the config.
 
 The user opens the popup from the extension's toolbar button or its
 keyboard shortcut, `Alt+K` unless they set another in the browser's
-settings. Until then, while the badge is off (§ 5.8), nothing happens: kpa
-isn't asked, and nothing of the extension runs in the page.
+settings. Until then, while the badge (§ 5.8) and passkey sign-in (§ 6.5)
+are off, nothing happens: kpa isn't asked, and nothing of the extension runs
+in the page.
 
 Opening the popup sends kpa a `logins` request for the tab's origin
 (§ 7.4). The popup shows:

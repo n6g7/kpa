@@ -953,9 +953,9 @@ threads `keepass` spawns, one per lane for each slice of each iteration,
 which cost time however little memory a lane has: its worst case measures
 about 40 s of wall time on a 12-core machine, and the memory-pass
 ceiling's about 30 s. The settings clients write are far below it: KeePass
-defaults to 2 iterations on 2 lanes, KeePassXC to 10 on up to 4, and a
-one-second benchmark of 64 MiB on 32 lanes measures about 2000 lane
-passes. In
+defaults to 2 iterations on 2 lanes, another common client to 10 on up to 4,
+and a one-second benchmark of 64 MiB on 32 lanes measures about 2000
+lane passes. In
 scope, by severity: memory corruption or code execution; one database's
 file affecting another database's state; a tampered file that opens with
 altered content (KDBX3's header is authenticated only by `Meta/HeaderHash`,
@@ -1127,8 +1127,8 @@ and ask for a passkey sign-in for any origin it claims, which gets what the site
 `confirm` allows: a prompt the user sees by default, and a silent
 signature for a `"never"` passkey and for a `"once"` one already approved
 (T-29); per-caller authorization is ruled
-out for the reasons in NG-1, and read notifications (T-16) are the planned
-mitigation. It can also sign with any key already approved and any passkey whose
+out for the reasons in NG-1, and kpa doesn't notify the user of a read
+(T-16). It can also sign with any key already approved and any passkey whose
 site's `confirm` asks for nothing, and get its
 own local requests approved: on screen its request looks like the user's
 own, and from outside the desktop it can send `ssh_approve` itself. That

@@ -4,20 +4,6 @@
 
 Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milestone gets its design written before its implementation.
 
-### 0.6.0: Passkey sign-in on Linux
-
-- [x] Design: passkeys through the browser extension, per `docs/passkeys.md`
-- [x] `kpa passkeys`: find the passkeys in a database and list them, and keep the private key out of `copy` and `list`
-- [x] Sign-in on the browser socket from an unlocked database: `serve_passkeys`, `passkey_sign_in`, the origin check and the client data, the approval and account prompts, `Use another authenticator`
-- [x] A requester that leaves ends its prompt: the browser socket's connection, and the host's stdin
-- [x] The extension's settings: store the badge's switch, so that passkeys can share its site access
-- [x] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
-- [x] Unlock on demand, with the cache of hashes
-- [x] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
-- [x] `autofill` per site, and `autofill_passkeys` per database: a page that waits for a passkey, answered as the site's button is
-- [x] The docs and the threat model: `passkeys.md`, `threat-model.md` and the security audit skill cover passkey sign-in
-- [ ] Security audit of the passkey surface, against `docs/threat-model.md`
-
 ### 0.7.0: macOS
 
 - [ ] Design: the macOS side of each seam in `docs/portability.md`
@@ -52,7 +38,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ## Done
 
 - [x] Fix `cargo run -- ...` rebuilding on each run in git worktrees
-- [x] Add release-please, similar to https://github.com/n6g7/fin/blob/main/.github/workflows/release.yml
+- [x] Add release-please
 - [x] Flake module to make installing easy
 - [x] Better logging
 - [x] `kpa version` prints the commit used when not a tagged release
@@ -89,3 +75,16 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [x] More and better keyboard shortcuts in the browser extension popup
 - [x] A search bar in the browser extension popup, for logins with no URL field or the wrong one
 - [x] A browser extension icon that changes with the page's matches: a count badge
+- [x] Passkey sign-in on Linux, per `docs/passkeys.md`
+  - [x] Design: passkeys through the browser extension
+  - [x] `kpa passkeys`: find the passkeys in a database and list them, and keep the private key out of `copy` and `list`
+  - [x] Sign-in on the browser socket from an unlocked database: `serve_passkeys`, `passkey_sign_in`, the origin check and the client data, the approval and account prompts, `Use another authenticator`
+  - [x] A requester that leaves ends its prompt: the browser socket's connection, and the host's stdin
+  - [x] The extension's settings: store the badge's switch, so that passkeys can share its site access
+  - [x] The extension: the passkeys switch, the page script and its relay, and a relay's requests in the background
+  - [x] Unlock on demand, with the cache of hashes
+  - [x] `confirm` per site: `"once"` and `"never"`, and `kpa passkeys --toml`
+  - [x] `autofill` per site, and `autofill_passkeys` per database: a page that waits for a passkey, answered as the site's button is
+  - [x] The docs and the threat model: `passkeys.md`, `threat-model.md` and the security audit skill cover passkey sign-in
+  - [x] Security audit of the passkey surface, against `docs/threat-model.md`
+  - [x] The high, medium and low findings of its security audit: fixed, or accepted as residuals in `docs/threat-model.md`
