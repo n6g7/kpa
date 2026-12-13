@@ -5,6 +5,7 @@
 use std::fmt;
 
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use super::Passkey;
 use super::find;
@@ -20,15 +21,15 @@ const BACKED_UP: u8 = 1 << 4;
 
 /// What a passkey answers a sign-in with.
 pub struct Assertion {
-    /// The passkey's credential id.
-    pub credential_id: Vec<u8>,
+    /// The passkey's credential id, wiped when dropped.
+    pub credential_id: Zeroizing<Vec<u8>>,
     /// 37 bytes: the SHA-256 of the site's id, the flags, and a signature
     /// counter of 0.
     pub authenticator_data: Vec<u8>,
     /// Over the authenticator data and the hash of the client data.
     pub signature: Vec<u8>,
-    /// The user handle the site gave the account.
-    pub user_handle: Vec<u8>,
+    /// The user handle the site gave the account, wiped when dropped.
+    pub user_handle: Zeroizing<Vec<u8>>,
 }
 
 /// Shows how long each part is, and nothing of what it holds: a credential id
@@ -77,10 +78,10 @@ impl Assertion {
         let mut signed = authenticator_data.clone();
         signed.extend_from_slice(client_data_hash);
         Some(Assertion {
-            credential_id: passkey.credential_id.to_vec(),
+            credential_id: passkey.credential_id.clone(),
             signature: key.sign(&signed)?,
             authenticator_data,
-            user_handle: passkey.user_handle.to_vec(),
+            user_handle: passkey.user_handle.clone(),
         })
     }
 }
@@ -124,8 +125,6 @@ fn authenticator_data(passkey: &Passkey) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use zeroize::Zeroizing;
-
     use super::*;
     use crate::databases::Databases;
     use crate::passkeys::testing::{self, Armour, CREDENTIAL_ID, USER_HANDLE, passkey_entry};
@@ -198,8 +197,8 @@ mod tests {
             let assertion =
                 Assertion::signed(&passkey(true, true), &key_of(&der), &HASH).expect("signs");
 
-            assert_eq!(assertion.credential_id, CREDENTIAL_ID);
-            assert_eq!(assertion.user_handle, USER_HANDLE);
+            assert_eq!(*assertion.credential_id, CREDENTIAL_ID);
+            assert_eq!(*assertion.user_handle, USER_HANDLE);
             assert_eq!(assertion.authenticator_data.len(), 37);
             if let Some(len) = signature_len {
                 assert_eq!(assertion.signature.len(), len, "{algorithm}");
@@ -214,6 +213,20 @@ mod tests {
                 "{algorithm}"
             );
         }
+    }
+
+    /// The credential id and the user handle are vault content kpa wipes: an
+    /// assertion holds both in buffers that are wiped when dropped, so that a
+    /// sign-in frees no plain copy of either.
+    #[test]
+    fn the_credential_id_and_the_user_handle_are_held_wiped() {
+        fn wiped(_: &Zeroizing<Vec<u8>>) {}
+        let assertion =
+            Assertion::signed(&passkey(true, true), &key_of(&testing::es256_der()), &HASH)
+                .expect("signs");
+
+        wiped(&assertion.credential_id);
+        wiped(&assertion.user_handle);
     }
 
     /// What the signature covers is the hash too: another hash is another
@@ -261,8 +274,8 @@ mod tests {
 
             let assertion = Assertion::sign(&open, &found[0], &HASH).expect("signs");
 
-            assert_eq!(assertion.credential_id, CREDENTIAL_ID);
-            assert_eq!(assertion.user_handle, USER_HANDLE);
+            assert_eq!(*assertion.credential_id, CREDENTIAL_ID);
+            assert_eq!(*assertion.user_handle, USER_HANDLE);
             assert_eq!(assertion.authenticator_data[32], 0b0000_1101);
             assert_eq!(
                 assertion.authenticator_data[..32],
@@ -287,10 +300,10 @@ mod tests {
     #[test]
     fn debug_shows_lengths_and_nothing_the_assertion_holds() {
         let assertion = Assertion {
-            credential_id: b"CREDENTIAL-ID".to_vec(),
+            credential_id: Zeroizing::new(b"CREDENTIAL-ID".to_vec()),
             authenticator_data: vec![0; 37],
             signature: b"SIGNATURE".to_vec(),
-            user_handle: b"USER-HANDLE".to_vec(),
+            user_handle: Zeroizing::new(b"USER-HANDLE".to_vec()),
         };
 
         let shown = format!("{assertion:?}");

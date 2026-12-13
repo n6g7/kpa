@@ -105,8 +105,9 @@ impl SshState {
 
 impl Observer for SshState {
     /// Scans `db` for SSH keys under the core's guard, unless it is no
-    /// longer the unlock `unlock` names, then writes the cache once the
-    /// guard is released.
+    /// longer the unlock `unlock` names, says what the scan skipped and which
+    /// of the database's `[[database.ssh_key]]` overrides found no key, then
+    /// writes the cache once the guard is released.
     fn unlocked(&self, databases: &Databases, db: &str, unlock: &CancelToken) {
         // Whoever unlocked is here, so prompts are no longer held back. The
         // state's lock is released before the core's is taken: `open` can
@@ -131,6 +132,12 @@ impl Observer for SshState {
             log::debug(format_args!(
                 "ssh key scan: skipped an attachment on entry {} in {db:?}: {}",
                 skipped.entry_uuid, skipped.reason
+            ));
+        }
+        for fingerprint in keys::unmatched_overrides(config, &scan.found) {
+            log::warn(format_args!(
+                "ssh key scan: [[database.ssh_key]] for {fingerprint} in {db:?} matches no SSH \
+                 key kpa can sign with"
             ));
         }
         let served = keys::resolve(config, &scan.found);

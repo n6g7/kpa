@@ -4,10 +4,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    # Pinned nightly rustc for fuzz/: cargo-fuzz's
-    # instrumentation flags (`-Cinstrument-coverage`, `-Zsanitizer=...`) are
-    # nightly-only, and nixpkgs itself only packages stable. Only
-    # `devShells.fuzz` below pulls this in.
+    # Rust toolchains nixpkgs doesn't package: a pinned nightly rustc for
+    # fuzz/, since cargo-fuzz's instrumentation flags
+    # (`-Cinstrument-coverage`, `-Zsanitizer=...`) are nightly-only, and the
+    # standard libraries of the targets release binaries are built for. Only
+    # `devShells.fuzz` and `devShells.binaries` below pull this in.
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -20,10 +21,11 @@
       system:
       let
         pkgs = import nixpkgs { inherit system; };
-        fuzzPkgs = import nixpkgs {
-          inherit system;
-          overlays = [ rust-overlay.overlays.default ];
-        };
+        rustBin =
+          (import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          }).rust-bin;
         extension = pkgs.callPackage ./nix/extension.nix { };
       in
       {
@@ -127,10 +129,10 @@
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
 
-        # What .github/workflows/extension-release.yml runs: packing the
-        # extension's trees and signing the Firefox one. `actionlint` checks
-        # the workflows themselves. Kept apart from `devShells.default` so
-        # nobody building kpa downloads them.
+        # What .github/workflows/release.yml's extension job runs: packing
+        # the extension's trees and signing the Firefox one. `actionlint`
+        # checks the workflows themselves. Kept apart from `devShells.default`
+        # so nobody building kpa downloads them.
         devShells.release = pkgs.mkShell {
           packages = with pkgs; [
             web-ext
@@ -141,6 +143,23 @@
           ];
         };
 
+        # What .github/workflows/release.yml's binaries job builds with: the
+        # rustc nixpkgs packages, the version every other build uses, with
+        # the standard library of each target a release ships a binary for.
+        # The Linux targets are musl's, so that the binaries link statically
+        # and run on any distribution. A target added to the job's matrix is
+        # added here.
+        devShells.binaries = pkgs.mkShell {
+          packages = [
+            (rustBin.stable.${pkgs.rustc.version}.minimal.override {
+              targets = [
+                "x86_64-unknown-linux-musl"
+                "aarch64-unknown-linux-musl"
+              ];
+            })
+          ];
+        };
+
         # fuzz/: `nix develop .#fuzz -c cargo fuzz run
         # decode_request -- -max_total_time=180`, from the repo root. Kept
         # separate from `devShells.default` so the nightly toolchain and
@@ -148,7 +167,7 @@
         # build`/`cargo test`/`cargo clippy`.
         devShells.fuzz = pkgs.mkShell {
           packages = [
-            (fuzzPkgs.rust-bin.nightly.latest.default)
+            rustBin.nightly.latest.default
             pkgs.cargo-fuzz
           ];
         };

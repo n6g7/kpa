@@ -21,6 +21,11 @@ pub enum Refusal {
     /// The key has `forwarded = false`, and the connection is forwarded.
     #[error("key not allowed on forwarded connections")]
     NotForwardable,
+    /// A forwarded connection whose forwarding host's key kpa could not
+    /// read: nothing names the host an approval would be for
+    /// (`docs/ssh-agent.md` § 6.2).
+    #[error("forwarding host's key (or certificate) is one kpa cannot read")]
+    UnreadableForwardingHost,
     /// A forwarded connection signs SSH logins only
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("forwarded connections sign logins only")]
@@ -38,7 +43,7 @@ pub enum Refusal {
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("forwarded login is not hostbound")]
     ForwardedNotHostbound,
-    /// A forwarded login's own host key isn't the connection's destination
+    /// A hostbound login's own host key isn't the connection's destination
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("login host key is not the destination")]
     HostKeyMismatch,
@@ -70,6 +75,8 @@ pub fn authorize_sign(
             if !key.forwarded {
                 return Err(Refusal::NotForwardable);
             }
+            // An approval is for a forwarding host's key, and there is none.
+            let host = host.as_ref().ok_or(Refusal::UnreadableForwardingHost)?;
             let Purpose::Login(login) = purpose else {
                 return Err(Refusal::ForwardedNotLogin);
             };
@@ -94,10 +101,19 @@ pub fn authorize_sign(
             }));
         }
         ConnectionClass::LocalBound { dest } => {
-            if let Purpose::Login(login) = purpose
-                && Some(login.session_id.as_slice()) != login_session_id
-            {
-                return Err(Refusal::SessionMismatch);
+            if let Purpose::Login(login) = purpose {
+                if Some(login.session_id.as_slice()) != login_session_id {
+                    return Err(Refusal::SessionMismatch);
+                }
+                // The prompt and the approval name the destination, so a
+                // hostbound login, which a server accepts only if the host
+                // key in it is its own, has to name that one. A plain login
+                // names no host.
+                if let Some(hostkey) = &login.hostbound_hostkey
+                    && plain_key(hostkey) != dest.key()
+                {
+                    return Err(Refusal::HostKeyMismatch);
+                }
             }
             Scope::local(key, Some(dest.key()))
         }
@@ -195,7 +211,7 @@ mod tests {
 
     fn forwarded(dest: Option<u64>) -> ConnectionClass {
         ConnectionClass::Forwarded {
-            host: host_key(9).into(),
+            host: Some(host_key(9).into()),
             session: vec![1],
             onward: Vec::new(),
             dest: dest.map(|seed| host_key(seed).into()),
@@ -238,6 +254,37 @@ mod tests {
         assert_eq!(
             authorize_sign(&key, &bound(), &login(b"sid"), None),
             Err(Refusal::SessionMismatch)
+        );
+    }
+
+    /// A hostbound login on a bound connection must name the bound host key:
+    /// the prompt and the approval name the destination, and a server
+    /// accepts the signature only if the host key in it is its own. A plain
+    /// login names no host, and an unbound connection has no destination to
+    /// compare.
+    #[test]
+    fn s1_a_hostbound_login_on_a_bound_connection_must_name_the_destination() {
+        let key = key(Confirm::Once);
+        assert_eq!(
+            authorize_sign(&key, &bound(), &hostbound(b"sid", 7), Some(b"sid")),
+            Err(Refusal::HostKeyMismatch)
+        );
+        assert_eq!(
+            authorize_sign(&key, &bound(), &hostbound(b"sid", 2), Some(b"sid")),
+            Ok(approval(&key, Some(&host_key(2)), true))
+        );
+        assert_eq!(
+            authorize_sign(&key, &bound(), &login(b"sid"), Some(b"sid")),
+            Ok(approval(&key, Some(&host_key(2)), true))
+        );
+        assert_eq!(
+            authorize_sign(
+                &key,
+                &ConnectionClass::LocalUnbound,
+                &hostbound(b"sid", 7),
+                None
+            ),
+            Ok(approval(&key, None, true))
         );
     }
 
@@ -298,13 +345,13 @@ mod tests {
         };
         let first = asked(&forwarded(Some(8)), 8);
         let other_session = ConnectionClass::Forwarded {
-            host: host_key(9).into(),
+            host: Some(host_key(9).into()),
             session: vec![2],
             onward: Vec::new(),
             dest: Some(host_key(8).into()),
         };
         let other_host = ConnectionClass::Forwarded {
-            host: host_key(7).into(),
+            host: Some(host_key(7).into()),
             session: vec![1],
             onward: Vec::new(),
             dest: Some(host_key(8).into()),
@@ -365,6 +412,31 @@ mod tests {
             authorize_sign(&key, &forwarded, &hostbound(b"sid", 8), Some(b"sid")),
             Ok(forwarded_approval(&key, true))
         );
+    }
+
+    /// A forwarded connection whose forwarding host is unknown signs
+    /// nothing: an approval needs the host's key.
+    #[test]
+    fn s3_a_forwarded_connection_with_an_unreadable_host_signs_nothing() {
+        let unreadable = ConnectionClass::Forwarded {
+            host: None,
+            session: vec![1],
+            onward: Vec::new(),
+            dest: Some(host_key(8).into()),
+        };
+        for confirm in [Confirm::Never, Confirm::Once, Confirm::Always] {
+            assert_eq!(
+                authorize_sign(
+                    &key(confirm),
+                    &unreadable,
+                    &hostbound(b"sid", 8),
+                    Some(b"sid")
+                ),
+                Err(Refusal::UnreadableForwardingHost)
+            );
+        }
+        assert!(!may_list(&unreadable, false));
+        assert!(may_list(&unreadable, true));
     }
 
     #[test]

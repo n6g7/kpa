@@ -224,9 +224,9 @@ kpa (see §9).
   of the unlocked databases that serve them.
 - **ASM-10** — The release pipeline is trusted for what it publishes:
   GitHub Actions, the actions the workflows name, and the signing
-  credentials. kpa does not verify the packages a user installs from a
-  release; the Firefox package is signed by Mozilla for kpa's id, and the
-  Chromium package is unsigned, its id fixed by its public key.
+  credentials. kpa does not verify the binaries or packages a user installs
+  from a release; the Firefox package is signed by Mozilla for kpa's id,
+  and the Chromium package is unsigned, its id fixed by its public key.
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only

@@ -546,13 +546,37 @@ a fill reaches only the fields of the origin kpa matched.
 find script ran in, by the `documentId` the browser gives an injection's
 result. The pick carries it, and both injections of a fill (the script and
 the call that hands it kpa's values) name it as their target
-(`documentIds`). An injection into any other document is refused, so
-whatever the tab does between the listing and the write, the values don't
-enter another origin's renderer process. If the tab has moved on, the popup
-lists again. After a navigation Firefox refuses the injection, and
-Chromium may deliver it to the old document, which it keeps for the Back
-button: the fields there no longer pass the check, so the values reach
-only the origin the user picked for, and nothing reaches the new page.
+(`documentIds`), and the browsers differ on what that pin does once the tab
+shows another document. Firefox refuses an injection pinned to a document the
+tab has replaced. Chromium refuses one after a reload and after a navigation to
+the same URL, but delivers it, in the extension's isolated world, to the
+document that replaced the listed one after a navigation to another origin, to
+another page of the same origin, and after history back or forward. A
+navigation within the document (a fragment, `pushState`) replaces nothing, and
+neither browser treats it as a replacement.
+
+The background therefore doesn't rely on the pin. The script's injection
+carries no values, and its result names the document it reached; if that isn't
+the listed one, the background answers `origin_changed` and never makes the
+injection that carries kpa's values, and the popup lists again. An injection
+that comes back with an error, or without what the fill script answers, is a
+`fill_failed`, and one that reports another document than the listed one is
+`origin_changed`: the popup is never given an answer without the fields it
+reads.
+
+**What stays open on Chromium.** The check is made on the first injection's
+result, after it has run, and the injection that carries the values follows it.
+In the time between the first injection's dispatch and the second's, the tab
+can move on, and Chromium then delivers the values to the document that
+replaced the listed one, in its extension's isolated world. The time isn't
+short: a page that starts a navigation and then keeps its main thread busy
+holds the first injection back until the navigation has replaced the document,
+so the page sets how long the window is, and does so without knowing when the
+user picks. Nothing is written there, because `fill.js` isn't in that world:
+the injection's function throws, and the answer is `origin_changed` after the
+values have arrived. The page's own scripts can't read the extension's world.
+Firefox, which refuses the pinned injection, has no such window where it names
+documents.
 
 Chromium has `documentId` from version 106 and Firefox from 153. The
 extension's minimum is Chromium 121 and Firefox 140, so on Firefox 140 to
@@ -898,8 +922,14 @@ keeps addons.mozilla.org's validator from reading the desktop minimum as
 Android's.
 
 A fill's pinning to one document needs `documentId`, which Chromium has
-from 106 and Firefox from 153 (§ 5.4). On Firefox 140 to 152 a fill checks
-the page's origin before it writes, and the window between the check and
+from 106 and Firefox from 153 (§ 5.4). Firefox refuses an injection pinned to
+a document the tab has replaced. Chromium refuses one after a reload and after
+a navigation to the same URL, and delivers it to the replacing document after a
+navigation to another origin or another page, and after history back or
+forward, so there the fill compares the document its first injection reports
+with the listed one before it sends the values, and a page can still move the
+tab between that injection and the next (§ 5.4). On Firefox 140 to 152 a fill
+checks the page's origin before it writes, and the window between the check and
 the write stays open.
 
 Passkeys use content scripts registered at run time in the page's own world,
@@ -1300,7 +1330,11 @@ protected. A search is a read: it counts as no activity. The gate is
 `logins`'s.
 
 **`passkey_sign_in`** signs a page in to a site with a passkey a database
-holds (§ 7.5).
+holds (§ 7.5). Its answer is serialized into a zeroizing buffer, like
+`fill`'s. The credential id and the user handle in it are held in zeroizing
+buffers, and the base64url text of each is made once, in a zeroizing buffer
+sized to it, with no other copy of the text on the heap or the stack, and
+they are never shown by `Debug`.
 
 `fill` checks again that the entry is offered for the origin (§ 4.4), with
 the rule `logins` uses, or, with `from_search`, that it can be filled at
@@ -1763,8 +1797,8 @@ Each release builds two packages:
   Developer Edition, Nightly and ESR builds with signature checks turned
   off.
 
-`.github/workflows/extension-release.yml` runs when a release is published,
-and by hand. It builds both trees and checks that the version in each is
+The extension job of `.github/workflows/release.yml` runs when a release
+is published, and by hand. It builds both trees and checks that the version in each is
 the release's tag, so a tag on a commit that wasn't bumped fails before
 anything is attached or signed. It packs the Chromium zip, checks that it
 is a zip whose manifest has the right version and its `key`, and attaches
@@ -1786,13 +1820,13 @@ the job has no permission beyond writing the release's assets. Without the
 credentials, as in a fork, the signing is skipped and the release carries
 the Chromium zip alone: an unsigned Firefox package is never attached.
 
-Run by hand without a tag, the workflow builds and checks both packages
+Run by hand without a tag, the job builds and checks both packages
 and signs and uploads nothing. Run with the `tag` input, which names an
 existing release, it checks out that tag, builds and checks both packages
 (the version must be the tag's) and attaches the Chromium zip to that
 release, replacing one already there. It signs nothing, since AMO refuses
 a version it has already been sent: that release's Firefox package is
-attached by hand, as above. It is a workflow of its own, apart from
+attached by hand, as above. The release workflow is apart from
 release-please's, so that a run by hand doesn't run release-please.
 
 The extension doesn't update itself: a new kpa release comes with new
@@ -1936,7 +1970,10 @@ everything it can do to the fields the extension reads and fills.
   into the fields highlighted before the pick, in a frame of the origin kpa
   matched, never into a field the user can't see, and never submitted.
   Where the browser names documents, a tab that has moved to another origin
-  since the list gets nothing (§ 5.4).
+  since the list gets nothing: the background sends the values only after
+  the script's injection reports the listed document. On Chromium a page that
+  moves the tab while that injection is pending gets the values into its
+  document's extension world, where nothing is written (§ 5.4).
 - **A login goes only to the hosts its entry names**, for the fills the
   extension makes from the page's own list (G-16.4, § 4.3): a look-alike
   domain, a parent domain and an `http` page of an `https` site get
@@ -2005,10 +2042,15 @@ everything it can do to the fields the extension reads and fills.
 - **The browser holds what it is given** (NG-5). The values pass
   through the extension's JavaScript, which can't zeroize them, and the
   page's fields.
-- **The window on Firefox 140 to 152** (T-26). Where the browser names no
-  document, a tab that moves to another origin between the origin check and
-  the write can receive the values in the extension's isolated world, where
-  the fill script finds none of the fields it was given and writes nothing.
+- **The window of a write** (T-26). Where the browser names no document
+  (Firefox 140 to 152), a tab that moves to another origin between the origin
+  check and the write can receive the values in the extension's isolated
+  world. On Chromium the same holds for a move between the script's injection
+  and the one that carries the values, and a page that keeps its thread busy
+  after starting a navigation sets how long that time is. In both, the values
+  reach only the extension's world of the other document, where nothing is
+  written and the page's scripts can't read them; Firefox, where it names
+  documents, refuses the pinned injection.
 
 ## 11. Code
 
@@ -2062,8 +2104,8 @@ nix/
   extension.nix         each browser's tree
   package.nix           the host's manifests and the unpacked extension, in the package
   hm-module.nix         services.kpa.browsers
-.github/workflows/extension-release.yml
-                        the release's packages
+.github/workflows/release.yml
+                        the release's packages (its extension job)
 ```
 
 - **`databases`** knows the two KeePass conventions the front end needs
@@ -2282,7 +2324,9 @@ nix/
   login form, a one-time-code field, a row of six digit fields and one of
   another length, a short `maxlength`, a field hidden or removed after it
   was found, a fill after the highlight had gone, a fill for another
-  origin, a tab that moved to another origin before the fill, and a
+  origin, a tab that moved to another origin before the fill (the
+  injection pinned to the old document, and the background's own write, which
+  must send a stand-in `kpaFill` in the new document nothing), and a
   same-origin frame. A page tracks its fields' values the way a framework
   does, and each filled field must get `focus`, `input`, `change` and
   `blur` in order, the field written last excepted: it isn't blurred and is

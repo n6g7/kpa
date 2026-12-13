@@ -1,42 +1,135 @@
-name: extension-release
+name: release
 
-# The browser extension's packages for a release (docs/browser.md § 9.2): the
-# Chromium tree as a zip, and the Firefox package as an .xpi that Mozilla has
-# signed through addons.mozilla.org's (AMO's) unlisted channel. Unlisted
-# signing is usually automatic, but AMO may hold a version for review before
-# it signs it, so the signing step waits up to 45 minutes for it. Both
-# packages go on the GitHub release.
+# What each release carries beside its source: kpa's binaries, and the
+# browser extension's packages. Each job builds one kind and attaches it to
+# the release. A release's workflow run is started by release-please's own
+# release, which its personal access token lets trigger workflows (see
+# release-please.yml).
 #
-# The Chromium zip is attached before the Firefox package is touched, so a
-# signing that fails, or whose wait runs out, leaves the release with the
-# zip. The signing step's error then says how to attach the .xpi by hand.
-#
-# The extension's version is kpa's, read from Cargo.toml by nix/extension.nix,
-# so release-please's bump of Cargo.toml is the only bump a release needs.
-# A release's workflow run is started by release-please's own release, which
-# its personal access token lets trigger workflows (see release-please.yml).
-#
-# Run by hand ("Run workflow") without a tag, it builds and checks both
-# packages and uploads nothing, signs nothing and publishes nothing. Run with
-# the tag of an existing release, it builds that tag and attaches the
-# Chromium zip to that release, replacing one already there. It still signs
-# nothing: AMO refuses a version it has already been sent.
+# Run by hand ("Run workflow") without a tag, or on a pull request that
+# changes this workflow or the flake that builds what it ships, it builds and
+# checks everything and uploads nothing, signs nothing and publishes nothing.
+# Run with the tag of an existing release, it builds that tag and attaches
+# what it builds to that release, replacing what is already there, except the
+# Firefox package: AMO refuses a version it has already been sent, so it
+# signs nothing.
 
 on:
   release:
     types: [published]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - flake.nix
+      - flake.lock
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag of an existing release to attach the Chromium zip to (empty: build and check only)"
+        description: "Tag of an existing release to attach the builds to (empty: build and check only)"
         required: false
         type: string
 
-# The job asks for what it needs.
+# Each job asks for what it needs.
 permissions: {}
 
+env:
+  # The release the builds go to: the published one, or the one a manual run
+  # names. Empty for a pull request or a manual run without a tag.
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  packages:
+  # kpa and kpa-browser-host for each platform, as one archive per platform:
+  # kpa-<version>-<target>.tar.gz, where <target> is the Rust target triple
+  # (x86_64-unknown-linux-musl). Each platform builds natively on its own
+  # runner, so a platform is a line in the matrix and its target's standard
+  # library in the flake's `binaries` shell.
+  binaries:
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      # Attaching the archive to the release.
+      contents: write
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A manual run's tag is checked out as a tag, never as a branch of
+          # the same name. Without one, the event's own ref is built.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-gha-cache: disabled
+
+      - name: Build
+        run: nix develop .#binaries -c cargo build --release --locked --target ${{ matrix.target }}
+
+      # Run outside the dev shell, with an empty environment: a binary that
+      # needs a library the runner lacks (musl's loader, for one) fails here.
+      # The release is for the version in Cargo.toml, which the binary
+      # reports: a tag whose commit wasn't bumped would ship an archive named
+      # for another release.
+      - name: The binary runs and carries the release's version
+        id: version
+        env:
+          BIN: target/${{ matrix.target }}/release/kpa
+        run: |
+          client=$(env -i "$BIN" version | sed -n 's/^client: //p')
+          version=${client%%+*}
+          if [ -z "$version" ]; then
+            echo "::error::$BIN version printed no client version"
+            exit 1
+          fi
+          if [ -n "$TAG" ] && [ "v$version" != "$TAG" ]; then
+            echo "::error::the release is $TAG but kpa is version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Pack the archive
+        id: pack
+        env:
+          NAME: kpa-${{ steps.version.outputs.version }}-${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "dist/$NAME"
+          cp "target/$TARGET/release/kpa" "target/$TARGET/release/kpa-browser-host" \
+            LICENSE README.md "dist/$NAME/"
+          tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
+          tar -tvzf "dist/$NAME.tar.gz"
+          echo "archive=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Attach the archive to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCHIVE: ${{ steps.pack.outputs.archive }}
+        run: gh release upload "$TAG" "$ARCHIVE" --clobber
+
+  # The browser extension's packages (docs/browser.md § 9.2): the Chromium
+  # tree as a zip, and the Firefox package as an .xpi that Mozilla has signed
+  # through addons.mozilla.org's (AMO's) unlisted channel. Unlisted signing
+  # is usually automatic, but AMO may hold a version for review before it
+  # signs it, so the signing step waits up to 45 minutes for it.
+  #
+  # The Chromium zip is attached before the Firefox package is touched, so a
+  # signing that fails, or whose wait runs out, leaves the release with the
+  # zip. The signing step's error then says how to attach the .xpi by hand.
+  #
+  # The extension's version is kpa's, read from Cargo.toml by
+  # nix/extension.nix, so release-please's bump of Cargo.toml is the only
+  # bump a release needs.
+  extension:
     runs-on: ubuntu-latest
     # The signing step's wait (45 minutes) and AMO's validation (up to 5)
     # come on top of the build.
@@ -44,10 +137,6 @@ jobs:
     permissions:
       # Attaching the packages to the release.
       contents: write
-    env:
-      # The release the packages go to: the published one, or the one a
-      # manual run names. Empty for a manual run without a tag.
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     defaults:
       run:
         # Every script runs in the dev shell that has web-ext, zip and jq.

@@ -462,9 +462,10 @@ const pages = {
       },
     },
   },
-  // The tab moves to another origin after the fields were found: the values
-  // go to the document the fields were found in, or are refused if the browser
-  // has dropped it, and never reach the page that replaced it.
+  // The tab moves to another origin after the fields were found, and an
+  // injection pinned to the document they were found in is made: Firefox
+  // refuses it, and Chromium delivers it to the page that replaced the
+  // document.
   'fill-after-the-page-moved': {
     body: `${form('', LOGIN)}${TRACK}`,
     expect: { username: 'user', password: 'pass' },
@@ -472,6 +473,18 @@ const pages = {
       values: { username: 'alice', password: 'hunter2' },
       between: { navigate: true },
       expect: { moved: true, inputs: { user: '', pass: '' }, model: {}, typed: [] },
+    },
+  },
+  // The same, through the background's own write (`through`): the values are
+  // never sent to the page that replaced the document, in either browser.
+  'fill-by-the-background-after-the-page-moved': {
+    body: `${form('', LOGIN)}${TRACK}`,
+    expect: { username: 'user', password: 'pass' },
+    fill: {
+      through: 'background',
+      values: { username: 'alice', password: 'hunter2' },
+      between: { navigate: true },
+      expect: { background: true, inputs: { user: '', pass: '' }, model: {}, typed: [] },
     },
   },
   'fill-same-origin-frame': {

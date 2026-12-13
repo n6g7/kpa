@@ -280,15 +280,27 @@ Each connection is classified as one of:
   session identifier. The **forwarding chain** is the forwarding host and
   the hosts of the verified forwarding bindings after it, in the order they
   arrived (a connection that only has the unverified forwarding claim has
-  the one host). The destination is the non-forwarding binding, if the
-  remote `ssh` sent one.
+  the one host, and none if the claim's host key didn't decode). The
+  destination is the non-forwarding binding, if the remote `ssh` sent one.
 
-A first binding that fails verification but claims `is_forwarding` still
-marks the connection forwarded, with that binding's host and session as the
-forwarding host and session, and no later binding, forwarding or not, can
-unmark it. A later binding that verifies is a hop (forwarding) or the
-destination (not), whatever the first did. Failure always errs toward the
-strict side.
+A first binding that claims `is_forwarding` marks the connection forwarded
+whether or not it verifies, and whatever its host key blob holds, with that
+binding's host and session as the forwarding host and session, and no later
+binding, forwarding or not, can unmark it. A binding here is a message that
+decodes as a `session-bind@openssh.com` extension: its four fields, nothing
+after them. A message that doesn't decode as one is no binding at all (the
+agent answers `FAILURE`, as for any unsupported request), and it claims
+nothing. OpenSSH's `ssh` sends no such message. A later binding that verifies is a hop
+(forwarding) or the destination (not), whatever the first did. Failure
+always errs toward the strict side.
+
+A host key that doesn't decode comes from a host whose certificate kpa
+reads more strictly than OpenSSH does (a key ID or principal that isn't
+UTF-8, options out of order or repeated), and `ssh` accepts such a
+certificate for the host key of the server it connects to. The connection
+is forwarded and has no forwarding host to name: kpa signs nothing on it,
+as an approval is for a forwarding host's key, and lists no key with
+`forwarded = false`.
 
 Limit: forwarding that bypasses the OpenSSH client looks local. That covers
 an `ssh` older than 8.9, and tools that relay `SSH_AUTH_SOCK` themselves
@@ -310,7 +322,8 @@ kpa parses the data to be signed the way `ssh-agent`'s
 
 Rules:
 
-- **Forwarded**: SSH logins only. The session identifier must equal the
+- **Forwarded**: SSH logins only, and none on a connection with no
+  forwarding host (§ 6.2). The session identifier must equal the
   last binding's, and that binding must name a destination, and the login
   must be a hostbound one naming that destination's host key, so the
   signature is accepted only by the host the confirm prompt names. A bind
@@ -323,7 +336,12 @@ Rules:
   forwarded key either. Current distributions ship newer, so this rarely
   bites.
 - **Local, bound**: an SSH login must match the last binding's session
-  identifier.
+  identifier, and a hostbound login must name the destination's host key,
+  as on a forwarded connection: the prompt and the approval name the
+  destination, and a server accepts a hostbound login only if the host key
+  in it is its own. A plain `publickey` login names no host and is not
+  compared. The check comes before any prompt, so a refused login raises
+  none and is not pending.
 - **Local, unbound**: any purpose. Git signing lives here.
 
 ### 6.4 Which keys
@@ -851,10 +869,15 @@ failed to recognize would make it a remote password-guessing oracle.
 | `serve` | `[[database.ssh_key]]` | `true` | `false` keeps the key out of the agent entirely |
 
 Overrides sit under the database that holds the key, and a fingerprint is
-matched within that database only. An override that matches no key found
-there is a warning in the log, not an error: the database may not have
-been unlocked on this machine yet. Overrides under a database without
-`serve_ssh_keys = true` are a config error.
+matched within that database only. An override that matches no key kpa can
+sign with in its database, whatever it sets, is a warning in the log at each
+unlock of it, not an error: the database may not have been unlocked on this
+machine yet. The line names the fingerprint the config gives and the
+database, as `ssh key scan: [[database.ssh_key]] for SHA256:… in "personal"
+matches no SSH key kpa can sign with`. A key the scan skips (§ 6.4) is not one
+kpa can sign with, so an override for it warns; a key an override marks
+`serve = false` was found, so that override doesn't. Overrides under a
+database without `serve_ssh_keys = true` are a config error.
 
 **Example.** Two databases, one of them serving SSH keys. Most keys need no
 override; the two below are the exceptions.

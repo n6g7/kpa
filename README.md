@@ -90,6 +90,14 @@ at `etc/chromium/native-messaging-hosts/` and
 list of native messaging hosts look for them. Without home-manager,
 `kpa browser register` writes the manifests for the browsers it finds.
 
+Without Nix, each [release](https://github.com/n6g7/kpa/releases) carries
+`kpa` and `kpa-browser-host` for Linux on x86_64 and aarch64 (arm64),
+statically linked so they run on any distribution, in
+`kpa-<version>-<target>.tar.gz`, where `<target>` is the Rust target triple
+(`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`). Put both on your
+`PATH`, start `kpa serve` with your session, and run `kpa browser register`
+for the browser extension.
+
 ## Build & test
 
 A Nix flake provides the whole toolchain (`cargo`, `rustc`, `clippy`,
