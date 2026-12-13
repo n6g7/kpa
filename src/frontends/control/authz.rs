@@ -51,16 +51,13 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     use super::*;
+    use crate::authn::Origin;
     use crate::prompt::Terminal;
 
-    const UID: u32 = 1000;
-    const DESKTOP: &str = "0::/user.slice/user-1000.slice/session-3.scope\n";
-    const CRON: &str = "0::/system.slice/cron.service\n";
-
-    fn requester(cgroup: &str) -> Requester {
+    fn requester(origin: Origin) -> Requester {
         Requester {
-            uid: UID,
-            cgroup: Some(cgroup.to_string()),
+            uid: crate::authn::process_uid(),
+            origin,
             command: None,
             terminal: None,
             preferred: None,
@@ -68,17 +65,11 @@ mod tests {
     }
 
     fn unlocked(id: &str, active: bool) -> DisplaySession {
-        DisplaySession::Unlocked {
-            id: id.to_string(),
-            active,
-        }
+        DisplaySession::new(id, false, active)
     }
 
     fn locked(id: &str) -> DisplaySession {
-        DisplaySession::Locked {
-            id: id.to_string(),
-            active: true,
-        }
+        DisplaySession::new(id, true, true)
     }
 
     /// A terminal a requester passed: the slave end of a pseudo-terminal.
@@ -93,7 +84,7 @@ mod tests {
     /// combination gets `no_display`.
     #[test]
     fn only_a_desktop_requester_on_an_active_unlocked_display_session_may_copy() {
-        let (desktop, outside) = (requester(DESKTOP), requester(CRON));
+        let (desktop, outside) = (requester(Origin::desktop()), requester(Origin::outside()));
         let active = unlocked("3", true);
         assert_eq!(authorize_copy(&desktop, &active), Ok(&active));
         for (requester, display_session) in [
@@ -137,7 +128,11 @@ mod tests {
         ] {
             // A requester on the desktop of an unlocked display session may
             // be prompted on screen; one outside it may not.
-            let mut requester = requester(if screen_allowed { DESKTOP } else { CRON });
+            let mut requester = requester(if screen_allowed {
+                Origin::desktop()
+            } else {
+                Origin::outside()
+            });
             requester.terminal = has_terminal.then(passed_terminal);
             requester.preferred = preferred;
             assert_eq!(
@@ -151,7 +146,7 @@ mod tests {
 
     #[test]
     fn no_prompt_appears_on_screen_behind_a_locker_or_without_a_display_session() {
-        let desktop = requester(DESKTOP);
+        let desktop = requester(Origin::desktop());
         assert_eq!(
             choose_unlock_prompt(&desktop, &locked("3")),
             Err(UnlockError::NoPrompt)
@@ -167,7 +162,7 @@ mod tests {
     #[test]
     fn an_unlock_prompt_ignores_whether_the_display_session_is_active() {
         assert_eq!(
-            choose_unlock_prompt(&requester(DESKTOP), &unlocked("3", false)),
+            choose_unlock_prompt(&requester(Origin::desktop()), &unlocked("3", false)),
             Ok(PromptOn::Screen)
         );
     }

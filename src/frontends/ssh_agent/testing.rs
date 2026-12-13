@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use super::wire::SessionBind;
 use super::{Agent, SshState};
-use crate::authn::Requester;
+use crate::authn::{Origin, Requester};
 use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
@@ -142,10 +142,8 @@ pub(super) const IDLE: Duration = Duration::from_secs(3600);
 /// with, so prompts may appear for it.
 pub(super) fn requester() -> Requester {
     Requester {
-        uid: 0,
-        cgroup: Some(format!(
-            "0::/user.slice/user-0.slice/session-{SESSION}.scope\n"
-        )),
+        uid: crate::authn::process_uid(),
+        origin: Origin::desktop(),
         command: None,
         terminal: None,
         preferred: None,
@@ -156,7 +154,7 @@ pub(super) fn requester() -> Requester {
 /// may appear for it.
 pub(super) fn outside() -> Requester {
     Requester {
-        cgroup: Some("0::/system.slice/cron.service\n".to_string()),
+        origin: Origin::outside(),
         ..requester()
     }
 }
@@ -220,7 +218,7 @@ impl Fixture {
         let databases = Arc::new(databases);
         let (writer, display) = display_session::channel();
         writer.set(DisplaySession::Unlocked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         let queue = Arc::new(PromptQueue::new());

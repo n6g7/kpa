@@ -90,9 +90,9 @@ fn display_session() -> Option<String> {
 /// against (`start` puts both on a made-up session).
 fn start_on_the_display_session(config: &str, session: String) -> InProcessDaemon {
     let daemon = InProcessDaemon::start(config);
-    kpa::authn::assume_cgroup(&daemon.socket, &common::cgroup_on(true, &session));
+    kpa::authn::assume_origin(&daemon.socket, kpa::authn::Origin::desktop());
     daemon.set_display(DisplaySession::Unlocked {
-        id: session,
+        id: session.into(),
         active: true,
     });
     daemon
@@ -210,11 +210,11 @@ fn copy_from_the_desktop_is_refused_without_an_active_unlocked_display_session()
     let daemon = start(common::PASSWORD);
     let cases = [
         DisplaySession::Locked {
-            id: "test".to_string(),
+            id: "test".into(),
             active: true,
         },
         DisplaySession::Unlocked {
-            id: "test".to_string(),
+            id: "test".into(),
             active: false,
         },
         DisplaySession::None,

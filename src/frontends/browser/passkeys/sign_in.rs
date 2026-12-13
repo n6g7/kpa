@@ -993,7 +993,7 @@ mod tests {
         let display = Arc::clone(&fx.display);
         fx.passkey_prompts.push(picked(0).while_up(move || {
             display.set(DisplaySession::Locked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             });
             databases.lock_all();
@@ -1636,7 +1636,7 @@ mod tests {
         let display = Arc::clone(&fx.display);
         fx.passkey_prompts.push(picked(1).then(move || {
             display.set(DisplaySession::Locked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             })
         }));

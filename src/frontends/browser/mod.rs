@@ -297,21 +297,21 @@ mod tests {
                 (
                     &outside,
                     DisplaySession::Unlocked {
-                        id: SESSION.to_string(),
+                        id: SESSION.into(),
                         active: true,
                     },
                 ),
                 (
                     &desktop,
                     DisplaySession::Locked {
-                        id: SESSION.to_string(),
+                        id: SESSION.into(),
                         active: true,
                     },
                 ),
                 (
                     &desktop,
                     DisplaySession::Unlocked {
-                        id: SESSION.to_string(),
+                        id: SESSION.into(),
                         active: false,
                     },
                 ),
@@ -328,7 +328,7 @@ mod tests {
                 );
             }
             fx.display.set(DisplaySession::Unlocked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             });
         }

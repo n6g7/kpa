@@ -132,7 +132,7 @@ which hold nothing. The order is the
 point: when a suspend's `lock_all` has let the sleep delay go, every offer has
 ended and every private key is gone. The
 integration tests build the daemon with the same function; the threads `serve`
-starts are listed in `daemon.rs`.
+starts are listed in `daemon/mod.rs`.
 
 ## The core: `databases`
 

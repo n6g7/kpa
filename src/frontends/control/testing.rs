@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 use super::{Api, CopyState};
-use crate::authn::Requester;
+use crate::authn::{Origin, Requester};
 use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::config::Config;
 use crate::databases::Databases;
@@ -52,7 +52,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
     let prompts = Scripted::new();
     let (display, handle) = display_session::channel();
     display.set(DisplaySession::Unlocked {
-        id: SESSION.to_string(),
+        id: SESSION.into(),
         active: true,
     });
     let copies = Arc::new(CopyState::new(Box::new(backend)));
@@ -88,14 +88,12 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
     }
 }
 
-/// The cgroup of a process on the desktop of `SESSION`, or in a system
-/// service.
-fn cgroup_in(on_desktop: bool) -> String {
-    let uid = crate::authn::process_uid();
+/// Where a process on the desktop of `SESSION` runs, or a system service.
+fn origin_in(on_desktop: bool) -> Origin {
     if on_desktop {
-        format!("0::/user.slice/user-{uid}.slice/session-{SESSION}.scope\n")
+        Origin::desktop()
     } else {
-        "0::/system.slice/cron.service\n".to_string()
+        Origin::outside()
     }
 }
 
@@ -105,7 +103,7 @@ fn cgroup_in(on_desktop: bool) -> String {
 pub(super) fn serve(fx: &Fixture, on_desktop: bool) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().expect("temp dir");
     let socket = dir.path().join("sock");
-    crate::authn::assume_cgroup(&socket, &cgroup_in(on_desktop));
+    crate::authn::assume_origin(&socket, origin_in(on_desktop));
     let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
     let api = Arc::clone(&fx.api);
     std::thread::spawn(move || crate::transport::serve(api, listener));
@@ -122,7 +120,7 @@ pub(super) fn fixture() -> Fixture {
 pub(super) fn requester_in(on_desktop: bool) -> Requester {
     Requester {
         uid: crate::authn::process_uid(),
-        cgroup: Some(cgroup_in(on_desktop)),
+        origin: origin_in(on_desktop),
         command: None,
         terminal: None,
         preferred: None,

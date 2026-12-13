@@ -21,12 +21,6 @@ zeroize = { version = "1", features = ["derive"] }
 base64 = "0.22"
 base32 = "0.5"
 sha2 = "0.11"
-zbus = "5"
-wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
-ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
-png = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "p256", "p384", "rsa", "alloc", "std", "serde"] }
 signature = { version = "3", default-features = false }
@@ -40,15 +34,22 @@ ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8", 
 rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
 url = "2"
 
+# What only Linux has: D-Bus (logind, the service manager, the tray), the
+# Wayland clipboard and the tray's icons. Each is used by the Linux file of
+# one seam (`docs/portability.md`).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+png = "0.17"
+
 [dev-dependencies]
 # Tests write real databases (`databases::testing`); kpa itself never saves.
 keepass = { version = "0.15.0", default-features = false, features = ["totp", "save_kdbx4"] }
 tempfile = "3"
 rustix = { version = "1", features = ["stdio", "pty"] }
-# The server end of the Wayland protocol, for a compositor of our own in
-# `clipboard::wayland`'s tests. Already built for `wayland-client`.
-wayland-backend = "0.3"
-
 # `passkeys::testing` writes throwaway keys as PKCS#8, which these crates encode
 # only with `alloc`.
 p256 = { version = "0.14", default-features = false, features = ["alloc"] }
@@ -57,6 +58,11 @@ ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] 
 # `tests/databases/kdb.rs` builds a KeePass 1.x file, which `keepass` can read but not write.
 aes = "0.9"
 cbc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The server end of the Wayland protocol, for a compositor of our own in
+# `clipboard::wayland`'s tests. Already built for `wayland-client`.
+wayland-backend = "0.3"
 
 [profile.dev]
 debug = "line-tables-only"
