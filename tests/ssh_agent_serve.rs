@@ -1027,7 +1027,10 @@ mod pending {
         assert_eq!(listed[0]["remember"], true);
         assert_eq!(listed[0]["request"]["purpose"], "sshsig");
         assert_eq!(listed[0]["request"]["namespace"], "test");
-        assert!(listed[0]["request"]["command"].is_string(), "{listed:?}");
+        // Where the OS names the requester's command (not macOS yet).
+        if cfg!(target_os = "linux") {
+            assert!(listed[0]["request"]["command"].is_string(), "{listed:?}");
+        }
         // The key is the object `ssh_keys` reports for it.
         let reported = request(&daemon, &json!({"v": 3, "op": "ssh_keys"}));
         let reported = reported["keys"]

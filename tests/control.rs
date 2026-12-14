@@ -70,15 +70,16 @@ impl Daemon {
         let config_path = dir.path().join("config.toml");
         std::fs::write(&config_path, config).expect("failed to write config");
 
-        let child = Command::new(env!("CARGO_BIN_EXE_kpa"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kpa"));
+        // The browser socket lives under the runtime directory: this
+        // daemon gets one of its own, never the user's.
+        common::set_home(&mut command, dir.path());
+        let child = command
             .arg("serve")
             .arg("--socket")
             .arg(&socket)
             .arg("--config")
             .arg(&config_path)
-            // The browser socket lives under the runtime directory: this
-            // daemon gets one of its own, never the user's.
-            .env("XDG_RUNTIME_DIR", dir.path())
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(log)
@@ -96,7 +97,7 @@ impl Daemon {
 
     /// Where the browser socket is, under the daemon's runtime directory.
     fn browser_socket(&self) -> PathBuf {
-        kpa::frontends::browser::socket_path(self.dir.path())
+        kpa::frontends::browser::socket_path(&common::runtime_dir(self.dir.path()))
     }
 }
 
@@ -727,13 +728,14 @@ fn kpa_serve_refuses_to_start_without_an_approval_program_for_passkeys() {
     )
     .expect("config");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kpa"));
+    common::set_home(&mut command, dir.path());
+    let output = command
         .arg("serve")
         .arg("--socket")
         .arg(dir.path().join("sock"))
         .arg("--config")
         .arg(&config_path)
-        .env("XDG_RUNTIME_DIR", dir.path())
         .output()
         .expect("failed to run kpa serve");
 
@@ -747,7 +749,7 @@ fn kpa_serve_refuses_to_start_without_an_approval_program_for_passkeys() {
 #[test]
 fn kpa_serve_stops_when_the_browser_socket_cannot_be_bound() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let socket = kpa::frontends::browser::socket_path(dir.path());
+    let socket = kpa::frontends::browser::socket_path(&common::runtime_dir(dir.path()));
     let socket_dir = socket.parent().expect("a parent");
     std::fs::create_dir(socket_dir).expect("socket dir");
     std::fs::set_permissions(
@@ -763,13 +765,14 @@ fn kpa_serve_stops_when_the_browser_socket_cannot_be_bound() {
     )
     .expect("config");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kpa"));
+    common::set_home(&mut command, dir.path());
+    let output = command
         .arg("serve")
         .arg("--socket")
         .arg(dir.path().join("sock"))
         .arg("--config")
         .arg(&config_path)
-        .env("XDG_RUNTIME_DIR", dir.path())
         .output()
         .expect("failed to run kpa serve");
 
@@ -1153,8 +1156,8 @@ fn the_startup_block_says_why_a_socket_is_off() {
             .arg(&config_path)
             .stderr(Stdio::piped());
         match runtime_dir {
-            Some(dir) => command.env("XDG_RUNTIME_DIR", dir),
-            None => command.env_remove("XDG_RUNTIME_DIR"),
+            Some(dir) => common::set_home(&mut command, dir),
+            None => common::unset_home(&mut command),
         };
         command.spawn().expect("failed to spawn kpa serve")
     };
@@ -2219,8 +2222,13 @@ mod terminal_unlock {
             started.elapsed() < Duration::from_secs(1),
             "the CLI waited for the daemon's timeout instead of its answer"
         );
-        let output = pty.read_until("prompt_cancelled", PTY_TIMEOUT);
-        assert!(output.contains("prompt_cancelled"), "{output}");
+        // macOS drops what a program wrote to a terminal when the last
+        // program holding it closes it, before anyone reads it from the
+        // master, so the CLI's own line can't be read there.
+        if cfg!(target_os = "linux") {
+            let output = pty.read_until("prompt_cancelled", PTY_TIMEOUT);
+            assert!(output.contains("prompt_cancelled"), "{output}");
+        }
         assert_eq!(
             daemon.run(&["status"])["databases"][0]["locked"],
             true,
