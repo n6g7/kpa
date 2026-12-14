@@ -25,30 +25,12 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use self::logind as os;
 #[cfg(target_os = "linux")]
-use self::os::Bus;
+pub use self::os::Source;
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{DisplaySession, DisplayWriter};
 use crate::log;
-
-/// Where the lock triggers come from. Only where an OS side exists to watch
-/// them (`logind` on Linux).
-#[cfg(target_os = "linux")]
-pub struct Source(Bus);
-
-#[cfg(target_os = "linux")]
-impl Source {
-    /// The OS's own source: logind on the system bus.
-    pub fn system() -> Source {
-        Source(Bus::System)
-    }
-
-    /// A private message bus at `address`, for tests.
-    pub fn at(address: impl Into<String>) -> Source {
-        Source(Bus::Address(address.into()))
-    }
-}
 
 /// What `auto_lock` reacts to, on one channel with one reader. The OS side
 /// sends all but [`Event::Unlocked`], which [`SleepHold`] sends.
@@ -111,8 +93,7 @@ impl AutoLock {
     /// started, which send their events to it.
     #[cfg(target_os = "linux")]
     pub fn watching(mut self, source: Source) -> AutoLock {
-        let inhibitor = os::start(source.0, self.events.clone());
-        self.hold = Some(Box::new(move |held| inhibitor.hold(held)));
+        self.hold = Some(source.watch(self.events.clone()));
         self
     }
 

@@ -121,6 +121,29 @@ impl Bus {
     }
 }
 
+/// Where the lock triggers come from: logind on the system bus, or on a
+/// private bus in tests. What `AutoLock::watching` takes.
+pub struct Source(Bus);
+
+impl Source {
+    /// The OS's own source: logind on the system bus.
+    pub fn system() -> Source {
+        Source(Bus::System)
+    }
+
+    /// A private message bus at `address`, for tests.
+    pub fn at(address: impl Into<String>) -> Source {
+        Source(Bus::Address(address.into()))
+    }
+
+    /// Starts the watcher, which sends its events on `events`, and returns
+    /// what holds or releases the delay of a suspend.
+    pub(super) fn watch(self, events: Sender<Event>) -> Box<dyn Fn(bool) + Send> {
+        let inhibitor = start(self.0, events);
+        Box::new(move |held| inhibitor.hold(held))
+    }
+}
+
 /// Start the logind watcher and the inhibitor thread. The watcher sends its
 /// events on `events`; the returned [`Inhibitor`] is how `auto_lock` says
 /// whether to delay suspend.
