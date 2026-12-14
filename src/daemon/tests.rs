@@ -1,16 +1,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, mpsc};
-use std::time::Duration;
+use std::sync::Mutex;
 
 use super::*;
 use crate::cancel::CancelToken;
 use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::databases::testing::TestEntry;
 use crate::display_session::DisplaySession;
-use crate::frontends::control::proto::{CopyRequest, Op, Request, UnlockRequest, encode_request};
-use crate::prompt::{PromptOutcome, Scripted, Step};
+use crate::frontends::control::proto::{CopyRequest, Op, Request, encode_request};
+use crate::prompt::Scripted;
 
 /// Notes whether the clipboard offer was still live when it was told of
 /// a lock.
@@ -25,11 +24,6 @@ impl Observer for SleepHoldProbe {
         self.live_when_told.lock().unwrap().push(live);
     }
 }
-
-/// Hears everything and does nothing.
-struct NoSleepHold;
-
-impl Observer for NoSleepHold {}
 
 /// `names` configured, their files placeholders.
 fn config_of(dir: &Path, names: &[&str]) -> Config {
@@ -50,7 +44,7 @@ fn config_of(dir: &Path, names: &[&str]) -> Config {
 fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandles) {
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
-        clipboard: Box::new(backend),
+        clipboard: Some(Box::new(backend)),
         unlock_prompt: Arc::new(unlock_prompt),
         ssh_agent_prompt: Arc::new(Scripted::<ConfirmAnswer>::new()),
         passkey_prompt: Arc::new(Scripted::<usize>::new()),
@@ -105,7 +99,7 @@ fn the_sleep_hold_is_told_after_the_secret_holders() {
         offers,
         live_when_told: Mutex::new(Vec::new()),
     });
-    let (daemon, _tray) = build(
+    let daemon = build(
         config,
         Paths::default(),
         backends,
@@ -143,54 +137,71 @@ fn the_sleep_hold_is_told_after_the_secret_holders() {
     assert_eq!(*probe.live_when_told.lock().unwrap(), [false]);
 }
 
-/// The tray and kpa's own socket ask through one prompt queue: while the
-/// tray's unlock prompt is on screen, an unlock over the socket waits
-/// for its turn.
-#[test]
-fn an_unlock_from_the_tray_and_one_from_control_take_turns_on_screen() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let config = config_of(dir.path(), &["personal", "work"]);
-    let prompts = Scripted::<Zeroizing<String>>::new();
-    let (up, tray_prompt_is_up) = mpsc::channel();
-    let (release, held_up) = mpsc::channel::<()>();
-    prompts.push(Step::new(PromptOutcome::Cancelled).while_up(move || {
-        up.send(()).expect("the test is waiting");
-        held_up.recv().expect("the test releases the prompt");
-    }));
-    prompts.push(Step::new(PromptOutcome::Cancelled));
-    let (backends, _offers) = backends(prompts.clone());
-    let (daemon, tray) = build(
-        config,
-        Paths::default(),
-        backends,
-        desktop_display(),
-        Arc::new(NoSleepHold),
-    );
-    let socket = serve_on_the_desktop(Arc::clone(&daemon.api), dir.path());
+/// What only a build with a tray tests.
+#[cfg(target_os = "linux")]
+mod tray {
+    use std::sync::mpsc;
+    use std::time::Duration;
 
-    let clicked = std::thread::spawn(move || tray.unlock("personal"));
-    tray_prompt_is_up
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the tray's prompt comes up");
-    let unlocking = std::thread::spawn(move || {
-        ask(
-            &socket,
-            Op::Unlock(UnlockRequest {
-                db: "work".to_string(),
-            }),
-        )
-    });
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(
-        prompts.shown(),
-        ["Unlock personal"],
-        "the socket's prompt was shown over the tray's"
-    );
+    use super::*;
+    use crate::frontends::control::proto::UnlockRequest;
+    use crate::prompt::{PromptOutcome, Step};
 
-    release.send(()).expect("the prompt is up");
+    /// Hears everything and does nothing.
+    struct NoSleepHold;
 
-    assert_eq!(clicked.join().expect("tray thread"), Ok(()));
-    let reply = unlocking.join().expect("control thread");
-    assert!(reply.contains("prompt_cancelled"), "{reply}");
-    assert_eq!(prompts.shown(), ["Unlock personal", "Unlock work"]);
+    impl Observer for NoSleepHold {}
+
+    /// The tray and kpa's own socket ask through one prompt queue: while the
+    /// tray's unlock prompt is on screen, an unlock over the socket waits
+    /// for its turn.
+    #[test]
+    fn an_unlock_from_the_tray_and_one_from_control_take_turns_on_screen() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = config_of(dir.path(), &["personal", "work"]);
+        let prompts = Scripted::<Zeroizing<String>>::new();
+        let (up, tray_prompt_is_up) = mpsc::channel();
+        let (release, held_up) = mpsc::channel::<()>();
+        prompts.push(Step::new(PromptOutcome::Cancelled).while_up(move || {
+            up.send(()).expect("the test is waiting");
+            held_up.recv().expect("the test releases the prompt");
+        }));
+        prompts.push(Step::new(PromptOutcome::Cancelled));
+        let (backends, _offers) = backends(prompts.clone());
+        let daemon = build(
+            config,
+            Paths::default(),
+            backends,
+            desktop_display(),
+            Arc::new(NoSleepHold),
+        );
+        let socket = serve_on_the_desktop(Arc::clone(&daemon.api), dir.path());
+
+        let tray = daemon.take_tray().expect("the tray");
+        let clicked = std::thread::spawn(move || tray.unlock("personal"));
+        tray_prompt_is_up
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the tray's prompt comes up");
+        let unlocking = std::thread::spawn(move || {
+            ask(
+                &socket,
+                Op::Unlock(UnlockRequest {
+                    db: "work".to_string(),
+                }),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            prompts.shown(),
+            ["Unlock personal"],
+            "the socket's prompt was shown over the tray's"
+        );
+
+        release.send(()).expect("the prompt is up");
+
+        assert_eq!(clicked.join().expect("tray thread"), Ok(()));
+        let reply = unlocking.join().expect("control thread");
+        assert!(reply.contains("prompt_cancelled"), "{reply}");
+        assert_eq!(prompts.shown(), ["Unlock personal", "Unlock work"]);
+    }
 }

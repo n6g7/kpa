@@ -22,6 +22,7 @@ mod imp;
 
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::sync::mpsc;
 
 use zeroize::Zeroizing;
@@ -30,10 +31,11 @@ use crate::clipboard;
 use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
-use crate::frontends::auto_lock::{self, Source};
+use crate::frontends::auto_lock;
 use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
+#[cfg(target_os = "linux")]
 use crate::frontends::tray::{self, Tray};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
@@ -47,7 +49,8 @@ use crate::transport;
 /// What tests replace: the clipboard, and how the unlock, SSH agent and passkey
 /// prompts ask on screen.
 pub struct Backends {
-    pub clipboard: Box<dyn clipboard::Backend>,
+    /// `None` where the OS has no clipboard kpa serves.
+    pub clipboard: Option<Box<dyn clipboard::Backend>>,
     pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
     /// The SSH agent's confirm prompt, which answers `Allow` or `Deny`.
     pub ssh_agent_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
@@ -76,6 +79,10 @@ pub struct Daemon {
     api: Arc<Api>,
     agent: Arc<Agent>,
     browser: Arc<browser::Api>,
+    /// The tray, until [`Daemon::take_tray`] hands it to its thread. Only
+    /// where an OS side draws one.
+    #[cfg(target_os = "linux")]
+    tray: std::sync::Mutex<Option<Tray>>,
 }
 
 /// Builds the core with its observers registered, in this order: what holds
@@ -85,16 +92,15 @@ pub struct Daemon {
 /// private key is gone, then the passkey cache's and the tray's, which hold
 /// nothing.
 ///
-/// The tray comes beside the daemon, not in it: it runs once, on a thread of
-/// its own, and holds the receiving end of a channel, which a daemon shared
-/// between threads can't.
+/// The tray is taken out of the daemon ([`Daemon::take_tray`]) to run once, on
+/// a thread of its own: it holds the receiving end of a channel.
 pub fn build(
     config: Config,
     paths: Paths,
     backends: Backends,
     display: DisplayHandle,
     sleep_hold: Arc<dyn Observer>,
-) -> (Daemon, Tray) {
+) -> Daemon {
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
     let approvals = Arc::new(Approvals::new());
@@ -104,6 +110,7 @@ pub fn build(
     ));
     let passkey_cache = Arc::new(HashCache::new(&paths));
     let passkey_approvals = Arc::new(PasskeyApprovals::new());
+    #[cfg(target_os = "linux")]
     let (changed, wake) = mpsc::channel();
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(copies.clone());
@@ -112,6 +119,7 @@ pub fn build(
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
     databases.observe(passkey_cache.clone());
+    #[cfg(target_os = "linux")]
     databases.observe(Arc::new(tray::Changed::new(changed)));
     let databases = Arc::new(databases);
 
@@ -122,6 +130,7 @@ pub fn build(
         Arc::clone(&backends.unlock_prompt),
         config.password_prompt_timeout,
     ));
+    #[cfg(target_os = "linux")]
     let tray = Tray::new(
         Arc::clone(&databases),
         display.clone(),
@@ -164,16 +173,23 @@ pub fn build(
         ),
         known_hosts,
     ));
-    let daemon = Daemon {
+    Daemon {
         databases,
         api,
         agent,
         browser,
-    };
-    (daemon, tray)
+        #[cfg(target_os = "linux")]
+        tray: std::sync::Mutex::new(Some(tray)),
+    }
 }
 
 impl Daemon {
+    /// The tray, once: it runs on a thread of its own.
+    #[cfg(target_os = "linux")]
+    pub fn take_tray(&self) -> Option<Tray> {
+        self.tray.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
     /// Serves kpa's own socket on the calling thread, forever.
     pub fn serve_control(&self, listener: UnixListener) {
         transport::serve(Arc::clone(&self.api), listener);
@@ -199,23 +215,28 @@ pub fn serve(
     control: UnixListener,
     agent: Option<UnixListener>,
     browser: Option<UnixListener>,
-    source: Source,
 ) {
     let (writer, display) = display_session::channel();
-    let (sleep_hold, auto_lock) = auto_lock::start(source, writer);
+    let (sleep_hold, auto_lock) = auto_lock::start(writer);
+    // The OS watches for a lock only where an OS side exists.
+    #[cfg(target_os = "linux")]
+    let auto_lock = auto_lock.watching(auto_lock::Source::system());
     let idle_timeout = config.idle_timeout;
     let backends = Backends::real(&config);
-    let (daemon, tray) = build(config, paths, backends, display, Arc::new(sleep_hold));
+    let daemon = build(config, paths, backends, display, Arc::new(sleep_hold));
 
     let databases = Arc::clone(&daemon.databases);
     std::thread::Builder::new()
         .name("auto-lock".to_string())
         .spawn(move || auto_lock.run(databases, idle_timeout))
         .expect("spawn the auto-lock thread");
-    std::thread::Builder::new()
-        .name("tray".to_string())
-        .spawn(move || tray.run())
-        .expect("spawn the tray thread");
+    #[cfg(target_os = "linux")]
+    if let Some(tray) = daemon.take_tray() {
+        std::thread::Builder::new()
+            .name("tray".to_string())
+            .spawn(move || tray.run())
+            .expect("spawn the tray thread");
+    }
     if let Some(listener) = agent {
         let agent = Arc::clone(&daemon.agent);
         std::thread::Builder::new()

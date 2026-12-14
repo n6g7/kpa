@@ -11,7 +11,6 @@ use std::time::SystemTime;
 use clap::{Parser, Subcommand};
 use kpa::config::Config;
 use kpa::daemon;
-use kpa::frontends::auto_lock::Source;
 use kpa::frontends::browser;
 use kpa::frontends::control::client::{
     self, Format, lock_report, passkeys_report, ssh_grants_report, ssh_keys_report,
@@ -422,7 +421,7 @@ fn run_serve(
     );
     let agent = agent.map(|(_, listener)| listener);
     let browser = browser.map(|(_, listener)| listener);
-    daemon::serve(config, paths, listener, agent, browser, Source::system());
+    daemon::serve(config, paths, listener, agent, browser);
     ExitCode::SUCCESS
 }
 

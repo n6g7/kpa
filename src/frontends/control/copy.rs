@@ -20,7 +20,8 @@ use crate::log;
 /// each with the database and unlock it came from. An observer that ends the
 /// offers of an unlock when it is locked.
 pub struct CopyState {
-    clipboard: Box<dyn Backend>,
+    /// `None` where the OS has no clipboard kpa serves.
+    clipboard: Option<Box<dyn Backend>>,
     held: Arc<Mutex<Vec<Held>>>,
 }
 
@@ -35,7 +36,7 @@ fn held(held: &Mutex<Vec<Held>>) -> MutexGuard<'_, Vec<Held>> {
 }
 
 impl CopyState {
-    pub fn new(clipboard: Box<dyn Backend>) -> CopyState {
+    pub fn new(clipboard: Option<Box<dyn Backend>>) -> CopyState {
         CopyState {
             clipboard,
             held: Arc::new(Mutex::new(Vec::new())),
@@ -59,13 +60,19 @@ impl CopyState {
         if unlock.is_cancelled() {
             return Err(locked());
         }
-        let offer = self
-            .clipboard
-            .start(value, session, unlock)
-            .map_err(|err| CopyError::Clipboard {
+        let Some(clipboard) = &self.clipboard else {
+            return Err(CopyError::Clipboard {
                 db: db.to_string(),
-                detail: err.to_string(),
-            })?;
+                detail: "this system has no clipboard kpa serves".to_string(),
+            });
+        };
+        let offer =
+            clipboard
+                .start(value, session, unlock)
+                .map_err(|err| CopyError::Clipboard {
+                    db: db.to_string(),
+                    detail: err.to_string(),
+                })?;
         if !self.record(db, unlock, &offer) {
             offer.end();
             return Err(locked());
@@ -728,11 +735,11 @@ mod tests {
     fn rig() -> Rig {
         let offers = OfferHandles::default();
         let after_taken = Arc::new(Mutex::new(None));
-        let copies = Arc::new(CopyState::new(Box::new(Compositor {
+        let copies = Arc::new(CopyState::new(Some(Box::new(Compositor {
             last: Mutex::new(None),
             offers: Arc::clone(&offers),
             after_taken: Arc::clone(&after_taken),
-        })));
+        }))));
         let configs = Config::parse(
             "[[database]]\nname = \"a\"\npath = \"a.kdbx\"\n\
              [[database]]\nname = \"b\"\npath = \"b.kdbx\"\n",

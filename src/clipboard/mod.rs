@@ -31,8 +31,6 @@
 //! data source: the compositor clears the selection only if that source
 //! still holds it. So a copy landing between `is_live` and `end` survives.
 
-#[cfg(target_os = "macos")]
-mod macos;
 mod offer;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -46,8 +44,6 @@ use zeroize::Zeroizing;
 use crate::cancel::CancelToken;
 use crate::display_session::DisplaySession;
 
-#[cfg(target_os = "macos")]
-use macos as system;
 #[cfg(target_os = "linux")]
 use wayland as system;
 
@@ -92,8 +88,15 @@ pub trait Backend: Send + Sync {
 /// per `docs/design.md` § Clipboard — never `wl-copy` the binary. It speaks
 /// `ext-data-control`/`wlr-data-control`, so it can own a clipboard offer
 /// without ever holding keyboard focus, which a daemon never has.
-pub fn system_backend() -> Box<dyn Backend> {
-    system::backend()
+#[cfg(target_os = "linux")]
+pub fn system_backend() -> Option<Box<dyn Backend>> {
+    Some(system::backend())
+}
+
+/// The OS's own clipboard: none is built for this OS yet, so no copy lands.
+#[cfg(not(target_os = "linux"))]
+pub fn system_backend() -> Option<Box<dyn Backend>> {
+    None
 }
 
 /// Every offer a test backend has started, oldest first.

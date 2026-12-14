@@ -16,8 +16,6 @@
 
 #[cfg(target_os = "linux")]
 pub mod logind;
-#[cfg(target_os = "macos")]
-mod macos;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -26,18 +24,20 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use self::logind as os;
-#[cfg(target_os = "macos")]
-use self::macos as os;
-use self::os::{Bus, Inhibitor};
+#[cfg(target_os = "linux")]
+use self::os::Bus;
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{DisplaySession, DisplayWriter};
 use crate::log;
 
-/// Where the lock triggers come from.
+/// Where the lock triggers come from. Only where an OS side exists to watch
+/// them (`logind` on Linux).
+#[cfg(target_os = "linux")]
 pub struct Source(Bus);
 
+#[cfg(target_os = "linux")]
 impl Source {
     /// The OS's own source: logind on the system bus.
     pub fn system() -> Source {
@@ -45,7 +45,6 @@ impl Source {
     }
 
     /// A private message bus at `address`, for tests.
-    #[cfg(target_os = "linux")]
     pub fn at(address: impl Into<String>) -> Source {
         Source(Bus::Address(address.into()))
     }
@@ -74,21 +73,22 @@ pub enum Event {
     Unlocked(bool),
 }
 
-/// Starts the watcher and the inhibitor thread. Returns the observer that
-/// reports what is unlocked, to register after the observers that hold
-/// secrets, and the loop that reacts to everything.
-pub fn start(source: Source, display: DisplayWriter) -> (SleepHold, AutoLock) {
+/// Returns the observer that reports what is unlocked, to register after the
+/// observers that hold secrets, and the loop that reacts to everything. The
+/// loop watches nothing of the OS until [`AutoLock::watching`] says where; the
+/// idle timer runs without it.
+pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
     let (events, incoming) = mpsc::channel();
-    let inhibitor = os::start(source.0, events.clone());
     (
         SleepHold {
-            events,
+            events: events.clone(),
             order: Mutex::new(()),
         },
         AutoLock {
             incoming,
+            events,
             display,
-            inhibitor,
+            hold: None,
             sleep: SleepState::default(),
         },
     )
@@ -97,23 +97,39 @@ pub fn start(source: Source, display: DisplayWriter) -> (SleepHold, AutoLock) {
 /// The loop that reacts to the events: the one reader of the channel.
 pub struct AutoLock {
     incoming: Receiver<Event>,
+    /// For the OS side that [`AutoLock::watch`] starts; dropped when the loop
+    /// runs, so that the loop ends once every sender is gone.
+    events: Sender<Event>,
     display: DisplayWriter,
-    inhibitor: Inhibitor,
+    /// Holds or releases the delay of a sleep, where there is an OS side to.
+    hold: Option<Box<dyn Fn(bool) + Send>>,
     sleep: SleepState,
 }
 
 impl AutoLock {
+    /// This loop, with the OS's watcher and its sleep inhibitor thread
+    /// started, which send their events to it.
+    #[cfg(target_os = "linux")]
+    pub fn watching(mut self, source: Source) -> AutoLock {
+        let inhibitor = os::start(source.0, self.events.clone());
+        self.hold = Some(Box::new(move |held| inhibitor.hold(held)));
+        self
+    }
+
     /// Spawns the idle tick, then blocks reacting to events for as long as
     /// the watcher lives. Each event is reacted to first and the inhibitor
     /// decided second, so a suspend's release comes after everything is
     /// locked.
     pub fn run(mut self, databases: Arc<Databases>, idle_timeout: Duration) {
+        drop(self.events);
         let ticking = databases.clone();
         thread::spawn(move || watch_idle(&ticking, idle_timeout));
         for event in self.incoming {
-            let hold = self.sleep.hold_after(&event);
+            let held = self.sleep.hold_after(&event);
             react(&databases, &self.display, event);
-            self.inhibitor.hold(hold);
+            if let Some(hold) = &self.hold {
+                hold(held);
+            }
         }
     }
 }
