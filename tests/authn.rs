@@ -3,7 +3,9 @@
 //! client lands depends on the test runner (a desktop terminal, an SSH
 //! login, a CI service), so this checks that the peer is the client and
 //! that the requester built from the stream carries it. The classifier's
-//! cases are table-tested in `src/authz.rs`.
+//! cases are table-tested in `src/authz/linux.rs`.
+
+#![cfg(target_os = "linux")]
 
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
@@ -33,12 +35,12 @@ fn a_local_client_is_classified_by_its_own_cgroup() {
     let own = std::fs::read_to_string(format!("/proc/{}/cgroup", client.id())).unwrap();
     let requester = Requester::of(&stream).expect("the peer's identity");
     assert_eq!(
-        requester.cgroup.as_deref(),
+        requester.origin.as_text(),
         Some(own.as_str()),
         "the peer is the client process"
     );
     let display_session = DisplaySession::Unlocked {
-        id: "1".to_string(),
+        id: "1".into(),
         active: true,
     };
     eprintln!(

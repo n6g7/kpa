@@ -311,11 +311,11 @@ mod tests {
         assert!(!claimed(&fx), "the refusal gave the claim back");
         for display_session in [
             DisplaySession::Locked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             },
             DisplaySession::Unlocked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: false,
             },
             DisplaySession::None,
@@ -331,7 +331,7 @@ mod tests {
 
         // Once the screen is unlocked again, the prompt runs.
         fx.display.set(DisplaySession::Unlocked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         assert_eq!(
@@ -350,7 +350,7 @@ mod tests {
             _ => panic!("expected an unlock to start"),
         };
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         fx.databases.lock_all();

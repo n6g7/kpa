@@ -2,7 +2,8 @@
 //!
 //! Each offer has its own Wayland connection and its own thread, which
 //! answers pastes until the compositor cancels the offer (something else
-//! took the clipboard) or [`Offer::end`] asks it to stop. Stopping destroys
+//! took the clipboard) or [`Offer::end`](crate::clipboard::Offer::end) asks it
+//! to stop. Stopping destroys
 //! kpa's own data sources and nothing else: the compositor clears the
 //! selection only if one of them still holds it, so ending an offer can't
 //! wipe what another client copied since.
@@ -12,7 +13,7 @@ use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use zeroize::Zeroizing;
 use super::Error;
 use super::data_control::{Device, Manager, Source};
 use crate::cancel::CancelToken;
+use crate::clipboard::Offer;
 
 /// The MIME type the secret itself is offered as.
 const TEXT_MIME_TYPE: &str = "text/plain;charset=utf-8";
@@ -108,36 +110,6 @@ impl Dispatch<WlSeat, ()> for State {
     }
 }
 
-/// A secret being served. Dropping every handle stops it, like [`end`].
-///
-/// [`end`]: Offer::end
-pub struct Offer {
-    live: Arc<AtomicBool>,
-    stop: UnixStream,
-    done: Mutex<Receiver<()>>,
-}
-
-impl Offer {
-    /// Whether this offer still holds the clipboard on some seat.
-    pub fn is_live(&self) -> bool {
-        self.live.load(Ordering::SeqCst)
-    }
-
-    /// Stops serving and waits, up to [`END_TIMEOUT`], until the compositor
-    /// has processed it. Does nothing to an offer that isn't live: it ended
-    /// already, or something else took the clipboard and the compositor
-    /// cancelled it. Ending an offer destroys only its own data source, so
-    /// it never clears a clipboard someone else now holds.
-    pub fn end(&self) {
-        if !self.is_live() {
-            return;
-        }
-        let _ = self.stop.shutdown(Shutdown::Both);
-        let done = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = done.recv_timeout(END_TIMEOUT);
-    }
-}
-
 /// Offers `secret` on every seat of the compositor at `stream`, and serves
 /// it on a thread of its own until `unlock` is cancelled, after which no
 /// paste gets it. Returns once the compositor has the offer.
@@ -152,7 +124,9 @@ pub fn offer(
 }
 
 /// Runs `serve` on a thread of its own, which ends the offer when it
-/// returns. `serve` gets the end of the stop pipe that `end` closes.
+/// returns. `serve` gets the end of the stop pipe that ending the offer
+/// closes. Ending it waits, up to [`END_TIMEOUT`], until the compositor has
+/// processed it; dropping every handle stops it too.
 fn spawn(serve: impl FnOnce(&UnixStream) + Send + 'static) -> Result<Offer, Error> {
     let live = Arc::new(AtomicBool::new(true));
     let (stop, stop_rx) =
@@ -168,23 +142,12 @@ fn spawn(serve: impl FnOnce(&UnixStream) + Send + 'static) -> Result<Offer, Erro
         })
         .map_err(|err| Error(format!("couldn't start the clipboard thread: {err}")))?;
 
-    Ok(Offer {
-        live,
-        stop,
-        done: Mutex::new(done_rx),
-    })
-}
-
-#[cfg(test)]
-impl Offer {
-    /// An offer with no compositor behind it, for tests: live until `end`
-    /// or until it's dropped.
-    pub fn detached() -> Offer {
-        spawn(|stop| {
-            let _ = io::Read::read(&mut &*stop, &mut [0]);
-        })
-        .expect("a detached offer needs only a pipe and a thread")
-    }
+    let done = Mutex::new(done_rx);
+    Ok(Offer::new(live, move || {
+        let _ = stop.shutdown(Shutdown::Both);
+        let done = done.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = done.recv_timeout(END_TIMEOUT);
+    }))
 }
 
 /// Connects, binds the data-control manager and every seat, and sets one
@@ -337,7 +300,7 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::super::fake::Fake;
-    use super::{END_TIMEOUT, HINT_MIME_TYPE, Offer, TEXT_MIME_TYPE, offer, write_all_by};
+    use super::{END_TIMEOUT, HINT_MIME_TYPE, Offer, TEXT_MIME_TYPE, offer, spawn, write_all_by};
     use crate::cancel::CancelSource;
 
     /// What the owner of the selection answered a paste with: everything it
@@ -351,6 +314,15 @@ mod tests {
             .read_to_string(&mut answer)
             .expect("the owner closes its end");
         answer
+    }
+
+    /// An offer with no compositor behind it, served by a thread that waits
+    /// for the stop pipe to close.
+    fn detached() -> Offer {
+        spawn(|stop| {
+            let _ = (&*stop).read(&mut [0]);
+        })
+        .expect("a detached offer needs only a pipe and a thread")
     }
 
     /// Offers `hunter2` to the compositor at `client` as the secret of `source`'s unlock.
@@ -424,7 +396,7 @@ mod tests {
 
     #[test]
     fn ending_an_offer_ends_it_and_ending_it_again_does_nothing() {
-        let offer = Offer::detached();
+        let offer = detached();
         assert!(offer.is_live());
 
         offer.end();

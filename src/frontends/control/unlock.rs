@@ -250,7 +250,7 @@ mod tests {
         prompts.push(Step::new(PromptOutcome::Cancelled));
 
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         assert_eq!(unlock(&fx, "personal"), Err(UnlockError::NoPrompt));
@@ -258,7 +258,7 @@ mod tests {
         assert!(!claimed(&fx), "the refusal gave the claim back");
 
         fx.display.set(DisplaySession::Unlocked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         assert_eq!(unlock(&fx, "personal"), cancelled());
@@ -298,7 +298,7 @@ mod tests {
     fn a_screen_lock_before_the_token_refuses() {
         let (fx, prompts) = prompt_fixture();
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         fx.databases.lock_all();
@@ -317,7 +317,7 @@ mod tests {
         // The mark precedes the lock, so a read after the token sees it, and
         // the token is cancelled as well.
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         fx.databases.lock_all();
@@ -335,7 +335,7 @@ mod tests {
         let display = Arc::clone(&fx.display);
         prompts.push(typed().while_up(move || {
             display.set(DisplaySession::Locked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             });
             locker.lock_all();
@@ -483,7 +483,7 @@ mod tests {
     fn a_requester_on_the_desktop_behind_a_locker_is_asked_on_its_terminal() {
         let (fx, prompts) = prompt_fixture();
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
         let (requester, mut master, _client) = passing_a_terminal(true);

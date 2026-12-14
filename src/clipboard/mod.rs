@@ -1,12 +1,13 @@
 //! The clipboard (`docs/design.md` § Clipboard).
 //!
 //! - [`Backend`] is the primitive a real clipboard gives us: the ability to
-//!   start serving a secret as an [`Offer`]. [`WaylandBackend`] implements
-//!   it on kpa's own Wayland client (`wayland`); `RecordingBackend` is the
-//!   test one, whose offers have no Wayland connection at all. Nothing here
-//!   decides *when* to stop serving.
-//! - [`Offer`] is one secret being served: live until [`Offer::end`] or
-//!   until something else takes the clipboard.
+//!   start serving a secret as an [`Offer`]. [`system_backend`] is the
+//!   OS's own: kpa's own Wayland client on Linux (`wayland`).
+//!   `RecordingBackend` is the test one, whose offers have no clipboard
+//!   behind them at all. Nothing here decides *when* to stop serving.
+//! - [`Offer`] (`offer.rs`) is one secret being served: live until
+//!   [`Offer::end`] or until something else takes the clipboard. Each backend
+//!   makes its own.
 //!
 //! **A lock stops the serving itself.** Every offer is started with the
 //! [`CancelToken`] of the unlock its secret came from, and checks it before
@@ -30,6 +31,8 @@
 //! data source: the compositor clears the selection only if that source
 //! still holds it. So a copy landing between `is_live` and `end` survives.
 
+mod offer;
+#[cfg(target_os = "linux")]
 mod wayland;
 
 use std::sync::Arc;
@@ -41,7 +44,10 @@ use zeroize::Zeroizing;
 use crate::cancel::CancelToken;
 use crate::display_session::DisplaySession;
 
-pub use wayland::Offer;
+#[cfg(target_os = "linux")]
+use wayland as system;
+
+pub use offer::Offer;
 
 /// What went wrong handing a secret to the clipboard backend. `Display`
 /// text only, and never the secret itself.
@@ -78,31 +84,19 @@ pub trait Backend: Send + Sync {
     ) -> Result<Arc<Offer>, ClipboardError>;
 }
 
-/// The real backend: kpa's own Wayland client, in-process, per
-/// `docs/design.md` § Clipboard — never `wl-copy` the binary. It speaks
+/// The OS's own clipboard: on Linux, kpa's own Wayland client, in-process,
+/// per `docs/design.md` § Clipboard — never `wl-copy` the binary. It speaks
 /// `ext-data-control`/`wlr-data-control`, so it can own a clipboard offer
 /// without ever holding keyboard focus, which a daemon never has.
-pub struct WaylandBackend;
-
-impl Backend for WaylandBackend {
-    fn start(
-        &self,
-        secret: Zeroizing<String>,
-        display_session: &DisplaySession,
-        unlock: &CancelToken,
-    ) -> Result<Arc<Offer>, ClipboardError> {
-        let failed = |err: wayland::Error| ClipboardError(err.0);
-        let stream = wayland::connect(display_session).map_err(failed)?;
-        let offer = wayland::offer(stream, secret, unlock.clone()).map_err(failed)?;
-        Ok(Arc::new(offer))
-    }
+pub fn system_backend() -> Box<dyn Backend> {
+    system::backend()
 }
 
 /// Every offer a test backend has started, oldest first.
 #[cfg(test)]
 pub(crate) type OfferHandles = Arc<Mutex<Vec<Arc<Offer>>>>;
 
-/// A backend with no Wayland connection, for tests elsewhere in the crate.
+/// A backend with no clipboard behind it, for tests elsewhere in the crate.
 /// Every offer is a detached [`Offer`], live until `end` — enough for
 /// `control`'s tests to check both that `copy` reaches the clipboard with the
 /// right secret, and that a `lock` actually ends an outstanding offer rather

@@ -38,7 +38,7 @@ subsystem or a dependency between two.
   share lives in a subsystem below them (`src/ssh/`).
 - Only front ends drive `databases` (unlock, lock). `src/ssh/` may read it
   through a guard it is handed, `src/passkeys/` through the open database it
-  is handed, and `src/otp.rs` an entry it is handed; `src/daemon.rs` builds
+  is handed, and `src/otp.rs` an entry it is handed; `src/daemon/` builds
   and wires it.
 - A `DeriveOnly` value is read only through `Secret::reveal`, under an
   `#[allow(clippy::disallowed_methods)]` that says what it derives; anything

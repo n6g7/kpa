@@ -826,7 +826,7 @@ mod tests {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Never);
         fx.display.set(DisplaySession::Locked {
-            id: SESSION.to_string(),
+            id: SESSION.into(),
             active: true,
         });
 

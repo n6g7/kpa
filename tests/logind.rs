@@ -4,6 +4,8 @@
 //!
 //! Needs `dbus-daemon` on `PATH` (the flake's devShell provides it).
 
+#![cfg(target_os = "linux")]
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::os::fd::OwnedFd;
@@ -46,21 +48,21 @@ fn session_id(path: &str) -> &'static str {
 /// test says it isn't).
 fn unlocked(session: &str) -> DisplaySession {
     DisplaySession::Unlocked {
-        id: session.to_string(),
+        id: session.into(),
         active: true,
     }
 }
 
 fn locked(session: &str) -> DisplaySession {
     DisplaySession::Locked {
-        id: session.to_string(),
+        id: session.into(),
         active: true,
     }
 }
 
 fn unlocked_inactive(session: &str) -> DisplaySession {
     DisplaySession::Unlocked {
-        id: session.to_string(),
+        id: session.into(),
         active: false,
     }
 }
@@ -735,7 +737,7 @@ fn the_active_state_follows_logind_and_never_locks() {
     eventually("LockedHint=true while inactive", || {
         recorder.display_session()
             == DisplaySession::Locked {
-                id: "31".to_string(),
+                id: "31".into(),
                 active: false,
             }
     });
@@ -770,7 +772,7 @@ fn the_display_session_state_gates_prompts_and_a_lock_ends_them_over_a_bus() {
         common::password_db().display().to_string()
     ))
     .unwrap();
-    let daemon = common::InProcessDaemon::on_bus(config, &bus.address, "31");
+    let daemon = common::InProcessDaemon::on_bus(config, &bus.address);
     let unlock = || daemon.run(&["unlock", "personal"]);
     let refused = |reply: &serde_json::Value| reply["error"] == "no_prompt";
 

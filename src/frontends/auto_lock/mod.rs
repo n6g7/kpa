@@ -2,8 +2,9 @@
 //! machine suspends, the watch on the display session is lost, or a
 //! database sits idle (`docs/design.md` § Locking).
 //!
-//! This file is OS-neutral and names no D-Bus type. [`logind`] watches the OS
-//! and sends what it sees as [`Event`]s; [`SleepHold`] sends the other one,
+//! This file is OS-neutral and names no D-Bus type. The OS's own side
+//! ([`logind`] on Linux) watches the OS and sends what it sees as
+//! [`Event`]s; [`SleepHold`] sends the other one,
 //! whether anything is unlocked; and [`AutoLock`], the one reader of that
 //! channel, says what each event means for the databases and whether the
 //! sleep inhibitor is held.
@@ -13,6 +14,7 @@
 //! A locked display session is written before anything is locked, so no
 //! observer or later reader sees a lock without it.
 
+#[cfg(target_os = "linux")]
 pub mod logind;
 
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -20,7 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use self::logind::{Bus, Inhibitor};
+#[cfg(target_os = "linux")]
+use self::logind as os;
+#[cfg(target_os = "linux")]
+use self::os::{Bus, Inhibitor};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::databases::{Databases, Observer};
@@ -70,7 +75,7 @@ pub enum Event {
 /// secrets, and the loop that reacts to everything.
 pub fn start(source: Source, display: DisplayWriter) -> (SleepHold, AutoLock) {
     let (events, incoming) = mpsc::channel();
-    let inhibitor = logind::start(source.0, events.clone());
+    let inhibitor = os::start(source.0, events.clone());
     (
         SleepHold {
             events,
@@ -243,7 +248,7 @@ mod tests {
     }
 
     fn session(locked: bool) -> DisplaySession {
-        let id = "31".to_string();
+        let id = "31".into();
         if locked {
             DisplaySession::Locked { id, active: true }
         } else {

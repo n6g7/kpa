@@ -1,63 +1,12 @@
-//! Who may do what, about a [`Requester`], decided when a request is
-//! answered against the display session as it is then
-//! (`docs/headless.md` §§ 2, 3 and 5).
-//!
-//! These are the checks every front end shares (`may_connect`, `on_desktop`,
-//! `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret`).
-//! Each front end builds its own policy on them: `control::authz` for kpa's
-//! own socket, `ssh_agent::authz` for the agent, and the tray (which has no
-//! requester) asks `display_allows_prompt` alone.
-//!
-//! A requester holds facts read from its socket. Whether it runs on the
-//! desktop is not one of them: it depends on which session is the display
-//! session now, and a connection outlives sessions. So each decision here
-//! takes the requester and the current [`DisplaySession`], and nothing
-//! caches the answer. Every function is pure.
-//!
-//! This decides where to ask, not who may ask: a same-uid process can move
-//! work into another cgroup (NG-1). Every failure, from a cgroup that
-//! wasn't read to one that doesn't parse, counts as outside the desktop.
+//! Linux: the desktop is a cgroup, judged against logind's session.
 
 use crate::authn::Requester;
-use crate::display_session::DisplaySession;
+use crate::display_session::SessionId;
 
-/// Whether `requester` may talk to the daemon at all: only `owner`, the
-/// daemon's own user, may.
-pub fn may_connect(requester: &Requester, owner: u32) -> bool {
-    requester.uid == owner
-}
-
-/// Whether `requester` runs on the desktop of `display_session`: under the
-/// user's service manager, or in the display session's scope, which is
-/// where the compositor and everything it spawns live.
-pub fn on_desktop(requester: &Requester, display_session: &DisplaySession) -> bool {
-    display_session
-        .id()
-        .is_some_and(|session| in_desktop_cgroup(requester, session))
-}
-
-/// Whether a prompt may be raised on screen at all: there is a display
-/// session, and it isn't known to be locked. Never reads `active`: an
-/// inactive display session (a VT switch) still shows a prompt.
-pub fn display_allows_prompt(display_session: &DisplaySession) -> bool {
-    matches!(display_session, DisplaySession::Unlocked { .. })
-}
-
-/// Whether a prompt may be raised on screen for `requester`: it runs on the
-/// desktop, and the display session allows a prompt.
-pub fn may_prompt_on_screen(requester: &Requester, display_session: &DisplaySession) -> bool {
-    on_desktop(requester, display_session) && display_allows_prompt(display_session)
-}
-
-/// Whether a secret may go to `requester`: it runs on the desktop, and the
-/// display session is active and not locked (`docs/headless.md` § 5), so
-/// that whoever receives it is at the desk. The gate of `copy`, and of the
-/// browser socket, whose every answer needs it.
-pub fn may_receive_secret(requester: &Requester, display_session: &DisplaySession) -> bool {
-    matches!(
-        display_session,
-        DisplaySession::Unlocked { active: true, .. }
-    ) && on_desktop(requester, display_session)
+/// Whether `requester` runs on the desktop of the logind session `session`:
+/// under the user's service manager, or in the display session's scope.
+pub(super) fn on_desktop(requester: &Requester, session: &SessionId) -> bool {
+    in_desktop_cgroup(requester, session.as_str())
 }
 
 /// Whether the requester's cgroup is the desktop of the logind session
@@ -69,7 +18,7 @@ pub fn may_receive_secret(requester: &Requester, display_session: &DisplaySessio
 /// a path under `/user.slice/user-<uid>.slice/`, in either
 /// `user@<uid>.service` or `session-<session>.scope`.
 fn in_desktop_cgroup(requester: &Requester, session: &str) -> bool {
-    let Some(cgroup) = requester.cgroup.as_deref() else {
+    let Some(cgroup) = requester.origin.as_text() else {
         return false;
     };
     if session.is_empty() {
@@ -89,27 +38,19 @@ fn in_desktop_cgroup(requester: &Requester, session: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::on_desktop;
     use super::*;
+    use crate::authn::Origin;
+    use crate::display_session::DisplaySession;
 
     const UID: u32 = 1000;
     const SESSION: &str = "3";
     const DESKTOP: &str = "0::/user.slice/user-1000.slice/session-3.scope\n";
-    const CRON: &str = "0::/system.slice/cron.service\n";
 
     fn requester(cgroup: &str) -> Requester {
         Requester {
             uid: UID,
-            cgroup: Some(cgroup.to_string()),
-            command: None,
-            terminal: None,
-            preferred: None,
-        }
-    }
-
-    fn without_cgroup() -> Requester {
-        Requester {
-            uid: UID,
-            cgroup: None,
+            origin: Origin::from_text(cgroup),
             command: None,
             terminal: None,
             preferred: None,
@@ -118,15 +59,8 @@ mod tests {
 
     fn unlocked(id: &str, active: bool) -> DisplaySession {
         DisplaySession::Unlocked {
-            id: id.to_string(),
+            id: id.into(),
             active,
-        }
-    }
-
-    fn locked(id: &str) -> DisplaySession {
-        DisplaySession::Locked {
-            id: id.to_string(),
-            active: true,
         }
     }
 
@@ -237,69 +171,21 @@ mod tests {
         assert!(!on_desktop(&requester, &DisplaySession::None));
     }
 
+    /// What tests give a requester stands for the desktop of whichever
+    /// session it is asked with, and for a system service.
     #[test]
-    fn a_requester_whose_cgroup_was_not_read_is_outside() {
-        assert!(!on_desktop(&without_cgroup(), &unlocked("3", true)));
-    }
-
-    #[test]
-    fn only_a_requester_on_the_desktop_may_prompt_and_not_while_locked() {
-        let (desktop, outside) = (requester(DESKTOP), requester(CRON));
-        assert!(may_prompt_on_screen(&desktop, &unlocked("3", true)));
-        assert!(!may_prompt_on_screen(&desktop, &locked("3")));
-        assert!(!may_prompt_on_screen(&outside, &unlocked("3", true)));
-        assert!(!may_prompt_on_screen(&outside, &locked("3")));
-        assert!(!may_prompt_on_screen(&outside, &DisplaySession::None));
-    }
-
-    /// `may_prompt_on_screen` never reads `active`: an inactive display
-    /// session (a VT switch) is treated like an active one for prompting.
-    #[test]
-    fn may_prompt_ignores_whether_the_display_session_is_active() {
-        assert!(may_prompt_on_screen(
-            &requester(DESKTOP),
-            &unlocked("3", false)
-        ));
-        assert!(display_allows_prompt(&unlocked("3", false)));
-    }
-
-    /// A prompt needs a display session that isn't known to be locked, and
-    /// that is all the tray asks: it has no requester to place.
-    #[test]
-    fn a_prompt_needs_a_display_session_that_is_not_locked() {
-        assert!(display_allows_prompt(&unlocked("3", true)));
-        assert!(!display_allows_prompt(&locked("3")));
-        assert!(!display_allows_prompt(&DisplaySession::None));
-    }
-
-    /// `docs/headless.md` § 5: a secret goes to a requester on the desktop,
-    /// while the display session is active and `LockedHint` is false; every
-    /// other combination gets none.
-    #[test]
-    fn only_a_desktop_requester_on_an_active_unlocked_display_session_may_receive_a_secret() {
-        let (desktop, outside) = (requester(DESKTOP), requester(CRON));
-        assert!(may_receive_secret(&desktop, &unlocked("3", true)));
-        for (requester, display_session) in [
-            (&outside, unlocked("3", true)),
-            (&desktop, locked("3")),
-            (&outside, locked("3")),
-            (&desktop, unlocked("3", false)),
-            (&outside, unlocked("3", false)),
-            (&desktop, DisplaySession::None),
-            (&outside, DisplaySession::None),
-            (&without_cgroup(), unlocked("3", true)),
-        ] {
-            assert!(
-                !may_receive_secret(requester, &display_session),
-                "{requester:?} on {display_session:?}"
-            );
+    fn the_origins_tests_use_are_the_desktop_and_outside_it() {
+        let with = |origin| Requester {
+            uid: crate::authn::process_uid(),
+            origin,
+            command: None,
+            terminal: None,
+            preferred: None,
+        };
+        for session in ["3", "test", "c1"] {
+            let session = unlocked(session, true);
+            assert!(on_desktop(&with(Origin::desktop()), &session));
+            assert!(!on_desktop(&with(Origin::outside()), &session));
         }
-    }
-
-    #[test]
-    fn only_the_daemons_own_user_may_connect() {
-        let requester = without_cgroup();
-        assert!(may_connect(&requester, UID));
-        assert!(!may_connect(&requester, UID + 1));
     }
 }

@@ -469,11 +469,11 @@ mod tests {
         for session in [
             DisplaySession::None,
             DisplaySession::Locked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             },
             DisplaySession::Unlocked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: false,
             },
         ] {
@@ -495,14 +495,7 @@ mod tests {
             uuid,
             field: "Password".to_string(),
         };
-        let session = |locked: bool, active: bool| {
-            let id = SESSION.to_string();
-            if locked {
-                DisplaySession::Locked { id, active }
-            } else {
-                DisplaySession::Unlocked { id, active }
-            }
-        };
+        let session = |locked: bool, active: bool| DisplaySession::new(SESSION, locked, active);
 
         for (display_session, requester, can_copy) in [
             (session(false, true), desktop(), true),
@@ -669,7 +662,7 @@ mod tests {
         let result = fx.api.copies.offer(
             Zeroizing::new("secret".to_string()),
             &DisplaySession::Unlocked {
-                id: SESSION.to_string(),
+                id: SESSION.into(),
                 active: true,
             },
             "personal",
@@ -769,7 +762,7 @@ mod tests {
             self.copies.offer(
                 Zeroizing::new(secret.to_string()),
                 &DisplaySession::Unlocked {
-                    id: SESSION.to_string(),
+                    id: SESSION.into(),
                     active: true,
                 },
                 db,

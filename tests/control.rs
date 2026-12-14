@@ -1072,7 +1072,7 @@ fn status_reports_whether_a_copy_would_land() {
     let desktop = InProcessDaemon::with_requester_on(config(), true);
     assert_eq!(desktop.run(&["status"])["can_copy"], true);
     desktop.set_display(DisplaySession::Locked {
-        id: "test".to_string(),
+        id: "test".into(),
         active: true,
     });
     assert_eq!(desktop.run(&["status"])["can_copy"], false);

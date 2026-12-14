@@ -5,6 +5,36 @@
 
 use std::sync::{Arc, Mutex};
 
+/// Names a display session. Opaque outside `authz`, which judges whether a
+/// requester runs in it: what the name is belongs to the OS side of
+/// `auto_lock`, which makes it, and of `authz`, which reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(String);
+
+impl SessionId {
+    /// The session `id`, as the OS names it.
+    pub fn new(id: impl Into<String>) -> SessionId {
+        SessionId(id.into())
+    }
+
+    /// The OS's name for the session. Only `authz` reads it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for SessionId {
+    fn from(id: String) -> SessionId {
+        SessionId::new(id)
+    }
+}
+
+impl From<&str> for SessionId {
+    fn from(id: &str) -> SessionId {
+        SessionId::new(id)
+    }
+}
+
 /// The user's display session: the graphical session whose screen the user
 /// sits at (`docs/headless.md` § 3 and § 5).
 ///
@@ -19,27 +49,26 @@ use std::sync::{Arc, Mutex};
 ///   an inactive session as locked would make kpa lock its databases just
 ///   for that, so `active` never touches [`is_locked`](DisplaySession::is_locked)
 ///   or `authz::may_prompt_on_screen`.
-/// - `id` names the session. It is opaque to everything but the clipboard and
-///   `authz`, which use it to find the desktop's processes and its
-///   compositor.
+/// - `id` names the session ([`SessionId`]). It is opaque to everything but
+///   `authz`, which uses it to find the desktop's processes.
 ///
-/// How the logind watcher builds the value is in
-/// `frontends/auto_lock/logind.rs`.
+/// How the OS side of `auto_lock` builds the value is in
+/// `frontends/auto_lock/` (`logind.rs` on Linux).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum DisplaySession {
     /// No display session, or no working watch to say otherwise.
     #[default]
     None,
     /// A display session whose screen is locked.
-    Locked { id: String, active: bool },
+    Locked { id: SessionId, active: bool },
     /// A display session whose screen is not locked.
-    Unlocked { id: String, active: bool },
+    Unlocked { id: SessionId, active: bool },
 }
 
 impl DisplaySession {
     /// The session `id`, locked or not, in front (`active`) or not.
-    pub fn new(id: &str, locked: bool, active: bool) -> DisplaySession {
-        let id = id.to_string();
+    pub fn new(id: impl Into<SessionId>, locked: bool, active: bool) -> DisplaySession {
+        let id = id.into();
         if locked {
             DisplaySession::Locked { id, active }
         } else {
@@ -53,7 +82,7 @@ impl DisplaySession {
         match self {
             DisplaySession::None => DisplaySession::None,
             DisplaySession::Locked { id, active } | DisplaySession::Unlocked { id, active } => {
-                DisplaySession::new(id, locked, *active)
+                DisplaySession::new(id.clone(), locked, *active)
             }
         }
     }
@@ -63,8 +92,8 @@ impl DisplaySession {
     pub fn with_active(&self, active: bool) -> DisplaySession {
         match self {
             DisplaySession::None => DisplaySession::None,
-            DisplaySession::Locked { id, .. } => DisplaySession::new(id, true, active),
-            DisplaySession::Unlocked { id, .. } => DisplaySession::new(id, false, active),
+            DisplaySession::Locked { id, .. } => DisplaySession::new(id.clone(), true, active),
+            DisplaySession::Unlocked { id, .. } => DisplaySession::new(id.clone(), false, active),
         }
     }
 
@@ -73,7 +102,7 @@ impl DisplaySession {
     }
 
     /// The display session's id, if there is one.
-    pub fn id(&self) -> Option<&str> {
+    pub fn id(&self) -> Option<&SessionId> {
         match self {
             DisplaySession::None => None,
             DisplaySession::Locked { id, .. } | DisplaySession::Unlocked { id, .. } => Some(id),
@@ -127,14 +156,14 @@ mod tests {
 
     fn locked_display_session() -> DisplaySession {
         DisplaySession::Locked {
-            id: "31".to_string(),
+            id: "31".into(),
             active: true,
         }
     }
 
     fn unlocked_display_session() -> DisplaySession {
         DisplaySession::Unlocked {
-            id: "31".to_string(),
+            id: "31".into(),
             active: true,
         }
     }
@@ -143,15 +172,15 @@ mod tests {
     fn the_display_session_names_its_session_and_whether_it_is_locked() {
         assert_eq!(DisplaySession::None.id(), None);
         assert!(!DisplaySession::None.is_locked());
-        assert_eq!(locked_display_session().id(), Some("31"));
+        assert_eq!(locked_display_session().id(), Some(&"31".into()));
         assert!(locked_display_session().is_locked());
-        assert_eq!(unlocked_display_session().id(), Some("31"));
+        assert_eq!(unlocked_display_session().id(), Some(&"31".into()));
         assert!(!unlocked_display_session().is_locked());
     }
 
     fn inactive_unlocked_display_session() -> DisplaySession {
         DisplaySession::Unlocked {
-            id: "31".to_string(),
+            id: "31".into(),
             active: false,
         }
     }

@@ -178,14 +178,13 @@ pub fn run_cli(socket: &Path, args: &[&str]) -> serde_json::Value {
         .unwrap_or_else(|err| panic!("could not decode response {text:?}: {err}"))
 }
 
-/// A cgroup on the desktop of the display session `session`, or in a
-/// system service when not `on_desktop`.
-pub fn cgroup_on(on_desktop: bool, session: &str) -> String {
-    let uid = kpa::authn::process_uid();
+/// Where a peer on the desktop runs, or one in a system service when not
+/// `on_desktop`.
+pub fn origin_on(on_desktop: bool) -> kpa::authn::Origin {
     if on_desktop {
-        format!("0::/user.slice/user-{uid}.slice/session-{session}.scope\n")
+        kpa::authn::Origin::desktop()
     } else {
-        "0::/system.slice/cron.service\n".to_string()
+        kpa::authn::Origin::outside()
     }
 }
 
@@ -194,13 +193,13 @@ pub fn cgroup_on(on_desktop: bool, session: &str) -> String {
 /// `kpa` CLI over its socket.
 ///
 /// Every connection counts as coming from the desktop by default
-/// (`authn::assume_cgroup`; `with_requester_on` overrides it), so `unlock`
+/// (`authn::assume_origin`; `with_requester_on` overrides it), so `unlock`
 /// raises the configured prompt wherever the tests run: a test runner is
 /// rarely in the display session. No logind watch runs unless a test asks
 /// for one (`on_bus`), so nothing publishes the display session's state on
 /// its own: the other constructors seed it as an active, unlocked session,
-/// standing in for logind the same way `authn::assume_cgroup` stands in
-/// for the peer's cgroup, so `copy` passes its gate. A test about the gate
+/// standing in for logind the same way `authn::assume_origin` stands in
+/// for where the peer runs, so `copy` passes its gate. A test about the gate
 /// itself (a requester outside the desktop, or a locked, inactive or absent
 /// display session) sets it through `display`. The daemon's threads run
 /// until the test binary exits.
@@ -210,9 +209,9 @@ pub fn cgroup_on(on_desktop: bool, session: &str) -> String {
 /// (`PR_SET_DUMPABLE`), and logging to a stderr of its own.
 pub struct InProcessDaemon {
     pub socket: PathBuf,
-    /// The cgroup its connections are taken to have, on this socket and on
-    /// an agent socket a test starts (`kpa::authn::assume_cgroup`).
-    pub cgroup: String,
+    /// Where its connections are taken to run, on this socket and on an
+    /// agent socket a test starts (`kpa::authn::assume_origin`).
+    pub origin: kpa::authn::Origin,
     /// What serves the sockets: a test that wants the SSH agent's starts it
     /// with `serve_agent`.
     pub daemon: Arc<kpa::daemon::Daemon>,
@@ -249,12 +248,12 @@ impl InProcessDaemon {
     pub fn with_requester_on(config: kpa::config::Config, on_desktop: bool) -> InProcessDaemon {
         let (writer, display) = kpa::display_session::channel();
         writer.set(kpa::display_session::DisplaySession::Unlocked {
-            id: "test".to_string(),
+            id: "test".into(),
             active: true,
         });
         InProcessDaemon::build(
             config,
-            cgroup_on(on_desktop, "test"),
+            origin_on(on_desktop),
             Some(writer),
             display,
             Arc::new(NoSleepHold),
@@ -265,8 +264,8 @@ impl InProcessDaemon {
     /// A daemon whose lock triggers come from a message bus at `address`
     /// (a private bus a test runs a mock logind on), and whose display
     /// session is whatever that bus reports; its connections run on the
-    /// desktop of the display session `session`.
-    pub fn on_bus(config: kpa::config::Config, address: &str, session: &str) -> InProcessDaemon {
+    /// desktop.
+    pub fn on_bus(config: kpa::config::Config, address: &str) -> InProcessDaemon {
         let (writer, display) = kpa::display_session::channel();
         let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(
             kpa::frontends::auto_lock::Source::at(address),
@@ -274,7 +273,7 @@ impl InProcessDaemon {
         );
         InProcessDaemon::build(
             config,
-            cgroup_on(true, session),
+            origin_on(true),
             None,
             display,
             Arc::new(sleep_hold),
@@ -284,7 +283,7 @@ impl InProcessDaemon {
 
     fn build(
         mut config: kpa::config::Config,
-        cgroup: String,
+        origin: kpa::authn::Origin,
         writer: Option<kpa::display_session::DisplayWriter>,
         display: kpa::display_session::DisplayHandle,
         sleep_hold: Arc<dyn kpa::databases::Observer>,
@@ -326,7 +325,7 @@ impl InProcessDaemon {
                 });
             }
         }
-        kpa::authn::assume_cgroup(&socket, &cgroup);
+        kpa::authn::assume_origin(&socket, origin.clone());
         // Not `socket::bind_socket`: it sets the process-wide umask for the
         // bind, and a directory another test thread created meanwhile
         // would come out without its search bit.
@@ -336,7 +335,7 @@ impl InProcessDaemon {
         std::thread::spawn(move || serving.serve_control(listener));
         InProcessDaemon {
             socket,
-            cgroup,
+            origin,
             daemon,
             databases,
             display: writer.map(Arc::new),
@@ -384,7 +383,7 @@ pub fn start_ssh_agent(daemon: &InProcessDaemon) -> SshAgent {
     let socket_dir = tempfile::tempdir().expect("tempdir");
     let socket = socket_dir.path().join("agent.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind ssh agent socket");
-    kpa::authn::assume_cgroup(&socket, &daemon.cgroup);
+    kpa::authn::assume_origin(&socket, daemon.origin.clone());
     let serving = std::sync::Arc::clone(&daemon.daemon);
     std::thread::spawn(move || serving.serve_agent(listener));
     SshAgent {
@@ -403,7 +402,7 @@ pub fn start_browser(daemon: &InProcessDaemon) -> BrowserSocket {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("browser.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind browser socket");
-    kpa::authn::assume_cgroup(&path, &daemon.cgroup);
+    kpa::authn::assume_origin(&path, daemon.origin.clone());
     let serving = Arc::clone(&daemon.daemon);
     std::thread::spawn(move || serving.serve_browser(listener));
     BrowserSocket { path, _dir: dir }

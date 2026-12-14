@@ -431,7 +431,7 @@ fn display_session(
         Some(session) => {
             let locked = locked_hint(conn, session.path.as_str())?;
             let active = active_hint(conn, session.path.as_str())?;
-            Ok(DisplaySession::new(&session.id, locked, active))
+            Ok(DisplaySession::new(session.id.as_str(), locked, active))
         }
         None => Ok(DisplaySession::None),
     }

@@ -198,11 +198,11 @@ fn on_a_locked_or_missing_display_session_the_answer_is_no_display() {
     let setup = setup();
     for display_session in [
         DisplaySession::Locked {
-            id: "test".to_string(),
+            id: "test".into(),
             active: true,
         },
         DisplaySession::Unlocked {
-            id: "test".to_string(),
+            id: "test".into(),
             active: false,
         },
         DisplaySession::None,
@@ -216,7 +216,7 @@ fn on_a_locked_or_missing_display_session_the_answer_is_no_display() {
     }
     // Once the screen is unlocked again the same request is answered.
     setup.daemon.set_display(DisplaySession::Unlocked {
-        id: "test".to_string(),
+        id: "test".into(),
         active: true,
     });
     assert_eq!(logins(&setup.socket.path, "https://github.com")["ok"], true);
@@ -504,7 +504,7 @@ fn a_screen_that_locks_during_a_fill_refuses_the_next_one() {
     };
     std::thread::sleep(std::time::Duration::from_millis(300));
     setup.daemon.set_display(DisplaySession::Locked {
-        id: "test".to_string(),
+        id: "test".into(),
         active: true,
     });
     drop(held);
@@ -632,7 +632,7 @@ fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
 
     let locked = setup();
     locked.daemon.set_display(DisplaySession::Locked {
-        id: "test".to_string(),
+        id: "test".into(),
         active: true,
     });
     let answer = unlock(&locked.socket.path, "https://github.com", "work");
@@ -640,7 +640,7 @@ fn off_the_desktop_or_with_the_screen_locked_an_unlock_asks_nothing() {
     assert!(!locked.dir.path().join("message").exists());
     // The refusal gave the claim back: the database can still be unlocked.
     locked.daemon.set_display(DisplaySession::Unlocked {
-        id: "test".to_string(),
+        id: "test".into(),
         active: true,
     });
     let answer = unlock(&locked.socket.path, "https://github.com", "work");
@@ -1470,7 +1470,7 @@ mod passkeys {
             let asking = scope.spawn(|| setup.sign_in(&https("github.com"), "github.com", &[]));
             setup.wait_until_asked();
             setup.daemon.set_display(DisplaySession::Locked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: true,
             });
             setup.daemon.databases.lock_all();
@@ -1531,11 +1531,11 @@ mod passkeys {
         setup.answer("Allow");
         for session in [
             DisplaySession::Locked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: true,
             },
             DisplaySession::Unlocked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: false,
             },
             DisplaySession::None,
@@ -2423,11 +2423,11 @@ mod passkeys {
         );
         for session in [
             DisplaySession::Locked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: true,
             },
             DisplaySession::Unlocked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: false,
             },
             DisplaySession::None,
@@ -2968,7 +2968,7 @@ mod passkeys {
         );
         for session in [
             DisplaySession::Locked {
-                id: "test".to_string(),
+                id: "test".into(),
                 active: true,
             },
             DisplaySession::None,

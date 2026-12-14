@@ -16,12 +16,20 @@ use super::message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 use crate::output::escape_one_line;
 
 /// A prompt's message, shown to the user in one line, and the data behind
-/// it.
+/// it. A backend that doesn't draw the message itself shows the action
+/// instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     /// Plain text. [`Prompt::ask`](super::Prompt::ask) sanitizes it before
     /// anything shows it.
     pub message: String,
+    /// What the user is asked to allow, in the form a system dialog says it
+    /// (`kpa is trying to use key "github" to log in to git@github.com`), for
+    /// a backend that shows the system's own and not a program's. `None` for
+    /// a question that has no such form; the program backends ignore it.
+    /// [`Prompt::ask`](super::Prompt::ask) sanitizes it as it does the
+    /// message.
+    pub action: Option<String>,
     /// The lines a prompt that picks among several is offered, in order. Empty
     /// for a prompt that asks for text. [`Prompt::ask`](super::Prompt::ask)
     /// sanitizes each as it does the message and makes them distinct, and the
@@ -40,6 +48,7 @@ impl Question {
     pub fn new(message: impl Into<String>) -> Question {
         Question {
             message: message.into(),
+            action: None,
             choices: Vec::new(),
             data: Map::new(),
         }
@@ -48,6 +57,13 @@ impl Question {
     /// This question with `value` as its data's `field`.
     pub fn with(mut self, field: &str, value: impl Into<Value>) -> Question {
         self.data.insert(field.to_string(), value.into());
+        self
+    }
+
+    /// This question with `action` as what a system dialog says it is asking
+    /// to allow.
+    pub fn with_action(mut self, action: impl Into<String>) -> Question {
+        self.action = Some(action.into());
         self
     }
 
@@ -63,6 +79,7 @@ impl Question {
     pub(super) fn sanitized(&self) -> Question {
         Question {
             message: sanitize_message(&self.message),
+            action: self.action.as_deref().map(sanitize_message),
             choices: distinct_lines(&self.choices),
             data: self
                 .data
@@ -132,6 +149,21 @@ mod tests {
             json!({"count": 2, "choices": ["a", "b"], "title": "Work"})
         );
         assert!(Question::new("Unlock personal").choices.is_empty());
+    }
+
+    /// The action is sanitized as the message is, and a question has none
+    /// unless it is given one.
+    #[test]
+    fn an_action_is_sanitized_like_the_message() {
+        assert_eq!(Question::new("Unlock personal").action, None);
+        assert_eq!(Question::new("Unlock personal").sanitized().action, None);
+
+        let question = Question::new("Allow?").with_action("use key \u{202e}evil\nnow");
+
+        assert_eq!(
+            question.sanitized().action.as_deref(),
+            Some("use key \\u202eevil\\u000anow")
+        );
     }
 
     /// Every string, at any depth, is escaped the way the message is, and what

@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::origin::Origin;
 use super::{Api, PasskeyApprovals};
-use crate::authn::Requester;
+use crate::authn::{self, Requester};
 use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
 use crate::databases::fields;
 use crate::databases::testing::{PASSWORD, TestEntry};
@@ -185,7 +185,7 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
     let databases = Arc::new(databases);
     let (display, handle) = display_session::channel();
     display.set(DisplaySession::Unlocked {
-        id: SESSION.to_string(),
+        id: SESSION.into(),
         active: true,
     });
     let queue = Arc::new(PromptQueue::new());
@@ -256,14 +256,13 @@ pub(super) fn passkey_entry(
         .field(fields::PASSKEY_USERNAME, account)
 }
 
-/// The cgroup of a requester on the desktop of the display session
-/// [`SESSION`], or in a system service if not `on_desktop`.
-fn cgroup_in(on_desktop: bool) -> String {
-    let uid = crate::authn::process_uid();
+/// Where a requester on the desktop of the display session [`SESSION`] runs,
+/// or one in a system service if not `on_desktop`.
+fn origin_in(on_desktop: bool) -> authn::Origin {
     if on_desktop {
-        format!("0::/user.slice/user-{uid}.slice/session-{SESSION}.scope\n")
+        authn::Origin::desktop()
     } else {
-        "0::/system.slice/cron.service\n".to_string()
+        authn::Origin::outside()
     }
 }
 
@@ -272,7 +271,7 @@ fn cgroup_in(on_desktop: bool) -> String {
 pub(super) fn requester_in(on_desktop: bool) -> Requester {
     Requester {
         uid: crate::authn::process_uid(),
-        cgroup: Some(cgroup_in(on_desktop)),
+        origin: origin_in(on_desktop),
         command: None,
         terminal: None,
         preferred: None,
