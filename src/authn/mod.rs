@@ -217,15 +217,13 @@ mod tests {
             let _client = UnixStream::connect(path).expect("connect");
             listener.accept().expect("accept").0
         };
-        // An origin no OS reads from a peer, so that it can't be a real one.
-        let forced_origin = Origin::from_text("assumed by this test");
-        assume_origin(&assumed, forced_origin.clone());
+        assume_origin(&assumed, Origin::desktop());
 
         let forced = Requester::of(&accepted(&assumed)).expect("peer credentials");
         let own = Requester::of(&accepted(&untouched)).expect("peer credentials");
 
-        assert_eq!(forced.origin, forced_origin);
-        assert_ne!(own.origin, forced_origin);
+        assert_eq!(forced.origin, Origin::desktop());
+        assert_ne!(own.origin, Origin::desktop());
         assert_eq!(forced.uid, own.uid);
         assert_eq!(forced.command, own.command);
     }

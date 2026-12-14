@@ -78,13 +78,6 @@ fn choosing(key: &str, text: &str) -> String {
     format!("printf '%s\\n' '{key}'; grep -m1 -F '{text}' \"$d/stdin.$n\"")
 }
 
-/// A script that ends on `key` with the first line it was given. For a list
-/// with a line too long to search with `grep`, which some versions of
-/// macOS's take far too long over.
-fn choosing_first(key: &str) -> String {
-    format!("printf '%s\\n' '{key}'; head -n 1 \"$d/stdin.$n\"")
-}
-
 /// A script that chooses `text` in a second fzf, which has no key to report.
 fn choosing_field(text: &str) -> String {
     format!("grep -m1 -F '{text}' \"$d/stdin.$n\"")
@@ -204,7 +197,10 @@ fn no_entry_text_is_on_either_fzfs_command_line() {
             ],
         );
         let (_dir, socket) = serve(&fx, true);
-        let fzf = FakeFzf::new(&[&choosing_first("ctrl-o"), &choosing_field("FIELDMARK")]);
+        let fzf = FakeFzf::new(&[
+            &choosing("ctrl-o", "TITLEMARK"),
+            &choosing_field("FIELDMARK"),
+        ]);
 
         pick(&socket, &fzf, &[]).expect("picked");
 
