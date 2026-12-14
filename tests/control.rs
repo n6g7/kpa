@@ -651,7 +651,9 @@ fn kpa_serve_has_no_ssh_agent_when_no_database_serves_keys() {
 }
 
 /// `kpa serve` binds the browser socket, in the runtime directory, and it
-/// answers: a daemon outside any display session says `no_display`.
+/// answers: a daemon outside any display session says `no_display`. Where
+/// the daemon has one (a macOS login session, with the screen unlocked), the
+/// request is let in: no login matches and the database is reported locked.
 #[test]
 fn kpa_serve_binds_the_browser_socket() {
     let daemon = Daemon::start(common::PASSWORD);
@@ -665,7 +667,20 @@ fn kpa_serve_binds_the_browser_socket() {
         &socket,
         r#"{"v":3,"op":"logins","origin":"https://example.com"}"#,
     );
-    assert_eq!(answer["error"], "no_display", "{answer}");
+    match common::serve_display() {
+        common::ServeDisplay::Unlocked => {
+            assert_eq!(answer["ok"], true, "{answer}");
+            assert_eq!(answer["logins"], serde_json::json!([]), "{answer}");
+            assert_eq!(
+                answer["locked"],
+                serde_json::json!(["personal"]),
+                "{answer}"
+            );
+        }
+        common::ServeDisplay::None | common::ServeDisplay::Locked => {
+            assert_eq!(answer["error"], "no_display", "{answer}");
+        }
+    }
 }
 
 /// When every database sets `serve_logins = false` there is no browser
@@ -691,8 +706,8 @@ fn kpa_serve_binds_the_browser_socket_for_a_database_that_serves_only_passkeys()
         "{}serve_logins = false\nserve_passkeys = true\n\n[passkeys]\nconfirm_prompt = [\"exit\"]\n",
         config_toml("exit 1", &common::password_db().display().to_string())
     );
-    // With no system bus to watch the display session on, the daemon has none,
-    // wherever the test runs: the gate turns the request away.
+    // With no system bus to watch the display session on, a Linux daemon has
+    // none, wherever the test runs: the gate turns the request away.
     let no_bus = std::path::PathBuf::from("unix:path=/nonexistent/system_bus_socket");
     let daemon = Daemon::spawn_config_with_env(
         &config,
@@ -710,7 +725,14 @@ fn kpa_serve_binds_the_browser_socket_for_a_database_that_serves_only_passkeys()
         r#"{"v":3,"op":"passkey_sign_in","origin":"https://example.com","top_origin":"https://example.com","site":"example.com","allow":[],"challenge":"AQID"}"#,
     );
     assert_eq!(answer["v"], 3, "{answer}");
-    assert_eq!(answer["error"], "no_display", "{answer}");
+    // Where the daemon has a display session with the screen unlocked (a
+    // macOS login session) the request is let in and finds no passkey. With
+    // none, or with the screen locked, the gate turns it away.
+    let expected = match common::serve_display() {
+        common::ServeDisplay::Unlocked => "not_found",
+        common::ServeDisplay::None | common::ServeDisplay::Locked => "no_display",
+    };
+    assert_eq!(answer["error"], expected, "{answer}");
 }
 
 /// A database that serves passkeys needs the approval program: without one
@@ -2146,6 +2168,18 @@ mod terminal_unlock {
         let pty = Pty::open();
         let mut child = spawn_unlock(&daemon.socket, &["personal"], &pty);
 
+        // With no display session or a locked screen nothing can be asked on
+        // screen, and the terminal is asked.
+        if common::serve_display() == common::ServeDisplay::Unlocked {
+            // The CLI is on this daemon's desktop (the screen unlocked), so
+            // the failing prompt is asked on screen and the terminal is left
+            // alone.
+            let output = pty.read_until(r#""error""#, PTY_TIMEOUT);
+            assert!(!output.contains("Unlock personal"), "{output}");
+            assert!(output.contains("prompt_cancelled"), "{output}");
+            assert!(!child.wait().expect("wait for kpa unlock").success());
+            return;
+        }
         pty.read_until("Unlock personal: ", PTY_TIMEOUT);
         assert!(!pty.echoing());
 
@@ -2242,13 +2276,22 @@ mod terminal_unlock {
     #[test]
     fn unlock_without_a_controlling_terminal_has_nowhere_to_ask() {
         let daemon = failing_prompt_daemon();
+        // On this daemon's desktop (the screen unlocked) a plain unlock asks
+        // the failing prompt on screen instead; `--tty` never does.
+        let on_screen = match common::serve_display() {
+            common::ServeDisplay::Unlocked => "prompt_cancelled",
+            common::ServeDisplay::None | common::ServeDisplay::Locked => "no_prompt",
+        };
 
-        for args in [&["personal"][..], &["--tty", "personal"][..]] {
+        for (args, expected) in [
+            (&["personal"][..], on_screen),
+            (&["--tty", "personal"][..], "no_prompt"),
+        ] {
             let output = unlock_without_a_terminal(&daemon.socket, args);
 
             assert!(!output.status.success(), "{args:?}");
             let line = printed(&output);
-            assert_eq!(line["error"], "no_prompt", "{args:?}: {line}");
+            assert_eq!(line["error"], expected, "{args:?}: {line}");
         }
     }
 
