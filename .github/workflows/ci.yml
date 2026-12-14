@@ -137,6 +137,12 @@ jobs:
       - name: cargo build --release
         run: nix develop -c cargo build --release
 
+      # The home-manager module's launch agent, evaluated for a Mac
+      # (nix/hm-module-check.nix).
+      - name: home-manager module on macOS
+        if: runner.os == 'macOS'
+        run: nix build .#checks.aarch64-darwin.hm-module-browsers -L --no-link
+
   # Runs when the generator, the icon files, the check or the flake change.
   # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
   # extension ships them), but drawn by assets/icon/generate.py. The check
