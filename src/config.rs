@@ -30,8 +30,10 @@ pub struct Config {
     #[serde(with = "humantime_serde", default = "default_idle_timeout")]
     pub idle_timeout: Duration,
 
-    /// argv for the password prompt, by default
-    /// `["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]`.
+    /// argv for the password prompt. By default, on Linux,
+    /// `["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]`,
+    /// and on macOS an `osascript` dialog with a hidden answer
+    /// (`prompt::default_password_prompt`).
     /// Swappable per decision #9 in the design doc — `pinentry-qt` is the
     /// long-term answer but fiddly, so this stays a plain argv rather than
     /// an enum.
@@ -449,11 +451,7 @@ fn default_clipboard_timeout() -> Duration {
 }
 
 fn default_password_prompt() -> Vec<String> {
-    vec![
-        "sh".to_string(),
-        "-c".to_string(),
-        "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\"".to_string(),
-    ]
+    crate::prompt::default_password_prompt()
 }
 
 fn default_serve_logins() -> bool {
@@ -929,11 +927,7 @@ mod tests {
         assert_eq!(config.clipboard_timeout, Duration::from_secs(30));
         assert_eq!(
             config.password_prompt,
-            vec![
-                "sh",
-                "-c",
-                "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""
-            ]
+            crate::prompt::default_password_prompt()
         );
         assert!(config.databases.is_empty());
         assert_eq!(config.ssh_agent.socket, None);
