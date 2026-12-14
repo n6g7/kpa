@@ -6,8 +6,15 @@ on:
   pull_request:
 
 jobs:
+  # Linux, and macOS with no display session: the OS sides of the seams
+  # (`docs/portability.md`) build and pass their tests on both, in the same
+  # dev shell. The steps that are Linux's alone say so.
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     env:
       # Debuginfo makes every test binary huge; with the cached target/
       # it has filled the runner's disk during linking. CI never reads
@@ -53,59 +60,44 @@ jobs:
       # check draws them again and fails if anything differs, so a stale
       # file doesn't ship unnoticed. resvg's version is pinned by
       # flake.lock, so this is deterministic.
+      # Drawn for x86_64-linux alone (see flake.nix).
       - name: icon files match their generator
+        if: runner.os == 'Linux'
         run: nix build .#checks.x86_64-linux.icons -L --no-link
 
       - name: cargo clippy
         run: nix develop -c cargo clippy --all-targets -- -D warnings
+
+      # Runs the one test that has stopped the macOS job, alone, and watches
+      # it: its memory, threads and children each second, and a sample of its
+      # stacks, killing it if it grows past 1.5 GB, so that a runaway shows
+      # instead of freezing the runner. The next step runs all the tests.
+      - name: where the long-title test stops
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          nix develop -c bash <<'DIAG'
+          bin=$(cargo test --lib --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\))$/\1/p' | tail -1)
+          echo "binary: $bin"
+          "$bin" no_entry_text --nocapture --test-threads=1 > /tmp/diag.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 45); do
+            sleep 1
+            kill -0 $pid 2>/dev/null || { echo "ended after $i s"; break; }
+            echo "$i s: rss=$(ps -o rss= -p $pid) KB, threads=$(ps -M -p $pid | wc -l), children=$(pgrep -P $pid | wc -l)"
+            if [ "$(ps -o rss= -p $pid)" -gt 1500000 ]; then
+              echo "--- too big"; sample $pid 2 | head -90; kill -9 $pid; break
+            fi
+          done
+          echo "--- log"; tail -12 /tmp/diag.log
+          if kill -0 $pid 2>/dev/null; then echo "--- still running"; sample $pid 3 | head -90; kill -9 $pid; fi
+          DIAG
 
       - name: cargo test
         run: nix develop -c cargo test
 
       - name: cargo build --release
         run: nix develop -c cargo build --release
-
-  # The same checks on macOS, with the runner's own Rust toolchain: the OS
-  # sides of the seams (`docs/portability.md`) build and pass their tests
-  # there. The runner has no display session.
-  macos:
-    runs-on: macos-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-nodebug-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-
-      - name: cargo fmt --check
-        run: cargo fmt -- --check
-
-      - name: cargo clippy
-        run: cargo clippy --all-targets -- -D warnings
-
-      # Runs the one test that has stopped this job, alone and with a limit, and
-      # shows where it is if it is still running: so a hang names itself. The
-      # next step runs all of them.
-      - name: where the long-title test stops
-        continue-on-error: true
-        run: |
-          cargo test --lib --no-run
-          cargo test --lib no_entry_text -- --nocapture --test-threads=1 > /tmp/diag.log 2>&1 &
-          sleep 40
-          echo "--- log"; tail -8 /tmp/diag.log
-          echo "--- processes"; ps -axo pid,ppid,stat,etime,rss,command | grep -E "[k]pa-|[f]zf|[h]ead -n|[c]at >" | head -20
-          for p in $(pgrep -f "[t]arget/debug/build/kpa.*kpa-"); do echo "--- sample $p"; sample $p 3 | head -70; done
-          echo "--- memory"; vm_stat | head -8
-          pkill -f "[t]arget/debug/build/kpa.*kpa-" || true
-
-      - name: cargo test
-        run: cargo test
 
   # The browser extension is plain JavaScript with no dependencies; Node is
   # only its test runner. Its own job, beside the Rust one, since neither

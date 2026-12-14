@@ -1,6 +1,7 @@
-//! macOS: the peer's uid from `getpeereid`. Where the peer runs and what it
-//! is called aren't read: every requester is outside the desktop, and none
-//! has a command name.
+//! macOS: the peer's uid from `getpeereid`. Reading where a peer runs (its
+//! audit session) and what it is called (its executable) is not built yet, so
+//! this file reports every peer as outside the desktop and none with a
+//! command name.
 
 use std::io;
 use std::os::fd::AsRawFd;
@@ -22,19 +23,19 @@ pub(super) fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     Ok(uid)
 }
 
-/// The origin of the peer: outside the desktop, always, since no peer's
+/// The origin of the peer: outside the desktop, for every peer, until the
 /// audit session is read.
 pub(super) fn peer_origin(_stream: &UnixStream) -> Origin {
     Origin::outside()
 }
 
-/// The peer's command name: none, since nothing reads it.
+/// The peer's command name: none, until the executable is read.
 pub(super) fn peer_command(_stream: &UnixStream) -> Option<String> {
     None
 }
 
-/// The origins tests give a requester: one on the desktop, which no peer is
-/// read as, and one outside it, which every peer is.
+/// The origins tests give a requester: one on the desktop, which this file
+/// reads no peer as yet, and one outside it, which it reads every peer as.
 impl Origin {
     /// A peer on the desktop.
     #[doc(hidden)]
