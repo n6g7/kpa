@@ -192,7 +192,9 @@ fn run(
     data.insert("v".to_string(), DATA_VERSION.into());
     let data = serde_json::Value::Object(data).to_string();
     // No descriptor a request brought and that isn't close-on-exec yet is
-    // inherited by the program (`socket`).
+    // inherited by the program (`socket`). The gate is held across the start
+    // alone, not while the prompt is up: the `PromptQueue` is what keeps one
+    // prompt on screen at a time.
     let gate = spawn_gate();
     let mut child = Command::new(program)
         .args(args)

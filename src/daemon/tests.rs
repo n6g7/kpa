@@ -177,7 +177,7 @@ mod tray {
         );
         let socket = serve_on_the_desktop(Arc::clone(&daemon.api), dir.path());
 
-        let tray = daemon.take_tray().expect("the tray");
+        let tray = daemon.os.take_tray().expect("the tray");
         let clicked = std::thread::spawn(move || tray.unlock("personal"));
         tray_prompt_is_up
             .recv_timeout(Duration::from_secs(10))

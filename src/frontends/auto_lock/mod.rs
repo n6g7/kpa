@@ -57,7 +57,7 @@ pub enum Event {
 
 /// Returns the observer that reports what is unlocked, to register after the
 /// observers that hold secrets, and the loop that reacts to everything. The
-/// loop watches nothing of the OS until [`AutoLock::watching`] says where; the
+/// loop watches nothing of the OS until `AutoLock::watching` (the OS file's) says where; the
 /// idle timer runs without it.
 pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
     let (events, incoming) = mpsc::channel();
@@ -79,7 +79,7 @@ pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
 /// The loop that reacts to the events: the one reader of the channel.
 pub struct AutoLock {
     incoming: Receiver<Event>,
-    /// For the OS side that [`AutoLock::watch`] starts; dropped when the loop
+    /// For the OS side that `AutoLock::watching` starts; dropped when the loop
     /// runs, so that the loop ends once every sender is gone.
     events: Sender<Event>,
     display: DisplayWriter,
@@ -89,14 +89,6 @@ pub struct AutoLock {
 }
 
 impl AutoLock {
-    /// This loop, with the OS's watcher and its sleep inhibitor thread
-    /// started, which send their events to it.
-    #[cfg(target_os = "linux")]
-    pub fn watching(mut self, source: Source) -> AutoLock {
-        self.hold = Some(source.watch(self.events.clone()));
-        self
-    }
-
     /// Spawns the idle tick, then blocks reacting to events for as long as
     /// the watcher lives. Each event is reacted to first and the inhibitor
     /// decided second, so a suspend's release comes after everything is

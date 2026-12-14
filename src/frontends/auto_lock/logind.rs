@@ -41,7 +41,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Message;
 use zbus::zvariant::{self, OwnedObjectPath, OwnedValue};
 
-use super::Event;
+use super::{AutoLock, Event};
 use crate::display_session::DisplaySession;
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -135,12 +135,15 @@ impl Source {
     pub fn at(address: impl Into<String>) -> Source {
         Source(Bus::Address(address.into()))
     }
+}
 
-    /// Starts the watcher, which sends its events on `events`, and returns
-    /// what holds or releases the delay of a suspend.
-    pub(super) fn watch(self, events: Sender<Event>) -> Box<dyn Fn(bool) + Send> {
-        let inhibitor = start(self.0, events);
-        Box::new(move |held| inhibitor.hold(held))
+impl AutoLock {
+    /// This loop, with the logind watcher and the sleep inhibitor thread
+    /// started, which send their events to it.
+    pub fn watching(mut self, source: Source) -> AutoLock {
+        let inhibitor = start(source.0, self.events.clone());
+        self.hold = Some(Box::new(move |held| inhibitor.hold(held)));
+        self
     }
 }
 

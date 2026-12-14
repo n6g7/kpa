@@ -32,12 +32,13 @@ the seam table) is behind a seam, in its `linux.rs`. Windows is out of scope.
 
 ## Structuring OS-specific code
 
-**A seam with no macOS side yet isn't built there.** There is no stub file
-that does nothing. The module, or its OS-specific part, is compiled for
-Linux only, and `daemon` wires it in at one place with `#[cfg]`
-(`frontends::tray`, `auto_lock::AutoLock::watching` and `Source`, and
-`clipboard::system_backend`, which is `None` without a clipboard). A macOS
-side is added by building it and widening that `#[cfg]`.
+**A seam with no macOS side yet isn't built there.** The module, or its
+OS-specific part, is compiled for Linux only (`frontends::tray`, the logind
+side of `auto_lock`, `clipboard::wayland`), and `clipboard::system_backend`
+is `None` without a clipboard. What the daemon wires from them is the OS
+file's: `daemon/linux.rs` registers the tray's observer, builds the tray, and
+has `auto_lock` watch logind, and `daemon/macos.rs` wires nothing yet. A
+macOS side is added by building it and wiring it in `daemon/macos.rs`.
 
 **The OS switch is a compile-time module choice, not a trait.** Each seam is
 one module with one OS-neutral API and an implementation file per OS, picked
