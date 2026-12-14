@@ -31,7 +31,6 @@ mod outcome;
 mod program;
 mod question;
 mod queue;
-mod spawn_gate;
 mod terminal;
 mod terminal_id;
 #[cfg(test)]
@@ -54,7 +53,6 @@ pub use outcome::{ConfirmAnswer, Declined, PromptOutcome};
 pub use program::{ChoiceProgram, ConfirmProgram, SecretProgram};
 pub use question::Prompt;
 pub use queue::PromptQueue;
-pub use spawn_gate::spawn_gate;
 pub use terminal::{SecretTerminal, Terminal};
 
 /// The longest answer read, in bytes; one more byte is an error. An answer

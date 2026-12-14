@@ -24,6 +24,7 @@ pub mod passkeys;
 pub mod paths;
 mod prompt;
 pub mod socket;
+mod spawn_gate;
 pub mod ssh;
 pub mod transport;
 

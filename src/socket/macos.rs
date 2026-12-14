@@ -1,7 +1,7 @@
 //! macOS: no `MSG_CMSG_CLOEXEC`, so `FD_CLOEXEC` is set on a descriptor
 //! right after it arrives. Between the receive and the flag it would be
-//! inherited by a program started meanwhile, so both happen under the gate
-//! that every start of a prompt program takes (`docs/macos.md` § 5).
+//! inherited by a program started meanwhile, so both happen under the
+//! `spawn_gate` that the daemon's start of a prompt program takes too.
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -10,7 +10,7 @@ use rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
 use rustix::net::RecvFlags;
 
 use super::{Arrived, receive};
-use crate::prompt::spawn_gate;
+use crate::spawn_gate::spawn_gate;
 
 /// Reads what has arrived on `stream` into `buf`, every descriptor that came
 /// with it close-on-exec once this returns. The caller waited for the data,

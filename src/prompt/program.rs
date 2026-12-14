@@ -15,10 +15,9 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{
-    Backend, ConfirmAnswer, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout, spawn_gate,
-};
+use super::{Backend, ConfirmAnswer, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
 use crate::cancel::CancelToken;
+use crate::spawn_gate::spawn_gate;
 
 /// The environment variable a prompt program finds its message in
 /// (`config.example.toml`, `docs/ssh-agent.md` § 6.6). A prompt
