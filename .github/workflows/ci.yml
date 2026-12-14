@@ -89,6 +89,21 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      # Runs the one test that has stopped this job, alone and with a limit, and
+      # shows where it is if it is still running: so a hang names itself. The
+      # next step runs all of them.
+      - name: where the long-title test stops
+        continue-on-error: true
+        run: |
+          cargo test --lib --no-run
+          cargo test --lib no_entry_text -- --nocapture --test-threads=1 > /tmp/diag.log 2>&1 &
+          sleep 40
+          echo "--- log"; tail -8 /tmp/diag.log
+          echo "--- processes"; ps -axo pid,ppid,stat,etime,rss,command | grep -E "[k]pa-|[f]zf|[h]ead -n|[c]at >" | head -20
+          for p in $(pgrep -f "[t]arget/debug/build/kpa.*kpa-"); do echo "--- sample $p"; sample $p 3 | head -70; done
+          echo "--- memory"; vm_stat | head -8
+          pkill -f "[t]arget/debug/build/kpa.*kpa-" || true
+
       - name: cargo test
         run: cargo test
 
