@@ -89,6 +89,16 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: diagnose
+        continue-on-error: true
+        run: |
+          cargo test --lib no_entry_text -- --nocapture --test-threads=1 > /tmp/diag.log 2>&1 &
+          sleep 60
+          tail -5 /tmp/diag.log
+          ps -axo pid,ppid,stat,etime,rss,command | grep -E "kpa|fzf|grep|cat" | grep -v "grep -E" | head -20
+          for p in $(pgrep -f "target/debug.*kpa-"); do sample $p 2 | head -60; done
+          pkill -f "target/debug.*kpa-" || true
+
       - name: cargo test
         run: cargo test -- --test-threads=1
         env:
