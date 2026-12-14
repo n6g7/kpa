@@ -27,7 +27,7 @@ use crate::prompt::{PromptOn, Terminal};
 #[path = "linux.rs"]
 mod imp;
 #[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+#[path = "macos/mod.rs"]
 mod imp;
 
 /// The origin that every connection to a listening socket is taken to

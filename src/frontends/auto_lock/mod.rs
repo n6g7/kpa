@@ -16,6 +16,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod logind;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -24,8 +26,11 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use self::logind as os;
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+use self::macos as os;
 pub use self::os::Source;
+#[cfg(target_os = "macos")]
+pub use self::os::{display_session_now, has_graphic_access};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::databases::{Databases, Observer};
@@ -76,6 +81,18 @@ pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
     )
 }
 
+/// What the OS side is told once an event has been reacted to, so that it
+/// settles the machine's sleep after everything is locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfterEvent {
+    /// Whether the delay of a sleep is to be held now: exactly while
+    /// something is unlocked, and never while the machine sleeps.
+    pub hold_sleep: bool,
+    /// Whether the event was the machine about to sleep, which has now
+    /// locked everything: the OS may let it sleep.
+    pub was_sleep: bool,
+}
+
 /// The loop that reacts to the events: the one reader of the channel.
 pub struct AutoLock {
     incoming: Receiver<Event>,
@@ -83,8 +100,9 @@ pub struct AutoLock {
     /// runs, so that the loop ends once every sender is gone.
     events: Sender<Event>,
     display: DisplayWriter,
-    /// Holds or releases the delay of a sleep, where there is an OS side to.
-    hold: Option<Box<dyn Fn(bool) + Send>>,
+    /// Told after each event ([`AfterEvent`]), where there is an OS side to
+    /// hold the delay of a sleep and to let one go ahead.
+    hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
     sleep: SleepState,
 }
 
@@ -99,9 +117,13 @@ impl AutoLock {
         thread::spawn(move || watch_idle(&ticking, idle_timeout));
         for event in self.incoming {
             let held = self.sleep.hold_after(&event);
+            let was_sleep = event == Event::Sleeping;
             react(&databases, &self.display, event);
             if let Some(hold) = &self.hold {
-                hold(held);
+                hold(AfterEvent {
+                    hold_sleep: held,
+                    was_sleep,
+                });
             }
         }
     }

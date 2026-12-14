@@ -45,6 +45,16 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 png = "0.17"
 
+# What only macOS has: AppKit's event loop and notifications, the session
+# dictionary and the power messages (`docs/portability.md`). Each is used by
+# the macOS file of one seam.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSDistributedNotificationCenter", "NSString", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGSession"] }
+
 [dev-dependencies]
 # Tests write real databases (`databases::testing`); kpa itself never saves.
 keepass = { version = "0.15.0", default-features = false, features = ["totp", "save_kdbx4"] }
