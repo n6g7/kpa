@@ -572,7 +572,7 @@ key.
 ```toml
 idle_timeout = "30m"
 password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
-password_prompt_timeout = "60s" # an unanswered prompt is killed after this
+password_prompt_timeout = "60s" # an unanswered prompt is ended after this
 clipboard_timeout = "30s"
 log_level = "info"             # error | warn | info | debug
 

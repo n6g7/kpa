@@ -283,8 +283,11 @@ Some prompts are raised where nobody may be looking, so each of these holds
 for a prompt on a terminal as for one on screen (§ 4).
 
 - **Timeout.** A prompt left unanswered for `password_prompt_timeout` (default 60 s)
-  is ended, and the unlock fails with `prompt_cancelled`. A screen prompt is
-  killed; a terminal prompt stops reading and ends, which puts the terminal
+  is ended, and the unlock fails with `prompt_cancelled`. A screen prompt's
+  program and everything it started get `SIGTERM`, so a wrapper can clean up
+  after itself (a launcher's window it left open, say), and `SIGKILL` once the
+  program has exited or a second has passed; the lock that ends a prompt does not wait for
+  that second; a terminal prompt stops reading and ends, which puts the terminal
   back unless another prompt is still up on it (§ 4).
 - **A lock ends an open prompt.** Any lock (screen lock, suspend, explicit)
   ends a prompt still open for that database, on screen or on a terminal.

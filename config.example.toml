@@ -60,10 +60,12 @@ log_level = "info"
 password_prompt = ["/bin/sh", "-c", "printf %s testpass123"]
 # password_prompt = ["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]
 
-# The password prompt left unanswered this long is killed, with everything
-# it started, and the unlock fails with `prompt_cancelled`. Any lock also ends
-# a prompt in flight, and no prompt is raised while the screen is known to be
-# locked. The approval prompts below use it unless they have a timeout of
+# The password prompt left unanswered this long is ended, with everything
+# it started, and the unlock fails with `prompt_cancelled`. A prompt program
+# is ended with SIGTERM, which it may trap to clean up (to close a window a
+# launcher keeps open for it, say), and with SIGKILL once it has exited or a
+# second has passed. Any lock also ends a prompt in flight, the same way, and no
+# prompt is raised while the screen is known to be locked. The approval prompts below use it unless they have a timeout of
 # their own.
 password_prompt_timeout = "60s"
 

@@ -11,7 +11,7 @@ use std::io::{Error, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
@@ -307,14 +307,33 @@ fn read_prompt(
     }
 }
 
-/// Kill the prompt's whole process group, so a wrapper's own prompt window
-/// goes too, then reap the prompt. The group is signalled before the reap:
-/// until then the prompt holds the group's id, so the signal can't reach a
-/// recycled one.
+/// How long a prompt gets to clean up after `SIGTERM`, such as a wrapper
+/// that closes the window a launcher keeps open for it, before `SIGKILL`.
+const TERM_GRACE: Duration = Duration::from_secs(1);
+
+/// End the prompt's whole process group, so a wrapper's own prompt window
+/// goes too: `SIGTERM` first, then `SIGKILL` once the prompt has exited or
+/// [`TERM_GRACE`] is up, then reap the prompt. It runs on the thread that
+/// asked, so a lock, which only cancels the prompt's token, never waits for
+/// it; only the prompts queued behind this one do. The group is signalled
+/// before the reap and the prompt is waited for without being reaped: until
+/// then it holds the group's id, so a signal can't reach a recycled one.
 fn kill_prompt(child: &mut Child) {
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
     if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+        let _ = kill_process_group(pid, Signal::TERM);
+        let deadline = Instant::now() + TERM_GRACE;
+        while Instant::now() < deadline {
+            let exited = waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
+            );
+            if !matches!(exited, Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let _ = kill_process_group(pid, Signal::KILL);
     }
     let _ = child.wait();
@@ -653,6 +672,106 @@ mod tests {
         assert!(matches!(outcome, Ok(PromptOutcome::TimedOut)));
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!marker.exists(), "the prompt's child outlived it");
+    }
+
+    /// A prompt that cleans up when told to end, such as a wrapper that
+    /// closes the window its launcher keeps open, gets to: `SIGTERM` comes
+    /// before `SIGKILL`.
+    fn cleaning_up(marker: &std::path::Path) -> String {
+        format!(
+            "trap 'touch \"{}\"; exit 0' TERM; sleep 30 & wait",
+            marker.display()
+        )
+    }
+
+    #[test]
+    fn a_prompt_that_times_out_can_clean_up_first() {
+        let _spawning = spawn_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("cleaned-up");
+        let started = Instant::now();
+        let outcome = shown(
+            &cleaning_up(&marker),
+            "test message",
+            Duration::from_millis(300),
+        );
+        assert!(matches!(outcome, Ok(PromptOutcome::TimedOut)));
+        assert!(marker.exists(), "the prompt got no chance to clean up");
+        assert!(
+            started.elapsed() < TERM_GRACE,
+            "a prompt that exits on SIGTERM is not waited on for the grace"
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_is_cancelled_can_clean_up_first() {
+        let _spawning = spawn_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("cleaned-up");
+        let source = CancelSource::new();
+        let token = source.token();
+        let outcome = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(source);
+            });
+            SecretProgram::new(sh(&cleaning_up(&marker))).show(
+                &question("test message"),
+                None,
+                &token,
+            )
+        });
+        assert!(matches!(outcome, Ok(PromptOutcome::Interrupted)));
+        assert!(marker.exists(), "the prompt got no chance to clean up");
+    }
+
+    /// A prompt that ignores `SIGTERM`, with a child that does too, is killed
+    /// once the grace is up, and returns no answer.
+    #[test]
+    fn a_prompt_that_ignores_sigterm_is_killed_after_the_grace() {
+        let _spawning = spawn_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("survived");
+        let script = format!(
+            "trap '' TERM; (sleep 2; touch '{}') & printf hunter2; wait",
+            marker.display()
+        );
+        let started = Instant::now();
+        let outcome = shown(&script, "test message", Duration::from_millis(300));
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(outcome, Ok(PromptOutcome::TimedOut)),
+            "{outcome:?}"
+        );
+        assert!(elapsed >= TERM_GRACE, "{elapsed:?}");
+        assert!(elapsed < TERM_GRACE + Duration::from_secs(3), "{elapsed:?}");
+        std::thread::sleep(Duration::from_millis(2200));
+        assert!(!marker.exists(), "the prompt's child outlived the kill");
+    }
+
+    /// A lock cancels the token and goes on: the grace is the prompt's own,
+    /// on the thread that asked, and nothing that locks waits for it.
+    #[test]
+    fn a_lock_does_not_wait_for_the_grace() {
+        let _spawning = spawn_lock();
+        let source = CancelSource::new();
+        let token = source.token();
+        let (locked_in, outcome) = std::thread::scope(|scope| {
+            let prompt = scope.spawn(move || {
+                SecretProgram::new(sh("trap '' TERM; sleep 30 & wait")).show(
+                    &question("test message"),
+                    None,
+                    &token,
+                )
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            let started = Instant::now();
+            drop(source);
+            let locked_in = started.elapsed();
+            (locked_in, prompt.join().expect("the prompt's thread"))
+        });
+        assert!(matches!(outcome, Ok(PromptOutcome::Interrupted)));
+        assert!(locked_in < Duration::from_millis(200), "{locked_in:?}");
     }
 
     /// The message reaches the prompt through the environment rather than
