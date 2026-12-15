@@ -40,7 +40,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session` |
-| `frontends::auto_lock` | what locks without a request: the logind watcher, the sleep inhibitor, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
+| `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session notifications and the power messages on macOS), the sleep hold, the idle tick, `SleepHold` | `databases`, `authn`, `display_session` |
 | `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
 | `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `cli`), `frontends::auto_lock` (`Source`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
@@ -171,6 +171,9 @@ test-support crate.
 - **`auto_lock`** is tested by unit tests of `react`, `watch_idle` and
   `SleepHold` on a `Databases` with an `Event` channel the test reads; the logind
   watcher and `auto_lock::start` by `tests/logind.rs` against a private bus,
-  under the system bus's stock default policy.
+  under the system bus's stock default policy. On macOS the dictionary's
+  reading is a pure function (`session.rs`) tested over a dictionary the test
+  builds, and the shared watch (`watch.rs`) over a fake read; the
+  notifications and power messages are checked by hand.
 - **Integration tests** build the daemon with `daemon::build` and put the real
   CLI and the OpenSSH tools in front of it.

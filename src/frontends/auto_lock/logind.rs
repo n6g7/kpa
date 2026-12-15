@@ -142,7 +142,7 @@ impl AutoLock {
     /// started, which send their events to it.
     pub fn watching(mut self, source: Source) -> AutoLock {
         let inhibitor = start(source.0, self.events.clone());
-        self.hold = Some(Box::new(move |held| inhibitor.hold(held)));
+        self.hold = Some(Box::new(move |after| inhibitor.hold(after.hold_sleep)));
         self
     }
 }

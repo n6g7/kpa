@@ -468,6 +468,40 @@ pub fn write_login_db(path: &Path, entries: &[LoginEntry<'_>]) {
     .expect("save the database");
 }
 
+/// The display session a `kpa serve` started by a test has, whatever the test
+/// environment says. On macOS it has one exactly when the test runs in a login
+/// session (an audit session with graphic access), and it is locked while the
+/// screen is locked or the session is off the console. A Linux test makes
+/// the daemon's display session absent through the environment instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeDisplay {
+    /// No display session: a request can't be asked on screen or let in.
+    None,
+    /// A display session whose screen is unlocked and in front.
+    Unlocked,
+    /// A display session that is locked or off the console. A daemon treats
+    /// it as it does none: nothing is asked on screen and no secret goes
+    /// out.
+    Locked,
+}
+
+/// The display session a daemon started now would have.
+pub fn serve_display() -> ServeDisplay {
+    #[cfg(target_os = "macos")]
+    {
+        use kpa::display_session::DisplaySession;
+        match kpa::frontends::auto_lock::display_session_now() {
+            DisplaySession::None => ServeDisplay::None,
+            DisplaySession::Unlocked { active: true, .. } => ServeDisplay::Unlocked,
+            _ => ServeDisplay::Locked,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        ServeDisplay::None
+    }
+}
+
 /// Sends `line`, newline-terminated, on a new connection to `socket` and
 /// returns the answer, parsed.
 pub fn ask_line(socket: &Path, line: &str) -> serde_json::Value {
