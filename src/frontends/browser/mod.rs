@@ -14,6 +14,7 @@ pub mod host;
 pub mod proto;
 
 mod fill;
+mod input_wait;
 mod logins;
 mod matching;
 mod origin;

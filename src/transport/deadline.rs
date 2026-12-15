@@ -47,10 +47,17 @@ pub fn readable_by(stream: &UnixStream, deadline: Instant) -> io::Result<()> {
 
 /// Writes all of `data` to `stream` before `deadline`, in as many sends as
 /// the peer's draining takes.
+///
+/// Puts `stream` in non-blocking mode first and leaves it so: macOS ignores
+/// `MSG_DONTWAIT` on a blocking Unix socket, where a send blocks until the
+/// peer has read all it was given, past the deadline. The caller writes the
+/// answer and closes the connection, so nothing reads it afterwards in
+/// blocking mode.
 pub fn write_all_by(stream: &UnixStream, mut data: &[u8], deadline: Instant) -> io::Result<()> {
+    stream.set_nonblocking(true)?;
     while !data.is_empty() {
         wait_until(stream, PollFlags::OUT, deadline)?;
-        match send(stream, data, SendFlags::DONTWAIT | SendFlags::NOSIGNAL) {
+        match send(stream, data, SendFlags::DONTWAIT) {
             Ok(sent) => data = &data[sent..],
             Err(Errno::AGAIN | Errno::INTR) => {}
             Err(err) => return Err(err.into()),
@@ -119,6 +126,16 @@ mod tests {
 
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_write_leaves_its_socket_non_blocking() {
+        let (ours, _peer) = UnixStream::pair().expect("socket pair");
+
+        write_all_by(&ours, b"hello", soon(1000)).expect("written");
+
+        let flags = rustix::fs::fcntl_getfl(&ours).expect("flags");
+        assert!(flags.contains(rustix::fs::OFlags::NONBLOCK));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! `kpa-browser-host`, the program, started the way a browser starts it: with
 //! the browser's arguments, talking over its stdin and stdout, and finding the
-//! browser socket under `$XDG_RUNTIME_DIR`.
+//! browser socket under the per-user runtime directory.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
@@ -9,6 +9,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+mod common;
 
 const HOST: &str = env!("CARGO_BIN_EXE_kpa-browser-host");
 
@@ -20,17 +22,18 @@ struct Host {
 }
 
 impl Host {
-    /// Starts the host with `args`, and `runtime_dir` as `$XDG_RUNTIME_DIR`
-    /// (unset when `None`).
-    fn start(args: &[&str], runtime_dir: Option<&Path>) -> Host {
+    /// Starts the host with `args`, and `home` as its per-user location
+    /// (`common::runtime_dir` is where it looks for the socket; none when
+    /// `None`).
+    fn start(args: &[&str], home: Option<&Path>) -> Host {
         let mut command = Command::new(HOST);
         command
             .args(args)
-            .env_remove("XDG_RUNTIME_DIR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        if let Some(dir) = runtime_dir {
-            command.env("XDG_RUNTIME_DIR", dir);
+        match home {
+            Some(home) => common::set_home(&mut command, home),
+            None => common::unset_home(&mut command),
         }
         let mut child = command.spawn().expect("spawn the host");
         let stdin = child.stdin.take();
@@ -75,8 +78,9 @@ impl Host {
 /// with the request line it read, wrapped as `{"echo": <line>}`.
 fn runtime_dir_with_echo_daemon() -> (tempfile::TempDir, std::thread::JoinHandle<()>) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir(dir.path().join("kpa")).expect("mkdir");
-    let listener = UnixListener::bind(dir.path().join("kpa").join("browser")).expect("bind");
+    let runtime = common::runtime_dir(dir.path());
+    std::fs::create_dir(runtime.join("kpa")).expect("mkdir");
+    let listener = UnixListener::bind(runtime.join("kpa").join("browser")).expect("bind");
     let daemon = std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.expect("accept");
@@ -95,8 +99,10 @@ fn runtime_dir_with_echo_daemon() -> (tempfile::TempDir, std::thread::JoinHandle
 }
 
 fn stop_daemon(dir: &Path, daemon: std::thread::JoinHandle<()>) {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(dir.join("kpa").join("browser")).expect("connect");
+    let mut stream = std::os::unix::net::UnixStream::connect(
+        common::runtime_dir(dir).join("kpa").join("browser"),
+    )
+    .expect("connect");
     stream.write_all(b"stop\n").expect("write");
     daemon.join().expect("daemon thread");
 }
@@ -156,8 +162,9 @@ fn it_exits_when_stdin_closes_inside_a_frame() {
 #[test]
 fn it_closes_its_connection_and_exits_when_stdin_closes_while_kpa_takes_its_time() {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir(dir.path().join("kpa")).expect("mkdir");
-    let listener = UnixListener::bind(dir.path().join("kpa").join("browser")).expect("bind");
+    let runtime = common::runtime_dir(dir.path());
+    std::fs::create_dir(runtime.join("kpa")).expect("mkdir");
+    let listener = UnixListener::bind(runtime.join("kpa").join("browser")).expect("bind");
     let (asked, request_read) = std::sync::mpsc::channel();
     // Takes the request and never answers: tells the test when it has the
     // line, and then when the host has closed the connection.

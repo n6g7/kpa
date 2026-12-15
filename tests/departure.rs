@@ -24,9 +24,13 @@ struct FullTable {
 impl FullTable {
     fn fill() -> FullTable {
         let was = getrlimit(Resource::Nofile);
-        let highest = std::fs::read_dir("/proc/self/fd")
-            .expect("the open descriptors")
-            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u64>().ok())
+        // The highest open descriptor, found by asking about each one.
+        let highest = (0..was.current.unwrap_or(1024).min(65536))
+            .filter(|&fd| {
+                // SAFETY: only asked about, never used.
+                let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd as i32) };
+                rustix::io::fcntl_getfd(fd).is_ok()
+            })
             .max()
             .expect("some descriptor is open");
         // Room for a few more than are open, so that filling the table is

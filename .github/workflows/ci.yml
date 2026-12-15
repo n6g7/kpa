@@ -6,8 +6,15 @@ on:
   pull_request:
 
 jobs:
+  # Linux, and macOS with no display session: the OS sides of the seams
+  # (`docs/portability.md`) build and pass their tests on both, in the same
+  # dev shell.
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     env:
       # Debuginfo makes every test binary huge; with the cached target/
       # it has filled the runner's disk during linking. CI never reads
@@ -48,14 +55,6 @@ jobs:
       - name: cargo fmt --check
         run: nix develop -c cargo fmt -- --check
 
-      # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
-      # extension ships them), but drawn by assets/icon/generate.py. The
-      # check draws them again and fails if anything differs, so a stale
-      # file doesn't ship unnoticed. resvg's version is pinned by
-      # flake.lock, so this is deterministic.
-      - name: icon files match their generator
-        run: nix build .#checks.x86_64-linux.icons -L --no-link
-
       - name: cargo clippy
         run: nix develop -c cargo clippy --all-targets -- -D warnings
 
@@ -64,6 +63,22 @@ jobs:
 
       - name: cargo build --release
         run: nix develop -c cargo build --release
+
+  # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
+  # extension ships them), but drawn by assets/icon/generate.py. The check
+  # draws them again and fails if anything differs, so a stale file doesn't
+  # ship unnoticed. resvg's version is pinned by flake.lock, so this is
+  # deterministic. Drawn for x86_64-linux alone (see flake.nix).
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-gha-cache: disabled
+      - name: icon files match their generator
+        run: nix build .#checks.x86_64-linux.icons -L --no-link
 
   # The browser extension is plain JavaScript with no dependencies; Node is
   # only its test runner. Its own job, beside the Rust one, since neither

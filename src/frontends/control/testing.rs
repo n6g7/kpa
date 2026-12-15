@@ -55,7 +55,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
         id: SESSION.into(),
         active: true,
     });
-    let copies = Arc::new(CopyState::new(Box::new(backend)));
+    let copies = Arc::new(CopyState::new(Some(Box::new(backend))));
     let approvals = Arc::new(Approvals::new());
     let cache_dir = tempfile::tempdir().expect("temp dir");
     let passkey_cache = Arc::new(HashCache::new(&Paths {

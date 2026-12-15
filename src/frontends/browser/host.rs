@@ -18,10 +18,9 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use rustix::event::{PollFd, PollFlags, poll};
-use rustix::io::Errno;
 use zeroize::Zeroize;
 
+use super::input_wait::{self, InputHungUp};
 use super::proto::{Error, Response};
 use crate::authn::{self, PeerRefused};
 use crate::log;
@@ -168,35 +167,7 @@ fn relay(
 /// read: only a hang-up ends the wait, so frames the browser has sent ahead
 /// are not consumed.
 fn wait_for_answer(stream: &UnixStream, input: &impl AsFd) -> Result<(), Unanswered> {
-    loop {
-        let mut fds = [
-            PollFd::new(stream, PollFlags::IN),
-            PollFd::new(input, PollFlags::empty()),
-        ];
-        match poll(&mut fds, None) {
-            Ok(_) => {}
-            Err(Errno::INTR) => continue,
-            // A poll that fails leaves nothing to watch with: the answer is
-            // waited for by reading, as it would be on any socket, and a
-            // browser that closes stdin in the meantime is not noticed until
-            // then.
-            Err(err) => {
-                log::warn(format_args!(
-                    "could not watch stdin while waiting for kpa: {err}"
-                ));
-                return Ok(());
-            }
-        }
-        if fds[1]
-            .revents()
-            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-        {
-            return Err(Unanswered::InputHungUp);
-        }
-        if !fds[0].revents().is_empty() {
-            return Ok(());
-        }
-    }
+    input_wait::wait(stream, input).map_err(|InputHungUp| Unanswered::InputHungUp)
 }
 
 /// The buffer an answer is read into, wiped by [`Answer::wipe`] after each

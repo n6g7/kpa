@@ -41,7 +41,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Message;
 use zbus::zvariant::{self, OwnedObjectPath, OwnedValue};
 
-use super::Event;
+use super::{AutoLock, Event};
 use crate::display_session::DisplaySession;
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -118,6 +118,32 @@ impl Bus {
                 zbus::blocking::connection::Builder::address(address.as_str())?.build()
             }
         }
+    }
+}
+
+/// Where the lock triggers come from: logind on the system bus, or on a
+/// private bus in tests. What `AutoLock::watching` takes.
+pub struct Source(Bus);
+
+impl Source {
+    /// The OS's own source: logind on the system bus.
+    pub fn system() -> Source {
+        Source(Bus::System)
+    }
+
+    /// A private message bus at `address`, for tests.
+    pub fn at(address: impl Into<String>) -> Source {
+        Source(Bus::Address(address.into()))
+    }
+}
+
+impl AutoLock {
+    /// This loop, with the logind watcher and the sleep inhibitor thread
+    /// started, which send their events to it.
+    pub fn watching(mut self, source: Source) -> AutoLock {
+        let inhibitor = start(source.0, self.events.clone());
+        self.hold = Some(Box::new(move |held| inhibitor.hold(held)));
+        self
     }
 }
 

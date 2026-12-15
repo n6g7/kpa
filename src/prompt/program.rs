@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use super::{Backend, ConfirmAnswer, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
 use crate::cancel::CancelToken;
+use crate::spawn_gate::spawn_gate;
 
 /// The environment variable a prompt program finds its message in
 /// (`config.example.toml`, `docs/ssh-agent.md` § 6.6). A prompt
@@ -190,6 +191,11 @@ fn run(
     let mut data = question.data.clone();
     data.insert("v".to_string(), DATA_VERSION.into());
     let data = serde_json::Value::Object(data).to_string();
+    // No descriptor a request brought and that isn't close-on-exec yet is
+    // inherited by the program (`socket`). The gate is held across the start
+    // alone, not while the prompt is up: the `PromptQueue` is what keeps one
+    // prompt on screen at a time.
+    let gate = spawn_gate();
     let mut child = Command::new(program)
         .args(args)
         .env(PROMPT_MESSAGE_ENV, &question.message)
@@ -205,6 +211,7 @@ fn run(
         // started too, such as a wrapper script's real prompt window.
         .process_group(0)
         .spawn()?;
+    drop(gate);
 
     if let Some(bytes) = stdin {
         // Their asker keeps the lines few and short: the passkey prompt has at

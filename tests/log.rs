@@ -791,9 +791,22 @@ fn without_a_cache_directory_an_override_that_matches_nothing_is_still_a_warning
 }
 
 /// What the capture holds so far: stderr is the capture's file while a body
-/// runs, and reading it again from `/proc` shows what has been written to it.
+/// runs, and reading it from the start, whatever the descriptor's own
+/// offset, shows what has been written to it.
 fn logged_so_far() -> String {
-    std::fs::read_to_string("/proc/self/fd/2").unwrap_or_default()
+    use std::os::fd::BorrowedFd;
+
+    // SAFETY: descriptor 2 is open for the life of the process.
+    let stderr = unsafe { BorrowedFd::borrow_raw(2) };
+    let mut text = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Ok(read) = rustix::io::pread(stderr, &mut chunk, text.len() as u64) {
+        if read == 0 {
+            break;
+        }
+        text.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 /// A passkey sign-in whose requester left while the approval was up was

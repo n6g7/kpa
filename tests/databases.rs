@@ -361,14 +361,11 @@ fn vault_error_at_once(
 const READ_TO_THE_CEILING: Duration = Duration::from_secs(120);
 
 fn fifo_at(path: &Path) {
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        path,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::from_raw_mode(0o600),
-        0,
-    )
-    .expect("failed to make a fifo");
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path without NUL");
+    // SAFETY: `path` is a live NUL-terminated string.
+    let rc = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "failed to make a fifo");
 }
 
 /// A sparse file of `len` bytes: it costs no disk, and reading it would cost

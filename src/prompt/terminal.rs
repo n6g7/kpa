@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use rustix::io::Errno;
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
 
+use super::terminal_id::{TerminalId, terminal_id};
 use super::{Backend, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
 use crate::cancel::CancelToken;
 
@@ -151,30 +152,6 @@ impl Backend<Zeroizing<String>> for SecretTerminal {
 struct TerminalMode<'a> {
     registry: &'a Registry,
     key: TerminalId,
-}
-
-/// A device number, as [`terminal_id`] reads it from a descriptor. Terminals
-/// opened through different nodes (`/dev/tty`, the pts node, a duplicate)
-/// have the same one. Two terminals in different pty file systems can also
-/// have the same one, so it groups the prompts that may be on one terminal
-/// and does not say they are.
-type TerminalId = u64;
-
-/// The device number of the terminal `tty` is open on.
-///
-/// Not the `st_rdev` of the descriptor: every descriptor opened on
-/// `/dev/tty`, as `kpa unlock` opens its own, has the same one whichever
-/// terminal it is the controlling terminal of. `TIOCGDEV` asks the terminal
-/// for its real device.
-fn terminal_id(tty: BorrowedFd<'_>) -> io::Result<TerminalId> {
-    let mut device: libc::c_uint = 0;
-    // SAFETY: `TIOCGDEV` writes one `unsigned int` through the pointer, which
-    // is `device`, a live one. The descriptor is borrowed, so it is open.
-    let rc = unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCGDEV, &mut device) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(TerminalId::from(device))
 }
 
 /// The most duplicated descriptors the daemon holds at once, one per prompt
@@ -633,10 +610,12 @@ mod tests {
         let (mut master_2, slave_2) = pty();
         let client_1 = ClientTty::start(slave_1);
         let client_2 = ClientTty::start(slave_2);
+        // On Linux a client's `/dev/tty` descriptors look the same to fstat.
+        // On macOS they are nodes, and don't.
         assert_eq!(
-            fstat(&client_1.fd).expect("fstat").st_rdev,
-            fstat(&client_2.fd).expect("fstat").st_rdev,
-            "descriptors opened on /dev/tty look the same to fstat"
+            fstat(&client_1.fd).expect("fstat").st_rdev
+                == fstat(&client_2.fd).expect("fstat").st_rdev,
+            cfg!(target_os = "linux"),
         );
         let (leaves_1, connection_1) = UnixStream::pair().expect("connection");
         let (leaves_2, connection_2) = UnixStream::pair().expect("connection");
@@ -688,6 +667,9 @@ mod tests {
             assert!(echoing(ended), "echo is back on the other terminal");
         });
         assert!(echoing(&master_1) && echoing(&master_2));
+        // A client that exits waits on macOS for its terminal's output to be
+        // read, which nothing does now.
+        drop((master_1, master_2));
     }
 
     #[test]
@@ -807,7 +789,10 @@ mod tests {
 
     /// One terminal reached through `/dev/tty` and through its pts node: one
     /// count, echo off and both descriptions non-blocking until the last
-    /// prompt ends.
+    /// prompt ends. Linux only: a descriptor of `/dev/tty` isn't usable
+    /// across sessions on macOS, and has no device number of the terminal's
+    /// own there.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_dev_tty_open_and_a_pts_node_open_of_one_terminal_share_their_prompts() {
         let (master, slave) = pty();

@@ -88,8 +88,15 @@ pub trait Backend: Send + Sync {
 /// per `docs/design.md` § Clipboard — never `wl-copy` the binary. It speaks
 /// `ext-data-control`/`wlr-data-control`, so it can own a clipboard offer
 /// without ever holding keyboard focus, which a daemon never has.
-pub fn system_backend() -> Box<dyn Backend> {
-    system::backend()
+#[cfg(target_os = "linux")]
+pub fn system_backend() -> Option<Box<dyn Backend>> {
+    Some(system::backend())
+}
+
+/// The OS's own clipboard: none is built for this OS yet, so no copy lands.
+#[cfg(not(target_os = "linux"))]
+pub fn system_backend() -> Option<Box<dyn Backend>> {
+    None
 }
 
 /// Every offer a test backend has started, oldest first.

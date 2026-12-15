@@ -32,6 +32,7 @@ mod program;
 mod question;
 mod queue;
 mod terminal;
+mod terminal_id;
 #[cfg(test)]
 pub(crate) mod testing;
 

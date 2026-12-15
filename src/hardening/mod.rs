@@ -8,6 +8,9 @@
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// Keeps this process's memory out of core files and away from other
 /// processes of the same user, before anything secret is loaded. What a

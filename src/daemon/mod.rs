@@ -16,10 +16,12 @@
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
-use std::sync::mpsc;
 
 use zeroize::Zeroizing;
 
@@ -27,11 +29,10 @@ use crate::clipboard;
 use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
-use crate::frontends::auto_lock::{self, Source};
+use crate::frontends::auto_lock;
 use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
-use crate::frontends::tray::{self, Tray};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
@@ -44,7 +45,8 @@ use crate::transport;
 /// What tests replace: the clipboard, and how the unlock, SSH agent and passkey
 /// prompts ask on screen.
 pub struct Backends {
-    pub clipboard: Box<dyn clipboard::Backend>,
+    /// `None` where the OS has no clipboard kpa serves.
+    pub clipboard: Option<Box<dyn clipboard::Backend>>,
     pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
     /// The SSH agent's confirm prompt, which answers `Allow` or `Deny`.
     pub ssh_agent_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
@@ -73,6 +75,8 @@ pub struct Daemon {
     api: Arc<Api>,
     agent: Arc<Agent>,
     browser: Arc<browser::Api>,
+    /// What only the OS side wires in (`linux.rs`: the tray).
+    os: imp::Wiring,
 }
 
 /// Builds the core with its observers registered, in this order: what holds
@@ -82,16 +86,15 @@ pub struct Daemon {
 /// private key is gone, then the passkey cache's and the tray's, which hold
 /// nothing.
 ///
-/// The tray comes beside the daemon, not in it: it runs once, on a thread of
-/// its own, and holds the receiving end of a channel, which a daemon shared
-/// between threads can't.
+/// What only an OS has, the tray on Linux, is the OS file's to build and run
+/// ([`imp::wire`], [`imp::Wiring::start`]).
 pub fn build(
     config: Config,
     paths: Paths,
     backends: Backends,
     display: DisplayHandle,
     sleep_hold: Arc<dyn Observer>,
-) -> (Daemon, Tray) {
+) -> Daemon {
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
     let approvals = Arc::new(Approvals::new());
@@ -101,7 +104,6 @@ pub fn build(
     ));
     let passkey_cache = Arc::new(HashCache::new(&paths));
     let passkey_approvals = Arc::new(PasskeyApprovals::new());
-    let (changed, wake) = mpsc::channel();
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(copies.clone());
     databases.observe(approvals.clone());
@@ -109,7 +111,7 @@ pub fn build(
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
     databases.observe(passkey_cache.clone());
-    databases.observe(Arc::new(tray::Changed::new(changed)));
+    let observed = imp::observe(&mut databases);
     let databases = Arc::new(databases);
 
     // One prompt on screen at a time, whoever asks.
@@ -119,12 +121,7 @@ pub fn build(
         Arc::clone(&backends.unlock_prompt),
         config.password_prompt_timeout,
     ));
-    let tray = Tray::new(
-        Arc::clone(&databases),
-        display.clone(),
-        Arc::clone(&screen_unlock),
-        wake,
-    );
+    let os = imp::wire(observed, &databases, &display, &screen_unlock);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
@@ -161,13 +158,13 @@ pub fn build(
         ),
         known_hosts,
     ));
-    let daemon = Daemon {
+    Daemon {
         databases,
         api,
         agent,
         browser,
-    };
-    (daemon, tray)
+        os,
+    }
 }
 
 impl Daemon {
@@ -196,23 +193,20 @@ pub fn serve(
     control: UnixListener,
     agent: Option<UnixListener>,
     browser: Option<UnixListener>,
-    source: Source,
 ) {
     let (writer, display) = display_session::channel();
-    let (sleep_hold, auto_lock) = auto_lock::start(source, writer);
+    let (sleep_hold, auto_lock) = auto_lock::start(writer);
+    let auto_lock = imp::watch(auto_lock);
     let idle_timeout = config.idle_timeout;
     let backends = Backends::real(&config);
-    let (daemon, tray) = build(config, paths, backends, display, Arc::new(sleep_hold));
+    let daemon = build(config, paths, backends, display, Arc::new(sleep_hold));
 
     let databases = Arc::clone(&daemon.databases);
     std::thread::Builder::new()
         .name("auto-lock".to_string())
         .spawn(move || auto_lock.run(databases, idle_timeout))
         .expect("spawn the auto-lock thread");
-    std::thread::Builder::new()
-        .name("tray".to_string())
-        .spawn(move || tray.run())
-        .expect("spawn the tray thread");
+    daemon.os.start();
     if let Some(listener) = agent {
         let agent = Arc::clone(&daemon.agent);
         std::thread::Builder::new()

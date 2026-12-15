@@ -26,6 +26,9 @@ use crate::prompt::{PromptOn, Terminal};
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// The origin that every connection to a listening socket is taken to
 /// have, in place of its peer's own, keyed by the socket's path. Empty
@@ -214,13 +217,13 @@ mod tests {
             let _client = UnixStream::connect(path).expect("connect");
             listener.accept().expect("accept").0
         };
-        assume_origin(&assumed, Origin::outside());
+        assume_origin(&assumed, Origin::desktop());
 
         let forced = Requester::of(&accepted(&assumed)).expect("peer credentials");
         let own = Requester::of(&accepted(&untouched)).expect("peer credentials");
 
-        assert_eq!(forced.origin, Origin::outside());
-        assert_ne!(own.origin, Origin::outside());
+        assert_eq!(forced.origin, Origin::desktop());
+        assert_ne!(own.origin, Origin::desktop());
         assert_eq!(forced.uid, own.uid);
         assert_eq!(forced.command, own.command);
     }

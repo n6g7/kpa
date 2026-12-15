@@ -11,7 +11,6 @@ use std::time::SystemTime;
 use clap::{Parser, Subcommand};
 use kpa::config::Config;
 use kpa::daemon;
-use kpa::frontends::auto_lock::Source;
 use kpa::frontends::browser;
 use kpa::frontends::control::client::{
     self, Format, lock_report, passkeys_report, ssh_grants_report, ssh_keys_report,
@@ -422,19 +421,15 @@ fn run_serve(
     );
     let agent = agent.map(|(_, listener)| listener);
     let browser = browser.map(|(_, listener)| listener);
-    daemon::serve(config, paths, listener, agent, browser, Source::system());
+    daemon::serve(config, paths, listener, agent, browser);
     ExitCode::SUCCESS
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
-
     use clap::Parser as _;
 
-    use super::{Cli, Command, dispatch};
+    use super::{Cli, Command};
 
     /// `pk` is `passkeys`, with its options.
     #[test]
@@ -477,8 +472,15 @@ mod tests {
     /// gets there. The socket points nowhere, so `send_request` fails at
     /// connect and this never passes a terminal along — nothing to hang on
     /// if one is attached.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_unlock_path_marks_itself_non_dumpable_before_dispatch() {
+        use std::path::PathBuf;
+
+        use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
+
+        use super::dispatch;
+
         // A known starting state.
         set_dumpable_behavior(DumpableBehavior::Dumpable)
             .expect("prctl(PR_SET_DUMPABLE) should succeed");

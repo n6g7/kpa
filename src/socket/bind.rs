@@ -8,7 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rustix::fs::Mode;
+use rustix::fs::{Mode, RawMode};
 
 /// The umask is process-wide. Every change goes through this lock, so two
 /// threads that overlap can't restore each other's values in the wrong order.
@@ -26,7 +26,7 @@ struct UmaskGuard {
 }
 
 impl UmaskGuard {
-    fn set(mask: u32) -> UmaskGuard {
+    fn set(mask: RawMode) -> UmaskGuard {
         let lock = lock_umask();
         let previous = rustix::process::umask(Mode::from_raw_mode(mask));
         UmaskGuard {
@@ -91,12 +91,17 @@ fn bind_owner_only(path: &Path) -> std::io::Result<UnixListener> {
 /// `--socket ~/kpa.sock` leaves a home directory's permissions alone, and
 /// `--socket /tmp/kpa.sock` is refused, since `/tmp` is writable by others.
 ///
+/// A path longer than the OS's `sun_path` allows is refused before anything
+/// is created, with an error that names it
+/// ([`check_socket_path`](crate::paths::check_socket_path)).
+///
 /// Handles the stale-socket case: a previous `kpa serve` that didn't shut
 /// down cleanly leaves its socket behind, and `bind` fails on an existing
 /// path whether or not anything still listens there. Only a *socket* that
 /// refuses connections is removed; anything else at the path — a live
 /// daemon, a regular file — is an error, never silently deleted.
 pub fn bind_socket(path: &Path) -> std::io::Result<UnixListener> {
+    crate::paths::check_socket_path(path)?;
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),

@@ -19,6 +19,38 @@ use std::sync::{Arc, Mutex, Once};
 
 pub mod passkeys;
 
+/// Where `kpa` and the host find the per-user runtime directory (the sockets'
+/// directory) for a process given `home`: `home` itself where
+/// `$XDG_RUNTIME_DIR` says (Linux), and `home/Library/Application Support`
+/// where only `$HOME` does (macOS). Made if missing.
+pub fn runtime_dir(home: &Path) -> PathBuf {
+    let dir = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.to_path_buf()
+    };
+    std::fs::create_dir_all(&dir).expect("the runtime directory");
+    dir
+}
+
+/// Points `command`'s per-user locations at `home` ([`runtime_dir`]).
+pub fn set_home(command: &mut Command, home: &Path) {
+    if cfg!(target_os = "macos") {
+        command.env("HOME", home);
+    } else {
+        command.env("XDG_RUNTIME_DIR", home);
+    }
+}
+
+/// Leaves `command` with no per-user runtime directory.
+pub fn unset_home(command: &mut Command) {
+    if cfg!(target_os = "macos") {
+        command.env_remove("HOME");
+    } else {
+        command.env_remove("XDG_RUNTIME_DIR");
+    }
+}
+
 static FIXTURES_INIT: Once = Once::new();
 
 fn fixtures_dir() -> PathBuf {
@@ -265,12 +297,11 @@ impl InProcessDaemon {
     /// (a private bus a test runs a mock logind on), and whose display
     /// session is whatever that bus reports; its connections run on the
     /// desktop.
+    #[cfg(target_os = "linux")]
     pub fn on_bus(config: kpa::config::Config, address: &str) -> InProcessDaemon {
         let (writer, display) = kpa::display_session::channel();
-        let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(
-            kpa::frontends::auto_lock::Source::at(address),
-            writer,
-        );
+        let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(writer);
+        let auto_lock = auto_lock.watching(kpa::frontends::auto_lock::Source::at(address));
         InProcessDaemon::build(
             config,
             origin_on(true),
@@ -299,9 +330,8 @@ impl InProcessDaemon {
         config.ssh_agent.known_hosts = vec![known_hosts.clone()];
         let idle_timeout = config.idle_timeout;
         let backends = kpa::daemon::Backends::real(&config);
-        // No tray: there is no session bus to show one on.
-        let (daemon, _tray) =
-            kpa::daemon::build(config, paths.clone(), backends, display, sleep_hold);
+        // No tray is run: there is no session bus to show one on.
+        let daemon = kpa::daemon::build(config, paths.clone(), backends, display, sleep_hold);
         let daemon = Arc::new(daemon);
         let databases = Arc::clone(&daemon.databases);
         match auto_lock {
@@ -481,8 +511,9 @@ impl Pty {
         // this master too, across `fork` — tests run as threads of one
         // process, and `exec` is the only place a leftover fd like that
         // gets closed.
-        let master =
-            openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).expect("openpt");
+        // macOS's `openpt` has no flag for it, so it is set right after.
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("openpt");
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).expect("cloexec");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let slave_path = ptsname(&master, Vec::new()).expect("ptsname");
@@ -561,8 +592,10 @@ impl Pty {
             tv_nsec: 0,
         };
         poll(&mut fds, Some(&now)).expect("poll on pty master");
-        // Not just any event: the master hangs up once every slave is closed.
+        // Not just any event: the master hangs up once every slave is closed,
+        // which macOS reports as readable too. Data is what counts.
         fds[0].revents().contains(PollFlags::IN)
+            && rustix::io::ioctl_fionread(&self.master).is_ok_and(|waiting| waiting > 0)
     }
 
     /// Types `text` into whatever's attached to the slave.
