@@ -44,6 +44,14 @@ pub struct Config {
     #[serde(default = "default_password_prompt")]
     pub password_prompt: Vec<String>,
 
+    /// Whether an approval, an SSH signature or a passkey sign-in with one
+    /// account, is answered by the Mac's own check of the user (Touch ID)
+    /// where one can be made, with no prompt program. Unset it is on where
+    /// the OS has a device check, macOS, and the setting is a config error
+    /// where it has none ([`Config::device_check`], `Config::validate`).
+    #[serde(default)]
+    pub device_check: Option<bool>,
+
     /// How long the password prompt may stay open unanswered. Past this the
     /// prompt is killed and the unlock fails with `prompt_cancelled`, so a
     /// prompt raised where nobody is looking doesn't wait there indefinitely.
@@ -479,6 +487,22 @@ fn default_known_hosts() -> Vec<PathBuf> {
 
 impl Config {
     /// How long the SSH agent's confirm prompt may stay open:
+    /// Whether approvals are answered by the device check: `device_check`
+    /// if set, else whether the OS has one.
+    pub fn device_check(&self) -> bool {
+        self.device_check
+            .unwrap_or(crate::prompt::DEVICE_CHECK_SUPPORTED)
+    }
+
+    /// Whether an SSH signature's approval has the device check alone to
+    /// rest on: a database serves SSH keys, and no `ssh_agent.confirm_prompt`
+    /// answers where no check can be made. `kpa serve` says so at start.
+    pub fn ssh_approvals_rest_on_device_check(&self) -> bool {
+        self.device_check()
+            && self.ssh_agent.confirm_prompt.is_empty()
+            && self.databases.iter().any(|db| db.serve_ssh_keys)
+    }
+
     /// `ssh_agent.confirm_prompt_timeout` if set, `password_prompt_timeout`
     /// otherwise.
     pub fn ssh_agent_confirm_prompt_timeout(&self) -> Duration {
@@ -583,8 +607,9 @@ impl Config {
     /// Checks the rules TOML's own shape can't express
     /// (`docs/ssh-agent.md` § 7):
     ///
+    /// - `device_check` is set only where the OS has a device check;
     /// - `ssh_agent.confirm_prompt` is required once any database opts in
-    ///   with `serve_ssh_keys`, and `passkeys.confirm_prompt` once any does
+    ///   with `serve_ssh_keys`, unless the device check answers, and `passkeys.confirm_prompt` once any does
     ///   with `serve_passkeys`;
     /// - `ssh_agent.socket`, if set, is absolute, since a relative one
     ///   would bind against the daemon's working directory;
@@ -625,8 +650,14 @@ impl Config {
                 path: path.clone(),
             });
         }
+        if self.device_check.is_some() && !crate::prompt::DEVICE_CHECK_SUPPORTED {
+            return Err(ConfigError::DeviceCheckUnsupported {
+                config: config.to_path_buf(),
+            });
+        }
         if self.databases.iter().any(|db| db.serve_ssh_keys)
             && self.ssh_agent.confirm_prompt.is_empty()
+            && !self.device_check()
         {
             return Err(ConfigError::SshAgentConfirmRequired {
                 config: config.to_path_buf(),
@@ -731,6 +762,8 @@ pub enum ConfigError {
         config.display()
     )]
     SshAgentConfirmRequired { config: PathBuf },
+    #[error("in {}: device_check is a setting of macOS only", config.display())]
+    DeviceCheckUnsupported { config: PathBuf },
     #[error(
         "in {}: passkeys.confirm_prompt is required once a database has serve_passkeys = true",
         config.display()
@@ -1467,16 +1500,81 @@ socket = "/custom/sock"
         assert!(Config::parse(input).is_err());
     }
 
+    /// The top-level line that leaves the SSH agent's confirm prompt required
+    /// where the device check would answer instead.
+    fn without_device_check() -> &'static str {
+        if crate::prompt::DEVICE_CHECK_SUPPORTED {
+            "device_check = false\n"
+        } else {
+            ""
+        }
+    }
+
     #[test]
     fn validate_requires_confirm_once_a_database_opts_in() {
-        let input =
-            "[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n";
+        let input = format!(
+            "{}[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n",
+            without_device_check()
+        );
+        let input = input.as_str();
         let config = Config::parse(input).expect("valid config should parse");
         let err = config
             .validate(Path::new("config.toml"))
             .expect_err("ssh_agent.confirm_prompt is required");
         assert!(matches!(err, ConfigError::SshAgentConfirmRequired { .. }));
         assert!(err.to_string().contains("config.toml"), "{err}");
+    }
+
+    /// The device check is on where the OS has one, unless the config says
+    /// otherwise, and a setting where the OS has none is an error.
+    #[test]
+    fn the_device_check_is_a_setting_where_the_os_has_one() {
+        let default = Config::parse("").expect("empty config");
+        assert_eq!(default.device_check, None);
+        assert_eq!(
+            default.device_check(),
+            crate::prompt::DEVICE_CHECK_SUPPORTED
+        );
+
+        for value in [true, false] {
+            let config = Config::parse(&format!("device_check = {value}\n")).expect("parses");
+            let checked = config.validate(Path::new("config.toml"));
+            if crate::prompt::DEVICE_CHECK_SUPPORTED {
+                checked.expect("a setting here");
+                assert_eq!(config.device_check(), value);
+            } else {
+                let err = checked.expect_err("not a setting here");
+                assert!(matches!(err, ConfigError::DeviceCheckUnsupported { .. }));
+                assert!(err.to_string().contains("config.toml"), "{err}");
+            }
+        }
+        assert!(Config::parse("device_check = \"yes\"\n").is_err());
+    }
+
+    /// Where the device check answers, an SSH signature's confirm prompt is
+    /// optional, and `kpa serve` says that approvals rest on the check.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_device_check_makes_the_ssh_confirm_prompt_optional() {
+        let serving =
+            "[[database]]\nname = \"personal\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n";
+        let config = Config::parse(serving).expect("parses");
+        config
+            .validate(Path::new("config.toml"))
+            .expect("the device check answers");
+        assert!(config.ssh_approvals_rest_on_device_check());
+
+        let with_program = format!("[ssh_agent]\nconfirm_prompt = [\"fuzzel\"]\n\n{serving}");
+        let config = Config::parse(&with_program).expect("parses");
+        assert!(!config.ssh_approvals_rest_on_device_check());
+
+        let off = format!("device_check = false\n{serving}");
+        let config = Config::parse(&off).expect("parses");
+        assert!(!config.ssh_approvals_rest_on_device_check());
+        assert!(config.validate(Path::new("config.toml")).is_err());
+
+        let config = Config::parse("").expect("parses");
+        assert!(!config.ssh_approvals_rest_on_device_check());
     }
 
     #[test]
@@ -1654,7 +1752,10 @@ socket = "/custom/sock"
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "[[database]]\nname = \"p\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n",
+            format!(
+                "{}[[database]]\nname = \"p\"\npath = \"/v.kdbx\"\nserve_ssh_keys = true\n",
+                without_device_check()
+            ),
         )
         .expect("write");
 

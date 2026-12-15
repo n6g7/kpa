@@ -122,6 +122,12 @@ pub(super) fn menu<'a>(
                 quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
             ))
             .with("database", only.db.as_str())
+            // What a system dialog says it asks to allow: `sign in to
+            // github.com as "alice"`.
+            .with_action(format!(
+                "sign in to {site} as \"{}\"",
+                quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
+            ))
             .with_choices(std::iter::once(ALLOW).chain(endings.iter().map(|(line, _)| *line))),
             picks: std::iter::once(Pick::Account(only))
                 .chain(endings.iter().map(|(_, pick)| *pick))
@@ -304,6 +310,10 @@ mod tests {
             r#"Approve sign-in to github.com as "alice"?"#
         );
         assert_eq!(approval.question.choices, ["Allow", "Deny"]);
+        assert_eq!(
+            approval.question.action.as_deref(),
+            Some(r#"sign in to github.com as "alice""#)
+        );
         assert_eq!(account_of(approval.pick(0)), Some("alice"));
         for line in [1, 2, 100, usize::MAX] {
             assert!(matches!(approval.pick(line), Pick::Deny), "{line}");
@@ -315,6 +325,7 @@ mod tests {
         ];
         let unlocks = names(&["archive"]);
         let choice = menu("github.com", &two, &unlocks, true);
+        assert_eq!(choice.question.action, None);
         assert_eq!(
             choice.question.choices,
             [

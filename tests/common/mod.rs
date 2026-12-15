@@ -329,6 +329,12 @@ impl InProcessDaemon {
         let known_hosts = dir.path().join("known_hosts");
         config.ssh_agent.known_hosts = vec![known_hosts.clone()];
         let idle_timeout = config.idle_timeout;
+        // The approvals of these tests are answered by their prompt programs,
+        // never by a sheet on the screen of whoever runs them.
+        #[cfg(target_os = "macos")]
+        {
+            config.device_check = Some(false);
+        }
         let backends = kpa::daemon::Backends::real(&config);
         // No tray is run: there is no session bus to show one on.
         let daemon = kpa::daemon::build(config, paths.clone(), backends, display, sleep_hold);
