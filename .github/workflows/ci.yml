@@ -16,6 +16,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      core: ${{ steps.filter.outputs.core }}
       icons: ${{ steps.filter.outputs.icons }}
       extension: ${{ steps.filter.outputs.extension }}
       browser-e2e: ${{ steps.filter.outputs.browser-e2e }}
@@ -51,10 +52,37 @@ jobs:
           flag extension "^(extension/|nix/extension[^/]*\.nix$|Cargo\.toml$)|$common"
           flag browser-e2e "^(src/|build\.rs$|build_support/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
 
+          # The other way round: `core` runs unless every changed file is one
+          # the Rust build and its tests never read, so a file this list
+          # doesn't know runs them. The build reads README.md,
+          # extension/manifest*.json (include_str!), assets/tray/ and the
+          # tests read extension/manifest.firefox.json.
+          core=false
+          if [ "$EVENT" != pull_request ]; then
+            core=true
+          else
+            while IFS= read -r f; do
+              case "$f" in
+                extension/manifest*.json | README.md) core=true ;;
+                docs/* | assets/icon/* | extension/*) ;;
+                CHANGELOG.md | CLAUDE.md | ROADMAP.md | TODO.md) ;;
+                .github/workflows/ci.yml) core=true ;;
+                .github/*) ;;
+                *) core=true ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+
   # Linux, and macOS with no display session: the OS sides of the seams
   # (`docs/portability.md`) build and pass their tests on both, in the same
-  # dev shell.
+  # dev shell. Skipped when the pull request changes only files the build and
+  # its tests don't read (docs, the icon's generator, the extension but for
+  # its manifests, the other workflows); a skipped matrix job reports under
+  # its unexpanded name, which is why the ruleset requires `ci`.
   core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     strategy:
       fail-fast: false
       matrix:
