@@ -6,10 +6,83 @@ on:
   pull_request:
 
 jobs:
+  # Which areas of the repository the pull request changes, so that the slow
+  # jobs below run only when what they test changed. A workflow-level `paths:`
+  # filter would stop the workflow from reporting at all, and a required check
+  # that never reports hangs; a job skipped by its `if:` reports "Skipped",
+  # which counts as passing. A push to main runs everything.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      icons: ${{ steps.filter.outputs.icons }}
+      extension: ${{ steps.filter.outputs.extension }}
+      browser-e2e: ${{ steps.filter.outputs.browser-e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge base of the pull request's two sides is in the history.
+          fetch-depth: 0
+      - name: files the pull request changes
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          files=
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "$files"
+          fi
+          # Sets the output $1 to whether a changed file matches the
+          # extended regex $2, or whether this isn't a pull request.
+          flag() {
+            if [ "$EVENT" != pull_request ] || echo "$files" | grep -Eq "$2"; then
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          common='^(flake\.nix|flake\.lock|\.github/workflows/ci\.yml)$'
+          flag icons "^(assets/icon/|assets/tray/|extension/icons/|nix/icons-check\.nix$)|$common"
+          flag extension "^(extension/|nix/extension[^/]*\.nix$|Cargo\.toml$)|$common"
+          flag browser-e2e "^(src/|build\.rs$|build_support/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
+
+          # The other way round: `core` runs unless every changed file is one
+          # the Rust build and its tests never read, so a file this list
+          # doesn't know runs them. The build reads README.md,
+          # extension/manifest*.json (include_str!), assets/tray/ and the
+          # tests read extension/manifest.firefox.json.
+          core=false
+          if [ "$EVENT" != pull_request ]; then
+            core=true
+          else
+            while IFS= read -r f; do
+              case "$f" in
+                extension/manifest*.json | README.md) core=true ;;
+                docs/* | assets/icon/* | extension/*) ;;
+                CHANGELOG.md | CLAUDE.md | ROADMAP.md | TODO.md) ;;
+                .github/workflows/ci.yml) core=true ;;
+                .github/*) ;;
+                *) core=true ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+
   # Linux, and macOS with no display session: the OS sides of the seams
   # (`docs/portability.md`) build and pass their tests on both, in the same
-  # dev shell.
-  test:
+  # dev shell. Skipped when the pull request changes only files the build and
+  # its tests don't read (docs, the icon's generator, the extension but for
+  # its manifests, the other workflows); a skipped matrix job reports under
+  # its unexpanded name, which is why the ruleset requires `ci`.
+  core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -64,12 +137,15 @@ jobs:
       - name: cargo build --release
         run: nix develop -c cargo build --release
 
+  # Runs when the generator, the icon files, the check or the flake change.
   # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
   # extension ships them), but drawn by assets/icon/generate.py. The check
   # draws them again and fails if anything differs, so a stale file doesn't
   # ship unnoticed. resvg's version is pinned by flake.lock, so this is
   # deterministic. Drawn for x86_64-linux alone (see flake.nix).
   icons:
+    needs: changes
+    if: needs.changes.outputs.icons == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,10 +156,14 @@ jobs:
       - name: icon files match their generator
         run: nix build .#checks.x86_64-linux.icons -L --no-link
 
+  # Runs when the extension, its nix files (its version comes from
+  # Cargo.toml) or the flake change.
   # The browser extension is plain JavaScript with no dependencies; Node is
   # only its test runner. Its own job, beside the Rust one, since neither
   # needs the other.
   extension:
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +185,9 @@ jobs:
       - name: find script on the test pages
         run: nix build .#checks.x86_64-linux.extension-find -L --no-link
 
+  # Runs when kpa's source or what its build reads (build files, the tray's
+  # PNGs, the example config, the Cargo files), nix/, the extension or the
+  # flake change, since it runs the real daemon and native host.
   # Autofill end to end: a NixOS VM with a real `kpa serve`, the native
   # messaging host and the extension in headless Chromium and Firefox. Its own
   # job, since it wants KVM, which the runner has but a user of it has no
@@ -112,6 +195,8 @@ jobs:
   # that the daemon sees `/dev/kvm` and lists `kvm` among the machine's system
   # features.
   browser-e2e:
+    needs: changes
+    if: needs.changes.outputs.browser-e2e == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -127,3 +212,19 @@ jobs:
           use-gha-cache: disabled
       - name: autofill in both browsers
         run: nix build .#checks.x86_64-linux.browser-e2e -L --no-link
+
+  # The one check the ruleset requires: it passes when every job above passed
+  # or was skipped, and fails when one failed or was cancelled. Requiring this
+  # instead of each job keeps renames and matrix changes from breaking the
+  # ruleset, and a skipped job from blocking a merge.
+  ci:
+    needs: [changes, core, icons, extension, browser-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: no job failed or was cancelled
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'any(. == "failure" or . == "cancelled") | not' > /dev/null
