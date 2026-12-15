@@ -6,13 +6,14 @@ name: release
 # release, which its personal access token lets trigger workflows (see
 # release-please.yml).
 #
-# Run by hand ("Run workflow") without a tag, or on a pull request that
-# changes this workflow, the flake, the Cargo files, nix/ or the extension
-# (what it builds, or what a dependency change can break in the musl builds),
-# it builds and checks everything and uploads nothing, signs nothing and
-# publishes nothing. A pull request that changes none of them skips the
-# builds. The workflow itself runs on every pull request, so that its
-# `release` job always reports: that job is the one check a ruleset requires.
+# Run by hand ("Run workflow") without a tag, it builds and checks everything
+# and uploads nothing, signs nothing and publishes nothing. So does a pull
+# request, for each job whose inputs it changes: the binaries when it changes
+# kpa's source, what its build reads, the flake or this workflow; the
+# extension when it changes the extension, the version in Cargo.toml, the
+# flake or this workflow. A job whose inputs are unchanged is skipped. The
+# workflow itself runs on every pull request, so that its `release` job always
+# reports: that job is the one check a ruleset requires.
 # Run with the tag of an existing release, it builds that tag and attaches
 # what it builds to that release, replacing what is already there, except the
 # Firefox package: AMO refuses a version it has already been sent, so it
@@ -38,8 +39,8 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-  # Whether the pull request changes what the builds below ship, so that they
-  # run only then. A workflow-level `paths:` filter would stop the workflow
+  # Whether the pull request changes what each build below ships, so that a
+  # build runs only then. A workflow-level `paths:` filter would stop the workflow
   # from reporting at all, and a required check that never reports hangs; a
   # job skipped by its `if:` reports "Skipped", which counts as passing. A
   # release and a manual run build everything.
@@ -48,7 +49,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      build: ${{ steps.filter.outputs.build }}
+      binaries: ${{ steps.filter.outputs.binaries }}
+      extension: ${{ steps.filter.outputs.extension }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,17 +64,23 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          build=true
+          files=
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE...$HEAD")
             echo "$files"
-            if echo "$files" | grep -Eq '^(\.github/workflows/release\.yml$|flake\.nix$|flake\.lock$|Cargo\.toml$|Cargo\.lock$|nix/|extension/)'; then
-              build=true
-            else
-              build=false
-            fi
           fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
+          # Sets the output $1 to whether a changed file matches the
+          # extended regex $2, or whether this isn't a pull request.
+          flag() {
+            if [ "$EVENT" != pull_request ] || echo "$files" | grep -Eq "$2"; then
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          common='^(flake\.nix|flake\.lock|\.github/workflows/release\.yml)$'
+          flag binaries "^(src/|build\.rs$|build_support/|assets/tray/|extension/manifest[^/]*\.json$|config\.example\.toml$|LICENSE$|README\.md$|Cargo\.)|$common"
+          flag extension "^(extension/|nix/extension\.nix$|Cargo\.toml$)|$common"
 
   # kpa and kpa-browser-host for each platform, as one archive per platform:
   # kpa-<version>-<target>.tar.gz, where <target> is the Rust target triple
@@ -81,7 +89,7 @@ jobs:
   # library in the flake's `binaries` shell.
   binaries:
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.binaries == 'true'
     strategy:
       matrix:
         include:
@@ -169,7 +177,7 @@ jobs:
   # bump a release needs.
   extension:
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-latest
     # The signing step's wait (45 minutes) and AMO's validation (up to 5)
     # come on top of the build.

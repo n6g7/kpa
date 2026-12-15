@@ -49,12 +49,12 @@ jobs:
           common='^(flake\.nix|flake\.lock|\.github/workflows/ci\.yml)$'
           flag icons "^(assets/icon/|assets/tray/|extension/icons/|nix/icons-check\.nix$)|$common"
           flag extension "^(extension/|nix/extension[^/]*\.nix$|Cargo\.toml$)|$common"
-          flag browser-e2e "^(src/|Cargo\.|nix/|extension/)|$common"
+          flag browser-e2e "^(src/|build\.rs$|build_support/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
 
   # Linux, and macOS with no display session: the OS sides of the seams
   # (`docs/portability.md`) build and pass their tests on both, in the same
   # dev shell.
-  test:
+  core:
     strategy:
       fail-fast: false
       matrix:
@@ -157,8 +157,9 @@ jobs:
       - name: find script on the test pages
         run: nix build .#checks.x86_64-linux.extension-find -L --no-link
 
-  # Runs when kpa's source, its Cargo files, nix/, the extension or the flake
-  # change, since it runs the real daemon and native host.
+  # Runs when kpa's source or what its build reads (build files, the tray's
+  # PNGs, the example config, the Cargo files), nix/, the extension or the
+  # flake change, since it runs the real daemon and native host.
   # Autofill end to end: a NixOS VM with a real `kpa serve`, the native
   # messaging host and the extension in headless Chromium and Firefox. Its own
   # job, since it wants KVM, which the runner has but a user of it has no
@@ -189,7 +190,7 @@ jobs:
   # instead of each job keeps renames and matrix changes from breaking the
   # ruleset, and a skipped job from blocking a merge.
   ci:
-    needs: [changes, test, icons, extension, browser-e2e]
+    needs: [changes, core, icons, extension, browser-e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
