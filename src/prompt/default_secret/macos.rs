@@ -15,8 +15,12 @@ default answer \"\" with hidden answer with title \"kpa\" \
 buttons {\"Cancel\", \"OK\"} default button \"OK\" cancel button \"Cancel\"\n\
 text returned of result";
 
-pub(super) fn argv() -> Vec<String> {
-    vec![OSASCRIPT.to_string(), "-e".to_string(), SCRIPT.to_string()]
+pub(super) fn argv() -> Option<Vec<String>> {
+    Some(vec![
+        OSASCRIPT.to_string(),
+        "-e".to_string(),
+        SCRIPT.to_string(),
+    ])
 }
 
 #[cfg(test)]
@@ -40,7 +44,7 @@ mod tests {
             .expect("osacompile runs");
         std::fs::remove_dir_all(&dir).ok();
         assert!(status.success(), "the script does not compile");
-        assert_eq!(argv()[0], OSASCRIPT);
+        assert_eq!(argv().expect("a default")[0], OSASCRIPT);
         assert!(SCRIPT.contains("system attribute \"KPA_PROMPT_MESSAGE\""));
     }
 }
