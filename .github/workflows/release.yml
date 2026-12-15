@@ -7,8 +7,12 @@ name: release
 # release-please.yml).
 #
 # Run by hand ("Run workflow") without a tag, or on a pull request that
-# changes this workflow or the flake that builds what it ships, it builds and
-# checks everything and uploads nothing, signs nothing and publishes nothing.
+# changes this workflow, the flake, the Cargo files, nix/ or the extension
+# (what it builds, or what a dependency change can break in the musl builds),
+# it builds and checks everything and uploads nothing, signs nothing and
+# publishes nothing. A pull request that changes none of them skips the
+# builds. The workflow itself runs on every pull request, so that its
+# `release` job always reports: that job is the one check a ruleset requires.
 # Run with the tag of an existing release, it builds that tag and attaches
 # what it builds to that release, replacing what is already there, except the
 # Firefox package: AMO refuses a version it has already been sent, so it
@@ -18,10 +22,6 @@ on:
   release:
     types: [published]
   pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - flake.nix
-      - flake.lock
   workflow_dispatch:
     inputs:
       tag:
@@ -38,12 +38,50 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  # Whether the pull request changes what the builds below ship, so that they
+  # run only then. A workflow-level `paths:` filter would stop the workflow
+  # from reporting at all, and a required check that never reports hangs; a
+  # job skipped by its `if:` reports "Skipped", which counts as passing. A
+  # release and a manual run build everything.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.filter.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge base of the pull request's two sides is in the history.
+          fetch-depth: 0
+      - name: files the pull request changes
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "$files"
+            if echo "$files" | grep -Eq '^(\.github/workflows/release\.yml$|flake\.nix$|flake\.lock$|Cargo\.toml$|Cargo\.lock$|nix/|extension/)'; then
+              build=true
+            else
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   # kpa and kpa-browser-host for each platform, as one archive per platform:
   # kpa-<version>-<target>.tar.gz, where <target> is the Rust target triple
   # (x86_64-unknown-linux-musl). Each platform builds natively on its own
   # runner, so a platform is a line in the matrix and its target's standard
   # library in the flake's `binaries` shell.
   binaries:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -130,6 +168,8 @@ jobs:
   # nix/extension.nix, so release-please's bump of Cargo.toml is the only
   # bump a release needs.
   extension:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     # The signing step's wait (45 minutes) and AMO's validation (up to 5)
     # come on top of the build.
@@ -272,3 +312,19 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release upload "$TAG" "dist/kpa-extension-firefox-$VERSION.xpi" --clobber
+
+  # The one check the ruleset requires: it passes when every job above passed
+  # or was skipped, and fails when one failed or was cancelled. Requiring this
+  # instead of each job keeps renames and matrix changes from breaking the
+  # ruleset, and a skipped build from blocking a merge.
+  release:
+    needs: [changes, binaries, extension]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: no job failed or was cancelled
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'any(. == "failure" or . == "cancelled") | not' > /dev/null
