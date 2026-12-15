@@ -2,7 +2,8 @@
 //!
 //! - [`Backend`] is the primitive a real clipboard gives us: the ability to
 //!   start serving a secret as an [`Offer`]. [`system_backend`] is the
-//!   OS's own: kpa's own Wayland client on Linux (`wayland`).
+//!   OS's own: kpa's own Wayland client on Linux (`wayland`), the general
+//!   pasteboard on macOS (`macos`).
 //!   `RecordingBackend` is the test one, whose offers have no clipboard
 //!   behind them at all. Nothing here decides *when* to stop serving.
 //! - [`Offer`] (`offer.rs`) is one secret being served: live until
@@ -31,6 +32,8 @@
 //! data source: the compositor clears the selection only if that source
 //! still holds it. So a copy landing between `is_live` and `end` survives.
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod offer;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -44,6 +47,8 @@ use zeroize::Zeroizing;
 use crate::cancel::CancelToken;
 use crate::display_session::DisplaySession;
 
+#[cfg(target_os = "macos")]
+use macos as system;
 #[cfg(target_os = "linux")]
 use wayland as system;
 
@@ -93,8 +98,16 @@ pub fn system_backend() -> Option<Box<dyn Backend>> {
     Some(system::backend())
 }
 
+/// The OS's own clipboard: on macOS, the general pasteboard, written from the
+/// main thread (`macos/`). A copy only reaches it for a requester on the
+/// desktop, where the daemon runs that thread's event loop.
+#[cfg(target_os = "macos")]
+pub fn system_backend() -> Option<Box<dyn Backend>> {
+    Some(system::backend())
+}
+
 /// The OS's own clipboard: none is built for this OS yet, so no copy lands.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn system_backend() -> Option<Box<dyn Backend>> {
     None
 }
