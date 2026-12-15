@@ -1318,6 +1318,7 @@ dependencies = [
  "cbc",
  "chrono",
  "clap",
+ "dispatch2",
  "ed25519-dalek",
  "humantime-serde",
  "keepass",

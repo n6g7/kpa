@@ -66,13 +66,17 @@ impl CopyState {
                 detail: "this system has no clipboard kpa serves".to_string(),
             });
         };
-        let offer =
-            clipboard
-                .start(value, session, unlock)
-                .map_err(|err| CopyError::Clipboard {
-                    db: db.to_string(),
-                    detail: err.to_string(),
-                })?;
+        let offer = clipboard.start(value, session, unlock).map_err(|err| {
+            // A lock that overtook the handoff is a locked copy, not
+            // a clipboard failure.
+            if unlock.is_cancelled() {
+                return locked();
+            }
+            CopyError::Clipboard {
+                db: db.to_string(),
+                detail: err.to_string(),
+            }
+        })?;
         if !self.record(db, unlock, &offer) {
             offer.end();
             return Err(locked());
@@ -786,6 +790,65 @@ mod tests {
             let offers = self.offers.lock().unwrap();
             offers.iter().map(|offer| offer.is_live()).collect()
         }
+    }
+
+    /// A backend that refuses the offer after the unlock was cancelled is a
+    /// locked copy, and one that refuses with the unlock alive is a clipboard
+    /// failure.
+    #[test]
+    fn a_backend_that_fails_is_locked_only_if_the_unlock_ended() {
+        struct Refuses;
+        impl Backend for Refuses {
+            fn start(
+                &self,
+                _: Zeroizing<String>,
+                _: &DisplaySession,
+                _: &CancelToken,
+            ) -> Result<Arc<Offer>, ClipboardError> {
+                Err(ClipboardError("refused".to_string()))
+            }
+        }
+        let copies = CopyState::new(Some(Box::new(Refuses)));
+        let offer = |unlock: &CancelToken| {
+            copies.offer(
+                Zeroizing::new("x".to_string()),
+                &DisplaySession::None,
+                "a",
+                unlock,
+                Duration::from_secs(1),
+            )
+        };
+
+        let source = crate::cancel::CancelSource::new();
+        let token = source.token();
+        assert!(matches!(offer(&token), Err(CopyError::Clipboard { .. })));
+        // The lock lands while the backend works: cancel from inside it.
+        struct LocksThenRefuses(Mutex<Option<crate::cancel::CancelSource>>);
+        impl Backend for LocksThenRefuses {
+            fn start(
+                &self,
+                _: Zeroizing<String>,
+                _: &DisplaySession,
+                _: &CancelToken,
+            ) -> Result<Arc<Offer>, ClipboardError> {
+                self.0.lock().unwrap().take();
+                Err(ClipboardError("the database was locked".to_string()))
+            }
+        }
+        let source = crate::cancel::CancelSource::new();
+        let token = source.token();
+        let copies = CopyState::new(Some(Box::new(LocksThenRefuses(Mutex::new(Some(source))))));
+        let result = copies.offer(
+            Zeroizing::new("x".to_string()),
+            &DisplaySession::None,
+            "a",
+            &token,
+            Duration::from_secs(1),
+        );
+        assert!(
+            matches!(result, Err(CopyError::Locked { .. })),
+            "{result:?}"
+        );
     }
 
     /// A lock that lands while the compositor takes the offer ends it: the
