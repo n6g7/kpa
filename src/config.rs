@@ -30,8 +30,11 @@ pub struct Config {
     #[serde(with = "humantime_serde", default = "default_idle_timeout")]
     pub idle_timeout: Duration,
 
-    /// argv for the password prompt, by default
-    /// `["sh", "-c", "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""]`.
+    /// argv for the password prompt. Required on Linux, where no program
+    /// that asks for a secret is on every desktop: an unset one is a config
+    /// error (`ConfigError::PasswordPromptRequired`). On macOS it defaults to
+    /// an `osascript` dialog with a hidden answer
+    /// (`prompt::default_password_prompt`), a program every Mac has.
     /// Swappable per decision #9 in the design doc — `pinentry-qt` is the
     /// long-term answer but fiddly, so this stays a plain argv rather than
     /// an enum.
@@ -449,11 +452,9 @@ fn default_clipboard_timeout() -> Duration {
 }
 
 fn default_password_prompt() -> Vec<String> {
-    vec![
-        "sh".to_string(),
-        "-c".to_string(),
-        "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\"".to_string(),
-    ]
+    // Empty is "unset" here; `load` refuses it, so no default is a config
+    // error rather than a program that doesn't exist.
+    crate::prompt::default_password_prompt().unwrap_or_default()
 }
 
 fn default_serve_logins() -> bool {
@@ -519,6 +520,11 @@ impl Config {
         })?;
         let config = config.expand_home(paths.home_dir.as_deref(), &path)?;
         config.validate(&path)?;
+        if config.password_prompt.is_empty() {
+            // On Linux there is no default; an empty one set by hand is no
+            // program on either OS.
+            return Err(ConfigError::PasswordPromptRequired { config: path });
+        }
         Ok(config)
     }
 
@@ -715,6 +721,11 @@ pub enum ConfigError {
         path: PathBuf,
         kind: TildeError,
     },
+    #[error(
+        "in {}: password_prompt is required: set it to a program that asks for the master password and prints it (config.example.toml has an example)",
+        config.display()
+    )]
+    PasswordPromptRequired { config: PathBuf },
     #[error(
         "in {}: ssh_agent.confirm_prompt is required once a database has serve_ssh_keys = true",
         config.display()
@@ -929,11 +940,7 @@ mod tests {
         assert_eq!(config.clipboard_timeout, Duration::from_secs(30));
         assert_eq!(
             config.password_prompt,
-            vec![
-                "sh",
-                "-c",
-                "exec fuzzel --dmenu --password --prompt \"$KPA_PROMPT_MESSAGE\""
-            ]
+            crate::prompt::default_password_prompt().unwrap_or_default()
         );
         assert!(config.databases.is_empty());
         assert_eq!(config.ssh_agent.socket, None);
@@ -1061,7 +1068,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "idle_timeout = \"10s\"\n[[database]]\nname = \"p\"\npath = \"/v.kdbx\"\n",
+            "password_prompt = [\"p\"]\nidle_timeout = \"10s\"\n[[database]]\nname = \"p\"\npath = \"/v.kdbx\"\n",
         )
         .expect("write");
 
@@ -1078,7 +1085,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("kpa")).expect("mkdir");
         std::fs::write(
             dir.path().join("kpa/config.toml"),
-            "[[database]]\nname = \"p\"\npath = \"~/v.kdbx\"\n",
+            "password_prompt = [\"p\"]\n[[database]]\nname = \"p\"\npath = \"~/v.kdbx\"\n",
         )
         .expect("write");
         let paths = Paths {
@@ -1097,6 +1104,24 @@ mod tests {
             Config::load(None, &Paths::default()),
             Err(ConfigError::NoDefaultPath)
         ));
+    }
+
+    /// A config with no password prompt program doesn't load: on Linux that is
+    /// an unset one, which has no default; the error names the setting and the
+    /// file.
+    #[test]
+    fn load_requires_a_password_prompt() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "password_prompt = []\n").expect("write");
+
+        let err = Config::load(Some(&path), &Paths::default())
+            .expect_err("an empty password_prompt should fail");
+
+        assert!(matches!(err, ConfigError::PasswordPromptRequired { .. }));
+        let message = err.to_string();
+        assert!(message.contains("password_prompt"), "{message}");
+        assert!(message.contains("config.toml"), "{message}");
     }
 
     /// Every failure names the file, so the daemon's startup error says

@@ -595,7 +595,8 @@ fn a_tilde_path_resolves_against_home() {
 /// has none) when `serve_ssh_keys`, or not at all.
 fn ssh_agent_config(socket: &Path, serve_ssh_keys: bool) -> String {
     format!(
-        "[ssh_agent]\n\
+        "password_prompt = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\n\
+         [ssh_agent]\n\
          socket = \"{socket}\"\n\
          confirm_prompt = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\n\
          [[database]]\n\

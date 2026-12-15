@@ -24,6 +24,7 @@
 //!   message, applied by [`Prompt::ask`], so callers pass plain text.
 
 mod data;
+mod default_secret;
 #[cfg(test)]
 mod fake;
 mod message;
@@ -46,6 +47,7 @@ use serde::{Deserialize, Serialize};
 use crate::cancel::CancelToken;
 
 pub use data::Question;
+pub use default_secret::default_password_prompt;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::MAX_PROMPT_MESSAGE_LEN;

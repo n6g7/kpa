@@ -29,6 +29,8 @@ let
       agentSocket;
   sshConfigAgentSocket = if agentSocket == null then "/run/user/%i/kpa/ssh-agent" else agentSocket;
 
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+
   # `pick.keyBinding` (`ctrl-s`, `alt-s`) in each shell's own spelling.
   # The option's type admits only those two shapes, so the match holds
   # whenever the key is set; nothing reads this while it is null.
@@ -97,6 +99,25 @@ in
             { name = "personal"; path = "/home/you/passwords.kdbx"; }
           ];
         }
+      '';
+    };
+
+    promptPath = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [
+        "${config.home.profileDirectory}/bin"
+        "/run/current-system/sw/bin"
+        "/usr/local/bin"
+        "/opt/homebrew/bin"
+      ];
+      defaultText = lib.literalExpression ''[ "''${config.home.profileDirectory}/bin" "/run/current-system/sw/bin" "/usr/local/bin" "/opt/homebrew/bin" ]'';
+      description = ''
+        On macOS, the directories, ahead of `/usr/bin:/bin:/usr/sbin:/sbin`,
+        that make up the launch agent's `PATH`, which is where a prompt
+        program named without a full path (`password_prompt`,
+        `confirm_prompt`) is found. launchd gives an agent nothing but those
+        four system directories and reads no shell profile. Linux's user
+        unit takes the session's environment, so this has no effect there.
       '';
     };
 
@@ -196,6 +217,11 @@ in
 
       xdg.configFile."kpa/config.toml".source = settingsFormat.generate "kpa-config.toml" cfg.settings;
 
+    })
+
+    # The service manager, one per OS: a systemd user unit on Linux, a
+    # launchd agent on macOS.
+    (lib.mkIf (cfg.enable && !isDarwin) {
       systemd.user.services.kpa = {
         Unit = {
           Description = "kpa, a read-only KeePass agent";
@@ -263,6 +289,43 @@ in
         };
         Install = {
           WantedBy = [ "default.target" ];
+        };
+      };
+    })
+
+    # docs/macos.md § 3: `kpa serve` as a plain foreground process, started
+    # at login and restarted if it dies.
+    #
+    # - `LimitLoadToSessionType = "Aqua"` runs it in the login session, where
+    #   the pasteboard, the menu bar and the prompts are.
+    # - `ProcessType = "Interactive"`: a person waits on its answers.
+    # - `RunAtLoad` starts it, locked, at login; `KeepAlive` restarts it.
+    # - kpa logs to stderr, one line per event, and launchd keeps no journal
+    #   of an agent's stderr, so it goes to `~/Library/Logs/kpa.log`.
+    # - `PATH` is `promptPath` and the system directories.
+    (lib.mkIf (cfg.enable && isDarwin) {
+      launchd.agents.kpa = {
+        enable = true;
+        config = {
+          Label = "kpa";
+          ProgramArguments = [
+            (lib.getExe cfg.package)
+            "serve"
+          ];
+          EnvironmentVariables.PATH = lib.concatStringsSep ":" (
+            cfg.promptPath
+            ++ [
+              "/usr/bin"
+              "/bin"
+              "/usr/sbin"
+              "/sbin"
+            ]
+          );
+          LimitLoadToSessionType = "Aqua";
+          ProcessType = "Interactive";
+          RunAtLoad = true;
+          KeepAlive = true;
+          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/kpa.log";
         };
       };
     })

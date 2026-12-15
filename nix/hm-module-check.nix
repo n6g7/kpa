@@ -13,7 +13,8 @@
 # attribute sets, and checks which files it links for each list of browsers.
 # Then checks what the package carries for them.
 #
-# Run it with `nix build .#checks.x86_64-linux.hm-module-browsers -L`.
+# Run it with `nix build .#checks.x86_64-linux.hm-module-browsers -L`, or
+# `.#checks.aarch64-darwin.hm-module-browsers`.
 let
   # The options of home-manager's and the system's that the module reads or
   # sets, with types that only collect what is defined.
@@ -24,6 +25,12 @@ let
         assertions = lib.mkOption {
           type = lib.types.listOf lib.types.unspecified;
           default = [ ];
+        };
+        home.homeDirectory = lib.mkOption { type = lib.types.str; };
+        home.profileDirectory = lib.mkOption { type = lib.types.str; };
+        launchd.agents = lib.mkOption {
+          type = lib.types.attrsOf lib.types.raw;
+          default = { };
         };
         home.packages = lib.mkOption {
           type = lib.types.listOf lib.types.package;
@@ -64,14 +71,31 @@ let
       };
     };
 
-  evaluate =
-    kpaSettings:
+  # The same `pkgs` for each platform the module writes a service for: it
+  # reads only the platform's flag, so the check runs on either build system.
+  onPlatform =
+    platform:
+    pkgs
+    // {
+      stdenv = pkgs.stdenv // {
+        hostPlatform = pkgs.stdenv.hostPlatform // {
+          isDarwin = platform == "darwin";
+          isLinux = platform == "linux";
+        };
+      };
+    };
+  darwinPkgs = onPlatform "darwin";
+
+  evaluateOn =
+    pkgs: kpaSettings:
     (lib.evalModules {
       modules = [
         stub
         homeManagerModule
         {
           _module.args.pkgs = pkgs;
+          home.homeDirectory = "/home/user";
+          home.profileDirectory = "/home/user/.nix-profile";
           services.kpa = {
             package = kpa;
           }
@@ -79,6 +103,7 @@ let
         }
       ];
     }).config;
+  evaluate = evaluateOn (onPlatform "linux");
 
   linked =
     config:
@@ -110,6 +135,7 @@ let
       "vivaldi"
     ];
   };
+  mac = evaluateOn darwinPkgs { enable = true; };
   withoutKpa = evaluate { browsers = [ "firefox" ]; };
 
   expect =
@@ -167,6 +193,32 @@ assert expect "the unit's file system"
     ProtectSystem = lib.mkDefault "strict";
     CacheDirectory = lib.mkDefault "kpa";
   };
+# On a Mac the module writes a launch agent where it writes a systemd unit
+# on Linux: in the login session, started at login, kept alive, logging to
+# `~/Library/Logs`, with a `PATH` for prompt programs.
+assert expect "no launch agent on Linux" (builtins.attrNames both.launchd.agents) [ ];
+assert expect "no systemd unit on a Mac" (builtins.attrNames mac.systemd.user.services) [ ];
+assert expect "the launch agent" (builtins.attrNames mac.launchd.agents) [ "kpa" ];
+assert expect "the launch agent's job" mac.launchd.agents.kpa.config {
+  Label = "kpa";
+  ProgramArguments = [
+    "${kpa}/bin/kpa"
+    "serve"
+  ];
+  EnvironmentVariables.PATH = "/home/user/.nix-profile/bin:/run/current-system/sw/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+  LimitLoadToSessionType = "Aqua";
+  ProcessType = "Interactive";
+  RunAtLoad = true;
+  KeepAlive = true;
+  StandardErrorPath = "/home/user/Library/Logs/kpa.log";
+};
+assert expect "the launch agent's PATH when set"
+  (evaluateOn darwinPkgs {
+    enable = true;
+    promptPath = [ "/opt/prompts/bin" ];
+  }).launchd.agents.kpa.config.EnvironmentVariables.PATH
+  "/opt/prompts/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+assert expect "the config file on a Mac" (linked mac).config [ "kpa/config.toml" ];
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
   false
   true
