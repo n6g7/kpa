@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/n6g7/kpa/compare/v0.6.0...v0.7.0) (2026-12-15)
+
+
+### Features
+
+* build and serve on macOS with no display session ([#238](https://github.com/n6g7/kpa/issues/238)) ([ec0010d](https://github.com/n6g7/kpa/commit/ec0010dbe0f20542420f3caf0425527ef6b8bb83))
+* lock with the Mac's screen, user switch and sleep ([#240](https://github.com/n6g7/kpa/issues/240)) ([eaea69d](https://github.com/n6g7/kpa/commit/eaea69de5373174effe4491fa2399f02b88e6f69))
+* prompt on macOS with osascript and run as a launch agent ([#241](https://github.com/n6g7/kpa/issues/241)) ([bf12079](https://github.com/n6g7/kpa/commit/bf12079a2f520b8f92fdece4f329281e6f3bd01e))
+
+
+### Bug Fixes
+
+* **prompt:** let a prompt program clean up before it is killed ([#246](https://github.com/n6g7/kpa/issues/246)) ([701f489](https://github.com/n6g7/kpa/commit/701f489b1a85339a8f7dbaaf0d359f033f3c2e21))
+
 ## [0.6.0](https://github.com/n6g7/kpa/compare/v0.5.0...v0.6.0) (2026-12-13)
 
 
