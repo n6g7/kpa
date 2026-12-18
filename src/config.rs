@@ -486,7 +486,6 @@ fn default_known_hosts() -> Vec<PathBuf> {
 }
 
 impl Config {
-    /// How long the SSH agent's confirm prompt may stay open:
     /// Whether approvals are answered by the device check: `device_check`
     /// if set, else whether the OS has one.
     pub fn device_check(&self) -> bool {
@@ -503,6 +502,7 @@ impl Config {
             && self.databases.iter().any(|db| db.serve_ssh_keys)
     }
 
+    /// How long the SSH agent's confirm prompt may stay open:
     /// `ssh_agent.confirm_prompt_timeout` if set, `password_prompt_timeout`
     /// otherwise.
     pub fn ssh_agent_confirm_prompt_timeout(&self) -> Duration {
@@ -609,8 +609,8 @@ impl Config {
     ///
     /// - `device_check` is set only where the OS has a device check;
     /// - `ssh_agent.confirm_prompt` is required once any database opts in
-    ///   with `serve_ssh_keys`, unless the device check answers, and `passkeys.confirm_prompt` once any does
-    ///   with `serve_passkeys`;
+    ///   with `serve_ssh_keys`, unless the device check answers, and
+    ///   `passkeys.confirm_prompt` once any does with `serve_passkeys`;
     /// - `ssh_agent.socket`, if set, is absolute, since a relative one
     ///   would bind against the daemon's working directory;
     /// - `ssh_agent.known_hosts` paths are absolute, for the same reason;
