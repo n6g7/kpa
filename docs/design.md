@@ -437,6 +437,20 @@ still being handed to the compositor, where the selection is set before the
 offer is returned. A lock doesn't wait for that thread, so a paste whose answer
 had already begun when the lock landed may finish.
 
+**On macOS** the clipboard is the general pasteboard (`src/clipboard/macos/`),
+which holds the bytes itself, so a paste is answered without asking kpa. A
+`copy` is written on the main thread, which the daemon's event loop runs, as
+text for this Mac only (no Universal Clipboard), with
+`org.nspasteboard.ConcealedType` and `org.nspasteboard.TransientType`, which
+clipboard managers skip a password by, `org.nspasteboard.source` and a marker
+type of kpa's own. kpa keeps the pasteboard's change count that write produced.
+At `clipboard_timeout`, or at a lock of the unlock the secret came from, it
+clears the pasteboard only while the count is still that one: a copy made since
+raised it and stays. macOS has no clear that checks the count itself, so a copy
+made between the check and the clear is lost. A daemon that dies leaves its
+copy on the pasteboard; at start kpa clears a pasteboard that carries its marker
+type with the two hiding ones, reading its types and never its content.
+
 ## The picker: `kpa pick`
 
 `kpa pick [QUERY...]` picks an entry in a terminal and copies one of its
