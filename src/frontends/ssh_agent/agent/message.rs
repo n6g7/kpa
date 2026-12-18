@@ -181,7 +181,10 @@ pub(super) fn approval(
 ) -> Question {
     let pieces = Pieces::new(served, purpose, destination, forwarding);
     let message = message(&format!("Approve use of {}", key(&pieces)), &pieces);
-    pieces.question(message)
+    // What a system dialog says it asks to allow, from the same pieces:
+    // `use key "github" to log in to git@github.com`.
+    let action = phrase(&format!("use {}", key(&pieces)), &pieces);
+    pieces.question(message).with_action(action)
 }
 
 /// The unlock prompt's question, about unlocking, which says what for:
@@ -209,10 +212,16 @@ fn key(pieces: &Pieces) -> String {
 }
 
 /// `lead`, then which host the request is forwarded through, then what the
-/// key is for and where, as a question. The hosts after the forwarding host
+/// key is for and where, as a question.
+fn message(lead: &str, pieces: &Pieces) -> String {
+    format!("{}?", phrase(lead, pieces))
+}
+
+/// `lead`, then which host the request is forwarded through, then what the
+/// key is for and where. The hosts after the forwarding host
 /// go where the room under the prompt's cap is left once the rest of the
 /// message is written, so they can't push the destination out.
-fn message(lead: &str, pieces: &Pieces) -> String {
+fn phrase(lead: &str, pieces: &Pieces) -> String {
     let (through, further) = match pieces.forwarding_chain.split_first() {
         Some((first, further)) => (on(Some(first)), further),
         None => (String::new(), &[][..]),
@@ -239,7 +248,7 @@ fn message(lead: &str, pieces: &Pieces) -> String {
     };
     let room = MAX_PROMPT_MESSAGE_LEN.saturating_sub(lead.len() + through.len() + what.len() + 1);
     let onward = onward(further, room);
-    format!("{lead}{through}{onward}{what}?")
+    format!("{lead}{through}{onward}{what}")
 }
 
 /// The host's name, else its host key's fingerprint.
@@ -458,6 +467,46 @@ mod tests {
             approved(&Purpose::Other, Some(&dest), None),
             format!("Approve use of key \"github\" on host key {fingerprint}?")
         );
+    }
+
+    /// The approval's action is the message's own words after `Approve`, as a
+    /// system dialog says it: it carries the same pieces, and the unlock has
+    /// none.
+    #[test]
+    fn an_approval_carries_its_action_in_the_words_of_its_message() {
+        let (dest, via) = (dest(), via());
+        let served = served("github");
+        let action = |purpose: &Purpose, dest: Option<&NamedHost>, via: &[NamedHost]| {
+            approval(&served, purpose, dest, via).action
+        };
+
+        assert_eq!(
+            action(
+                &login("git"),
+                host(Some(&dest), Some("github.com")).as_ref(),
+                &[]
+            )
+            .as_deref(),
+            Some("use key \"github\" to log in to git@github.com")
+        );
+        assert_eq!(
+            action(
+                &login("git"),
+                host(Some(&dest), Some("github.com")).as_ref(),
+                &chain(&[(via, Some("build-box"))])
+            )
+            .as_deref(),
+            Some("use key \"github\" on build-box to log in to git@github.com")
+        );
+        assert_eq!(
+            action(&sshsig("git"), None, &[]).as_deref(),
+            Some("use key \"github\" to sign for namespace \"git\"")
+        );
+        assert_eq!(
+            action(&Purpose::Other, None, &[]).as_deref(),
+            Some("use key \"github\"")
+        );
+        assert_eq!(unlock(&served, &login("git"), None, &[]).action, None);
     }
 
     /// The unlock question says what the key is for as the approval question

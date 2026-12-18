@@ -13,7 +13,9 @@
 //!   [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style external programs,
 //!   put it on screen;
 //!   [`SecretTerminal`] asks on a terminal a requester passed
-//!   (`docs/headless.md` § 4).
+//!   (`docs/headless.md` § 4); [`Checked`] answers an approval with the
+//!   device check (`device_check/`) where the OS has one and a program
+//!   otherwise.
 //! - [`PromptOutcome`]: how a prompt ended, generic over its answer;
 //!   [`ConfirmAnswer`] is a confirm prompt's, a choice prompt's is the index of
 //!   the line it picked, and [`Declined`] says how a
@@ -25,6 +27,7 @@
 
 mod data;
 mod default_secret;
+mod device_check;
 #[cfg(test)]
 mod fake;
 mod message;
@@ -48,6 +51,7 @@ use crate::cancel::CancelToken;
 
 pub use data::Question;
 pub use default_secret::default_password_prompt;
+pub use device_check::{Checked, SUPPORTED as DEVICE_CHECK_SUPPORTED};
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::MAX_PROMPT_MESSAGE_LEN;

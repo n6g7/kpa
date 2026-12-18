@@ -36,7 +36,7 @@ use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    self, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
+    self, Checked, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
 };
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
@@ -61,12 +61,24 @@ impl Backends {
         Backends {
             clipboard: clipboard::system_backend(),
             unlock_prompt: Arc::new(SecretProgram::new(config.password_prompt.clone())),
-            ssh_agent_prompt: Arc::new(ConfirmProgram::new(
-                config.ssh_agent.confirm_prompt.clone(),
+            ssh_agent_prompt: Arc::new(Checked::new(
+                config.device_check(),
+                program(&config.ssh_agent.confirm_prompt, ConfirmProgram::new),
+                "ssh_agent.confirm_prompt",
             )),
-            passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
+            passkey_prompt: Arc::new(Checked::new(
+                config.device_check(),
+                program(&config.passkeys.confirm_prompt, ChoiceProgram::new),
+                "passkeys.confirm_prompt",
+            )),
         }
     }
+}
+
+/// The prompt program `argv` runs, if it names one: an approval is answered
+/// by the device check where it can be, and by the program where it can't.
+fn program<P>(argv: &[String], new: fn(Vec<String>) -> P) -> Option<P> {
+    (!argv.is_empty()).then(|| new(argv.to_vec()))
 }
 
 /// Everything built, nothing running.
