@@ -31,7 +31,8 @@ are the dependency graph; there is no arrow between two front ends.
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn`, `paths` (the socket path's length), `spawn_gate` (the lock a received descriptor takes on macOS) |
 | `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler`, which can ask a `Departure` whether its requester has closed the connection | `authn`, `authz`, `socket` |
-| `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session` |
+| `main_thread` | macOS only: running a closure on the process's first thread, where AppKit's event loop runs, and waiting for its result | nothing |
+| `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session`, `main_thread` (macOS) |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths` |
@@ -119,6 +120,7 @@ src/
     auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
   prompt/        the askers, the prompt queue, the programs and outcomes
   clipboard/     the clipboard: `Backend`, `Offer`
+  main_thread/   macOS only: work run on AppKit's thread
   transport/     one line in, one answer out, per connection
   authn/  authz/ who is on the other end of a socket, and what they may do
   display_session.rs   DisplaySession, its writer and read-only handles

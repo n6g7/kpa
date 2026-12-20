@@ -3,7 +3,7 @@
 //! - [`pasteboard`] is one pasteboard: the write with its markers, the change
 //!   count guard on a clear, and the recognition of a copy left by an earlier
 //!   run.
-//! - [`main_thread`] hands a closure to AppKit's thread, the one the daemon's
+//! - [`crate::main_thread`] hands a closure to AppKit's thread, the one the daemon's
 //!   event loop runs on.
 //!
 //! The pasteboard holds the bytes, so a paste is answered without asking kpa,
@@ -14,7 +14,6 @@
 //! `is_live` doesn't turn false for that, and `end` then finds the count
 //! changed and leaves the pasteboard alone.
 
-mod main_thread;
 mod pasteboard;
 
 use std::sync::Arc;
@@ -65,7 +64,7 @@ impl Thread {
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, ClipboardError> {
         match self {
-            Thread::Main => main_thread::run(work)
+            Thread::Main => crate::main_thread::run(work)
                 .map_err(|_| ClipboardError("the main thread is not running".to_string())),
             #[cfg(test)]
             Thread::Caller => Ok(work()),
@@ -76,7 +75,7 @@ impl Thread {
 /// The general pasteboard, as the OS's own. A copy of kpa's left on it by an
 /// earlier run is cleared as soon as the event loop is up.
 pub fn backend() -> Box<dyn Backend> {
-    main_thread::run_later(|| {
+    crate::main_thread::run_later(|| {
         if Board::general().clear_stale() {
             log::info(format_args!("cleared a copy a previous run left"));
         }

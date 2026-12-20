@@ -1,6 +1,6 @@
 //! One `NSPasteboard`: what kpa writes to it, what it recognises there, and
 //! when it clears it. The general pasteboard in the daemon, a named one in the
-//! tests. Every call belongs on the main thread in the daemon (`main_thread`).
+//! tests. Every call belongs on the main thread in the daemon (`crate::main_thread`).
 
 use objc2::rc::Retained;
 #[cfg(test)]

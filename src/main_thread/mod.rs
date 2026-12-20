@@ -1,6 +1,7 @@
 //! Work AppKit expects on the process's first thread. That thread is
 //! `NSApplication`'s run loop (`daemon/macos.rs`), which drains the main
-//! dispatch queue; every other thread hands it a closure and waits.
+//! dispatch queue; every other thread hands it a closure and waits. The
+//! pasteboard (`clipboard`) and the menu bar item (`frontends::tray`) use it.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -15,16 +16,14 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// The main thread did not run the work in time. The work does not run later.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unavailable;
+pub struct Unavailable;
 
 /// Runs `work` on the main thread and returns what it returned. On the main
 /// thread itself it runs at once: waiting on the queue from there would never
 /// end. When the main thread doesn't answer within [`WAIT`], the work is
 /// abandoned: a closure the queue gets to later finds that and does nothing,
 /// and one already running is waited for, so `Err` always means nothing ran.
-pub(super) fn run<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, Unavailable> {
+pub fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, Unavailable> {
     if MainThreadMarker::new().is_some() {
         return Ok(work());
     }
@@ -48,6 +47,6 @@ pub(super) fn run<T: Send + 'static>(
 
 /// Queues `work` for the main thread and returns at once. It runs when the
 /// event loop starts, or never where there is none.
-pub(super) fn run_later(work: impl FnOnce() + Send + 'static) {
+pub fn run_later(work: impl FnOnce() + Send + 'static) {
     DispatchQueue::main().exec_async(work);
 }
