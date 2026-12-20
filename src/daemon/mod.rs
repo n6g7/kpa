@@ -34,8 +34,8 @@ use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
-    SecretAsker, SecretProgram,
+    Approval, ApprovalAsker, ApprovalProgram, Choice, ChoiceProgram, MenuAsker, Program,
+    PromptQueue, Question, SecretAsker, SecretProgram,
 };
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
@@ -111,21 +111,30 @@ pub fn build(
         backends.unlock,
         config.password_prompt_timeout,
     ));
-    let ssh_approval = ApprovalAsker::new(
+    // A kind with no program is left to the device check, where there is one.
+    let named = |argv: &[String]| (!argv.is_empty()).then(|| argv.to_vec());
+    let mut ssh_approval = ApprovalAsker::new(
         Arc::clone(&prompts),
-        Arc::new(ApprovalProgram::new(
-            config.ssh_agent.confirm_prompt.clone(),
-        )),
+        named(&config.ssh_agent.confirm_prompt)
+            .map(|argv| Arc::new(ApprovalProgram::new(argv)) as Arc<dyn Program<Approval>>),
         config.ssh_agent_confirm_prompt_timeout(),
     );
     // One program asks both the passkeys' approvals and their menus.
-    let menus = Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone()));
-    let passkeys = Arc::new(MenuAsker::new(
+    let menus =
+        named(&config.passkeys.confirm_prompt).map(|argv| Arc::new(ChoiceProgram::new(argv)));
+    let mut passkeys = MenuAsker::new(
         prompts,
-        menus.clone(),
-        menus,
+        menus
+            .clone()
+            .map(|menus| menus as Arc<dyn Program<Approval>>),
+        menus.map(|menus| menus as Arc<dyn Program<Choice>>),
         config.passkeys_confirm_prompt_timeout(),
-    ));
+    );
+    if config.device_check() {
+        ssh_approval = ssh_approval.with_device_check();
+        passkeys = passkeys.with_device_check();
+    }
+    let passkeys = Arc::new(passkeys);
     let os = imp::wire(observed, &databases, &display, &unlock);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),

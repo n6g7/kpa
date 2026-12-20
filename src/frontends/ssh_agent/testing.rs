@@ -234,7 +234,11 @@ impl Fixture {
                 Arc::new(unlocks.clone()),
                 Duration::from_secs(60),
             )),
-            ApprovalAsker::new(queue, Arc::new(confirms.clone()), Duration::from_secs(60)),
+            ApprovalAsker::new(
+                queue,
+                Some(Arc::new(confirms.clone())),
+                Duration::from_secs(60),
+            ),
             options.known_hosts,
         );
         Fixture {

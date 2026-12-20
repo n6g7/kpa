@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
+use super::device_check::{self, Checker};
 use super::surface::{Surface, pick};
 use super::{
     Approval, Choice, Decision, Program, PromptOutcome, PromptQueue, Question, SecretTerminal,
@@ -103,25 +104,38 @@ impl SecretAsker {
     }
 }
 
-/// Asks the user to allow or deny: the SSH agent's approvals.
+/// Asks the user to allow or deny: the SSH agent's approvals. Where the
+/// machine has a device check, and the asker is given it, an approval is
+/// answered by the check where one can be made, and by the program otherwise.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct ApprovalAsker {
     turns: Turns,
-    program: Arc<dyn Program<Approval>>,
+    device: Option<Box<dyn Checker>>,
+    program: Option<Arc<dyn Program<Approval>>>,
 }
 
 impl ApprovalAsker {
-    /// An asker whose approvals `program` shows, as [`SecretAsker::new`].
+    /// An asker whose approvals `program` shows, as [`SecretAsker::new`]. With
+    /// no program, an approval no check can be made for has no way to be asked
+    /// ([`PromptOutcome::Unavailable`]).
     pub fn new(
         queue: Arc<PromptQueue>,
-        program: Arc<dyn Program<Approval>>,
+        program: Option<Arc<dyn Program<Approval>>>,
         timeout: Duration,
     ) -> ApprovalAsker {
         ApprovalAsker {
             turns: Turns { queue, timeout },
+            device: None,
             program,
         }
+    }
+
+    /// This asker, answering with the machine's device check where it has one
+    /// and one can be made.
+    pub fn with_device_check(mut self) -> ApprovalAsker {
+        self.device = device_check::system();
+        self
     }
 
     /// Asks the user to allow or deny `approval`, ended as
@@ -133,35 +147,51 @@ impl ApprovalAsker {
     ) -> io::Result<PromptOutcome<Decision>> {
         let approval = approval.sanitized();
         self.turns.in_turn(cancel, true, |until| {
-            self.program.ask(&approval, until, cancel)
+            device_check::approve(
+                self.device.as_deref(),
+                self.program.as_deref(),
+                &approval,
+                until,
+                cancel,
+            )
         })
     }
 }
 
 /// Asks the user to allow or deny, or to pick one of several lines: the
-/// passkeys' approvals and menus.
+/// passkeys' approvals and menus. An approval is answered as an
+/// [`ApprovalAsker`]'s is; a choice is always the program's.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct MenuAsker {
     turns: Turns,
-    approvals: Arc<dyn Program<Approval>>,
-    choices: Arc<dyn Program<Choice>>,
+    device: Option<Box<dyn Checker>>,
+    approvals: Option<Arc<dyn Program<Approval>>>,
+    choices: Option<Arc<dyn Program<Choice>>>,
 }
 
 impl MenuAsker {
     /// An asker whose approvals `approvals` shows and whose choices `choices`
-    /// shows, as [`SecretAsker::new`].
+    /// shows, as [`ApprovalAsker::new`].
     pub fn new(
         queue: Arc<PromptQueue>,
-        approvals: Arc<dyn Program<Approval>>,
-        choices: Arc<dyn Program<Choice>>,
+        approvals: Option<Arc<dyn Program<Approval>>>,
+        choices: Option<Arc<dyn Program<Choice>>>,
         timeout: Duration,
     ) -> MenuAsker {
         MenuAsker {
             turns: Turns { queue, timeout },
+            device: None,
             approvals,
             choices,
         }
+    }
+
+    /// This asker, answering approvals with the machine's device check where
+    /// it has one and one can be made.
+    pub fn with_device_check(mut self) -> MenuAsker {
+        self.device = device_check::system();
+        self
     }
 
     /// Asks the user to allow or deny `approval`, ended as
@@ -173,7 +203,13 @@ impl MenuAsker {
     ) -> io::Result<PromptOutcome<Decision>> {
         let approval = approval.sanitized();
         self.turns.in_turn(cancel, true, |until| {
-            self.approvals.ask(&approval, until, cancel)
+            device_check::approve(
+                self.device.as_deref(),
+                self.approvals.as_deref(),
+                &approval,
+                until,
+                cancel,
+            )
         })
     }
 
@@ -185,9 +221,11 @@ impl MenuAsker {
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<usize>> {
         let choice = choice.sanitized();
-        self.turns.in_turn(cancel, true, |until| {
-            self.choices.ask(&choice, until, cancel)
-        })
+        self.turns
+            .in_turn(cancel, true, |until| match &self.choices {
+                Some(program) => program.ask(&choice, until, cancel),
+                None => Ok(PromptOutcome::Unavailable),
+            })
     }
 }
 
@@ -242,8 +280,8 @@ mod tests {
         choices.push(Step::new(PromptOutcome::Answer(1usize)));
         let asker = MenuAsker::new(
             Arc::new(PromptQueue::new()),
-            Arc::new(approvals.clone()),
-            Arc::new(choices.clone()),
+            Some(Arc::new(approvals.clone())),
+            Some(Arc::new(choices.clone())),
             Duration::from_secs(60),
         );
         let approval =
@@ -312,7 +350,7 @@ mod tests {
         );
         let other = ApprovalAsker::new(
             Arc::clone(&queue),
-            Arc::new(second.clone()),
+            Some(Arc::new(second.clone())),
             Duration::from_secs(60),
         );
         let source = CancelSource::new();
