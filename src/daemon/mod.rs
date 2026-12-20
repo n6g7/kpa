@@ -59,6 +59,12 @@ impl Backends {
     }
 }
 
+/// The prompt program that `argv` runs, built by `new`; `None` if `argv` is
+/// empty, which names no program.
+fn program<P>(argv: &[String], new: fn(Vec<String>) -> P) -> Option<Arc<P>> {
+    (!argv.is_empty()).then(|| Arc::new(new(argv.to_vec())))
+}
+
 /// Everything built, nothing running.
 pub struct Daemon {
     pub databases: Arc<Databases>,
@@ -111,21 +117,26 @@ pub fn build(
         backends.unlock,
         config.password_prompt_timeout,
     ));
-    let ssh_approval = ApprovalAsker::new(
+    // A kind whose `confirm_prompt` is empty has no program, and is left to the
+    // device check, where there is one.
+    let mut ssh_approval = ApprovalAsker::new(
         Arc::clone(&prompts),
-        Arc::new(ApprovalProgram::new(
-            config.ssh_agent.confirm_prompt.clone(),
-        )),
+        program(&config.ssh_agent.confirm_prompt, ApprovalProgram::new).map(|program| program as _),
         config.ssh_agent_confirm_prompt_timeout(),
     );
     // One program asks both the passkeys' approvals and their menus.
-    let menus = Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone()));
-    let passkeys = Arc::new(MenuAsker::new(
+    let menus = program(&config.passkeys.confirm_prompt, ChoiceProgram::new);
+    let mut passkeys = MenuAsker::new(
         prompts,
-        menus.clone(),
-        menus,
+        menus.clone().map(|menus| menus as _),
+        menus.map(|menus| menus as _),
         config.passkeys_confirm_prompt_timeout(),
-    ));
+    );
+    if config.device_check() {
+        ssh_approval = ssh_approval.with_device_check();
+        passkeys = passkeys.with_device_check();
+    }
+    let passkeys = Arc::new(passkeys);
     let os = imp::wire(observed, &databases, &display, &unlock);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),

@@ -598,8 +598,8 @@ mod tests {
         let _spawning = spawn_lock();
         let prompt = MenuAsker::new(
             Arc::new(PromptQueue::new()),
-            Arc::new(ChoiceProgram::new(sh("sed -n 2p"))),
-            Arc::new(ChoiceProgram::new(sh("sed -n 2p"))),
+            Some(Arc::new(ChoiceProgram::new(sh("sed -n 2p")))),
+            Some(Arc::new(ChoiceProgram::new(sh("sed -n 2p")))),
             Duration::from_secs(60),
         );
         let source = CancelSource::new();

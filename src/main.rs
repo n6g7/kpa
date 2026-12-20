@@ -408,17 +408,28 @@ fn run_serve(
         ),
     };
     let databases: Vec<&str> = config.databases.iter().map(|db| db.name.as_str()).collect();
-    log::intro(
-        "kpa starting up",
-        &[
-            ("Version", &format!("kpa {}", kpa::VERSION), Status::Plain),
-            ("Control socket", &control_row, control_status),
-            ("SSH agent socket", &agent_row, agent_status),
-            ("Browser socket", &browser_row, browser_status),
-            ("Databases", &databases.join(", "), Status::Plain),
-            ("Log level", level.name(), Status::Plain),
-        ],
-    );
+    let mut rows = vec![
+        ("Version", format!("kpa {}", kpa::VERSION), Status::Plain),
+        ("Control socket", control_row, control_status),
+        ("SSH agent socket", agent_row, agent_status),
+        ("Browser socket", browser_row, browser_status),
+        ("Databases", databases.join(", "), Status::Plain),
+        ("Log level", level.name().to_string(), Status::Plain),
+    ];
+    if config.ssh_approvals_rest_on_device_check() {
+        rows.push((
+            "Approvals",
+            "SSH signatures rest on Touch ID alone: ssh_agent.confirm_prompt is not set, \
+             so one is refused where no check can be made"
+                .to_string(),
+            Status::Off,
+        ));
+    }
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(label, value, status)| (*label, value.as_str(), *status))
+        .collect();
+    log::intro("kpa starting up", &rows);
     let agent = agent.map(|(_, listener)| listener);
     let browser = browser.map(|(_, listener)| listener);
     daemon::serve(config, paths, listener, agent, browser);

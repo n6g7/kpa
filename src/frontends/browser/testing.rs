@@ -198,8 +198,8 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
     let passkey_prompts = Scripted::new();
     let passkey_prompt = Arc::new(MenuAsker::new(
         queue,
-        Arc::new(passkey_prompts.clone()),
-        Arc::new(passkey_prompts.clone()),
+        Some(Arc::new(passkey_prompts.clone())),
+        Some(Arc::new(passkey_prompts.clone())),
         Duration::from_secs(60),
     ));
     Fixture {

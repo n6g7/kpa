@@ -665,6 +665,14 @@ waiting. The program that answers is the one trait the askers hold
 screen or on a terminal the requester passed, as the front end's gate and the
 request's preference say, and the terminal prompt doesn't wait in the queue.
 
+On macOS an approval is answered by the machine's own check of the user, Touch ID
+on the sheet the system draws, where one can be made, and by its program
+otherwise (`device_check`, on unless the config turns it off; a config error on
+Linux). A choice between accounts is always the program's, and an approval with
+neither a check nor a program is refused. `ssh_agent.confirm_prompt` is then
+optional, and `kpa serve` says at start that SSH approvals rest on the check
+alone.
+
 Both variables are in the program's environment, readable by processes of the
 same user; a wrapper that puts a piece into its own argv makes it visible to
 every user through `/proc/<pid>/cmdline` (threat model T-24).

@@ -29,6 +29,7 @@
 mod asker;
 mod data;
 mod default_secret;
+mod device_check;
 #[cfg(test)]
 mod fake;
 mod message;
@@ -50,6 +51,7 @@ use serde::{Deserialize, Serialize};
 pub use asker::{ApprovalAsker, MenuAsker, SecretAsker};
 pub use data::{Approval, Choice, Question};
 pub use default_secret::default_password_prompt;
+pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::MAX_PROMPT_MESSAGE_LEN;
