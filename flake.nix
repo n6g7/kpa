@@ -60,8 +60,8 @@
           {
             # `hm-module-browsers` evaluates the home-manager module for
             # `services.kpa.browsers` and checks what it links, and what the
-            # package carries for it, and its launch agent for a Mac
-            # (nix/hm-module-check.nix). It runs on Linux and macOS.
+            # package carries for it, its launch agents for a Mac and the
+            # SSH agent wiring on both OSes (nix/hm-module-check.nix). It runs on Linux and macOS.
             hm-module-browsers = pkgs.callPackage ./nix/hm-module-check.nix {
               kpa = self.packages.${system}.default;
               homeManagerModule = self.homeManagerModules.default;

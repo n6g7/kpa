@@ -56,18 +56,40 @@ let
           type = lib.types.attrsOf lib.types.raw;
           default = { };
         };
-        programs = lib.mkOption {
-          default = { };
-          type = lib.types.attrsOf (
-            lib.types.submodule {
-              freeformType = lib.types.attrsOf lib.types.anything;
-              options.enable = lib.mkOption {
-                type = lib.types.bool;
-                default = false;
-              };
-            }
-          );
-        };
+        programs =
+          let
+            lines = lib.mkOption {
+              type = lib.types.lines;
+              default = "";
+            };
+            shell = extra: {
+              options = {
+                enable = lib.mkOption {
+                  type = lib.types.bool;
+                  default = false;
+                };
+              }
+              // lib.genAttrs extra (_: lines);
+            };
+          in
+          {
+            ssh.settings = lib.mkOption {
+              type = lib.types.attrsOf lib.types.raw;
+              default = { };
+            };
+            bash = lib.mkOption {
+              type = lib.types.submodule (shell [ "profileExtra" ]);
+              default = { };
+            };
+            zsh = lib.mkOption {
+              type = lib.types.submodule (shell [ "profileExtra" ]);
+              default = { };
+            };
+            fish = lib.mkOption {
+              type = lib.types.submodule (shell [ "loginShellInit" ]);
+              default = { };
+            };
+          };
       };
     };
 
@@ -86,12 +108,13 @@ let
     };
   darwinPkgs = onPlatform "darwin";
 
-  evaluateOn =
-    pkgs: kpaSettings:
+  evaluateWith =
+    extra: pkgs: kpaSettings:
     (lib.evalModules {
       modules = [
         stub
         homeManagerModule
+        extra
         {
           _module.args.pkgs = pkgs;
           home.homeDirectory = "/home/user";
@@ -103,6 +126,7 @@ let
         }
       ];
     }).config;
+  evaluateOn = evaluateWith { };
   evaluate = evaluateOn (onPlatform "linux");
 
   linked =
@@ -145,6 +169,25 @@ let
       "brave"
       "vivaldi"
     ];
+  };
+  # The SSH agent wiring, with every shell the module writes for on.
+  allShells = {
+    programs.bash.enable = true;
+    programs.zsh.enable = true;
+    programs.fish.enable = true;
+  };
+  sshLinux = evaluateWith allShells (onPlatform "linux") {
+    enable = true;
+    sshAgent.enable = true;
+  };
+  sshMac = evaluateWith allShells darwinPkgs {
+    enable = true;
+    sshAgent.enable = true;
+  };
+  sshMacSocket = evaluateWith allShells darwinPkgs {
+    enable = true;
+    sshAgent.enable = true;
+    settings.ssh_agent.socket = "~/agent sock";
   };
   withoutKpa = evaluate { browsers = [ "firefox" ]; };
 
@@ -249,6 +292,64 @@ assert expect "the sources of a Mac's firefox and chrome"
   [
     "${kpa}/lib/mozilla/native-messaging-hosts/kpa.json"
     "${kpa}/etc/chromium/native-messaging-hosts/kpa.json"
+  ];
+# The SSH agent wiring names the OS's socket: the runtime directory on
+# Linux, `~/Library/Application Support` on a Mac, quoted in `ssh_config`
+# for its space. A Mac also gets a launch agent that sets the variable for
+# the apps started from the Dock, and no environment.d entry.
+assert expect "the ssh_config block on Linux" sshLinux.programs.ssh.settings.kpa-ssh-agent {
+  header = ''Match host * exec "test -z '$SSH_AUTH_SOCK' || ! ssh-add -l >/dev/null 2>&1"'';
+  IdentityAgent = ''"/run/user/%i/kpa/ssh-agent"'';
+};
+assert expect "the session variable on Linux" sshLinux.systemd.user.sessionVariables {
+  SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/kpa/ssh-agent";
+};
+assert expect "no SSH launch agent on Linux" (builtins.attrNames sshLinux.launchd.agents) [ ];
+assert expect "the zsh default on Linux" sshLinux.programs.zsh.profileExtra ''
+  if [ -z "$SSH_AUTH_SOCK" ]; then
+    export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/kpa/ssh-agent"
+  fi
+'';
+assert expect "the ssh_config block on a Mac" sshMac.programs.ssh.settings.kpa-ssh-agent {
+  header = ''Match host * exec "test -z '$SSH_AUTH_SOCK' || ! ssh-add -l >/dev/null 2>&1"'';
+  IdentityAgent = ''"~/Library/Application Support/kpa/ssh-agent"'';
+};
+assert expect "no environment.d entry on a Mac" sshMac.systemd.user.sessionVariables { };
+assert expect "the launch agents on a Mac" (builtins.attrNames sshMac.launchd.agents) [
+  "kpa"
+  "kpa-ssh-auth-sock"
+];
+assert expect "the launch agent that sets the Dock's variable"
+  sshMac.launchd.agents.kpa-ssh-auth-sock.config
+  {
+    Label = "kpa-ssh-auth-sock";
+    ProgramArguments = [
+      "/bin/launchctl"
+      "setenv"
+      "SSH_AUTH_SOCK"
+      "/home/user/Library/Application Support/kpa/ssh-agent"
+    ];
+    LimitLoadToSessionType = "Aqua";
+    RunAtLoad = true;
+  };
+assert expect "the zsh default on a Mac" sshMac.programs.zsh.profileExtra ''
+  if [ -z "$SSH_AUTH_SOCK" ] || case "$SSH_AUTH_SOCK" in */com.apple.launchd.*/Listeners) true ;; *) false ;; esac; then
+    export SSH_AUTH_SOCK="$HOME/Library/Application Support/kpa/ssh-agent"
+  fi
+'';
+assert expect "the fish default on a Mac" sshMac.programs.fish.loginShellInit ''
+  if not set -q SSH_AUTH_SOCK; or string match -q '*/com.apple.launchd.*/Listeners' -- $SSH_AUTH_SOCK
+      set -gx SSH_AUTH_SOCK "$HOME/Library/Application Support/kpa/ssh-agent"
+  end
+'';
+assert expect "a configured socket on a Mac"
+  [
+    sshMacSocket.programs.ssh.settings.kpa-ssh-agent.IdentityAgent
+    (builtins.elemAt sshMacSocket.launchd.agents.kpa-ssh-auth-sock.config.ProgramArguments 3)
+  ]
+  [
+    ''"~/agent sock"''
+    "/home/user/agent sock"
   ];
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
   false

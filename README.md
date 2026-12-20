@@ -58,6 +58,19 @@ sandboxed by default (`NoNewPrivileges`, a restricted syscall filter,
 is applied with `lib.mkDefault`, so it can be loosened per directive with
 `systemd.user.services.kpa.Service.<name> = lib.mkForce ...;`.
 
+On macOS the module runs `kpa serve` as a launch agent instead, started at
+login, logging to `~/Library/Logs/kpa.log`, and the Nix package's binaries
+are signed ad hoc with the hardened runtime (`codesign -d --verbose=2
+$(which kpa)` shows `runtime` among the flags). `services.kpa.promptPath`
+sets the `PATH` of the launch agent, which is where a prompt program named
+without a full path is found.
+
+`services.kpa.sshAgent.enable = true` makes kpa your SSH agent, on Linux and
+on macOS: the module points `ssh_config`, login shells and, for apps started
+from the Dock or the Finder, the session's environment at kpa's socket
+([`docs/ssh-agent.md`](./docs/ssh-agent.md) § 8). A forwarded agent still
+wins.
+
 The module also puts `kpa` on your `PATH`. `services.kpa.pick.keyBinding`
 binds a key to `kpa pick` in the zsh, bash and fish shells home-manager
 manages (null by default, so no key is bound):

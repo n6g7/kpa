@@ -1008,6 +1008,20 @@ The setup kpa replaces, on a typical NixOS desktop with a KeePass client:
      machine reached only from outside the desktop needs a user manager
      before anyone logs in graphically: either the remote session opens a
      logind session, or lingering is enabled.
+   - On macOS the module's wiring is the same three parts, with kpa's
+     socket at `~/Library/Application Support/kpa/ssh-agent`, quoted in
+     `ssh_config` for its space:
+     - The `ssh_config` block has the same test. Apple's own agent holds no
+       key unless the user adds one, so the test finds it empty and kpa
+       answers, and a forwarded agent that lists keys still wins.
+     - Login shells default `SSH_AUTH_SOCK` to kpa's socket where it is
+       unset or names the listener launchd opens for Apple's agent
+       (`/private/tmp/com.apple.launchd.*/Listeners`). A forwarded agent's
+       socket, set by `sshd`, is left alone.
+     - Apps started from the Dock or the Finder read no shell profile and
+       no environment.d. A second launch agent, `kpa-ssh-auth-sock`, runs
+       `launchctl setenv SSH_AUTH_SOCK` with kpa's socket at login, and
+       the apps started after it inherit the variable.
 5. **Narrow `ForwardAgent yes` to the hosts you work from.** A host that is
    only ever a destination, never a hop, gains nothing from forwarding,
    and its root can reach the forwarded socket.
