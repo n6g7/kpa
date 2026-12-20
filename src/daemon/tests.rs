@@ -9,6 +9,8 @@ use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::databases::testing::TestEntry;
 use crate::display_session::DisplaySession;
 use crate::frontends::control::proto::{CopyRequest, Op, Request, encode_request};
+use zeroize::Zeroizing;
+
 use crate::prompt::Scripted;
 
 /// Notes whether the clipboard offer was still live when it was told of
@@ -45,9 +47,7 @@ fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandl
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
         clipboard: Some(Box::new(backend)),
-        unlock_prompt: Arc::new(unlock_prompt),
-        ssh_agent_prompt: Arc::new(Scripted::<ConfirmAnswer>::new()),
-        passkey_prompt: Arc::new(Scripted::<usize>::new()),
+        unlock: Arc::new(unlock_prompt),
     };
     (backends, offers)
 }

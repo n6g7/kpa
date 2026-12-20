@@ -23,8 +23,6 @@ mod imp;
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
 
-use zeroize::Zeroizing;
-
 use crate::clipboard;
 use crate::config::Config;
 use crate::databases::{Databases, Observer};
@@ -36,23 +34,19 @@ use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    self, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
+    ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
+    SecretAsker, SecretProgram,
 };
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and how the unlock, SSH agent and passkey
-/// prompts ask on screen.
+/// What tests replace: the clipboard, and the program that asks for the
+/// master password.
 pub struct Backends {
     /// `None` where the OS has no clipboard kpa serves.
     pub clipboard: Option<Box<dyn clipboard::Backend>>,
-    pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
-    /// The SSH agent's confirm prompt, which answers `Allow` or `Deny`.
-    pub ssh_agent_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
-    /// The passkey approval prompt, whose answer is the index of the line the
-    /// user picked.
-    pub passkey_prompt: Arc<dyn prompt::Backend<usize>>,
+    pub unlock: Arc<dyn Program<Question>>,
 }
 
 impl Backends {
@@ -60,11 +54,7 @@ impl Backends {
     pub fn real(config: &Config) -> Backends {
         Backends {
             clipboard: clipboard::system_backend(),
-            unlock_prompt: Arc::new(SecretProgram::new(config.password_prompt.clone())),
-            ssh_agent_prompt: Arc::new(ConfirmProgram::new(
-                config.ssh_agent.confirm_prompt.clone(),
-            )),
-            passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
+            unlock: Arc::new(SecretProgram::new(config.password_prompt.clone())),
         }
     }
 }
@@ -116,32 +106,41 @@ pub fn build(
 
     // One prompt on screen at a time, whoever asks.
     let prompts = Arc::new(PromptQueue::new());
-    let screen_unlock = Arc::new(Prompt::new(
+    let unlock = Arc::new(SecretAsker::new(
         Arc::clone(&prompts),
-        Arc::clone(&backends.unlock_prompt),
+        backends.unlock,
         config.password_prompt_timeout,
     ));
-    let os = imp::wire(observed, &databases, &display, &screen_unlock);
+    let ssh_approval = ApprovalAsker::new(
+        Arc::clone(&prompts),
+        Arc::new(ApprovalProgram::new(
+            config.ssh_agent.confirm_prompt.clone(),
+        )),
+        config.ssh_agent_confirm_prompt_timeout(),
+    );
+    // One program asks both the passkeys' approvals and their menus.
+    let menus = Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone()));
+    let passkeys = Arc::new(MenuAsker::new(
+        prompts,
+        menus.clone(),
+        menus,
+        config.passkeys_confirm_prompt_timeout(),
+    ));
+    let os = imp::wire(observed, &databases, &display, &unlock);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
         Arc::clone(&approvals),
         copies,
-        Arc::clone(&prompts),
-        backends.unlock_prompt,
+        Arc::clone(&unlock),
         Arc::clone(&passkey_cache),
         &config,
-    ));
-    let passkey_prompt = Arc::new(Prompt::new(
-        Arc::clone(&prompts),
-        backends.passkey_prompt,
-        config.passkeys_confirm_prompt_timeout(),
     ));
     let browser = Arc::new(browser::Api::new(
         Arc::clone(&databases),
         display.clone(),
-        Arc::clone(&screen_unlock),
-        passkey_prompt,
+        Arc::clone(&unlock),
+        passkeys,
         passkey_cache,
         passkey_approvals,
     ));
@@ -150,12 +149,8 @@ pub fn build(
         ssh,
         approvals,
         display,
-        screen_unlock,
-        Prompt::new(
-            prompts,
-            backends.ssh_agent_prompt,
-            config.ssh_agent_confirm_prompt_timeout(),
-        ),
+        unlock,
+        ssh_approval,
         known_hosts,
     ));
     Daemon {

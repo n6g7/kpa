@@ -1,6 +1,6 @@
 //! What a prompt comes back with: [`PromptOutcome`], generic over the
-//! answer; [`ConfirmAnswer`], the answer a confirm prompt gives; and
-//! [`Declined`], how a confirm prompt ended when it didn't allow.
+//! answer; [`Decision`], the answer an approval gives; and [`Declined`], how an
+//! approval ended when it didn't allow.
 
 use std::io;
 
@@ -20,6 +20,9 @@ pub enum PromptOutcome<T = Zeroizing<String>> {
     /// ended the prompt. It was killed, or, if it was still queued, never
     /// shown at all.
     Interrupted,
+    /// There is no way to ask: no prompt program is set, and the machine
+    /// can't make a check of the user either.
+    Unavailable,
     Answer(T),
 }
 
@@ -53,6 +56,7 @@ impl<T> PromptOutcome<T> {
             PromptOutcome::Cancelled => Err(Declined::Cancelled),
             PromptOutcome::TimedOut => Err(Declined::TimedOut),
             PromptOutcome::Interrupted => Err(Declined::Interrupted),
+            PromptOutcome::Unavailable => Err(Declined::Unavailable),
         }
     }
 
@@ -69,6 +73,7 @@ impl<T> PromptOutcome<T> {
             PromptOutcome::Cancelled => PromptOutcome::Cancelled,
             PromptOutcome::TimedOut => PromptOutcome::TimedOut,
             PromptOutcome::Interrupted => PromptOutcome::Interrupted,
+            PromptOutcome::Unavailable => PromptOutcome::Unavailable,
             PromptOutcome::Answer(answer) => {
                 f(answer).map_or(PromptOutcome::Cancelled, PromptOutcome::Answer)
             }
@@ -85,15 +90,18 @@ impl<T> std::fmt::Debug for PromptOutcome<T> {
             PromptOutcome::Cancelled => write!(f, "Cancelled"),
             PromptOutcome::TimedOut => write!(f, "TimedOut"),
             PromptOutcome::Interrupted => write!(f, "Interrupted"),
+            PromptOutcome::Unavailable => write!(f, "Unavailable"),
             PromptOutcome::Answer(_) => write!(f, "Answer(_)"),
         }
     }
 }
 
-/// The answer to a confirm prompt.
+/// The answer to an approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfirmAnswer {
+pub enum Decision {
     Allow,
+    /// The second way out an [`Approval`](super::Approval) offered, if it did.
+    Another,
     Deny,
 }
 
@@ -108,14 +116,18 @@ pub enum Declined {
     TimedOut,
     #[error("interrupted by a lock")]
     Interrupted,
+    #[error("no way to ask")]
+    Unavailable,
 }
 
-impl PromptOutcome<ConfirmAnswer> {
-    /// `Ok` for an `Allow`, and how the prompt declined otherwise.
+impl PromptOutcome<Decision> {
+    /// `Ok` for an `Allow`, and how the prompt declined otherwise. An approval
+    /// that offers a second way out is read by its caller, so here that way
+    /// is a deny.
     pub fn allowed(self) -> Result<(), Declined> {
         match self.answered()? {
-            ConfirmAnswer::Allow => Ok(()),
-            ConfirmAnswer::Deny => Err(Declined::Denied),
+            Decision::Allow => Ok(()),
+            Decision::Another | Decision::Deny => Err(Declined::Denied),
         }
     }
 }
@@ -172,6 +184,7 @@ mod tests {
             (PromptOutcome::<u8>::Cancelled, Declined::Cancelled),
             (PromptOutcome::TimedOut, Declined::TimedOut),
             (PromptOutcome::Interrupted, Declined::Interrupted),
+            (PromptOutcome::Unavailable, Declined::Unavailable),
         ] {
             assert_eq!(outcome.answered(), Err(declined));
         }
@@ -179,15 +192,14 @@ mod tests {
 
     #[test]
     fn only_an_allow_is_allowed() {
-        assert_eq!(
-            PromptOutcome::Answer(ConfirmAnswer::Allow).allowed(),
-            Ok(())
-        );
+        assert_eq!(PromptOutcome::Answer(Decision::Allow).allowed(), Ok(()));
         for (outcome, declined) in [
-            (PromptOutcome::Answer(ConfirmAnswer::Deny), Declined::Denied),
+            (PromptOutcome::Answer(Decision::Deny), Declined::Denied),
+            (PromptOutcome::Answer(Decision::Another), Declined::Denied),
             (PromptOutcome::Cancelled, Declined::Cancelled),
             (PromptOutcome::TimedOut, Declined::TimedOut),
             (PromptOutcome::Interrupted, Declined::Interrupted),
+            (PromptOutcome::Unavailable, Declined::Unavailable),
         ] {
             assert_eq!(outcome.allowed(), Err(declined));
         }

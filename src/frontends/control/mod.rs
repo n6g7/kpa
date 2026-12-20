@@ -19,8 +19,6 @@ mod unlock;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use zeroize::Zeroizing;
-
 use self::proto::{
     DatabaseStatus, ListRequest, ListResponse, LockError, LockRequest, Op, ReadError, Request,
     Response, SshApproveError, SshApproveRequest, SshKeysReport, SshKeysRequest, StatusResponse,
@@ -34,7 +32,7 @@ use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
-use crate::prompt::{self, PromptQueue};
+use crate::prompt::SecretAsker;
 use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
 
@@ -46,10 +44,8 @@ pub struct Api {
     display: DisplayHandle,
     approvals: Arc<Approvals>,
     copies: Arc<CopyState>,
-    /// The daemon's one prompt queue, so only one prompt is on screen.
-    prompts: Arc<PromptQueue>,
-    /// How the unlock prompt asks on screen.
-    screen_unlock: Arc<dyn prompt::Backend<Zeroizing<String>>>,
+    /// How the unlock prompt asks, on screen or on a terminal.
+    unlock: Arc<SecretAsker>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
     password_prompt_timeout: Duration,
@@ -66,8 +62,7 @@ impl Api {
         display: DisplayHandle,
         approvals: Arc<Approvals>,
         copies: Arc<CopyState>,
-        prompts: Arc<PromptQueue>,
-        screen_unlock: Arc<dyn prompt::Backend<Zeroizing<String>>>,
+        unlock: Arc<SecretAsker>,
         passkey_cache: Arc<HashCache>,
         config: &Config,
     ) -> Api {
@@ -76,8 +71,7 @@ impl Api {
             display,
             approvals,
             copies,
-            prompts,
-            screen_unlock,
+            unlock,
             passkey_cache,
             password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,

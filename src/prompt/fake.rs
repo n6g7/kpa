@@ -1,15 +1,19 @@
-//! [`Scripted`], a [`Backend`] for tests: each prompt it is shown takes the
-//! next [`Step`] a test queued, records its message and answers as the step
-//! says, without running a program. A step's hooks run on the prompting
-//! thread, so a test can lock while a prompt is up, or once its answer is
-//! in, without threads or timing.
+//! [`Scripted`], a [`Program`] for tests: each prompt it is shown takes the
+//! next [`Step`] a test queued, records what it was asked and answers as the
+//! step says, without running a program. A `Scripted<Zeroizing<String>>`
+//! answers secrets, a `Scripted<Decision>` approvals, and a `Scripted<usize>`
+//! choices, and approvals too, by the line it picks. A step's hooks run on the
+//! prompting thread, so a test can lock while a prompt is up, or once its
+//! answer is in, without threads or timing.
 
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use super::{Backend, ConfirmAnswer, PromptOutcome, Question};
+use zeroize::Zeroizing;
+
+use super::{Approval, Choice, Decision, Program, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -57,20 +61,52 @@ impl<T> Step<T> {
     }
 }
 
-impl Step<ConfirmAnswer> {
-    /// A confirm prompt answered `Allow`.
-    pub(crate) fn allow() -> Step<ConfirmAnswer> {
-        Step::new(PromptOutcome::Answer(ConfirmAnswer::Allow))
+impl Step<Decision> {
+    /// An approval answered `Allow`.
+    pub(crate) fn allow() -> Step<Decision> {
+        Step::new(PromptOutcome::Answer(Decision::Allow))
     }
 }
 
-/// Clones share one script: hand one to a [`Prompt`](super::Prompt) and
-/// keep one to drive it.
+/// What a [`Scripted`] was asked.
+#[derive(Clone)]
+struct Shown {
+    question: Question,
+    approval: Option<Approval>,
+    choice: Option<Choice>,
+}
+
+impl Shown {
+    fn question(question: &Question) -> Shown {
+        Shown {
+            question: question.clone(),
+            approval: None,
+            choice: None,
+        }
+    }
+
+    fn approval(approval: &Approval) -> Shown {
+        Shown {
+            approval: Some(approval.clone()),
+            ..Shown::question(&approval.question)
+        }
+    }
+
+    fn choice(choice: &Choice) -> Shown {
+        Shown {
+            choice: Some(choice.clone()),
+            ..Shown::question(&choice.question)
+        }
+    }
+}
+
+/// Clones share one script: hand one to an [`Asker`](super::Asker) and keep
+/// one to drive it.
 pub(crate) struct Scripted<T>(Arc<Script<T>>);
 
 struct Script<T> {
     steps: Mutex<VecDeque<Step<T>>>,
-    shown: Mutex<Vec<Question>>,
+    shown: Mutex<Vec<Shown>>,
 }
 
 impl<T> Clone for Scripted<T> {
@@ -103,29 +139,63 @@ impl<T> Scripted<T> {
 
     /// Every question shown so far, in order.
     pub(crate) fn shown_questions(&self) -> Vec<Question> {
-        self.0.shown.lock().expect("shown").clone()
+        self.0
+            .shown
+            .lock()
+            .expect("shown")
+            .iter()
+            .map(|shown| shown.question.clone())
+            .collect()
     }
-}
 
-impl<T: Send> Backend<T> for Scripted<T> {
-    fn is_queued(&self) -> bool {
-        true
+    /// Every approval shown so far, in order.
+    pub(crate) fn shown_approvals(&self) -> Vec<Approval> {
+        self.0
+            .shown
+            .lock()
+            .expect("shown")
+            .iter()
+            .filter_map(|shown| shown.approval.clone())
+            .collect()
     }
 
-    fn show(
-        &self,
-        question: &Question,
-        _deadline: Option<Instant>,
-        cancel: &CancelToken,
-    ) -> io::Result<PromptOutcome<T>> {
+    /// The lines of every approval and choice shown so far, in order.
+    pub(crate) fn shown_lines(&self) -> Vec<Vec<String>> {
+        self.0
+            .shown
+            .lock()
+            .expect("shown")
+            .iter()
+            .filter_map(|shown| match (&shown.approval, &shown.choice) {
+                (Some(approval), _) => Some(approval.lines()),
+                (_, Some(choice)) => Some(choice.lines.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every choice shown so far, in order.
+    pub(crate) fn shown_choices(&self) -> Vec<Choice> {
+        self.0
+            .shown
+            .lock()
+            .expect("shown")
+            .iter()
+            .filter_map(|shown| shown.choice.clone())
+            .collect()
+    }
+
+    /// Takes the next step for a prompt about `shown`, as a real screen
+    /// answers.
+    fn next(&self, shown: Shown, cancel: &CancelToken) -> io::Result<PromptOutcome<T>> {
         let step = self
             .0
             .steps
             .lock()
             .expect("steps")
             .pop_front()
-            .unwrap_or_else(|| panic!("a prompt nobody scripted: {:?}", question.message));
-        self.0.shown.lock().expect("shown").push(question.clone());
+            .unwrap_or_else(|| panic!("a prompt nobody scripted: {:?}", shown.question.message));
+        self.0.shown.lock().expect("shown").push(shown);
         if let Some(while_up) = step.while_up {
             while_up();
         }
@@ -137,5 +207,54 @@ impl<T: Send> Backend<T> for Scripted<T> {
             then();
         }
         step.reply
+    }
+}
+
+impl Program<Question> for Scripted<Zeroizing<String>> {
+    fn ask(
+        &self,
+        question: &Question,
+        _until: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> io::Result<PromptOutcome<Zeroizing<String>>> {
+        self.next(Shown::question(question), cancel)
+    }
+}
+
+impl Program<Approval> for Scripted<Decision> {
+    fn ask(
+        &self,
+        approval: &Approval,
+        _until: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> io::Result<PromptOutcome<Decision>> {
+        self.next(Shown::approval(approval), cancel)
+    }
+}
+
+impl Program<Choice> for Scripted<usize> {
+    fn ask(
+        &self,
+        choice: &Choice,
+        _until: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> io::Result<PromptOutcome<usize>> {
+        self.next(Shown::choice(choice), cancel)
+    }
+}
+
+/// Answers an approval by the line it picks among the approval's lines, as a
+/// prompt program does.
+impl Program<Approval> for Scripted<usize> {
+    fn ask(
+        &self,
+        approval: &Approval,
+        _until: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> io::Result<PromptOutcome<Decision>> {
+        let outcome = self.next(Shown::approval(approval), cancel)?;
+        // A line past the last is none of those offered: the user picked
+        // nothing kpa can act on, as a prompt program that prints another.
+        Ok(outcome.and_then(|line| approval.decision_of(line)))
     }
 }

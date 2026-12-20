@@ -1,6 +1,8 @@
 //! What a prompt asks: [`Question`], its one-line message and the data behind
-//! it. A prompt program gets the message in `KPA_PROMPT_MESSAGE` and the data
-//! as JSON in `KPA_PROMPT_DATA` (`docs/design.md`, "Configuration and
+//! it, and the two kinds of question that add to it: an [`Approval`], which
+//! the user allows or denies, and a [`Choice`], which picks one of several
+//! lines. A prompt program gets the message in `KPA_PROMPT_MESSAGE` and the
+//! data as JSON in `KPA_PROMPT_DATA` (`docs/design.md`, "Configuration and
 //! logging").
 //!
 //! The data holds the pieces the message is made of, so a program that wants
@@ -12,34 +14,24 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use super::Decision;
 use super::message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 use crate::output::escape_one_line;
 
+/// The first line of an approval, as a prompt program is offered it.
+pub(super) const ALLOW: &str = "Allow";
+/// The last line of an approval.
+pub(super) const DENY: &str = "Deny";
+
 /// A prompt's message, shown to the user in one line, and the data behind
-/// it. A backend that doesn't draw the message itself shows the action
-/// instead.
+/// it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
-    /// Plain text. [`Prompt::ask`](super::Prompt::ask) sanitizes it before
-    /// anything shows it.
+    /// Plain text. The askers sanitize it before anything shows it.
     pub message: String,
-    /// What the user is asked to allow, in the form a system dialog says it
-    /// (`kpa is trying to use key "github" to log in to git@github.com`), for
-    /// a backend that shows the system's own and not a program's. `None` for
-    /// a question that has no such form; the program backends ignore it.
-    /// [`Prompt::ask`](super::Prompt::ask) sanitizes it as it does the
-    /// message.
-    pub action: Option<String>,
-    /// The lines a prompt that picks among several is offered, in order. Empty
-    /// for a prompt that asks for text. [`Prompt::ask`](super::Prompt::ask)
-    /// sanitizes each as it does the message and makes them distinct, and the
-    /// answer of a prompt that picks is the index of the line chosen. Every
-    /// line is written to the program before it answers, so the asker keeps
-    /// their number small.
-    pub choices: Vec<String>,
-    /// Named values, JSON ones. [`Prompt::ask`](super::Prompt::ask) escapes
-    /// every string in them, nested ones too; the asker cuts each to its
-    /// budget. A prompt program's backend adds `v` to what is here.
+    /// Named values, JSON ones. The askers escape every string
+    /// in them, nested ones too; the asker cuts each to its budget. A prompt
+    /// program's backend adds `v` to what is here.
     pub data: Map<String, Value>,
 }
 
@@ -48,8 +40,6 @@ impl Question {
     pub fn new(message: impl Into<String>) -> Question {
         Question {
             message: message.into(),
-            action: None,
-            choices: Vec::new(),
             data: Map::new(),
         }
     }
@@ -60,32 +50,121 @@ impl Question {
         self
     }
 
-    /// This question with `action` as what a system dialog says it is asking
-    /// to allow.
-    pub fn with_action(mut self, action: impl Into<String>) -> Question {
-        self.action = Some(action.into());
-        self
-    }
-
-    /// This question offering `lines`, in this order, to pick among.
-    pub fn with_choices(mut self, lines: impl IntoIterator<Item = impl Into<String>>) -> Question {
-        self.choices = lines.into_iter().map(Into::into).collect();
-        self
-    }
-
-    /// This question, made safe to display: its message is sanitized, every
-    /// string in its data escaped the same way, and its lines sanitized and
-    /// made distinct.
+    /// This question, made safe to display: its message is sanitized and
+    /// every string in its data escaped the same way.
     pub(super) fn sanitized(&self) -> Question {
         Question {
             message: sanitize_message(&self.message),
-            action: self.action.as_deref().map(sanitize_message),
-            choices: distinct_lines(&self.choices),
             data: self
                 .data
                 .iter()
                 .map(|(field, value)| (field.clone(), escaped(value)))
                 .collect(),
+        }
+    }
+}
+
+/// A question the user allows or denies: an SSH signature, a passkey sign-in
+/// with one account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Approval {
+    pub question: Question,
+    /// What the user is asked to allow, as the words a system dialog puts after
+    /// the program's name: `use key "github" to log in to git@github.com`.
+    /// It is a second text beside the question's message, made from the same
+    /// pieces, because the message is what a prompt program shows
+    /// (`KPA_PROMPT_MESSAGE`, a contract of its own) and a system dialog's
+    /// sentence is built around this phrase. The askers sanitize it as they do
+    /// the message.
+    pub reason: String,
+    /// The title of a second way out besides `Allow` and `Deny`, as `Use
+    /// another authenticator`, which answers [`Decision::Another`]. `None`
+    /// offers no such way.
+    pub another: Option<String>,
+}
+
+impl Approval {
+    /// An approval of `reason`, asked as `question`, with no second way out.
+    pub fn new(question: Question, reason: impl Into<String>) -> Approval {
+        Approval {
+            question,
+            reason: reason.into(),
+            another: None,
+        }
+    }
+
+    /// This approval offering `title` as a second way out.
+    pub fn with_another(mut self, title: impl Into<String>) -> Approval {
+        self.another = Some(title.into());
+        self
+    }
+
+    /// The ways out, in the order they are offered, each as the line a prompt
+    /// program shows and what it means: `Allow`, the second way out if there
+    /// is one, and `Deny`. The lines and their meanings come from this one
+    /// table, so what is shown and how an answer is read can't drift apart.
+    pub fn options(&self) -> Vec<(String, Decision)> {
+        std::iter::once((ALLOW.to_string(), Decision::Allow))
+            .chain(self.another.clone().map(|title| (title, Decision::Another)))
+            .chain(std::iter::once((DENY.to_string(), Decision::Deny)))
+            .collect()
+    }
+
+    /// The lines a prompt program is offered, in order.
+    pub fn lines(&self) -> Vec<String> {
+        self.options().into_iter().map(|(line, _)| line).collect()
+    }
+
+    /// What picking line `line` of [`lines`](Self::lines) means, or `None` for
+    /// a line that is not one of them.
+    pub fn decision_of(&self, line: usize) -> Option<Decision> {
+        self.options().get(line).map(|(_, decision)| *decision)
+    }
+
+    /// The line of [`lines`](Self::lines) that means `decision`, if there is
+    /// one.
+    pub fn line_of(&self, decision: Decision) -> Option<usize> {
+        self.options()
+            .iter()
+            .position(|(_, meant)| *meant == decision)
+    }
+
+    /// This approval, made safe to display.
+    pub(super) fn sanitized(&self) -> Approval {
+        Approval {
+            question: self.question.sanitized(),
+            reason: sanitize_message(&self.reason),
+            another: self.another.as_deref().map(sanitize_message),
+        }
+    }
+}
+
+/// A question that picks one of several lines: the passkey sign-in's menu of
+/// accounts and locked databases. Its answer is the index of the line chosen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub question: Question,
+    /// The lines offered, in order. The askers sanitize each as
+    /// it does the message and makes them distinct. Every line is written to
+    /// the program before it answers, so the asker keeps their number small.
+    pub lines: Vec<String>,
+}
+
+impl Choice {
+    /// `question` offering `lines`, in this order, to pick among.
+    pub fn new(question: Question, lines: impl IntoIterator<Item = impl Into<String>>) -> Choice {
+        Choice {
+            question,
+            lines: lines.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// This choice, made safe to display: its question sanitized and its
+    /// lines sanitized and made distinct.
+    pub(super) fn sanitized(&self) -> Choice {
+        Choice {
+            question: self.question.sanitized(),
+            lines: distinct_lines(&self.lines),
         }
     }
 }
@@ -134,35 +213,55 @@ mod tests {
 
     use super::*;
 
+    /// A choice offering `lines`.
+    fn lines<S: Into<String>>(lines: impl IntoIterator<Item = S>) -> Choice {
+        Choice::new(Question::new("Pick"), lines)
+    }
+
     #[test]
     fn a_question_carries_its_fields() {
         let question = Question::new("Pick one")
             .with("count", 2)
             .with("choices", json!(["a", "b"]))
-            .with("title", "Work")
-            .with_choices(["a", "b"]);
+            .with("title", "Work");
 
         assert_eq!(question.message, "Pick one");
-        assert_eq!(question.choices, ["a", "b"]);
         assert_eq!(
             Value::Object(question.data),
             json!({"count": 2, "choices": ["a", "b"], "title": "Work"})
         );
-        assert!(Question::new("Unlock personal").choices.is_empty());
     }
 
-    /// The action is sanitized as the message is, and a question has none
-    /// unless it is given one.
+    /// The reason and the second way out are sanitized as the message is.
     #[test]
-    fn an_action_is_sanitized_like_the_message() {
-        assert_eq!(Question::new("Unlock personal").action, None);
-        assert_eq!(Question::new("Unlock personal").sanitized().action, None);
+    fn an_approval_is_sanitized_like_the_message() {
+        let approval = Approval::new(Question::new("Allow?"), "use key \u{202e}evil\nnow")
+            .with_another("Use\u{202e} another");
 
-        let question = Question::new("Allow?").with_action("use key \u{202e}evil\nnow");
+        let safe = approval.sanitized();
 
+        assert_eq!(safe.reason, "use key \\u202eevil\\u000anow");
+        assert_eq!(safe.another.as_deref(), Some("Use\\u202e another"));
         assert_eq!(
-            question.sanitized().action.as_deref(),
-            Some("use key \\u202eevil\\u000anow")
+            Approval::new(Question::new("x"), "y").sanitized().another,
+            None
+        );
+    }
+
+    /// An approval's lines are `Allow`, its second way out if it has one, and
+    /// `Deny`.
+    #[test]
+    fn an_approvals_lines_are_allow_the_second_way_out_and_deny() {
+        let approval = Approval::new(Question::new("Allow?"), "do it");
+
+        assert_eq!(approval.lines(), ["Allow", "Deny"]);
+        assert_eq!(approval.decision_of(0), Some(Decision::Allow));
+        assert_eq!(approval.decision_of(1), Some(Decision::Deny));
+        assert_eq!(approval.decision_of(2), None);
+        assert_eq!(approval.line_of(Decision::Another), None);
+        assert_eq!(
+            approval.with_another("Use another authenticator").lines(),
+            ["Allow", "Use another authenticator", "Deny"]
         );
     }
 
@@ -193,21 +292,20 @@ mod tests {
     #[test]
     fn sanitizing_escapes_and_caps_every_line() {
         let long = "a".repeat(MAX_PROMPT_MESSAGE_LEN + 10);
-        let question =
-            Question::new("Pick").with_choices(["al\u{202e}ice\n[p]", "Deny", long.as_str()]);
+        let choice = lines(["al\u{202e}ice\n[p]", "Deny", long.as_str()]);
 
-        let safe = question.sanitized();
+        let safe = choice.sanitized();
 
-        assert_eq!(safe.choices[0], "al\\u202eice\\u000a[p]");
-        assert_eq!(safe.choices[1], "Deny");
-        assert_eq!(safe.choices[2], "a".repeat(MAX_PROMPT_MESSAGE_LEN));
+        assert_eq!(safe.lines[0], "al\\u202eice\\u000a[p]");
+        assert_eq!(safe.lines[1], "Deny");
+        assert_eq!(safe.lines[2], "a".repeat(MAX_PROMPT_MESSAGE_LEN));
     }
 
     /// Lines that are equal are numbered from the second on, so each line
     /// that is shown is one answer.
     #[test]
     fn lines_that_are_equal_are_numbered() {
-        let question = Question::new("Pick").with_choices([
+        let question = lines([
             "alice [personal]",
             "bob [personal]",
             "alice [personal]",
@@ -216,7 +314,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            question.sanitized().choices,
+            question.sanitized().lines,
             [
                 "alice [personal]",
                 "bob [personal]",
@@ -232,7 +330,7 @@ mod tests {
     /// equal.
     #[test]
     fn numbering_never_makes_two_lines_alike() {
-        let question = Question::new("Pick").with_choices([
+        let question = lines([
             "a",
             "a (2)",
             "a",
@@ -242,7 +340,7 @@ mod tests {
             "x\\u200b",
         ]);
 
-        let lines = question.sanitized().choices;
+        let lines = question.sanitized().lines;
 
         assert_eq!(lines.len(), 7);
         let distinct: HashSet<_> = lines.iter().collect();
@@ -258,9 +356,9 @@ mod tests {
         let first = format!("{prefix}\u{202e}1");
         let second = format!("{prefix}\u{202e}2");
         let third = format!("{}\u{e9}\u{e9}", "b".repeat(MAX_PROMPT_MESSAGE_LEN - 1));
-        let question = Question::new("Pick").with_choices([&first, &second, &third, &third]);
+        let question = lines([&first, &second, &third, &third]);
 
-        let lines = question.sanitized().choices;
+        let lines = question.sanitized().lines;
 
         assert_eq!(lines[0], prefix, "the escape didn't fit");
         assert_eq!(

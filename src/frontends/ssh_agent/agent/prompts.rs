@@ -19,7 +19,7 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure};
-use crate::prompt::Declined;
+use crate::prompt::{Declined, Surfaces};
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 
@@ -125,14 +125,14 @@ impl Agent {
     /// approval is for, which ends when the unlock `asked` was found lacking
     /// in is locked.
     fn prompt_to_confirm(&self, request: &Request<'_>, asked: &Asked) -> Result<(), Refused> {
-        let question = message::approval(
+        let approval = message::approval(
             asked.approval.scope.key(),
             &request.purpose,
             request.destination.as_ref(),
             &request.forwarding_chain,
         );
-        self.confirm_prompt
-            .ask(&question, &asked.unlock)
+        self.approval_prompt
+            .approve(&approval, &asked.unlock)
             .map_err(Refused::PromptFailed)?
             .allowed()
             .map_err(Refused::Declined)
@@ -168,7 +168,7 @@ impl Agent {
         );
         let password = self
             .screen_unlock
-            .ask(&question, unlocking.unlock_token())
+            .secret(&question, Surfaces::screen(), unlocking.unlock_token())
             .map_err(Refused::PromptFailed)?
             .answered()
             .map_err(Refused::UnlockDeclined)?;

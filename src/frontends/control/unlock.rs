@@ -1,15 +1,12 @@
 //! `unlock`: begin, choose where to ask, ask, finish.
 
-use std::sync::Arc;
-
-use zeroize::Zeroizing;
-
+use super::Api;
 use super::proto::{UnlockError, UnlockRequest};
-use super::{Api, authz};
 use crate::authn::Requester;
+use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::prompt::{self, Prompt, PromptOn, PromptOutcome, Question, SecretTerminal};
+use crate::prompt::{PromptOutcome, Question, Surfaces};
 
 impl Api {
     /// The unlock `kpa unlock` runs for `requester`. The token comes before
@@ -31,21 +28,16 @@ impl Api {
             Ok(Begin::Started(unlocking)) => unlocking,
         };
 
-        let backend: Arc<dyn prompt::Backend<Zeroizing<String>>> =
-            match authz::choose_unlock_prompt(requester, &self.display.get())? {
-                PromptOn::Screen => Arc::clone(&self.screen_unlock),
-                PromptOn::Terminal => Arc::new(SecretTerminal::new(
-                    requester.terminal.clone().ok_or(UnlockError::NoPrompt)?,
-                )),
-            };
+        let surfaces = Surfaces {
+            screen: may_prompt_on_screen(requester, &self.display.get()),
+            terminal: requester.terminal.as_ref(),
+            preferred: requester.preferred,
+        };
         log::debug(format_args!("prompting for {name:?}"));
         let question = Question::new(format!("Unlock {name}")).with("database", name);
-        let outcome = Prompt::new(
-            Arc::clone(&self.prompts),
-            backend,
-            self.password_prompt_timeout,
-        )
-        .ask(&question, unlocking.unlock_token());
+        let outcome = self
+            .unlock
+            .secret(&question, surfaces, unlocking.unlock_token());
         let password = match outcome {
             Ok(PromptOutcome::Answer(password)) => password,
             Ok(PromptOutcome::Cancelled) => return Err(UnlockError::PromptCancelled { db: db() }),
@@ -60,6 +52,8 @@ impl Api {
             Ok(PromptOutcome::Interrupted) => {
                 return Err(UnlockError::LockedDuringUnlock { db: db() });
             }
+            // Nowhere to ask, since nobody could answer.
+            Ok(PromptOutcome::Unavailable) => return Err(UnlockError::NoPrompt),
             Err(err) => {
                 return Err(UnlockError::PromptFailed {
                     db: db(),
@@ -117,6 +111,10 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::thread;
 
+    use zeroize::Zeroizing;
+
+    use std::sync::Arc;
+
     use super::*;
     use crate::databases::{Begin, BeginError, KdfCeiling, VaultFile};
     use crate::display_session::DisplaySession;
@@ -124,7 +122,7 @@ mod tests {
         Fixture, SESSION, desktop, fixture, outside, requester_in,
     };
     use crate::prompt::testing::{echoing, pty, read_until, shows_anything};
-    use crate::prompt::{Scripted, Step, Terminal};
+    use crate::prompt::{PromptOn, Scripted, Step, Terminal};
 
     fn prompt_fixture() -> (Fixture, Scripted<Zeroizing<String>>) {
         let fx = fixture();

@@ -2150,10 +2150,11 @@ nix/
 - **`hardening`** holds the call that forbids core dumps, which both
   binaries make first.
 - **`prompt`**'s data needs no change: a question's data fields are its
-  asker's, and the unlock's `site` is the browser front end's. A question
-  can offer lines to pick among, and `ChoiceProgram` writes them to the
-  approval program's stdin and answers with the index of the line it
-  prints.
+  asker's, and the unlock's `site` is the browser front end's. The
+  passkeys' asker takes an `Approval` (`Allow`, `Use another authenticator`
+  if offered, `Deny`) or a `Choice` of lines to pick among, and
+  `ChoiceProgram` writes either's lines to the approval program's stdin and
+  answers with the index of the line it prints.
 - **`cancel`** has a token that is cancelled once any of several is, so an
   approval prompt that lists the passkeys of several databases ends when
   any of them locks, or when the requester leaves.

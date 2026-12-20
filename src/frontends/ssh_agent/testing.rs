@@ -25,7 +25,7 @@ use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::paths::Paths;
-use crate::prompt::{ConfirmAnswer, Prompt, PromptQueue, Scripted};
+use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
 use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -198,7 +198,7 @@ pub(super) struct Fixture {
     /// The script the unlock prompt follows.
     pub(super) unlocks: Scripted<Zeroizing<String>>,
     /// The script the confirm prompts follow.
-    pub(super) confirms: Scripted<ConfirmAnswer>,
+    pub(super) confirms: Scripted<Decision>,
     pub(super) display: Arc<DisplayWriter>,
     cache_dir: Option<tempfile::TempDir>,
 }
@@ -229,12 +229,12 @@ impl Fixture {
             Arc::clone(&state),
             Arc::clone(&approvals),
             display,
-            Arc::new(Prompt::new(
+            Arc::new(SecretAsker::new(
                 Arc::clone(&queue),
-                unlocks.clone(),
+                Arc::new(unlocks.clone()),
                 Duration::from_secs(60),
             )),
-            Prompt::new(queue, confirms.clone(), Duration::from_secs(60)),
+            ApprovalAsker::new(queue, Arc::new(confirms.clone()), Duration::from_secs(60)),
             options.known_hosts,
         );
         Fixture {

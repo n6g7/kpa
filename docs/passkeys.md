@@ -969,7 +969,7 @@ src/
     passkeys.rs               the `passkeys` op: scan the unlocked databases
     proto/passkeys.rs         its request and report
     client/passkeys_report.rs the text and the --toml blocks `kpa passkeys` prints
-  prompt/                     ChoiceProgram, Question with lines to pick among, distinct lines
+  prompt/                     ChoiceProgram, Choice with lines to pick among, distinct lines
   cancel.rs                   CancelToken::any: a prompt ends with any of several
   transport/departure.rs      Departure: a token cancelled when the requester leaves
   daemon/mod.rs               wires HashCache and PasskeyApprovals as observers, and the prompt

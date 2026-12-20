@@ -1,13 +1,12 @@
 //! What kpa's own socket lets a request do, decided against the display
 //! session as it is when the request is answered: where a `copy` may put its
-//! secret, and where an `unlock` asks for the password. Pure: a requester
-//! and a display session in, what the request may use or its refusal out.
+//! secret. Pure: a requester and a display session in, what the request may
+//! use or its refusal out.
 
-use super::proto::{CopyError, UnlockError};
+use super::proto::CopyError;
 use crate::authn::Requester;
-use crate::authz::{may_prompt_on_screen, may_receive_secret};
+use crate::authz::may_receive_secret;
 use crate::display_session::DisplaySession;
-use crate::prompt::PromptOn;
 
 /// The display session whose clipboard a `copy` from `requester` may put
 /// its secret on: the requester is on the desktop, and the display session
@@ -24,35 +23,11 @@ pub fn authorize_copy<'s>(
         .ok_or(CopyError::NoDisplay)
 }
 
-/// Where an `unlock` asks for the password. A requester that names a place
-/// ([`Requester::preferred`]) is asked there or nowhere: `Screen` only where
-/// a prompt may appear on screen ([`may_prompt_on_screen`]), `Terminal` only
-/// if it passed one.
-/// Otherwise the daemon asks on screen where a prompt may appear, and on the
-/// terminal the requester passed where not. `no_prompt` where there is
-/// nowhere to ask, since nobody could answer.
-pub fn choose_unlock_prompt(
-    requester: &Requester,
-    display_session: &DisplaySession,
-) -> Result<PromptOn, UnlockError> {
-    let screen_allowed = may_prompt_on_screen(requester, display_session);
-    let has_terminal = requester.terminal.is_some();
-    match requester.preferred {
-        Some(PromptOn::Screen) => screen_allowed.then_some(PromptOn::Screen),
-        Some(PromptOn::Terminal) => has_terminal.then_some(PromptOn::Terminal),
-        None if screen_allowed => Some(PromptOn::Screen),
-        None => has_terminal.then_some(PromptOn::Terminal),
-    }
-    .ok_or(UnlockError::NoPrompt)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
 
     use super::*;
     use crate::authn::Origin;
-    use crate::prompt::Terminal;
 
     fn requester(origin: Origin) -> Requester {
         Requester {
@@ -70,13 +45,6 @@ mod tests {
 
     fn locked(id: &str) -> DisplaySession {
         DisplaySession::new(id, true, true)
-    }
-
-    /// A terminal a requester passed: the slave end of a pseudo-terminal.
-    fn passed_terminal() -> Terminal {
-        let (_master, slave) = crate::prompt::testing::pty();
-        let (_client, connection) = UnixStream::pair().expect("connection");
-        Terminal::new(slave, &connection).expect("a terminal")
     }
 
     /// `docs/headless.md` § 5: `copy` needs a requester on the desktop, an
@@ -102,68 +70,5 @@ mod tests {
                 "{requester:?} on {display_session:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_prompt_is_asked_on_screen_where_one_may_appear_and_otherwise_on_the_terminal() {
-        use PromptOn::{Screen, Terminal};
-
-        // (screen allowed, terminal passed, where the request prefers) and
-        // where it is asked.
-        for (screen_allowed, has_terminal, preferred, expected) in [
-            (true, true, None, Ok(Screen)),
-            (true, false, None, Ok(Screen)),
-            (false, true, None, Ok(Terminal)),
-            (false, false, None, Err(UnlockError::NoPrompt)),
-            // The terminal, even where the screen would do.
-            (true, true, Some(Terminal), Ok(Terminal)),
-            (false, true, Some(Terminal), Ok(Terminal)),
-            (true, false, Some(Terminal), Err(UnlockError::NoPrompt)),
-            (false, false, Some(Terminal), Err(UnlockError::NoPrompt)),
-            // The screen only, never the terminal.
-            (true, true, Some(Screen), Ok(Screen)),
-            (true, false, Some(Screen), Ok(Screen)),
-            (false, true, Some(Screen), Err(UnlockError::NoPrompt)),
-            (false, false, Some(Screen), Err(UnlockError::NoPrompt)),
-        ] {
-            // A requester on the desktop of an unlocked display session may
-            // be prompted on screen; one outside it may not.
-            let mut requester = requester(if screen_allowed {
-                Origin::desktop()
-            } else {
-                Origin::outside()
-            });
-            requester.terminal = has_terminal.then(passed_terminal);
-            requester.preferred = preferred;
-            assert_eq!(
-                choose_unlock_prompt(&requester, &unlocked("3", true)),
-                expected,
-                "screen allowed: {screen_allowed}, terminal passed: {has_terminal}, \
-                 preferred: {preferred:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn no_prompt_appears_on_screen_behind_a_locker_or_without_a_display_session() {
-        let desktop = requester(Origin::desktop());
-        assert_eq!(
-            choose_unlock_prompt(&desktop, &locked("3")),
-            Err(UnlockError::NoPrompt)
-        );
-        assert_eq!(
-            choose_unlock_prompt(&desktop, &DisplaySession::None),
-            Err(UnlockError::NoPrompt)
-        );
-    }
-
-    /// A prompt behind an inactive display session (a VT switch) still
-    /// shows, so `active` is not read.
-    #[test]
-    fn an_unlock_prompt_ignores_whether_the_display_session_is_active() {
-        assert_eq!(
-            choose_unlock_prompt(&requester(Origin::desktop()), &unlocked("3", false)),
-            Ok(PromptOn::Screen)
-        );
     }
 }

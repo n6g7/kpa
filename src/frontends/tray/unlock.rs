@@ -1,13 +1,11 @@
 //! What a click on "Unlock" comes to: begin, gate, ask, finish. OS-neutral:
 //! the item that draws the click is the OS's.
 
-use zeroize::Zeroizing;
-
 use crate::authz::display_allows_prompt;
 use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
 use crate::display_session::DisplayHandle;
 use crate::log;
-use crate::prompt::{Prompt, PromptOutcome, Question};
+use crate::prompt::{PromptOutcome, Question, SecretAsker, Surfaces};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -20,7 +18,7 @@ use crate::prompt::{Prompt, PromptOutcome, Question};
 pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
-    prompt: &Prompt<Zeroizing<String>>,
+    prompt: &SecretAsker,
     name: &str,
 ) -> Result<(), &'static str> {
     let unlocking = match databases.begin_unlock(name) {
@@ -34,7 +32,7 @@ pub(super) fn unlock(
     }
     log::debug(format_args!("prompting for {name:?}"));
     let question = Question::new(format!("Unlock {name}")).with("database", name);
-    let password = match prompt.ask(&question, unlocking.unlock_token()) {
+    let password = match prompt.secret(&question, Surfaces::screen(), unlocking.unlock_token()) {
         Ok(PromptOutcome::Answer(password)) => password,
         Ok(PromptOutcome::Cancelled) => return Ok(()),
         Ok(PromptOutcome::TimedOut) => {
@@ -43,6 +41,7 @@ pub(super) fn unlock(
         }
         // A lock ended the prompt.
         Ok(PromptOutcome::Interrupted) => return Err("locked"),
+        Ok(PromptOutcome::Unavailable) => return Err("no_prompt"),
         Err(err) => {
             log::warn(format_args!("prompt for {name:?} failed: {err}"));
             return Err("io");

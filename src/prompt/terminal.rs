@@ -22,7 +22,7 @@ use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
 
 use super::terminal_id::{TerminalId, terminal_id};
-use super::{Backend, MAX_ANSWER_LEN, PromptOutcome, Question, poll_timeout};
+use super::{MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout};
 use crate::cancel::CancelToken;
 
 /// A terminal the peer passed along with its request, and the connection it
@@ -87,12 +87,8 @@ impl SecretTerminal {
     }
 }
 
-impl Backend<Zeroizing<String>> for SecretTerminal {
-    fn is_queued(&self) -> bool {
-        false
-    }
-
-    fn show(
+impl Program<Question> for SecretTerminal {
+    fn ask(
         &self,
         question: &Question,
         deadline: Option<Instant>,
@@ -484,7 +480,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::{Prompt, PromptQueue};
+    use super::super::{PromptQueue, Scripted, SecretAsker, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::{ClientTty, echoing, pty, question, read_until};
@@ -513,6 +509,16 @@ mod tests {
         }
     }
 
+    /// An asker whose screen program is never reached: these tests ask on the
+    /// terminal.
+    fn screen_asker(queue: Arc<PromptQueue>) -> SecretAsker {
+        SecretAsker::new(
+            queue,
+            Arc::new(Scripted::<Zeroizing<String>>::new()),
+            Duration::from_secs(60),
+        )
+    }
+
     fn type_line(master: &mut File, line: &str) {
         master.write_all(line.as_bytes()).expect("type");
     }
@@ -536,7 +542,7 @@ mod tests {
         assert!(echoing(&master));
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| backend.show(&question(MESSAGE), None, &token));
+            let asking = scope.spawn(|| backend.ask(&question(MESSAGE), None, &token));
             let screen = read_until(&mut master, "Unlock personal: ");
             assert!(!echoing(&master), "echo is off while the prompt is up");
             type_line(&mut master, "hunter2\n");
@@ -569,9 +575,9 @@ mod tests {
         assert!(echoing(&master));
 
         std::thread::scope(|scope| {
-            let asking_first = scope.spawn(|| first.show(&question("First"), deadline, &token));
+            let asking_first = scope.spawn(|| first.ask(&question("First"), deadline, &token));
             read_until(&mut master, "First: ");
-            let asking_second = scope.spawn(|| second.show(&question("Second"), deadline, &token));
+            let asking_second = scope.spawn(|| second.ask(&question("Second"), deadline, &token));
             read_until(&mut master, "Second: ");
             assert!(!echoing(&master), "echo is off while both prompts are up");
 
@@ -632,9 +638,9 @@ mod tests {
         assert!(echoing(&master_1) && echoing(&master_2));
 
         std::thread::scope(|scope| {
-            let asking_1 = scope.spawn(|| prompt_1.show(&question("First"), deadline, &token));
+            let asking_1 = scope.spawn(|| prompt_1.ask(&question("First"), deadline, &token));
             read_until(&mut master_1, "First: ");
-            let asking_2 = scope.spawn(|| prompt_2.show(&question("Second"), deadline, &token));
+            let asking_2 = scope.spawn(|| prompt_2.ask(&question("Second"), deadline, &token));
             read_until(&mut master_2, "Second: ");
             assert!(!echoing(&master_1), "echo is off on the first terminal");
             assert!(!echoing(&master_2), "echo is off on the second terminal");
@@ -1032,7 +1038,7 @@ mod tests {
         let token = source.token();
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| backend.show(&question(MESSAGE), None, &token));
+            let asking = scope.spawn(|| backend.ask(&question(MESSAGE), None, &token));
             read_until(&mut master, "Unlock personal: ");
             type_line(&mut master, "\n");
             asking.join().expect("prompt thread")
@@ -1047,7 +1053,7 @@ mod tests {
         let source = CancelSource::new();
         let started = Instant::now();
 
-        let outcome = rig.backend.show(
+        let outcome = rig.backend.ask(
             &question(MESSAGE),
             Some(Instant::now() + Duration::from_millis(200)),
             &source.token(),
@@ -1069,7 +1075,7 @@ mod tests {
         let started = Instant::now();
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| rig.backend.show(&question(MESSAGE), None, &token));
+            let asking = scope.spawn(|| rig.backend.ask(&question(MESSAGE), None, &token));
             std::thread::sleep(Duration::from_millis(200));
             drop(source);
             asking.join().expect("prompt thread")
@@ -1091,7 +1097,7 @@ mod tests {
         let token = source.token();
         drop(source);
 
-        let outcome = rig.backend.show(&question(MESSAGE), None, &token);
+        let outcome = rig.backend.ask(&question(MESSAGE), None, &token);
 
         assert!(
             matches!(outcome, Ok(PromptOutcome::Interrupted)),
@@ -1111,7 +1117,7 @@ mod tests {
         let started = Instant::now();
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| rig.backend.show(&question(MESSAGE), None, &token));
+            let asking = scope.spawn(|| rig.backend.ask(&question(MESSAGE), None, &token));
             std::thread::sleep(Duration::from_millis(200));
             // What a client that caught `^C` does: shut its end and wait.
             rig.client.shutdown(Shutdown::Write).expect("shutdown");
@@ -1137,7 +1143,7 @@ mod tests {
         let token = source.token();
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| backend.show(&question(MESSAGE), None, &token));
+            let asking = scope.spawn(|| backend.ask(&question(MESSAGE), None, &token));
             std::thread::sleep(Duration::from_millis(200));
             drop(master);
             asking.join().expect("prompt thread")
@@ -1330,7 +1336,7 @@ mod tests {
             // instead of hanging it.
             std::thread::spawn(move || {
                 let deadline = Some(Instant::now() + Duration::from_millis(millis));
-                let outcome = backend.show(&question(name), deadline, &token);
+                let outcome = backend.ask(&question(name), deadline, &token);
                 let _ = done.send((name, outcome));
             });
         }
@@ -1362,7 +1368,7 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let deadline = Some(Instant::now() + Duration::from_millis(500));
-            let _ = done_tx.send(backend.show(&question("Held"), deadline, &token));
+            let _ = done_tx.send(backend.ask(&question("Held"), deadline, &token));
         });
         // The prompt is up once it has made the description non-blocking.
         let up = Instant::now() + Duration::from_secs(5);
@@ -1403,7 +1409,7 @@ mod tests {
             let token = source.token();
             let done = done_tx.clone();
             std::thread::spawn(move || {
-                let outcome = backend.show(&question(name), None, &token);
+                let outcome = backend.ask(&question(name), None, &token);
                 let _ = done.send((name, outcome));
             });
         }
@@ -1473,7 +1479,7 @@ mod tests {
         let source = CancelSource::new();
         let started = Instant::now();
 
-        let outcome = rig.backend.show(
+        let outcome = rig.backend.ask(
             &question(MESSAGE),
             Some(Instant::now() + Duration::from_millis(300)),
             &source.token(),
@@ -1543,10 +1549,15 @@ mod tests {
         let source = CancelSource::new();
         let token = source.token();
         let _on_screen = queue.enter(&token).expect("enter").expect("a turn");
-        let prompt = Prompt::new(Arc::clone(&queue), backend, Duration::from_secs(60));
+        let prompt = screen_asker(Arc::clone(&queue));
+        let on = Surfaces {
+            screen: false,
+            terminal: Some(&backend.terminal),
+            preferred: None,
+        };
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| prompt.ask(&question(MESSAGE), &token));
+            let asking = scope.spawn(|| prompt.secret(&question(MESSAGE), on, &token));
             read_until(&mut master, "Unlock personal: ");
             type_line(&mut master, "hunter2\n");
             asking.join().expect("prompt thread")
@@ -1565,14 +1576,16 @@ mod tests {
         } = rig();
         let source = CancelSource::new();
         let token = source.token();
-        let prompt = Prompt::new(
-            Arc::new(PromptQueue::new()),
-            backend,
-            Duration::from_secs(60),
-        );
+        let prompt = screen_asker(Arc::new(PromptQueue::new()));
+        let on = Surfaces {
+            screen: false,
+            terminal: Some(&backend.terminal),
+            preferred: None,
+        };
 
         std::thread::scope(|scope| {
-            let asking = scope.spawn(|| prompt.ask(&question("Unlock\u{1b}[2Jevil"), &token));
+            let asking =
+                scope.spawn(|| prompt.secret(&question("Unlock\u{1b}[2Jevil"), on, &token));
             let screen = read_until(&mut master, "evil: ");
             assert!(!screen.contains('\u{1b}'), "{screen:?}");
             assert!(screen.contains("\\u001b"), "{screen:?}");
