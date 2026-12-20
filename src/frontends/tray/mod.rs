@@ -33,15 +33,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 
-use zeroize::Zeroizing;
-
 #[cfg(target_os = "linux")]
 use self::sni as imp;
 use crate::cancel::CancelToken;
 use crate::databases::{Databases, Observer, Snapshot, UnknownDb};
 use crate::display_session::DisplayHandle;
 use crate::log;
-use crate::prompt::Prompt;
+use crate::prompt::{Asker, Secrets};
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -80,7 +78,7 @@ impl Tray {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        unlock: Arc<Prompt<Zeroizing<String>>>,
+        unlock: Arc<Asker<Secrets>>,
         wake: Receiver<()>,
     ) -> Tray {
         Tray {
@@ -133,7 +131,7 @@ struct Controls {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How an unlock asks for the password.
-    unlock: Arc<Prompt<Zeroizing<String>>>,
+    unlock: Arc<Asker<Secrets>>,
 }
 
 impl Controls {

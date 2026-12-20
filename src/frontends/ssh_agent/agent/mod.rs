@@ -30,15 +30,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
-use zeroize::Zeroizing;
-
 pub use state::SshState;
 
 use self::hold::Hold;
 use self::sign::Refused;
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
-use crate::prompt::{ConfirmAnswer, Prompt};
+use crate::prompt::{Asker, Secrets, Verdicts};
 use crate::ssh::approvals::Approvals;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
@@ -50,8 +48,8 @@ pub struct Agent {
     /// The screen unlock prompt, which a signature for a locked database
     /// asks on. It waits its turn in the daemon's prompt queue, as the
     /// confirm prompt does, so only one prompt is on screen at a time.
-    screen_unlock: Arc<Prompt<Zeroizing<String>>>,
-    confirm_prompt: Prompt<ConfirmAnswer>,
+    screen_unlock: Arc<Asker<Secrets>>,
+    approval_prompt: Asker<Verdicts>,
     /// OpenSSH's known-hosts files, for naming the hosts of a request.
     known_hosts: Vec<PathBuf>,
     /// One per database, held by the one signature that is asking about it
@@ -67,8 +65,8 @@ impl Agent {
         state: Arc<SshState>,
         approvals: Arc<Approvals>,
         display: DisplayHandle,
-        screen_unlock: Arc<Prompt<Zeroizing<String>>>,
-        confirm_prompt: Prompt<ConfirmAnswer>,
+        screen_unlock: Arc<Asker<Secrets>>,
+        approval_prompt: Asker<Verdicts>,
         known_hosts: Vec<PathBuf>,
     ) -> Agent {
         let turns = databases
@@ -82,7 +80,7 @@ impl Agent {
             approvals,
             display,
             screen_unlock,
-            confirm_prompt,
+            approval_prompt,
             known_hosts,
             turns,
         }

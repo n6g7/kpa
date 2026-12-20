@@ -11,13 +11,11 @@
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
-use zeroize::Zeroizing;
-
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
-use crate::prompt::Prompt;
+use crate::prompt::{Asker, Secrets};
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -45,7 +43,7 @@ pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
-    unlock: &Arc<Prompt<Zeroizing<String>>>,
+    unlock: &Arc<Asker<Secrets>>,
 ) -> Wiring {
     let tray = Tray::new(
         Arc::clone(databases),

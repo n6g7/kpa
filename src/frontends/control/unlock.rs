@@ -2,14 +2,12 @@
 
 use std::sync::Arc;
 
-use zeroize::Zeroizing;
-
 use super::proto::{UnlockError, UnlockRequest};
 use super::{Api, authz};
 use crate::authn::Requester;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::prompt::{self, Prompt, PromptOn, PromptOutcome, Question, SecretTerminal};
+use crate::prompt::{Asker, PromptOn, PromptOutcome, Question, Screen, SecretTerminal};
 
 impl Api {
     /// The unlock `kpa unlock` runs for `requester`. The token comes before
@@ -31,7 +29,7 @@ impl Api {
             Ok(Begin::Started(unlocking)) => unlocking,
         };
 
-        let backend: Arc<dyn prompt::Backend<Zeroizing<String>>> =
+        let screen: Arc<dyn Screen> =
             match authz::choose_unlock_prompt(requester, &self.display.get())? {
                 PromptOn::Screen => Arc::clone(&self.screen_unlock),
                 PromptOn::Terminal => Arc::new(SecretTerminal::new(
@@ -40,12 +38,12 @@ impl Api {
             };
         log::debug(format_args!("prompting for {name:?}"));
         let question = Question::new(format!("Unlock {name}")).with("database", name);
-        let outcome = Prompt::new(
+        let outcome = Asker::secrets(
             Arc::clone(&self.prompts),
-            backend,
+            screen,
             self.password_prompt_timeout,
         )
-        .ask(&question, unlocking.unlock_token());
+        .secret(&question, unlocking.unlock_token());
         let password = match outcome {
             Ok(PromptOutcome::Answer(password)) => password,
             Ok(PromptOutcome::Cancelled) => return Err(UnlockError::PromptCancelled { db: db() }),
@@ -60,6 +58,7 @@ impl Api {
             Ok(PromptOutcome::Interrupted) => {
                 return Err(UnlockError::LockedDuringUnlock { db: db() });
             }
+            Ok(PromptOutcome::Unavailable) => return Err(UnlockError::NoPrompt),
             Err(err) => {
                 return Err(UnlockError::PromptFailed {
                     db: db(),
@@ -116,6 +115,8 @@ mod tests {
     use std::io::Write;
     use std::os::unix::net::UnixStream;
     use std::thread;
+
+    use zeroize::Zeroizing;
 
     use super::*;
     use crate::databases::{Begin, BeginError, KdfCeiling, VaultFile};

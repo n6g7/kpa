@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::candidates::Candidate;
 use crate::output::{escape_one_line, quoted};
-use crate::prompt::Question;
+use crate::prompt::{Approval, Choice, Decision, Question};
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
 /// counting the quote marks) an account's name takes of what the user reads,
@@ -27,7 +27,6 @@ use crate::prompt::Question;
 const MAX_ACCOUNT_LEN: usize = 40;
 const MAX_DATABASE_LEN: usize = 24;
 
-const ALLOW: &str = "Allow";
 const ANOTHER_AUTHENTICATOR: &str = "Use another authenticator";
 const DENY: &str = "Deny";
 
@@ -44,10 +43,37 @@ pub(super) enum Pick<'a> {
     Deny,
 }
 
+/// What the user is asked: to approve one passkey, or to choose.
+pub(super) enum Ask {
+    Approval(Approval),
+    Choice(Choice),
+}
+
+impl Ask {
+    /// The question, whichever kind it is.
+    #[cfg(test)]
+    pub(super) fn question(&self) -> &Question {
+        match self {
+            Ask::Approval(approval) => &approval.question,
+            Ask::Choice(choice) => &choice.question,
+        }
+    }
+
+    /// The lines the user picks among, in order. An approval's are `Allow`,
+    /// the line that hands the request back if it has one, and `Deny`.
+    #[cfg(test)]
+    pub(super) fn lines(&self) -> Vec<String> {
+        match self {
+            Ask::Approval(approval) => approval.lines(),
+            Ask::Choice(choice) => choice.lines.clone(),
+        }
+    }
+}
+
 /// The question the user answers, and the meaning of each line of it.
 pub(super) struct Menu<'a> {
-    pub(super) question: Question,
-    /// One for each line of `question`, in its order.
+    pub(super) ask: Ask,
+    /// One for each of the lines of `ask`, in its order.
     picks: Vec<Pick<'a>>,
 }
 
@@ -57,6 +83,17 @@ impl<'a> Menu<'a> {
     /// lines.
     pub(super) fn pick(&self, line: usize) -> Pick<'a> {
         self.picks.get(line).copied().unwrap_or(Pick::Deny)
+    }
+
+    /// What an approval's answer means: `Allow` is its first line, `Deny` its
+    /// last, and the one between, which only an approval that offers it has,
+    /// is `Another`.
+    pub(super) fn pick_decision(&self, decision: Decision) -> Pick<'a> {
+        match decision {
+            Decision::Allow => self.pick(0),
+            Decision::Another => self.pick(1),
+            Decision::Deny => self.pick(self.picks.len().saturating_sub(1)),
+        }
     }
 }
 
@@ -116,19 +153,29 @@ pub(super) fn menu<'a>(
         }
     };
     match (candidates, unlocks) {
-        ([only], []) => Menu {
-            question: question(format!(
-                "Approve sign-in to {site} as \"{}\"?",
-                quoted(&only.passkey.account, MAX_ACCOUNT_LEN)
-            ))
-            .with("database", only.db.as_str())
-            .with_choices(std::iter::once(ALLOW).chain(endings.iter().map(|(line, _)| *line))),
-            picks: std::iter::once(Pick::Account(only))
-                .chain(endings.iter().map(|(_, pick)| *pick))
-                .collect(),
-        },
+        ([only], []) => {
+            let account = quoted(&only.passkey.account, MAX_ACCOUNT_LEN);
+            let approval = Approval::new(
+                question(format!("Approve sign-in to {site} as \"{account}\"?"))
+                    .with("database", only.db.as_str()),
+                // What a system dialog says it asks to allow: `sign in to
+                // github.com as "alice"`.
+                format!("sign in to {site} as \"{account}\""),
+            );
+            Menu {
+                ask: Ask::Approval(if waiting {
+                    approval
+                } else {
+                    approval.with_another(ANOTHER_AUTHENTICATOR)
+                }),
+                picks: std::iter::once(Pick::Account(only))
+                    .chain(endings.iter().map(|(_, pick)| *pick))
+                    .collect(),
+            }
+        }
         _ => Menu {
-            question: question(format!("Sign in to {site} with which account?")).with_choices(
+            ask: Ask::Choice(Choice::new(
+                question(format!("Sign in to {site} with which account?")),
                 candidates
                     .iter()
                     .map(|candidate| {
@@ -140,7 +187,7 @@ pub(super) fn menu<'a>(
                     })
                     .chain(databases.iter().map(|db| format!("Unlock {db}")))
                     .chain(endings.iter().map(|(line, _)| line.to_string())),
-            ),
+            )),
             picks: candidates
                 .iter()
                 .map(Pick::Account)
@@ -211,15 +258,15 @@ mod tests {
         let menu = menu("github.com", &candidates, &[], false);
 
         assert_eq!(
-            menu.question.message,
+            menu.ask.question().message,
             r#"Approve sign-in to github.com as "alice"?"#
         );
         assert_eq!(
-            menu.question.choices,
+            menu.ask.lines(),
             ["Allow", "Use another authenticator", "Deny"]
         );
         assert_eq!(
-            Value::Object(menu.question.data.clone()),
+            Value::Object(menu.ask.question().data.clone()),
             json!({
                 "database": "personal",
                 "site": "github.com",
@@ -244,11 +291,11 @@ mod tests {
         let menu = menu("github.com", &candidates, &[], false);
 
         assert_eq!(
-            menu.question.message,
+            menu.ask.question().message,
             "Sign in to github.com with which account?"
         );
         assert_eq!(
-            menu.question.choices,
+            menu.ask.lines(),
             [
                 "alice [personal]",
                 "alice-ci [personal]",
@@ -258,7 +305,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            Value::Object(menu.question.data.clone()),
+            Value::Object(menu.ask.question().data.clone()),
             json!({
                 "site": "github.com",
                 "accounts": [
@@ -273,7 +320,7 @@ mod tests {
         assert!(matches!(menu.pick(3), Pick::AnotherAuthenticator));
         assert!(matches!(menu.pick(4), Pick::Deny));
         // Each account names its own database: the prompt has none of its own.
-        assert!(!menu.question.data.contains_key("database"));
+        assert!(!menu.ask.question().data.contains_key("database"));
     }
 
     /// A line the question doesn't have is not a way to a signature.
@@ -300,10 +347,14 @@ mod tests {
         let approval = menu("github.com", &one, &[], true);
 
         assert_eq!(
-            approval.question.message,
+            approval.ask.question().message,
             r#"Approve sign-in to github.com as "alice"?"#
         );
-        assert_eq!(approval.question.choices, ["Allow", "Deny"]);
+        assert_eq!(approval.ask.lines(), ["Allow", "Deny"]);
+        let Ask::Approval(asked) = &approval.ask else {
+            panic!("one account is an approval");
+        };
+        assert_eq!(asked.action, r#"sign in to github.com as "alice""#);
         assert_eq!(account_of(approval.pick(0)), Some("alice"));
         for line in [1, 2, 100, usize::MAX] {
             assert!(matches!(approval.pick(line), Pick::Deny), "{line}");
@@ -315,8 +366,9 @@ mod tests {
         ];
         let unlocks = names(&["archive"]);
         let choice = menu("github.com", &two, &unlocks, true);
+        assert!(matches!(choice.ask, Ask::Choice(_)));
         assert_eq!(
-            choice.question.choices,
+            choice.ask.lines(),
             [
                 "alice [personal]",
                 "a.martin [work]",
@@ -352,19 +404,27 @@ mod tests {
                 let waiting = menu("github.com", candidates, unlocks, true);
                 let name = format!("{found} accounts, {locked} locked databases");
 
-                assert_eq!(asking.question.message, waiting.question.message, "{name}");
-                assert_eq!(asking.question.data, waiting.question.data, "{name}");
-                let mut lines = asking.question.choices.clone();
+                assert_eq!(
+                    asking.ask.question().message,
+                    waiting.ask.question().message,
+                    "{name}"
+                );
+                assert_eq!(
+                    asking.ask.question().data,
+                    waiting.ask.question().data,
+                    "{name}"
+                );
+                let mut lines = asking.ask.lines().clone();
                 lines.retain(|line| line != "Use another authenticator");
-                assert_eq!(lines, waiting.question.choices, "{name}");
-                for line in 0..=asking.question.choices.len() {
+                assert_eq!(lines, waiting.ask.lines(), "{name}");
+                for line in 0..=asking.ask.lines().len() {
                     assert!(
                         !matches!(waiting.pick(line), Pick::AnotherAuthenticator),
                         "{name}, line {line}"
                     );
                 }
-                let last = waiting.question.choices.len() - 1;
-                assert_eq!(waiting.question.choices[last], "Deny", "{name}");
+                let last = waiting.ask.lines().len() - 1;
+                assert_eq!(waiting.ask.lines()[last], "Deny", "{name}");
                 assert!(matches!(waiting.pick(last), Pick::Deny), "{name}");
                 assert!(matches!(waiting.pick(last + 1), Pick::Deny), "{name}");
                 for line in 0..last {
@@ -391,10 +451,10 @@ mod tests {
 
         let menu = menu("example.org", &candidates, &[], false);
 
-        assert_eq!(menu.question.choices.len(), 22);
+        assert_eq!(menu.ask.lines().len(), 22);
         for (line, name) in names.iter().enumerate() {
             assert_eq!(account_of(menu.pick(line)), Some(name.as_str()));
-            assert_eq!(menu.question.choices[line], format!("{name} [personal]"));
+            assert_eq!(menu.ask.lines()[line], format!("{name} [personal]"));
         }
     }
 
@@ -414,11 +474,17 @@ mod tests {
 
         let approval = menu("github.com", &one, &[], false);
         assert_eq!(
-            approval.question.message,
+            approval.ask.question().message,
             "Approve sign-in to github.com as \"al\\\"ice\\u202e\\u000aDeny? \\\\ and then som\"?"
         );
-        assert!(!approval.question.message.contains(['\n', '\t', '\u{202e}']));
-        let data = Value::Object(approval.question.data.clone());
+        assert!(
+            !approval
+                .ask
+                .question()
+                .message
+                .contains(['\n', '\t', '\u{202e}'])
+        );
+        let data = Value::Object(approval.ask.question().data.clone());
         assert_eq!(
             data["accounts"][0]["database"], "per\\u0009sonal\\u200b",
             "the data escapes"
@@ -429,7 +495,7 @@ mod tests {
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 
         let choice = menu("github.com", &two, &[], false);
-        for line in &choice.question.choices[..2] {
+        for line in &choice.ask.lines()[..2] {
             assert!(!line.contains(['\n', '\t', '\u{202e}']), "{line}");
             assert!(
                 line.len() <= MAX_ACCOUNT_LEN + MAX_DATABASE_LEN + 3,
@@ -452,7 +518,7 @@ mod tests {
 
         let menu = menu("github.com", &candidates, &[], false);
 
-        let lines = &menu.question.choices;
+        let lines = &menu.ask.lines();
         assert_eq!(lines[0], "Deny [personal]");
         assert_eq!(lines[1], "Use another authenticator [personal]");
         assert_eq!(lines[3], "Use another authenticator");
@@ -471,7 +537,11 @@ mod tests {
         // as two, so the account takes its whole budget.
         let candidates = [candidate("personal", &"\"".repeat(60), &source.token())];
 
-        let message = menu(&site, &candidates, &[], false).question.message;
+        let message = menu(&site, &candidates, &[], false)
+            .ask
+            .question()
+            .message
+            .clone();
 
         assert!(message.contains(&site));
         assert_eq!(message.len(), 319, "{message}");
@@ -501,11 +571,11 @@ mod tests {
         let menu = menu("github.com", &candidates, &unlocks, false);
 
         assert_eq!(
-            menu.question.message,
+            menu.ask.question().message,
             "Sign in to github.com with which account?"
         );
         assert_eq!(
-            menu.question.choices,
+            menu.ask.lines(),
             [
                 "alice [personal]",
                 "Unlock work",
@@ -514,7 +584,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            Value::Object(menu.question.data.clone()),
+            Value::Object(menu.ask.question().data.clone()),
             json!({
                 "site": "github.com",
                 "accounts": [{"name": "alice", "database": "personal"}],
@@ -537,11 +607,11 @@ mod tests {
         let menu = menu("github.com", &[], &unlocks, false);
 
         assert_eq!(
-            menu.question.message,
+            menu.ask.question().message,
             "Sign in to github.com with which account?"
         );
         assert_eq!(
-            menu.question.choices,
+            menu.ask.lines(),
             [
                 "Unlock work",
                 "Unlock archive",
@@ -550,7 +620,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            Value::Object(menu.question.data.clone()),
+            Value::Object(menu.ask.question().data.clone()),
             json!({"site": "github.com", "accounts": [], "unlock": ["work", "archive"]})
         );
         assert_eq!(unlocked_database(menu.pick(0)), Some("work"));
@@ -570,7 +640,7 @@ mod tests {
 
         let menu = menu("github.com", &candidates, &[], false);
 
-        assert!(!menu.question.data.contains_key("unlock"));
+        assert!(!menu.ask.question().data.contains_key("unlock"));
     }
 
     /// An unlock line is `Unlock` and the database's name, escaped and cut as
@@ -581,12 +651,12 @@ mod tests {
 
         let menu = menu("github.com", &[], &hostile, false);
 
-        let lines = &menu.question.choices;
+        let lines = &menu.ask.lines();
         assert_eq!(lines[0], "Unlock wo\\u000ark\\u202e");
         assert_eq!(lines[1], format!("Unlock {}", "d".repeat(MAX_DATABASE_LEN)));
         assert!(lines.iter().all(|line| !line.contains(['\n', '\u{202e}'])));
         assert_eq!(
-            menu.question.data["unlock"],
+            menu.ask.question().data["unlock"],
             json!(["wo\\u000ark\\u202e", "d".repeat(MAX_DATABASE_LEN)])
         );
         // The data's own text is the one the lines say.
@@ -604,7 +674,7 @@ mod tests {
         let menu = menu("github.com", &candidates, &unlocks, false);
 
         assert_eq!(
-            menu.question.choices,
+            menu.ask.lines(),
             [
                 "Unlock work [personal]",
                 "Unlock Deny",
@@ -641,7 +711,6 @@ mod tests {
             question.message,
             "Unlock database work to sign in to github.com?"
         );
-        assert!(question.choices.is_empty());
         assert_eq!(
             Value::Object(question.data),
             json!({"database": "work", "site": "github.com"})

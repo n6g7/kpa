@@ -95,7 +95,10 @@ impl Api {
         log::debug(format_args!("prompting for {name:?}"));
         let mut ends = vec![unlocking.unlock_token().clone()];
         ends.extend_from_slice(also_ends);
-        let password = match self.screen_unlock.ask(question, &CancelToken::any(&ends)) {
+        let password = match self
+            .screen_unlock
+            .secret(question, &CancelToken::any(&ends))
+        {
             Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
             Err(_) => {
                 return Err(NotUnlocked::Failed(Error::UnlockFailed {

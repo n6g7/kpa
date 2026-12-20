@@ -654,6 +654,12 @@ takes an argument to tell them apart. The SSH agent reads any output but
 `Allow` as `Deny`; a passkey sign-in reads any output that isn't one of the
 lines it wrote as a refusal.
 
+In the code each front end that asks is given an `Asker` of its own, built from
+the setting for it, whose type says what it may ask: a secret, an approval
+(allowed or denied) or a choice between lines. Every asker shares one queue, so
+one prompt is on screen at a time, and a lock ends a prompt that is on screen
+or still waiting.
+
 Both variables are in the program's environment, readable by processes of the
 same user; a wrapper that puts a piece into its own argv makes it visible to
 every user through `/proc/<pid>/cmdline` (threat model T-24).

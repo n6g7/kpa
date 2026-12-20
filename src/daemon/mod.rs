@@ -23,8 +23,6 @@ mod imp;
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
 
-use zeroize::Zeroizing;
-
 use crate::clipboard;
 use crate::config::Config;
 use crate::databases::{Databases, Observer};
@@ -35,24 +33,17 @@ use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
-use crate::prompt::{
-    self, ChoiceProgram, ConfirmAnswer, ConfirmProgram, Prompt, PromptQueue, SecretProgram,
-};
+use crate::prompt::{Asker, PromptQueue, Screens};
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and how the unlock, SSH agent and passkey
-/// prompts ask on screen.
+/// What tests replace: the clipboard, and how each kind of question is shown
+/// on screen.
 pub struct Backends {
     /// `None` where the OS has no clipboard kpa serves.
     pub clipboard: Option<Box<dyn clipboard::Backend>>,
-    pub unlock_prompt: Arc<dyn prompt::Backend<Zeroizing<String>>>,
-    /// The SSH agent's confirm prompt, which answers `Allow` or `Deny`.
-    pub ssh_agent_prompt: Arc<dyn prompt::Backend<ConfirmAnswer>>,
-    /// The passkey approval prompt, whose answer is the index of the line the
-    /// user picked.
-    pub passkey_prompt: Arc<dyn prompt::Backend<usize>>,
+    pub screens: Screens,
 }
 
 impl Backends {
@@ -60,11 +51,7 @@ impl Backends {
     pub fn real(config: &Config) -> Backends {
         Backends {
             clipboard: clipboard::system_backend(),
-            unlock_prompt: Arc::new(SecretProgram::new(config.password_prompt.clone())),
-            ssh_agent_prompt: Arc::new(ConfirmProgram::new(
-                config.ssh_agent.confirm_prompt.clone(),
-            )),
-            passkey_prompt: Arc::new(ChoiceProgram::new(config.passkeys.confirm_prompt.clone())),
+            screens: config.prompts().screens(),
         }
     }
 }
@@ -116,9 +103,9 @@ pub fn build(
 
     // One prompt on screen at a time, whoever asks.
     let prompts = Arc::new(PromptQueue::new());
-    let screen_unlock = Arc::new(Prompt::new(
+    let screen_unlock = Arc::new(Asker::secrets(
         Arc::clone(&prompts),
-        Arc::clone(&backends.unlock_prompt),
+        Arc::clone(&backends.screens.secret),
         config.password_prompt_timeout,
     ));
     let os = imp::wire(observed, &databases, &display, &screen_unlock);
@@ -128,13 +115,13 @@ pub fn build(
         Arc::clone(&approvals),
         copies,
         Arc::clone(&prompts),
-        backends.unlock_prompt,
+        backends.screens.secret,
         Arc::clone(&passkey_cache),
         &config,
     ));
-    let passkey_prompt = Arc::new(Prompt::new(
+    let passkey_prompt = Arc::new(Asker::menus(
         Arc::clone(&prompts),
-        backends.passkey_prompt,
+        backends.screens.passkeys,
         config.passkeys_confirm_prompt_timeout(),
     ));
     let browser = Arc::new(browser::Api::new(
@@ -151,9 +138,9 @@ pub fn build(
         approvals,
         display,
         screen_unlock,
-        Prompt::new(
+        Asker::approvals(
             prompts,
-            backends.ssh_agent_prompt,
+            backends.screens.ssh_approvals,
             config.ssh_agent_confirm_prompt_timeout(),
         ),
         known_hosts,

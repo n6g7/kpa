@@ -16,7 +16,7 @@ use ssh_key::HashAlg;
 use super::request::NamedHost;
 use crate::frontends::ssh_agent::classify::Purpose;
 use crate::output::{escape_one_line, quoted, shown_host, shown_user};
-use crate::prompt::{MAX_PROMPT_MESSAGE_LEN, Question};
+use crate::prompt::{Approval, MAX_PROMPT_MESSAGE_LEN, Question};
 use crate::ssh::keys::ServedKey;
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
@@ -178,10 +178,13 @@ pub(super) fn approval(
     purpose: &Purpose,
     destination: Option<&NamedHost>,
     forwarding: &[NamedHost],
-) -> Question {
+) -> Approval {
     let pieces = Pieces::new(served, purpose, destination, forwarding);
     let message = message(&format!("Approve use of {}", key(&pieces)), &pieces);
-    pieces.question(message)
+    // What a system dialog says it asks to allow, from the same pieces:
+    // `use key "github" to log in to git@github.com`.
+    let action = phrase(&format!("use {}", key(&pieces)), &pieces);
+    Approval::new(pieces.question(message), action)
 }
 
 /// The unlock prompt's question, about unlocking, which says what for:
@@ -209,10 +212,16 @@ fn key(pieces: &Pieces) -> String {
 }
 
 /// `lead`, then which host the request is forwarded through, then what the
-/// key is for and where, as a question. The hosts after the forwarding host
+/// key is for and where, as a question.
+fn message(lead: &str, pieces: &Pieces) -> String {
+    format!("{}?", phrase(lead, pieces))
+}
+
+/// `lead`, then which host the request is forwarded through, then what the
+/// key is for and where. The hosts after the forwarding host
 /// go where the room under the prompt's cap is left once the rest of the
 /// message is written, so they can't push the destination out.
-fn message(lead: &str, pieces: &Pieces) -> String {
+fn phrase(lead: &str, pieces: &Pieces) -> String {
     let (through, further) = match pieces.forwarding_chain.split_first() {
         Some((first, further)) => (on(Some(first)), further),
         None => (String::new(), &[][..]),
@@ -239,7 +248,7 @@ fn message(lead: &str, pieces: &Pieces) -> String {
     };
     let room = MAX_PROMPT_MESSAGE_LEN.saturating_sub(lead.len() + through.len() + what.len() + 1);
     let onward = onward(further, room);
-    format!("{lead}{through}{onward}{what}?")
+    format!("{lead}{through}{onward}{what}")
 }
 
 /// The host's name, else its host key's fingerprint.
@@ -296,6 +305,16 @@ mod tests {
     use crate::frontends::ssh_agent::classify::LoginRequest;
     use crate::ssh::testing::test_key;
 
+    /// The question of an approval.
+    fn approved_question(
+        served: &ServedKey,
+        purpose: &Purpose,
+        destination: Option<&NamedHost>,
+        forwarding: &[NamedHost],
+    ) -> Question {
+        approval(served, purpose, destination, forwarding).question
+    }
+
     fn served(name: &str) -> ServedKey {
         let key = test_key(1);
         let public_key = key.public_key().clone();
@@ -350,7 +369,7 @@ mod tests {
     }
 
     fn approved(purpose: &Purpose, dest: Option<&KeyData>, name: Option<&str>) -> String {
-        approval(&served("github"), purpose, host(dest, name).as_ref(), &[]).message
+        approved_question(&served("github"), purpose, host(dest, name).as_ref(), &[]).message
     }
 
     fn unlocked(purpose: &Purpose, dest: Option<&KeyData>, name: Option<&str>) -> String {
@@ -393,7 +412,7 @@ mod tests {
             .zip(names)
             .map(|(seed, name)| (test_key(seed).public_key().key_data().clone(), *name))
             .collect();
-        approval(
+        approved_question(
             &served("github"),
             &login("git"),
             host(Some(&dest()), Some("github.com")).as_ref(),
@@ -408,7 +427,7 @@ mod tests {
         let (fingerprint, via) = (fingerprint(), via_fingerprint());
 
         assert_eq!(
-            forwarded(approval, Some("build-box"), Some("github.com")),
+            forwarded(approved_question, Some("build-box"), Some("github.com")),
             "Approve use of key \"github\" on build-box to log in to git@github.com?"
         );
         assert_eq!(
@@ -417,7 +436,7 @@ mod tests {
              to log in to git@github.com?"
         );
         assert_eq!(
-            forwarded(approval, None, None),
+            forwarded(approved_question, None, None),
             format!(
                 "Approve use of key \"github\" on host key {via} \
                  to log in as git to host key {fingerprint}?"
@@ -458,6 +477,39 @@ mod tests {
             approved(&Purpose::Other, Some(&dest), None),
             format!("Approve use of key \"github\" on host key {fingerprint}?")
         );
+    }
+
+    /// The approval's action is the message's own words after `Approve`, as a
+    /// system dialog says it, made from the same pieces.
+    #[test]
+    fn an_approval_carries_its_action_in_the_words_of_its_message() {
+        let (dest, via) = (dest(), via());
+        let served = served("github");
+        let action = |purpose: &Purpose, dest: Option<&NamedHost>, via: &[NamedHost]| {
+            approval(&served, purpose, dest, via).action
+        };
+
+        assert_eq!(
+            action(
+                &login("git"),
+                host(Some(&dest), Some("github.com")).as_ref(),
+                &[]
+            ),
+            "use key \"github\" to log in to git@github.com"
+        );
+        assert_eq!(
+            action(
+                &login("git"),
+                host(Some(&dest), Some("github.com")).as_ref(),
+                &chain(&[(via, Some("build-box"))])
+            ),
+            "use key \"github\" on build-box to log in to git@github.com"
+        );
+        assert_eq!(
+            action(&sshsig("git"), None, &[]),
+            "use key \"github\" to sign for namespace \"git\""
+        );
+        assert_eq!(action(&Purpose::Other, None, &[]), "use key \"github\"");
     }
 
     /// The unlock question says what the key is for as the approval question
@@ -503,7 +555,7 @@ mod tests {
         key.database = long.clone();
         let mut longest = 0;
 
-        for message in [approval, unlock] {
+        for message in [approved_question, unlock] {
             // Only a login is forwarded.
             for (purpose, most_hops) in [(login(&long), 5), (sshsig(&long), 0), (Purpose::Other, 0)]
             {
@@ -553,7 +605,7 @@ mod tests {
     /// hold a newline or a bidi override.
     #[test]
     fn a_hostile_key_name_stays_inside_its_quotes() {
-        let question = approval(
+        let question = approved_question(
             &served("x\" to log in as root\n\u{202e}"),
             &Purpose::Other,
             None,
@@ -569,7 +621,8 @@ mod tests {
     /// sentence: a `"` is a `"`, as JSON holds it.
     #[test]
     fn the_data_escapes_a_key_name_without_quoting_it() {
-        let question = approval(&served("say \"hi\"\n\u{202e}"), &Purpose::Other, None, &[]);
+        let question =
+            approved_question(&served("say \"hi\"\n\u{202e}"), &Purpose::Other, None, &[]);
 
         assert_eq!(question.data["key"]["name"], "say \"hi\"\\u000a\\u202e");
         assert!(question.message.contains("say \\\"hi\\\""));
@@ -614,7 +667,7 @@ mod tests {
     #[test]
     fn a_backslash_in_a_key_name_cannot_end_its_quotation() {
         let name = "x\\\" to log in to a@b? #";
-        let question = approval(&served(name), &sshsig("file"), None, &[]);
+        let question = approved_question(&served(name), &sshsig("file"), None, &[]);
 
         assert_eq!(
             question.message,
@@ -629,7 +682,7 @@ mod tests {
             )
         );
 
-        let question = approval(&served("trailing\\"), &Purpose::Other, None, &[]);
+        let question = approved_question(&served("trailing\\"), &Purpose::Other, None, &[]);
         assert_eq!(question.message, "Approve use of key \"trailing\\\\\"?");
     }
 
@@ -637,7 +690,7 @@ mod tests {
     /// `\u000a` the name spells out is a `\` and text, not a newline.
     #[test]
     fn a_backslash_is_doubled_and_the_escapes_of_the_name_are_not() {
-        let question = approval(&served("a\nb\\u000ac"), &Purpose::Other, None, &[]);
+        let question = approved_question(&served("a\nb\\u000ac"), &Purpose::Other, None, &[]);
 
         assert_eq!(
             question.message,
@@ -685,7 +738,7 @@ mod tests {
                     format!("to log in as {shown} to host key {fingerprint}?"),
                 ),
             ] {
-                let question = approval(
+                let question = approved_question(
                     &served("github"),
                     &login(user),
                     host(destination, name).as_ref(),
@@ -733,7 +786,7 @@ mod tests {
     fn the_message_and_the_data_name_the_same_pieces() {
         let name = "k\"e\\y\\\"";
         let namespace = "n\"\\s\\\\pace\"";
-        let question = approval(&served(name), &sshsig(namespace), None, &[]);
+        let question = approved_question(&served(name), &sshsig(namespace), None, &[]);
 
         assert_eq!(
             read(&question.message).1,
@@ -742,13 +795,13 @@ mod tests {
         assert_eq!(question.data["key"]["name"], name);
         assert_eq!(question.data["namespace"], namespace);
 
-        let question = approval(&served(name), &login("alice.b_c-9"), None, &[]);
+        let question = approved_question(&served(name), &login("alice.b_c-9"), None, &[]);
         assert!(question.message.ends_with(" to log in as alice.b_c-9?"));
         assert_eq!(question.data["user"], "alice.b_c-9");
         // An odd user is in the data as the other pieces are, escaped for a
         // terminal, and in the message with every character that isn't plain
         // escaped.
-        let question = approval(&served(name), &login("a b"), None, &[]);
+        let question = approved_question(&served(name), &login("a b"), None, &[]);
         assert!(question.message.ends_with(" to log in as a\\u0020b?"));
         assert_eq!(question.data["user"], "a b");
     }
@@ -806,7 +859,7 @@ mod tests {
         let (dest, via, hop) = (dest(), via(), test_key(4).public_key().key_data().clone());
 
         // The destination, after the user's `@`.
-        let question = approval(
+        let question = approved_question(
             &served("github"),
             &login("git"),
             host(Some(&dest), Some(hostile)).as_ref(),
@@ -820,7 +873,7 @@ mod tests {
 
         // The forwarding host and a hop after it, and the destination of a
         // signature.
-        let question = approval(
+        let question = approved_question(
             &served("github"),
             &sshsig("file"),
             host(Some(&dest), Some("real.example")).as_ref(),
@@ -833,7 +886,7 @@ mod tests {
                  to sign for namespace \"file\" on real.example?"
             )
         );
-        let question = approval(
+        let question = approved_question(
             &served("github"),
             &sshsig("file"),
             host(Some(&dest), Some(hostile)).as_ref(),
@@ -854,7 +907,7 @@ mod tests {
     #[test]
     fn the_data_has_the_pieces_the_message_names() {
         let (dest, via) = (dest(), via());
-        let question = approval(
+        let question = approved_question(
             &served("github"),
             &login("git"),
             host(Some(&dest), Some("github.com")).as_ref(),

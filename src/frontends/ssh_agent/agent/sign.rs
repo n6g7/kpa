@@ -354,7 +354,7 @@ mod tests {
         outside_running, requester, signed_bind,
     };
     use crate::frontends::ssh_agent::wire::SignFlags;
-    use crate::prompt::{ConfirmAnswer, PromptOutcome, Step};
+    use crate::prompt::{Decision, PromptOutcome, Step};
     use crate::ssh::approvals::{GrantSource, Scope};
     use crate::ssh::known_hosts::HostNames;
     use crate::ssh::testing::{RSA_3072, database, key_entry, requested, served, test_key};
@@ -484,7 +484,7 @@ mod tests {
             second_tx.send(request).expect("send");
         }));
         fx.confirms
-            .push(Step::new(PromptOutcome::Answer(ConfirmAnswer::Deny)));
+            .push(Step::new(PromptOutcome::Answer(Decision::Deny)));
 
         assert!(signed(&sign(&fx, &key)));
         let second = second.recv().expect("second request");
@@ -533,7 +533,7 @@ mod tests {
     fn a_prompt_that_does_not_allow_refuses_and_grants_nothing() {
         let key = test_key(1);
         let declines = [
-            ("deny", PromptOutcome::Answer(ConfirmAnswer::Deny)),
+            ("deny", PromptOutcome::Answer(Decision::Deny)),
             ("cancel", PromptOutcome::Cancelled),
             ("time out", PromptOutcome::TimedOut),
         ];
@@ -563,7 +563,7 @@ mod tests {
         let ends = [
             (
                 "deny",
-                Step::new(PromptOutcome::Answer(ConfirmAnswer::Deny)),
+                Step::new(PromptOutcome::Answer(Decision::Deny)),
                 false,
             ),
             ("fail", Step::fails(), false),
@@ -726,7 +726,7 @@ mod tests {
         let fx = Fixture::locked(&key, Confirm::Once);
         fx.unlocks.push(typed());
         fx.confirms
-            .push(Step::new(PromptOutcome::Answer(ConfirmAnswer::Deny)));
+            .push(Step::new(PromptOutcome::Answer(Decision::Deny)));
 
         assert!(matches!(
             outcome(&fx, &key),

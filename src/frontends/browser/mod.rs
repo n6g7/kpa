@@ -30,8 +30,6 @@ pub use passkeys::PasskeyApprovals;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use zeroize::Zeroizing;
-
 use self::proto::{Error, Request, Response, decode_request};
 use crate::authn::Requester;
 use crate::authz;
@@ -39,7 +37,7 @@ use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
-use crate::prompt::Prompt;
+use crate::prompt::{Asker, Menus, Secrets};
 use crate::transport::{Departure, Handler, PassedDescriptor};
 
 /// Where the browser socket is, under the user's runtime directory. The path
@@ -53,10 +51,10 @@ pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How the unlock prompt asks on screen.
-    screen_unlock: Arc<Prompt<Zeroizing<String>>>,
+    screen_unlock: Arc<Asker<Secrets>>,
     /// How a passkey sign-in is approved on screen: the answer is the index of
     /// the line the user picked.
-    passkey_prompt: Arc<Prompt<usize>>,
+    passkey_prompt: Arc<Asker<Menus>>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
     /// The passkeys the user approved under `confirm = "once"`, which `daemon`
@@ -68,8 +66,8 @@ impl Api {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        screen_unlock: Arc<Prompt<Zeroizing<String>>>,
-        passkey_prompt: Arc<Prompt<usize>>,
+        screen_unlock: Arc<Asker<Secrets>>,
+        passkey_prompt: Arc<Asker<Menus>>,
         passkey_cache: Arc<HashCache>,
         passkey_approvals: Arc<PasskeyApprovals>,
     ) -> Api {

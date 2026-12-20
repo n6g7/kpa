@@ -19,7 +19,7 @@ use std::io;
 
 use super::candidates::Candidate;
 use super::client_data::ClientData;
-use super::prompts::{Menu, Pick, lone_unlock, menu, unlock_question, without_asking};
+use super::prompts::{Ask, Menu, Pick, lone_unlock, menu, unlock_question, without_asking};
 use super::site;
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
@@ -258,17 +258,28 @@ impl Api {
     ) -> Result<Pick<'a>, NotSigned> {
         let mut cancels_prompt = unlocks_of(candidates);
         cancels_prompt.push(left.clone());
-        let asked = self
-            .passkey_prompt
-            .ask(&menu.question, &CancelToken::any(&cancels_prompt));
+        let token = CancelToken::any(&cancels_prompt);
+        let asked = match &menu.ask {
+            Ask::Approval(approval) => {
+                self.passkey_prompt
+                    .approve(approval, &token)
+                    .map(|outcome| {
+                        outcome
+                            .answered()
+                            .map(|decision| menu.pick_decision(decision))
+                    })
+            }
+            Ask::Choice(choice) => self
+                .passkey_prompt
+                .choose(choice, &token)
+                .map(|outcome| outcome.answered().map(|line| menu.pick(line))),
+        };
         if left.is_cancelled() {
             return Err(NotSigned::RequesterLeft);
         }
-        let line = asked
+        asked
             .map_err(NotSigned::PromptFailed)?
-            .answered()
-            .map_err(NotSigned::NotApproved)?;
-        Ok(menu.pick(line))
+            .map_err(NotSigned::NotApproved)
     }
 
     /// Unlocks the database `db` on screen to sign in to `site`, as the popup's
@@ -609,10 +620,8 @@ mod tests {
                 [r#"Approve sign-in to github.com as "alice"?"#]
             );
             let question = &fx.passkey_prompts.shown_questions()[0];
-            assert_eq!(
-                question.choices,
-                ["Allow", "Use another authenticator", "Deny"]
-            );
+            let lines = fx.passkey_prompts.shown_lines().remove(0);
+            assert_eq!(lines, ["Allow", "Use another authenticator", "Deny"]);
             assert_eq!(
                 serde_json::Value::Object(question.data.clone()),
                 json!({
@@ -802,8 +811,9 @@ mod tests {
                 ["Sign in to github.com with which account?"]
             );
             let question = &fx.passkey_prompts.shown_questions()[0];
+            let lines = fx.passkey_prompts.shown_lines().remove(0);
             assert_eq!(
-                question.choices,
+                lines,
                 [
                     "alice [personal]",
                     "alice-ci [personal]",
@@ -862,9 +872,9 @@ mod tests {
         let signed = sign_in(&fx, &request()).expect("signed");
 
         assert_eq!(*signed.credential_id, b"second");
-        let question = &fx.passkey_prompts.shown_questions()[0];
+        let lines = fx.passkey_prompts.shown_lines().remove(0);
         assert_eq!(
-            question.choices,
+            lines,
             [
                 "alice [personal]",
                 "alice [personal] (2)",
@@ -942,13 +952,14 @@ mod tests {
         let signed = sign_in(&fx, &request()).expect("signed");
 
         let question = &fx.passkey_prompts.shown_questions()[0];
-        assert_eq!(question.choices.len(), 22);
-        assert_eq!(question.choices[0], "p00 [personal]");
-        assert_eq!(question.choices[14], "p14 [personal]");
-        assert_eq!(question.choices[15], "w00 [work]");
-        assert_eq!(question.choices[19], "w04 [work]");
-        assert_eq!(question.choices[20], "Use another authenticator");
-        assert_eq!(question.choices[21], "Deny");
+        let lines = fx.passkey_prompts.shown_lines().remove(0);
+        assert_eq!(lines.len(), 22);
+        assert_eq!(lines[0], "p00 [personal]");
+        assert_eq!(lines[14], "p14 [personal]");
+        assert_eq!(lines[15], "w00 [work]");
+        assert_eq!(lines[19], "w04 [work]");
+        assert_eq!(lines[20], "Use another authenticator");
+        assert_eq!(lines[21], "Deny");
         assert_eq!(*signed.credential_id, b"w04");
         let data = serde_json::Value::Object(question.data.clone());
         assert_eq!(data["accounts"].as_array().map(Vec::len), Some(20));
@@ -1377,12 +1388,13 @@ mod tests {
 
         assert_eq!(*signed.credential_id, b"id");
         let question = &fx.passkey_prompts.shown_questions()[0];
+        let lines = fx.passkey_prompts.shown_lines().remove(0);
         assert_eq!(
             question.message,
             "Sign in to github.com with which account?"
         );
         assert_eq!(
-            question.choices,
+            lines,
             [
                 "alice [personal]",
                 "Unlock work",
@@ -1454,8 +1466,9 @@ mod tests {
 
         assert_eq!(*signed.credential_id, b"ci-id");
         let question = &fx.passkey_prompts.shown_questions()[0];
+        let lines = fx.passkey_prompts.shown_lines().remove(0);
         assert_eq!(
-            question.choices,
+            lines,
             [
                 "bob [work]",
                 "bob-ci [work]",
@@ -1488,7 +1501,7 @@ mod tests {
         let first = &fx.passkey_prompts.shown_questions()[0];
         assert_eq!(first.message, "Sign in to github.com with which account?");
         assert_eq!(
-            first.choices,
+            fx.passkey_prompts.shown_lines()[0],
             [
                 "Unlock personal",
                 "Unlock work",
@@ -2367,9 +2380,9 @@ mod tests {
         let signed = sign_in(&fx, &request()).expect("signed");
 
         assert_eq!(*signed.credential_id, b"id");
-        let question = &fx.passkey_prompts.shown_questions()[0];
+        let lines = fx.passkey_prompts.shown_lines().remove(0);
         assert_eq!(
-            question.choices,
+            lines,
             [
                 "alice [personal]",
                 "Unlock work",
@@ -2757,13 +2770,11 @@ mod tests {
             questions[0].message,
             r#"Approve sign-in to github.com as "alice"?"#
         );
-        assert_eq!(questions[0].choices, ["Allow", "Deny"]);
+        let lines = fx.passkey_prompts.shown_lines();
+        assert_eq!(lines[0], ["Allow", "Deny"]);
         assert_eq!(questions[1].message, questions[0].message);
         assert_eq!(data_of(&questions[1]), data_of(&questions[0]));
-        assert_eq!(
-            questions[1].choices,
-            ["Allow", "Use another authenticator", "Deny"]
-        );
+        assert_eq!(lines[1], ["Allow", "Use another authenticator", "Deny"]);
     }
 
     /// A `Deny` of a page that waits is a refusal, and so is any other end of
@@ -2870,7 +2881,7 @@ mod tests {
 
         assert_eq!(*signed.credential_id, b"work-id");
         assert_eq!(
-            fx.passkey_prompts.shown_questions()[0].choices,
+            fx.passkey_prompts.shown_lines()[0],
             ["alice [personal]", "bob [work]", "Deny"]
         );
     }
@@ -2947,14 +2958,12 @@ mod tests {
 
             assert_eq!(*signed.credential_id, b"id-b", "{confirm}");
             let question = &fx.passkey_prompts.shown_questions()[0];
+            let lines = fx.passkey_prompts.shown_lines().remove(0);
             assert_eq!(
                 question.message,
                 "Sign in to github.com with which account?"
             );
-            assert_eq!(
-                question.choices,
-                ["alice [personal]", "alice-ci [personal]", "Deny"]
-            );
+            assert_eq!(lines, ["alice [personal]", "alice-ci [personal]", "Deny"]);
         }
     }
 
@@ -2996,10 +3005,10 @@ mod tests {
                 ["Unlock database work to sign in to github.com?"]
             );
             assert!(!is_locked(&fx, "work"));
-            let questions = fx.passkey_prompts.shown_questions();
-            assert_eq!(questions.len(), usize::from(approval), "{confirm}");
-            for question in questions {
-                assert_eq!(question.choices, ["Allow", "Deny"], "{confirm}");
+            let shown = fx.passkey_prompts.shown_lines();
+            assert_eq!(shown.len(), usize::from(approval), "{confirm}");
+            for lines in shown {
+                assert_eq!(lines, ["Allow", "Deny"], "{confirm}");
             }
         }
     }
@@ -3053,12 +3062,11 @@ mod tests {
         let signed = sign_in(&fx, &waiting()).expect("signed");
 
         assert_eq!(*signed.credential_id, b"work-id");
-        let questions = fx.passkey_prompts.shown_questions();
         assert_eq!(
-            questions[0].choices,
+            fx.passkey_prompts.shown_lines()[0],
             ["alice [personal]", "Unlock work", "Deny"]
         );
-        assert_eq!(questions[1].choices, ["Allow", "Deny"]);
+        assert_eq!(fx.passkey_prompts.shown_lines()[1], ["Allow", "Deny"]);
 
         let fx = with_work_locked_overriding(
             &both,
@@ -3116,7 +3124,7 @@ mod tests {
         let signed = sign_in(&fx, &request()).expect("signed");
         assert_eq!(*signed.credential_id, b"work-id");
         assert_eq!(
-            fx.passkey_prompts.shown_questions()[0].choices,
+            fx.passkey_prompts.shown_lines()[0],
             [
                 "alice [personal]",
                 "bob [work]",
