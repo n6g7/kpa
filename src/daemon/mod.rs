@@ -34,8 +34,8 @@ use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    Approval, ApprovalAsker, ApprovalProgram, Choice, ChoiceProgram, MenuAsker, Program,
-    PromptQueue, Question, SecretAsker, SecretProgram,
+    ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
+    SecretAsker, SecretProgram,
 };
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
@@ -57,6 +57,12 @@ impl Backends {
             unlock: Arc::new(SecretProgram::new(config.password_prompt.clone())),
         }
     }
+}
+
+/// The prompt program that `argv` runs, built by `new`; `None` if `argv` is
+/// empty, which names no program.
+fn program<P>(argv: &[String], new: fn(Vec<String>) -> P) -> Option<Arc<P>> {
+    (!argv.is_empty()).then(|| Arc::new(new(argv.to_vec())))
 }
 
 /// Everything built, nothing running.
@@ -111,23 +117,19 @@ pub fn build(
         backends.unlock,
         config.password_prompt_timeout,
     ));
-    // A kind with no program is left to the device check, where there is one.
-    let named = |argv: &[String]| (!argv.is_empty()).then(|| argv.to_vec());
+    // A kind whose `confirm_prompt` is empty has no program, and is left to the
+    // device check, where there is one.
     let mut ssh_approval = ApprovalAsker::new(
         Arc::clone(&prompts),
-        named(&config.ssh_agent.confirm_prompt)
-            .map(|argv| Arc::new(ApprovalProgram::new(argv)) as Arc<dyn Program<Approval>>),
+        program(&config.ssh_agent.confirm_prompt, ApprovalProgram::new).map(|program| program as _),
         config.ssh_agent_confirm_prompt_timeout(),
     );
     // One program asks both the passkeys' approvals and their menus.
-    let menus =
-        named(&config.passkeys.confirm_prompt).map(|argv| Arc::new(ChoiceProgram::new(argv)));
+    let menus = program(&config.passkeys.confirm_prompt, ChoiceProgram::new);
     let mut passkeys = MenuAsker::new(
         prompts,
-        menus
-            .clone()
-            .map(|menus| menus as Arc<dyn Program<Approval>>),
-        menus.map(|menus| menus as Arc<dyn Program<Choice>>),
+        menus.clone().map(|menus| menus as _),
+        menus.map(|menus| menus as _),
         config.passkeys_confirm_prompt_timeout(),
     );
     if config.device_check() {
