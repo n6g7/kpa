@@ -6,25 +6,26 @@
 //! - [`Question`], [`Approval`] and [`Choice`]: what is asked. A secret is a
 //!   question, an approval is allowed or denied ([`Decision`]), and a choice
 //!   picks one line of several.
-//! - [`Asker`]: one way of asking, with its own [`Screen`] and timeout. Its
-//!   type says what it may ask: [`Asker<Secrets>`] a secret,
-//!   [`Asker<Verdicts>`] an approval, [`Asker<Menus>`] an approval or a
-//!   choice. The daemon builds one for each front end that asks.
+//! - [`SecretAsker`], [`ApprovalAsker`] and [`MenuAsker`]: the ways of asking
+//!   a front end is handed, each with its own program and timeout. A front end
+//!   can ask only what its asker offers. The secret asker picks the screen or
+//!   a terminal a requester passed ([`Surfaces`]).
 //! - [`PromptQueue`]: one prompt on screen at a time, across every asker, in
-//!   the order they were asked for. The daemon builds one and every
-//!   [`Asker`] shares it.
-//! - [`Screen`]: how a question is shown. [`SecretProgram`],
-//!   [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style external programs,
-//!   put it on screen; [`SecretTerminal`] asks on a terminal a requester
-//!   passed (`docs/headless.md` § 4). [`Setup`] says which program asks each
-//!   kind of question, from the config, and builds the [`Screens`].
+//!   the order they were asked for. The daemon builds one and every asker
+//!   shares it.
+//! - [`Program`]: how a question is put to the user and answered.
+//!   [`SecretProgram`], [`ApprovalProgram`] and [`ChoiceProgram`], dmenu-style
+//!   external programs, put it on screen; [`SecretTerminal`] asks on a
+//!   terminal a requester passed (`docs/headless.md` § 4). [`Setup`] says
+//!   which program asks each kind of question, from the config, and builds the
+//!   [`Programs`] and the [`Askers`].
 //! - [`PromptOutcome`]: how a prompt ended, generic over its answer, and
 //!   [`Declined`], how one that ended without an answer, or without an allow,
 //!   ended.
 //! - [`CancelSource`](crate::cancel::CancelSource) and [`CancelToken`]: how a
 //!   lock ends the prompts it no longer wants answered.
 //! - `message`: display sanitization for the untrusted text in what is
-//!   asked, applied by [`Asker`], so callers pass plain text.
+//!   asked, applied by the askers, so callers pass plain text.
 
 mod asker;
 mod data;
@@ -35,8 +36,9 @@ mod message;
 mod outcome;
 mod program;
 mod queue;
-mod screen;
+mod request;
 mod setup;
+mod surface;
 mod terminal;
 mod terminal_id;
 #[cfg(test)]
@@ -47,17 +49,18 @@ use std::time::Duration;
 use rustix::event::Timespec;
 use serde::{Deserialize, Serialize};
 
-pub use asker::{Asker, Menus, Secrets, Verdicts};
+pub use asker::{ApprovalAsker, MenuAsker, SecretAsker};
 pub use data::{Approval, Choice, Question};
 pub use default_secret::default_password_prompt;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::MAX_PROMPT_MESSAGE_LEN;
 pub use outcome::{Decision, Declined, PromptOutcome};
-pub use program::{ChoiceProgram, ConfirmProgram, SecretProgram};
+pub use program::{ApprovalProgram, ChoiceProgram, SecretProgram};
 pub use queue::PromptQueue;
-pub use screen::Screen;
-pub use setup::{Screens, Setup};
+pub use request::Program;
+pub use setup::{Programs, Settings, Setup};
+pub use surface::Surfaces;
 pub use terminal::{SecretTerminal, Terminal};
 
 /// The longest answer read, in bytes; one more byte is an error. An answer

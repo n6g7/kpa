@@ -17,7 +17,7 @@ use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{self, AutoLock, Source};
 use crate::log;
-use crate::prompt::{Asker, Secrets};
+use crate::prompt::SecretAsker;
 
 /// What [`observe`] leaves for [`wire`]: nothing, as there is no tray.
 pub(super) struct Observed;
@@ -35,7 +35,7 @@ pub(super) fn wire(
     _observed: Observed,
     _databases: &Arc<Databases>,
     _display: &DisplayHandle,
-    _unlock: &Arc<Asker<Secrets>>,
+    _unlock: &Arc<SecretAsker>,
 ) -> Wiring {
     Wiring
 }

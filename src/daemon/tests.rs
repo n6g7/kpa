@@ -11,7 +11,7 @@ use crate::display_session::DisplaySession;
 use crate::frontends::control::proto::{CopyRequest, Op, Request, encode_request};
 use zeroize::Zeroizing;
 
-use crate::prompt::{Decision, Screens, Scripted};
+use crate::prompt::{Programs, Scripted};
 
 /// Notes whether the clipboard offer was still live when it was told of
 /// a lock.
@@ -47,11 +47,7 @@ fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandl
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
         clipboard: Some(Box::new(backend)),
-        screens: Screens {
-            secret: Arc::new(unlock_prompt),
-            ssh_approvals: Arc::new(Scripted::<Decision>::new()),
-            passkeys: Arc::new(Scripted::<usize>::new()),
-        },
+        programs: Programs::scripted(unlock_prompt),
     };
     (backends, offers)
 }

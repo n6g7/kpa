@@ -18,7 +18,7 @@ use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::paths::Paths;
-use crate::prompt::{Asker, PromptQueue, Scripted};
+use crate::prompt::{MenuAsker, PromptQueue, Scripted, SecretAsker};
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.
@@ -190,14 +190,15 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
     });
     let queue = Arc::new(PromptQueue::new());
     let prompts = Scripted::new();
-    let screen_unlock = Arc::new(Asker::secrets(
+    let screen_unlock = Arc::new(SecretAsker::new(
         Arc::clone(&queue),
         Arc::new(prompts.clone()),
         Duration::from_secs(60),
     ));
     let passkey_prompts = Scripted::new();
-    let passkey_prompt = Arc::new(Asker::menus(
+    let passkey_prompt = Arc::new(MenuAsker::new(
         queue,
+        Arc::new(passkey_prompts.clone()),
         Arc::new(passkey_prompts.clone()),
         Duration::from_secs(60),
     ));

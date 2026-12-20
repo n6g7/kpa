@@ -478,13 +478,18 @@ fn default_known_hosts() -> Vec<PathBuf> {
 }
 
 impl Config {
-    /// The program that asks each kind of question
-    /// ([`prompt::Setup`](crate::prompt::Setup)).
+    /// The program that asks each kind of question, and how long each may stay
+    /// up ([`prompt::Setup`](crate::prompt::Setup)).
     pub fn prompts(&self) -> crate::prompt::Setup {
         crate::prompt::Setup {
             secret: self.password_prompt.clone(),
-            ssh_approvals: self.ssh_agent.confirm_prompt.clone(),
+            ssh_approval: self.ssh_agent.confirm_prompt.clone(),
             passkeys: self.passkeys.confirm_prompt.clone(),
+            settings: crate::prompt::Settings {
+                secret_timeout: self.password_prompt_timeout,
+                ssh_approval_timeout: self.ssh_agent_confirm_prompt_timeout(),
+                passkeys_timeout: self.passkeys_confirm_prompt_timeout(),
+            },
         }
     }
 
@@ -1502,7 +1507,7 @@ socket = "/custom/sock"
         let setup = config.prompts();
 
         assert_eq!(setup.secret, ["secret"]);
-        assert_eq!(setup.ssh_approvals, ["ssh"]);
+        assert_eq!(setup.ssh_approval, ["ssh"]);
         assert_eq!(setup.passkeys, ["passkeys", "--dmenu"]);
     }
 

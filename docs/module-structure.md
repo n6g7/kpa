@@ -26,7 +26,7 @@ are the dependency graph; there is no arrow between two front ends.
 | `hardening` | what every process does about its own memory first: no core dumps | nothing |
 | `host_name` | what a host name is, in the one form two of them are compared in | nothing |
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
-| `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the screens that show a question, outcomes, `PromptOn` | nothing |
+| `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the programs that answer a question, where a secret is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
 | `authn` | `Requester`: who is on the other end of a socket, where it runs (`Origin`, opaque) and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn`, `paths` (the socket path's length), `spawn_gate` (the lock a received descriptor takes on macOS) |
@@ -117,7 +117,7 @@ src/
     ssh_agent/   the SSH agent's socket: wire, policy, the sign flow
     tray/        the status icon and its menu
     auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
-  prompt/        the askers, the prompt queue, the screens and outcomes
+  prompt/        the askers, the prompt queue, the programs and outcomes
   clipboard/     the clipboard: `Backend`, `Offer`
   transport/     one line in, one answer out, per connection
   authn/  authz/ who is on the other end of a socket, and what they may do

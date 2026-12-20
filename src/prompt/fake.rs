@@ -1,4 +1,4 @@
-//! [`Scripted`], a [`Screen`] for tests: each prompt it is shown takes the
+//! [`Scripted`], a [`Program`] for tests: each prompt it is shown takes the
 //! next [`Step`] a test queued, records what it was asked and answers as the
 //! step says, without running a program. A `Scripted<Zeroizing<String>>`
 //! answers secrets, a `Scripted<Decision>` approvals, and a `Scripted<usize>`
@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{Approval, Choice, Decision, PromptOutcome, Question, Screen};
+use super::{Approval, Choice, Decision, Program, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -210,55 +210,51 @@ impl<T> Scripted<T> {
     }
 }
 
-impl Screen for Scripted<Zeroizing<String>> {
-    fn secret(
+impl Program<Question> for Scripted<Zeroizing<String>> {
+    fn ask(
         &self,
         question: &Question,
-        _deadline: Option<Instant>,
+        _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Zeroizing<String>>> {
         self.next(Shown::question(question), cancel)
     }
 }
 
-impl Screen for Scripted<Decision> {
-    fn approve(
+impl Program<Approval> for Scripted<Decision> {
+    fn ask(
         &self,
         approval: &Approval,
-        _deadline: Option<Instant>,
+        _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
         self.next(Shown::approval(approval), cancel)
     }
 }
 
-impl Screen for Scripted<usize> {
-    fn choose(
+impl Program<Choice> for Scripted<usize> {
+    fn ask(
         &self,
         choice: &Choice,
-        _deadline: Option<Instant>,
+        _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<usize>> {
         self.next(Shown::choice(choice), cancel)
     }
+}
 
-    /// Answers an approval by the line it picks among `Allow`, the second way
-    /// out if there is one, and `Deny`, as a prompt program does.
-    fn approve(
+/// Answers an approval by the line it picks among the approval's lines, as a
+/// prompt program does.
+impl Program<Approval> for Scripted<usize> {
+    fn ask(
         &self,
         approval: &Approval,
-        _deadline: Option<Instant>,
+        _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let last = approval.lines().len() - 1;
         let outcome = self.next(Shown::approval(approval), cancel)?;
         // A line past the last is none of those offered: the user picked
         // nothing kpa can act on, as a prompt program that prints another.
-        Ok(outcome.and_then(|line| match line {
-            0 => Some(Decision::Allow),
-            line if line == last => Some(Decision::Deny),
-            line if line < last => Some(Decision::Another),
-            _ => None,
-        }))
+        Ok(outcome.and_then(|line| approval.decision_of(line)))
     }
 }

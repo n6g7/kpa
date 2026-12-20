@@ -14,7 +14,7 @@ use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
-use crate::prompt::{PromptQueue, Scripted};
+use crate::prompt::{Programs, PromptQueue, Scripted};
 use crate::ssh::approvals::Approvals;
 
 /// The display session the tests' display sessions name, and so the one a
@@ -72,8 +72,9 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
         handle,
         approvals,
         copies,
-        Arc::new(PromptQueue::new()),
-        Arc::new(prompts.clone()),
+        Programs::scripted(prompts.clone())
+            .askers(&Arc::new(PromptQueue::new()), &config.prompts().settings)
+            .secret,
         passkey_cache,
         &config,
     ));

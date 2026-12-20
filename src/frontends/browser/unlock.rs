@@ -14,7 +14,7 @@ use crate::authn::Requester;
 use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::prompt::{Declined, Question};
+use crate::prompt::{Declined, Question, Surfaces};
 
 /// How an unlock that asked on screen ended without the database unlocked.
 #[derive(Debug, thiserror::Error)]
@@ -95,18 +95,19 @@ impl Api {
         log::debug(format_args!("prompting for {name:?}"));
         let mut ends = vec![unlocking.unlock_token().clone()];
         ends.extend_from_slice(also_ends);
-        let password = match self
-            .screen_unlock
-            .secret(question, &CancelToken::any(&ends))
-        {
-            Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
-            Err(_) => {
-                return Err(NotUnlocked::Failed(Error::UnlockFailed {
-                    db: db(),
-                    detail: Some("the prompt could not be shown".to_string()),
-                }));
-            }
-        };
+        let password =
+            match self
+                .screen_unlock
+                .secret(question, Surfaces::screen(), &CancelToken::any(&ends))
+            {
+                Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
+                Err(_) => {
+                    return Err(NotUnlocked::Failed(Error::UnlockFailed {
+                        db: db(),
+                        detail: Some("the prompt could not be shown".to_string()),
+                    }));
+                }
+            };
 
         // An empty answer means "no password", the only way to reach a
         // keyfile-only database from a prompt that always asks.

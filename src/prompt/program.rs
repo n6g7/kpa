@@ -1,5 +1,5 @@
 //! The external-program backends: [`SecretProgram`] runs a dmenu-style
-//! prompt program and reads what it prints; [`ConfirmProgram`] offers one
+//! prompt program and reads what it prints; [`ApprovalProgram`] offers one
 //! `Allow` and `Deny` and reads which it chose; [`ChoiceProgram`] offers the
 //! lines of its choice, or of an approval, and reads which one it chose.
 //!
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::{
-    Approval, Choice, Decision, MAX_ANSWER_LEN, PromptOutcome, Question, Screen, poll_timeout,
+    Approval, Choice, Decision, MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout,
 };
 use crate::cancel::CancelToken;
 use crate::spawn_gate::spawn_gate;
@@ -55,7 +55,7 @@ impl SecretProgram {
     }
 }
 
-impl Screen for SecretProgram {
+impl Program<Question> for SecretProgram {
     /// Returns what the program printed, with its trailing `\n`/`\r`
     /// stripped, since dmenu-style prompts newline-terminate their output.
     ///
@@ -66,7 +66,7 @@ impl Screen for SecretProgram {
     /// survived both unlock and lock. Output longer than `MAX_ANSWER_LEN` is
     /// refused rather than accommodated. The copies kpa can't reach are the
     /// ones inside the prompt program itself.
-    fn secret(
+    fn ask(
         &self,
         question: &Question,
         deadline: Option<Instant>,
@@ -81,18 +81,18 @@ impl Screen for SecretProgram {
 /// `Deny` go to its stdin one per line, and exactly `Allow` on stdout is
 /// [`Decision::Allow`]; anything else it prints is [`Decision::Deny`].
 /// Otherwise run as [`SecretProgram`] runs its own.
-pub struct ConfirmProgram {
+pub struct ApprovalProgram {
     argv: Vec<String>,
 }
 
-impl ConfirmProgram {
-    pub fn new(argv: Vec<String>) -> ConfirmProgram {
-        ConfirmProgram { argv }
+impl ApprovalProgram {
+    pub fn new(argv: Vec<String>) -> ApprovalProgram {
+        ApprovalProgram { argv }
     }
 }
 
-impl Screen for ConfirmProgram {
-    fn approve(
+impl Program<Approval> for ApprovalProgram {
+    fn ask(
         &self,
         approval: &Approval,
         deadline: Option<Instant>,
@@ -133,8 +133,8 @@ impl ChoiceProgram {
     }
 }
 
-impl Screen for ChoiceProgram {
-    fn choose(
+impl Program<Choice> for ChoiceProgram {
+    fn ask(
         &self,
         choice: &Choice,
         deadline: Option<Instant>,
@@ -142,21 +142,17 @@ impl Screen for ChoiceProgram {
     ) -> std::io::Result<PromptOutcome<usize>> {
         self.pick(&choice.question, &choice.lines, deadline, cancel)
     }
+}
 
-    fn approve(
+impl Program<Approval> for ChoiceProgram {
+    fn ask(
         &self,
         approval: &Approval,
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> std::io::Result<PromptOutcome<Decision>> {
-        let lines = approval.lines();
-        let last = lines.len() - 1;
-        let outcome = self.pick(&approval.question, &lines, deadline, cancel)?;
-        Ok(outcome.map(|line| match line {
-            0 => Decision::Allow,
-            line if line == last => Decision::Deny,
-            _ => Decision::Another,
-        }))
+        let outcome = self.pick(&approval.question, &approval.lines(), deadline, cancel)?;
+        Ok(outcome.and_then(|line| approval.decision_of(line)))
     }
 }
 
@@ -361,7 +357,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use super::super::{Asker, PromptQueue, Secrets};
+    use super::super::{MenuAsker, PromptQueue, SecretAsker, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::question;
@@ -382,8 +378,8 @@ mod tests {
 
     /// `script` as a prompt with a queue of its own, timing out after
     /// `timeout` seconds.
-    fn queued(script: &str, timeout: u64) -> Asker<Secrets> {
-        Asker::secrets(
+    fn queued(script: &str, timeout: u64) -> SecretAsker {
+        SecretAsker::new(
             Arc::new(PromptQueue::new()),
             Arc::new(SecretProgram::new(sh(script))),
             Duration::from_secs(timeout),
@@ -394,7 +390,7 @@ mod tests {
     /// and with nobody to cancel it.
     fn shown(script: &str, message: &str, deadline: Duration) -> std::io::Result<PromptOutcome> {
         let source = CancelSource::new();
-        SecretProgram::new(sh(script)).secret(
+        SecretProgram::new(sh(script)).ask(
             &question(message),
             Some(Instant::now() + deadline),
             &source.token(),
@@ -411,7 +407,7 @@ mod tests {
     /// Runs `script` as the confirm prompt.
     fn approval(script: &str) -> std::io::Result<PromptOutcome<Decision>> {
         let source = CancelSource::new();
-        ConfirmProgram::new(sh(script)).approve(
+        ApprovalProgram::new(sh(script)).ask(
             &Approval::new(question("test message"), "do it"),
             None,
             &source.token(),
@@ -443,7 +439,7 @@ mod tests {
     /// Runs `script` as the choice prompt, offering `lines`.
     fn pick(script: &str, lines: &[&str]) -> std::io::Result<PromptOutcome<usize>> {
         let source = CancelSource::new();
-        ChoiceProgram::new(sh(script)).choose(
+        ChoiceProgram::new(sh(script)).ask(
             &choice("test message", lines.iter().copied()),
             None,
             &source.token(),
@@ -541,7 +537,7 @@ mod tests {
              case \"${PROMPT_DATA_ENV}\" in *'\"site\":\"example.org\"'*) echo Allow;; esac"
         );
 
-        let outcome = ChoiceProgram::new(sh(&script)).choose(&question, None, &source.token());
+        let outcome = ChoiceProgram::new(sh(&script)).ask(&question, None, &source.token());
 
         assert!(
             matches!(outcome, Ok(PromptOutcome::Answer(0))),
@@ -554,7 +550,7 @@ mod tests {
         let _spawning = spawn_lock();
         let source = CancelSource::new();
         let started = Instant::now();
-        let outcome = ChoiceProgram::new(sh("sleep 30; echo Deny")).choose(
+        let outcome = ChoiceProgram::new(sh("sleep 30; echo Deny")).ask(
             &choice("test message", ["Deny"]),
             Some(Instant::now() + Duration::from_millis(200)),
             &source.token(),
@@ -574,7 +570,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 drop(source);
             });
-            ChoiceProgram::new(sh("sleep 30; echo Deny")).choose(
+            ChoiceProgram::new(sh("sleep 30; echo Deny")).ask(
                 &choice("test message", ["Deny"]),
                 None,
                 &token,
@@ -587,7 +583,7 @@ mod tests {
     #[test]
     fn a_choice_prompt_with_an_empty_command_is_an_error() {
         let source = CancelSource::new();
-        let outcome = ChoiceProgram::new(Vec::new()).choose(
+        let outcome = ChoiceProgram::new(Vec::new()).ask(
             &choice("test message", ["Deny"]),
             None,
             &source.token(),
@@ -600,8 +596,9 @@ mod tests {
     #[test]
     fn a_choice_prompt_matches_the_lines_as_it_showed_them() {
         let _spawning = spawn_lock();
-        let prompt = Asker::menus(
+        let prompt = MenuAsker::new(
             Arc::new(PromptQueue::new()),
+            Arc::new(ChoiceProgram::new(sh("sed -n 2p"))),
             Arc::new(ChoiceProgram::new(sh("sed -n 2p"))),
             Duration::from_secs(60),
         );
@@ -648,7 +645,7 @@ mod tests {
     fn an_empty_command_is_an_error() {
         let source = CancelSource::new();
         let outcome =
-            SecretProgram::new(Vec::new()).secret(&question("test message"), None, &source.token());
+            SecretProgram::new(Vec::new()).ask(&question("test message"), None, &source.token());
         assert!(outcome.is_err());
     }
 
@@ -676,7 +673,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 drop(source);
             });
-            SecretProgram::new(sh("sleep 30; printf hunter2")).secret(
+            SecretProgram::new(sh("sleep 30; printf hunter2")).ask(
                 &question("test message"),
                 None,
                 &token,
@@ -741,7 +738,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 drop(source);
             });
-            SecretProgram::new(sh(&cleaning_up(&marker))).secret(
+            SecretProgram::new(sh(&cleaning_up(&marker))).ask(
                 &question("test message"),
                 None,
                 &token,
@@ -784,7 +781,7 @@ mod tests {
         let token = source.token();
         let (locked_in, outcome) = std::thread::scope(|scope| {
             let prompt = scope.spawn(move || {
-                SecretProgram::new(sh("trap '' TERM; sleep 30 & wait")).secret(
+                SecretProgram::new(sh("trap '' TERM; sleep 30 & wait")).ask(
                     &question("test message"),
                     None,
                     &token,
@@ -827,16 +824,16 @@ mod tests {
         let Ok(PromptOutcome::Answer(seen)) = SecretProgram::new(sh(&format!(
             "printf %s \"${PROMPT_DATA_ENV}\""
         )))
-        .secret(&question, None, &source.token()) else {
+        .ask(&question, None, &source.token()) else {
             panic!("expected the data back");
         };
         let seen: serde_json::Value = serde_json::from_str(seen.as_str()).expect("JSON");
         assert_eq!(seen, serde_json::json!({"v": 1, "database": "personal"}));
 
-        let Ok(PromptOutcome::Answer(Decision::Allow)) = ConfirmProgram::new(sh(&format!(
+        let Ok(PromptOutcome::Answer(Decision::Allow)) = ApprovalProgram::new(sh(&format!(
             "cat >/dev/null; case \"${PROMPT_DATA_ENV}\" in *'\"database\":\"personal\"'*) echo Allow;; esac"
         )))
-        .approve(&Approval::new(question.clone(), "do it"), None, &source.token()) else {
+        .ask(&Approval::new(question.clone(), "do it"), None, &source.token()) else {
             panic!("expected the confirm program to get the data");
         };
     }
@@ -864,7 +861,11 @@ mod tests {
         let _spawning = spawn_lock();
         let unlock = queued(&format!("printf %s \"${PROMPT_MESSAGE_ENV}\""), 60);
         let source = CancelSource::new();
-        let outcome = unlock.secret(&question("Unlock personal\u{202e}evil"), &source.token());
+        let outcome = unlock.secret(
+            &question("Unlock personal\u{202e}evil"),
+            Surfaces::screen(),
+            &source.token(),
+        );
         let Ok(PromptOutcome::Answer(seen)) = outcome else {
             panic!("expected the message back, got {outcome:?}");
         };
@@ -892,9 +893,11 @@ mod tests {
         let (a, b) = (CancelSource::new(), CancelSource::new());
 
         let (first, second) = std::thread::scope(|scope| {
-            let first = scope.spawn(|| unlock.secret(&question("a"), &a.token()));
+            let first =
+                scope.spawn(|| unlock.secret(&question("a"), Surfaces::screen(), &a.token()));
             std::thread::sleep(Duration::from_millis(50));
-            let second = scope.spawn(|| unlock.secret(&question("b"), &b.token()));
+            let second =
+                scope.spawn(|| unlock.secret(&question("b"), Surfaces::screen(), &b.token()));
             (
                 first.join().expect("first prompt thread panicked"),
                 second.join().expect("second prompt thread panicked"),
@@ -926,9 +929,16 @@ mod tests {
         let second_token = second_source.token();
 
         let (first, second) = std::thread::scope(|scope| {
-            let first = scope.spawn(|| unlock.secret(&question("first"), &first_source.token()));
+            let first = scope.spawn(|| {
+                unlock.secret(
+                    &question("first"),
+                    Surfaces::screen(),
+                    &first_source.token(),
+                )
+            });
             std::thread::sleep(Duration::from_millis(100));
-            let second = scope.spawn(|| unlock.secret(&question("second"), &second_token));
+            let second = scope
+                .spawn(|| unlock.secret(&question("second"), Surfaces::screen(), &second_token));
             std::thread::sleep(Duration::from_millis(100));
             let cancelled_at = Instant::now();
             drop(second_source);

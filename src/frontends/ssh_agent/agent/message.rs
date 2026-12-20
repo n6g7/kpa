@@ -183,8 +183,8 @@ pub(super) fn approval(
     let message = message(&format!("Approve use of {}", key(&pieces)), &pieces);
     // What a system dialog says it asks to allow, from the same pieces:
     // `use key "github" to log in to git@github.com`.
-    let action = phrase(&format!("use {}", key(&pieces)), &pieces);
-    Approval::new(pieces.question(message), action)
+    let reason = phrase(&format!("use {}", key(&pieces)), &pieces);
+    Approval::new(pieces.question(message), reason)
 }
 
 /// The unlock prompt's question, about unlocking, which says what for:
@@ -479,18 +479,18 @@ mod tests {
         );
     }
 
-    /// The approval's action is the message's own words after `Approve`, as a
+    /// The approval's reason is the message's own words after `Approve`, as a
     /// system dialog says it, made from the same pieces.
     #[test]
-    fn an_approval_carries_its_action_in_the_words_of_its_message() {
+    fn an_approval_carries_its_reason_in_the_words_of_its_message() {
         let (dest, via) = (dest(), via());
         let served = served("github");
-        let action = |purpose: &Purpose, dest: Option<&NamedHost>, via: &[NamedHost]| {
-            approval(&served, purpose, dest, via).action
+        let reason = |purpose: &Purpose, dest: Option<&NamedHost>, via: &[NamedHost]| {
+            approval(&served, purpose, dest, via).reason
         };
 
         assert_eq!(
-            action(
+            reason(
                 &login("git"),
                 host(Some(&dest), Some("github.com")).as_ref(),
                 &[]
@@ -498,7 +498,7 @@ mod tests {
             "use key \"github\" to log in to git@github.com"
         );
         assert_eq!(
-            action(
+            reason(
                 &login("git"),
                 host(Some(&dest), Some("github.com")).as_ref(),
                 &chain(&[(via, Some("build-box"))])
@@ -506,10 +506,10 @@ mod tests {
             "use key \"github\" on build-box to log in to git@github.com"
         );
         assert_eq!(
-            action(&sshsig("git"), None, &[]),
+            reason(&sshsig("git"), None, &[]),
             "use key \"github\" to sign for namespace \"git\""
         );
-        assert_eq!(action(&Purpose::Other, None, &[]), "use key \"github\"");
+        assert_eq!(reason(&Purpose::Other, None, &[]), "use key \"github\"");
     }
 
     /// The unlock question says what the key is for as the approval question

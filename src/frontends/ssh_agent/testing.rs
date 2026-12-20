@@ -25,7 +25,7 @@ use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::paths::Paths;
-use crate::prompt::{Asker, Decision, PromptQueue, Scripted};
+use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
 use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -229,12 +229,12 @@ impl Fixture {
             Arc::clone(&state),
             Arc::clone(&approvals),
             display,
-            Arc::new(Asker::secrets(
+            Arc::new(SecretAsker::new(
                 Arc::clone(&queue),
                 Arc::new(unlocks.clone()),
                 Duration::from_secs(60),
             )),
-            Asker::approvals(queue, Arc::new(confirms.clone()), Duration::from_secs(60)),
+            ApprovalAsker::new(queue, Arc::new(confirms.clone()), Duration::from_secs(60)),
             options.known_hosts,
         );
         Fixture {

@@ -39,7 +39,7 @@ use crate::cancel::CancelToken;
 use crate::databases::{Databases, Observer, Snapshot, UnknownDb};
 use crate::display_session::DisplayHandle;
 use crate::log;
-use crate::prompt::{Asker, Secrets};
+use crate::prompt::SecretAsker;
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -78,7 +78,7 @@ impl Tray {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        unlock: Arc<Asker<Secrets>>,
+        unlock: Arc<SecretAsker>,
         wake: Receiver<()>,
     ) -> Tray {
         Tray {
@@ -131,7 +131,7 @@ struct Controls {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How an unlock asks for the password.
-    unlock: Arc<Asker<Secrets>>,
+    unlock: Arc<SecretAsker>,
 }
 
 impl Controls {

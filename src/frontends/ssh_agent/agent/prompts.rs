@@ -19,7 +19,7 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure};
-use crate::prompt::Declined;
+use crate::prompt::{Declined, Surfaces};
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 
@@ -168,7 +168,7 @@ impl Agent {
         );
         let password = self
             .screen_unlock
-            .secret(&question, unlocking.unlock_token())
+            .secret(&question, Surfaces::screen(), unlocking.unlock_token())
             .map_err(Refused::PromptFailed)?
             .answered()
             .map_err(Refused::UnlockDeclined)?;

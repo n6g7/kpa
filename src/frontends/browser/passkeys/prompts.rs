@@ -85,14 +85,15 @@ impl<'a> Menu<'a> {
         self.picks.get(line).copied().unwrap_or(Pick::Deny)
     }
 
-    /// What an approval's answer means: `Allow` is its first line, `Deny` its
-    /// last, and the one between, which only an approval that offers it has,
-    /// is `Another`.
+    /// What an approval's answer means: the pick of the line that means it, in
+    /// the approval's own table of lines. An answer the approval has no line
+    /// for is a `Deny`.
     pub(super) fn pick_decision(&self, decision: Decision) -> Pick<'a> {
-        match decision {
-            Decision::Allow => self.pick(0),
-            Decision::Another => self.pick(1),
-            Decision::Deny => self.pick(self.picks.len().saturating_sub(1)),
+        match &self.ask {
+            Ask::Approval(approval) => approval
+                .line_of(decision)
+                .map_or(Pick::Deny, |line| self.pick(line)),
+            Ask::Choice(_) => Pick::Deny,
         }
     }
 }
@@ -158,7 +159,7 @@ pub(super) fn menu<'a>(
             let approval = Approval::new(
                 question(format!("Approve sign-in to {site} as \"{account}\"?"))
                     .with("database", only.db.as_str()),
-                // What a system dialog says it asks to allow: `sign in to
+                // What a system dialog says it asks to allow, as its reason: `sign in to
                 // github.com as "alice"`.
                 format!("sign in to {site} as \"{account}\""),
             );
@@ -354,7 +355,7 @@ mod tests {
         let Ask::Approval(asked) = &approval.ask else {
             panic!("one account is an approval");
         };
-        assert_eq!(asked.action, r#"sign in to github.com as "alice""#);
+        assert_eq!(asked.reason, r#"sign in to github.com as "alice""#);
         assert_eq!(account_of(approval.pick(0)), Some("alice"));
         for line in [1, 2, 100, usize::MAX] {
             assert!(matches!(approval.pick(line), Pick::Deny), "{line}");

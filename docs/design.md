@@ -198,8 +198,9 @@ let unlocking = match databases.begin_unlock(name) {
     Ok(Begin::Started(unlocking)) => unlocking,
 };
 // Read the display session only now, after the unlock's token exists.
-let place = authz::choose_unlock_prompt(requester, &display.get())?;
-let password = ask(place, unlocking.unlock_token())?;   // screen, or the passed terminal
+let on = Surfaces { screen: may_prompt_on_screen(requester, &display.get()),
+                    terminal: requester.terminal.as_ref(), preferred: requester.preferred };
+let password = unlock.secret(&question, on, unlocking.unlock_token())?;   // screen, or the passed terminal
 // An empty answer is "no password": the way to a keyfile-only database.
 unlocking.finish(Some(&password).filter(|p| !p.is_empty()))?;  // key derivation, then install
 ```
@@ -214,7 +215,7 @@ The four front ends that unlock run the same four steps with their own gate:
 
 | Front end | Gate | Asks |
 |---|---|---|
-| `control` | `choose_unlock_prompt`: the place the request prefers, if a prompt may appear there; else the screen where one may; else the terminal it passed; else `no_prompt` | the screen, or a terminal prompt built for the request |
+| `control` | `may_prompt_on_screen`, with the place the request prefers and the terminal it passed: `prompt` asks where the request prefers, if a prompt may appear there; else on screen where one may; else on the terminal it passed; else `no_prompt` | the screen, or the terminal the request passed |
 | `ssh_agent` | `may_prompt_on_screen`: the requester is on the desktop and the display session allows a prompt | the screen, with a message naming the key and destination |
 | `tray` | `display_allows_prompt`: there is a display session and it isn't known to be locked (a click has no requester) | the screen |
 | `browser` | `may_receive_secret`, the browser socket's gate: the requester is on the desktop and the display session is active and unlocked | the screen, with a message naming the page the unlock is for: the popup's `unlock`, and a passkey sign-in that offers a locked database ([`browser.md`](./browser.md) §§ 5.6, 7.5) |
@@ -654,11 +655,15 @@ takes an argument to tell them apart. The SSH agent reads any output but
 `Allow` as `Deny`; a passkey sign-in reads any output that isn't one of the
 lines it wrote as a refusal.
 
-In the code each front end that asks is given an `Asker` of its own, built from
-the setting for it, whose type says what it may ask: a secret, an approval
-(allowed or denied) or a choice between lines. Every asker shares one queue, so
-one prompt is on screen at a time, and a lock ends a prompt that is on screen
-or still waiting.
+In the code each front end that asks is given an asker of its own
+(`SecretAsker`, `ApprovalAsker`, `MenuAsker`), built from the setting for it,
+that offers what the front end may ask: a secret, an approval (allowed or
+denied) or a choice between lines. Every asker shares one queue, so one prompt
+is on screen at a time, and a lock ends a prompt that is on screen or still
+waiting. The program that answers is the one trait the askers hold
+(`prompt::Program`), which tests fill with a script. A secret is asked on the
+screen or on a terminal the requester passed, as the front end's gate and the
+request's preference say, and the terminal prompt doesn't wait in the queue.
 
 Both variables are in the program's environment, readable by processes of the
 same user; a wrapper that puts a piece into its own argv makes it visible to

@@ -15,7 +15,7 @@ use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
-use crate::prompt::{Asker, Secrets};
+use crate::prompt::SecretAsker;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -43,7 +43,7 @@ pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
-    unlock: &Arc<Asker<Secrets>>,
+    unlock: &Arc<SecretAsker>,
 ) -> Wiring {
     let tray = Tray::new(
         Arc::clone(databases),

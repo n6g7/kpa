@@ -11,7 +11,7 @@ use super::{Changed, Controls};
 use crate::config::{Config, DatabaseConfig};
 use crate::databases::{BeginError, Databases, Snapshot};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
-use crate::prompt::{Asker, PromptOutcome, PromptQueue, Scripted, Step};
+use crate::prompt::{PromptOutcome, PromptQueue, Scripted, SecretAsker, Step};
 
 /// The display session the tests' display sessions name.
 pub(super) const SESSION: &str = "1";
@@ -61,7 +61,7 @@ pub(super) fn fixture(names: &[&str]) -> Fixture {
     let (display, handle) = display_session::channel();
     display.set(display_session(false));
     let prompts = Scripted::new();
-    let unlock = Arc::new(Asker::secrets(
+    let unlock = Arc::new(SecretAsker::new(
         Arc::new(PromptQueue::new()),
         Arc::new(prompts.clone()),
         Duration::from_secs(60),

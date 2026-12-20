@@ -33,17 +33,17 @@ use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
 use crate::paths::Paths;
-use crate::prompt::{Asker, PromptQueue, Screens};
+use crate::prompt::{Programs, PromptQueue};
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and how each kind of question is shown
-/// on screen.
+/// What tests replace: the clipboard, and the programs that put each kind of
+/// question to the user.
 pub struct Backends {
     /// `None` where the OS has no clipboard kpa serves.
     pub clipboard: Option<Box<dyn clipboard::Backend>>,
-    pub screens: Screens,
+    pub programs: Programs,
 }
 
 impl Backends {
@@ -51,7 +51,7 @@ impl Backends {
     pub fn real(config: &Config) -> Backends {
         Backends {
             clipboard: clipboard::system_backend(),
-            screens: config.prompts().screens(),
+            programs: config.prompts().programs(),
         }
     }
 }
@@ -103,32 +103,25 @@ pub fn build(
 
     // One prompt on screen at a time, whoever asks.
     let prompts = Arc::new(PromptQueue::new());
-    let screen_unlock = Arc::new(Asker::secrets(
-        Arc::clone(&prompts),
-        Arc::clone(&backends.screens.secret),
-        config.password_prompt_timeout,
-    ));
-    let os = imp::wire(observed, &databases, &display, &screen_unlock);
+    let askers = backends
+        .programs
+        .askers(&prompts, &config.prompts().settings);
+    let unlock = askers.secret;
+    let os = imp::wire(observed, &databases, &display, &unlock);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
         Arc::clone(&approvals),
         copies,
-        Arc::clone(&prompts),
-        backends.screens.secret,
+        Arc::clone(&unlock),
         Arc::clone(&passkey_cache),
         &config,
-    ));
-    let passkey_prompt = Arc::new(Asker::menus(
-        Arc::clone(&prompts),
-        backends.screens.passkeys,
-        config.passkeys_confirm_prompt_timeout(),
     ));
     let browser = Arc::new(browser::Api::new(
         Arc::clone(&databases),
         display.clone(),
-        Arc::clone(&screen_unlock),
-        passkey_prompt,
+        Arc::clone(&unlock),
+        askers.passkeys,
         passkey_cache,
         passkey_approvals,
     ));
@@ -137,12 +130,8 @@ pub fn build(
         ssh,
         approvals,
         display,
-        screen_unlock,
-        Asker::approvals(
-            prompts,
-            backends.screens.ssh_approvals,
-            config.ssh_agent_confirm_prompt_timeout(),
-        ),
+        unlock,
+        askers.ssh_approval,
         known_hosts,
     ));
     Daemon {
