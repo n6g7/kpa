@@ -288,7 +288,8 @@ lock has no key cache to clear.
 ### 4.3 The cache of hashes
 
 After each unlock of a database that serves passkeys, kpa writes
-`$XDG_CACHE_HOME/kpa/passkeys/<database>`, where `<database>` is the config
+`kpa/passkeys/<database>` under the cache directory (`$XDG_CACHE_HOME` on
+Linux, `~/Library/Caches` on a Mac), where `<database>` is the config
 name, mode 0600, through the writer the SSH key cache shares
 (`cache_file`). For each passkey kpa can sign with, the file holds one line
 of two SHA-256 hashes: of the relying party's id, and of the credential id.
@@ -997,7 +998,11 @@ extension/
   cache for the count of a locked database.
 - **Portability.** Nothing here is OS-specific: the extension and its host
   carry over to macOS, so Chromium and Firefox there serve passkeys with the
-  same code. A requester leaving goes through `transport`'s seam
+  same code, with the cache of hashes under `~/Library/Caches/kpa/passkeys/`
+  (`paths`). The approval is a Touch ID sheet where the device check can be
+  made, whose `Use another authenticator` button hands the request to the
+  browser as the line of that name does. A requester leaving goes through
+  `transport`'s seam
   ([`portability.md`](./portability.md)).
 - **Dependencies.** No crate of its own. `p256`, `ed25519-dalek` and `rsa` are
   in the tree through `ssh-key`; kpa names them directly, at the same
