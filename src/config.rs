@@ -478,21 +478,6 @@ fn default_known_hosts() -> Vec<PathBuf> {
 }
 
 impl Config {
-    /// The program that asks each kind of question, and how long each may stay
-    /// up ([`prompt::Setup`](crate::prompt::Setup)).
-    pub fn prompts(&self) -> crate::prompt::Setup {
-        crate::prompt::Setup {
-            secret: self.password_prompt.clone(),
-            ssh_approval: self.ssh_agent.confirm_prompt.clone(),
-            passkeys: self.passkeys.confirm_prompt.clone(),
-            settings: crate::prompt::Settings {
-                secret_timeout: self.password_prompt_timeout,
-                ssh_approval_timeout: self.ssh_agent_confirm_prompt_timeout(),
-                passkeys_timeout: self.passkeys_confirm_prompt_timeout(),
-            },
-        }
-    }
-
     /// How long the SSH agent's confirm prompt may stay open:
     /// `ssh_agent.confirm_prompt_timeout` if set, `password_prompt_timeout`
     /// otherwise.
@@ -1492,23 +1477,6 @@ socket = "/custom/sock"
             .expect_err("ssh_agent.confirm_prompt is required");
         assert!(matches!(err, ConfigError::SshAgentConfirmRequired { .. }));
         assert!(err.to_string().contains("config.toml"), "{err}");
-    }
-
-    /// Each kind of question is asked by the program the config gives it.
-    #[test]
-    fn each_kind_of_question_is_asked_by_its_own_program() {
-        let config = Config::parse(
-            "password_prompt = [\"secret\"]\n\n\
-             [ssh_agent]\nconfirm_prompt = [\"ssh\"]\n\n\
-             [passkeys]\nconfirm_prompt = [\"passkeys\", \"--dmenu\"]\n",
-        )
-        .expect("parses");
-
-        let setup = config.prompts();
-
-        assert_eq!(setup.secret, ["secret"]);
-        assert_eq!(setup.ssh_approval, ["ssh"]);
-        assert_eq!(setup.passkeys, ["passkeys", "--dmenu"]);
     }
 
     #[test]

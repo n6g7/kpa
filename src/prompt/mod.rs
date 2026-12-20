@@ -16,9 +16,8 @@
 //! - [`Program`]: how a question is put to the user and answered.
 //!   [`SecretProgram`], [`ApprovalProgram`] and [`ChoiceProgram`], dmenu-style
 //!   external programs, put it on screen; [`SecretTerminal`] asks on a
-//!   terminal a requester passed (`docs/headless.md` § 4). [`Setup`] says
-//!   which program asks each kind of question, from the config, and builds the
-//!   [`Programs`] and the [`Askers`].
+//!   terminal a requester passed (`docs/headless.md` § 4). The daemon builds
+//!   each asker with the program the config names for it.
 //! - [`PromptOutcome`]: how a prompt ended, generic over its answer, and
 //!   [`Declined`], how one that ended without an answer, or without an allow,
 //!   ended.
@@ -37,7 +36,6 @@ mod outcome;
 mod program;
 mod queue;
 mod request;
-mod setup;
 mod surface;
 mod terminal;
 mod terminal_id;
@@ -59,7 +57,6 @@ pub use outcome::{Decision, Declined, PromptOutcome};
 pub use program::{ApprovalProgram, ChoiceProgram, SecretProgram};
 pub use queue::PromptQueue;
 pub use request::Program;
-pub use setup::{Programs, Settings, Setup};
 pub use surface::Surfaces;
 pub use terminal::{SecretTerminal, Terminal};
 
