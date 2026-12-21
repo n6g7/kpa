@@ -512,17 +512,48 @@ phone. Nothing in kpa opens a screen by itself (G-12).
 
 - **The app** is a Gradle project under `android/`: Kotlin, Jetpack
   Compose, `androidx.credentials` and `androidx.biometric`.
-- **The library.** `cargo-ndk` builds `kpa-android` for `arm64-v8a`, and
-  for `x86_64` for the emulator. Gradle packs the libraries, and the
+- **The library.** `cargo-ndk` builds `kpa-android` for `arm64-v8a`, which
+  phones and the emulator on Apple silicon run, and for `x86_64`, which the
+  emulator on CI's Linux runners runs. Gradle packs the libraries, and the
   UniFFI bindings are generated during the build.
-- **CI.** A job builds the APK and runs the emulator tests (§ 11). Like
+- **Three builds**, each its own Gradle variant:
+
+  | Build | For | Debuggable | Application id | Signed with |
+  | --- | --- | --- | --- | --- |
+  | debug | the emulator, with the test databases | yes | the release's, with `.debug` | the SDK's debug key |
+  | dev | a developer's own phone, with their own databases | no | the release's, with `.dev`, shown as `kpa dev` | a dev key made once on the developer's machine and kept outside the repository |
+  | release | everyone | no | kpa's | kpa's release key, in CI |
+
+  Only the debug build accepts a test list of browsers (§ 11). The dev
+  build is the release's code and rules under its own id, so it sits beside
+  a released kpa with its own settings, grants and quick unlock, and each
+  install of it updates the last one. It isn't debuggable, so neither
+  `adb` nor another app can read its memory or its storage.
+- **No network, checked.** CI fails the build if the merged manifest of any
+  build asks for a permission beyond `USE_BIOMETRIC`, `INTERNET` above all
+  (§ 7).
+- **CI.** A job builds the three and runs the emulator tests (§ 11). Like
   the other slow jobs, it runs only for a change to what it builds from.
 - **The release.** CI signs the APK with kpa's release key and attaches it
   to the GitHub release, beside the Linux and macOS binaries and the
   extension's packages, so the app's version is kpa's. It is not in Google
   Play.
-- **The dev shell.** The flake's dev shell provides the SDK, the NDK and
-  `cargo-ndk`, from nixpkgs' `androidenv`.
+- **The dev shell.** `nix develop .#android`, kept apart from the default
+  shell as `.#fuzz` is: Rust with the Android targets and `cargo-ndk`,
+  JDK 17 and Gradle, and from nixpkgs' `androidenv` the SDK, the NDK, the
+  platform tools, the emulator, and Google Play images (so Chrome is on
+  them) for API 34, kpa's oldest, and API 37, Android 17. The flake accepts
+  the SDK's licence for that shell only.
+- **`android/dev`**, the script a developer runs in that shell:
+  - `emulator` starts the emulator, with a window or headless;
+  - `install` builds the debug app and the test apps, installs them,
+    copies the test databases onto the emulator, and makes kpa its
+    autofill service and a credential provider;
+  - `test` runs the instrumented tests (§ 11);
+  - `phone` builds the dev app of the checked-out branch and installs it
+    on the phone `adb` reaches, over USB or wireless debugging. It builds
+    nothing else, so a debuggable build never reaches a phone that holds
+    real databases.
 
 ## 9. Creating and saving
 
@@ -674,9 +705,23 @@ The four front ends don't use each other. What they share is in
   database locked;
   and the races: a lock between the pick and the answer, and a file that
   changes between two reads.
-- **On an emulator in CI**: instrumented tests with a test app that has a
-  login form and one that calls Credential Manager. Debug builds accept a
-  test list of browsers, so a sign-in can be tested end to end.
+- **The Kotlin side on the JVM**: Gradle's unit tests load the host's
+  build of `kpa-android` through the UniFFI bindings, with no device, for
+  the glue between Kotlin's objects and Rust's records.
+- **On an emulator**, headless, on a developer's Mac and in CI:
+  instrumented tests with a test app that has a login form and one that
+  calls Credential Manager. `android/dev install` sets the emulator up
+  through `adb`: kpa as the autofill service and a credential provider, a
+  PIN and a simulated fingerprint for the device check and quick unlock,
+  and the databases `tests/fixture.sh` makes. A passkey sign-in in Chrome
+  runs against a test site on the host, which the emulator reaches as
+  `localhost` (`adb reverse`), a secure origin without TLS. Debug builds
+  accept a test list of browsers, so the test app can stand in for one.
+  A failure leaves a screenshot and the log.
+- **By hand**: the same emulator with a window, and a phone with the dev
+  build (§ 8) and the developer's own databases. The grant is read-only
+  and the app has no network, so a build under review can neither change a
+  database nor send anything off the phone.
 - **Fuzzing**: flattened forms and request JSON, as targets beside
   `browser_request.rs`.
 
