@@ -15,7 +15,7 @@ let
   settingsFormat = pkgs.formats.toml { };
 
   # The agent's socket: `settings.ssh_agent.socket` if set, else kpa's
-  # default (docs/ssh-agent.md § 7, docs/macos.md § 4): under the runtime
+  # default (docs/ssh-agent.md § 7, docs/design.md § Files and sockets): under the runtime
   # directory on Linux, in `~/Library/Application Support` on macOS. Spelled
   # three ways: for the environment and the shells, where `$XDG_RUNTIME_DIR`
   # and `$HOME` expand (quoted where used, as the macOS path has a space; the
@@ -344,7 +344,7 @@ in
       };
     })
 
-    # docs/macos.md § 3: `kpa serve` as a plain foreground process, started
+    # docs/design.md § How it is put together: `kpa serve` as a plain foreground process, started
     # at login and restarted if it dies.
     #
     # - `LimitLoadToSessionType = "Aqua"` runs it in the login session, where
@@ -412,7 +412,7 @@ in
       };
     })
 
-    # docs/ssh-agent.md § 8, steps 3-4, and docs/macos.md § 12: point the
+    # docs/ssh-agent.md § 8, steps 3-4: point the
     # session, and sessions outside it, at kpa's agent socket. This only
     # adds kpa's own wiring (§ 8 step 2, narrowing `ForwardAgent`, and
     # turning off another agent are left to the caller, as the option above

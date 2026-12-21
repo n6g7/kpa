@@ -6,19 +6,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.7.0: macOS
 
-- [ ] Design: the macOS side of each seam in `docs/portability.md`, per `docs/macos.md` (in review)
-- [ ] Spikes: check the design's assumptions about macOS on a Mac
-- [ ] Split each OS seam into a module with a Linux side, and the Linux-only crates into Linux-target dependencies
-- [ ] kpa builds and serves on macOS with no display session: paths, peer uid, clock, hardening, descriptors, transport fixes, a macOS CI job
-- [ ] The display session and locking on macOS: audit session, screen-lock read and notification, user switch, sleep, the event loop
-- [ ] Prompts on macOS, and the launch agent in the home-manager module
-- [ ] Touch ID approvals for SSH signatures and passkey sign-ins
-- [ ] The clipboard on macOS: the pasteboard, its markers and the change-count guard
-- [ ] The browser extension on macOS: manifest directories, the host's wait on stdin, passkey approvals
-- [ ] The menu bar icon on macOS
-- [ ] SSH and Nix wiring on macOS: ssh_config, SSH_AUTH_SOCK for shells and apps, the hardened runtime
 - [ ] Security audit of the macOS surface, and the threat model for both OSes
-- [ ] Release binaries for macOS on Apple silicon
 - [ ] Fold docs/macos.md into the existing docs, per OS
 
 ### 0.8.0: Android
@@ -49,6 +37,9 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
 - [ ] Quick unlock on macOS: keep the master password behind Touch ID, with a TTL, to make unlocking easier
+- [ ] Fail the read of a database or keyfile that iCloud Drive or another file provider has evicted, instead of downloading it, so an unlock never waits on the network
+- [ ] Notarize the macOS release binaries, so Gatekeeper accepts a browser-downloaded archive without clearing its quarantine flag
+- [ ] Release binaries and a CI runner for Intel Macs
 
 ## Done
 
@@ -104,3 +95,15 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
   - [x] Security audit of the passkey surface, against `docs/threat-model.md`
   - [x] The high, medium and low findings of its security audit: fixed, or accepted as residuals in `docs/threat-model.md`
   - [x] The popup's `Alt+K` types a character into a focused field (on macOS, Option+K types `˚`): stop it, or suggest a shortcut that doesn't
+- [x] Design: the macOS side of each seam in `docs/portability.md`, per `docs/macos.md` (in review)
+- [x] Spikes: check the design's assumptions about macOS on a Mac
+- [x] Split each OS seam into a module with a Linux side, and the Linux-only crates into Linux-target dependencies
+- [x] kpa builds and serves on macOS with no display session: paths, peer uid, clock, hardening, descriptors, transport fixes, a macOS CI job
+- [x] The display session and locking on macOS: audit session, screen-lock read and notification, user switch, sleep, the event loop
+- [x] Prompts on macOS, and the launch agent in the home-manager module
+- [x] Touch ID approvals for SSH signatures and passkey sign-ins
+- [x] The clipboard on macOS: the pasteboard, its markers and the change-count guard
+- [x] The browser extension on macOS: manifest directories, the host's wait on stdin, passkey approvals
+- [x] The menu bar icon on macOS
+- [x] SSH and Nix wiring on macOS: ssh_config, SSH_AUTH_SOCK for shells and apps, the hardened runtime
+- [x] Release binaries for macOS on Apple silicon

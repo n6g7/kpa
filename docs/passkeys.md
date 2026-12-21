@@ -56,7 +56,7 @@ page ──── navigator.credentials.get ────▶ page script   (passk
                                            background    (passkey-background.js)
                                               │ native messaging
                                            kpa-browser-host
-                                              │ $XDG_RUNTIME_DIR/kpa/browser
+                                              │ kpa/browser, in the socket directory
                                            kpa serve: frontends::browser, the op passkey_sign_in
                                               │ gate, site check, candidates, locked databases on offer
                                            approval, unlock on demand   (prompt programs)
@@ -133,7 +133,7 @@ A password manager reaches a browser at one of three layers:
 | Route | How it works | For kpa |
 | --- | --- | --- |
 | Browser extension and native host | The extension replaces the page's `navigator.credentials` calls and forwards them to a local program | kpa's own, already there for logins. A request kpa doesn't answer goes to the browser |
-| OS credential service | The browser asks a system service, which asks a registered provider | Linux's (`credentialsd`, the experimental Credential portal) has no provider interface a password manager can implement, and no browser calls it without an extension |
+| OS credential service | The browser asks a system service, which asks a registered provider | Linux's (`credentialsd`, the experimental Credential portal) has no provider interface a password manager can implement, and no browser calls it without an extension. macOS's provider is a credential provider extension in a signed app bundle, with an entitlement Apple grants to paid developer accounts ([`browser.md`](./browser.md) § 3), which kpa doesn't have. A request kpa hands back goes to the browser, which on a Mac asks iCloud Keychain and the user's other authenticators |
 | Emulated security key | A virtual USB HID device speaks CTAP2 | Works with unmodified browsers, as a security key only |
 
 kpa takes the first. The emulated key, turned down, would serve programs
@@ -450,7 +450,8 @@ The site's id is never cut.
 **Where prompts may appear.** On screen only, behind the browser socket's
 gate: a requester on the desktop while the display session is active and
 unlocked ([`browser.md`](./browser.md) § 5.5). The requester is the host
-the browser starts, which runs in the browser's cgroup. A request the gate
+the browser starts, which runs in the browser's cgroup (on a Mac, its audit
+session). A request the gate
 turns away goes back to the browser (§ 5.2), and an unlock reads the gate
 again once it has its token, the order every unlock keeps. There is no
 pending list and no approval from a terminal. A prompt is ended by its

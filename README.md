@@ -21,10 +21,19 @@ divided, [`ROADMAP.md`](./ROADMAP.md) for where kpa is going, and
 
 ## Platform
 
-Linux only. Locking on screen-lock and suspend needs systemd-logind
-reachable on the session/system bus. Without it, kpa still runs and the
-per-database idle timer still locks databases — screen-lock and suspend
-just never trigger a lock, silently.
+kpa runs on Linux, and on macOS 15 or later on Apple silicon.
+
+On Linux, locking on screen-lock and suspend needs systemd-logind reachable
+on the session/system bus. Without it, kpa still runs and the per-database
+idle timer still locks databases — screen-lock and suspend just never
+trigger a lock, silently.
+
+On a Mac, `kpa serve` is a launch agent in your login session: it locks with
+the screen, when you switch to another user and before the Mac sleeps, and an
+SSH signature or a passkey sign-in is approved with Touch ID where the Mac
+has it. Safari and the password fields of native apps aren't served, and an
+SSH login to the Mac has no desktop, so kpa asks there on the terminal
+([`docs/design.md`](./docs/design.md) § Where kpa runs).
 
 ## Install
 
@@ -117,11 +126,13 @@ list of native messaging hosts look for them. Without home-manager,
 
 Without Nix, each [release](https://github.com/n6g7/kpa/releases) carries
 `kpa` and `kpa-browser-host` for Linux on x86_64 and aarch64 (arm64),
-statically linked so they run on any distribution, in
-`kpa-<version>-<target>.tar.gz`, where `<target>` is the Rust target triple
-(`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`). Put both on your
-`PATH`, start `kpa serve` with your session, and run `kpa browser register`
-for the browser extension.
+statically linked so they run on any distribution, and for macOS on Apple
+silicon, in `kpa-<version>-<target>.tar.gz`, where `<target>` is the Rust
+target triple (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+`aarch64-apple-darwin`). Put both on your `PATH`, start `kpa serve` with
+your session (on a Mac, with a launch agent like the one in
+`nix/hm-module.nix`), and run `kpa browser register` for the browser
+extension.
 
 ## Build & test
 
@@ -135,9 +146,10 @@ nix develop -c cargo test
 ```
 
 `direnv allow` drops the `nix develop -c` prefix. CI
-(`.github/workflows/ci.yml`) runs the same commands on every push and PR.
+(`.github/workflows/ci.yml`) runs the same commands on every push and PR, on a
+Linux and a macOS runner.
 
-Three tests in `tests/clipboard.rs` drive the live Wayland clipboard, which
+On Linux, three tests in `tests/clipboard.rs` drive the live Wayland clipboard, which
 anything else in your session can interfere with, so `cargo test` skips them.
 They need a compositor that exports `WAYLAND_DISPLAY` to the service
 manager, and a logind display session. Run them when you change the
@@ -244,8 +256,9 @@ colours its lines on a terminal, unless `NO_COLOR` is set. `--json`, which every
 client command takes, before or after the subcommand, prints the raw JSON
 response line for them too; the commands without a text output yet print it either way,
 and `version` and `pick`, which have no JSON form, ignore it. The
-socket defaults to `$XDG_RUNTIME_DIR/kpa/sock`; pass `--socket <path>` to
-both sides to use a different one.
+socket defaults to `$XDG_RUNTIME_DIR/kpa/sock` (on a Mac
+`~/Library/Application Support/kpa/sock`); pass `--socket <path>` to both
+sides to use a different one.
 
 `pick` is interactive: it prints one line saying what it copied, or a refusal
 as an error on stderr. Nothing from a database is written to disk by it: the
@@ -266,6 +279,8 @@ connection, so it's typeable by hand:
 echo '{"v":1,"op":"status"}' | socat - UNIX-CONNECT:"$XDG_RUNTIME_DIR/kpa/sock"
 ```
 
+(On a Mac the path is `$HOME/Library/Application Support/kpa/sock`.)
+
 `serve` logs each unlock, lock and copy to stderr, successes and failures
 alike. A copy names the field, the entry's title and the database, never the
 secret. Reads (`status`, `list`) are deliberately not logged: they change
@@ -273,4 +288,4 @@ nothing, and `list` carries entry titles and usernames, which shouldn't
 accumulate in a log. Set the level with `log_level` in the config
 (`error`, `warn`, `info` or `debug`) or `serve --log-level`; under systemd the
 levels show up as journal priorities, so `journalctl --user -u kpa -p warning`
-works.
+works. A Mac's launch agent writes the log to `~/Library/Logs/kpa.log`.

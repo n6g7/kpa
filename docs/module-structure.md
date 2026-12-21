@@ -23,7 +23,7 @@ are the dependency graph; there is no arrow between two front ends.
 |---|---|---|
 | `paths` | the per-user base directories (runtime, cache, config, home), read once | nothing |
 | `config` | the config file's types and parser | `paths`, `host_name`, `prompt` (the built-in password prompt) |
-| `hardening` | what every process does about its own memory first: no core dumps | nothing |
+| `hardening` | what every process does about its own memory first: no core dumps, and on a Mac no debugger's attach | nothing |
 | `host_name` | what a host name is, in the one form two of them are compared in | nothing |
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the programs that answer a question, where a secret is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
@@ -177,5 +177,18 @@ test-support crate.
   reading is a pure function (`session.rs`) tested over a dictionary the test
   builds, and the shared watch (`watch.rs`) over a fake read; the
   notifications and power messages are checked by hand.
+- **A macOS runner** runs the unit and integration tests Linux runs, with the
+  OS sides swapped: a peer's audit session read off a socket pair, the paths,
+  the clock across no sleep, a descriptor's flag, the two transport cases of
+  [`portability.md`](./portability.md), and the pasteboard against a
+  pasteboard of the test's own name, never the general one (the markers, the
+  change count, a clear that leaves a newer copy alone). The device check
+  is the `Checker` trait of `prompt/device_check/`, which tests fill with a
+  fake beside `Scripted` for the program, and which of the two answers a
+  question is a pure function of whether a check can be made and whether a
+  program is set. What no runner can do
+  is done by hand on a Mac before a release: a screen lock, a user switch and
+  a lid close each lock; Touch ID approves and a lock ends its sheet; a prompt
+  program takes the keyboard; a copy is gone from the pasteboard after a lock.
 - **Integration tests** build the daemon with `daemon::build` and put the real
   CLI and the OpenSSH tools in front of it.

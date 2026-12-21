@@ -9,7 +9,7 @@ use std::io;
 /// `PT_DENY_ATTACH` is advisory against a debugger the user has authorised
 /// and where the binary has no hardened runtime. What keeps same-user code
 /// out of the process's memory is the system's rule for a process's task
-/// port (`docs/macos.md` § 11), which this call doesn't change.
+/// port (`docs/design.md` § Secrets, Hardening), which this call doesn't change.
 pub(super) fn forbid_core_dumps() -> io::Result<()> {
     let none = libc::rlimit {
         rlim_cur: 0,

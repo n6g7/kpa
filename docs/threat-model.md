@@ -14,7 +14,9 @@ Mechanisms and their rationale live in [`design.md`](./design.md),
 [`headless.md`](./headless.md), [`ssh-agent.md`](./ssh-agent.md),
 [`browser.md`](./browser.md) and [`passkeys.md`](./passkeys.md). This
 file states *claims*, not implementation status — whether the code meets a
-claim is exactly what a review checks.
+claim is exactly what a review checks. Every claim holds on Linux and on
+macOS: where an entry names a Linux mechanism, a Mac's counterpart follows it,
+and a claim only one OS makes says so.
 
 ## 1. System
 
@@ -26,8 +28,8 @@ files decrypted in memory. It has five front ends:
 | Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
-| Tray | A status icon on the session bus: lock state, and a menu to lock and unlock |
-| Lock triggers | logind on the system bus (screen lock, suspend), an idle timer per database, and a vault file that changed on disk |
+| Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
+| Lock triggers | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock notification and session state, a switch to another user and the power messages; an idle timer per database; and a vault file that changed on disk |
 
 The CLI's subcommands send a request and print the answer. `kpa pick` is
 the one that also runs a program: it hands the index to the user's `fzf`,
@@ -77,7 +79,8 @@ the browser's own directory. Besides its config, the databases
 and their keyfiles, the files it reads are the `known_hosts` files config
 lists, to show the host a signature is for by its name; its own two caches (a
 locked database's public keys and passkey hashes); and, for each requester, its
-`/proc/<pid>/cgroup` (`docs/headless.md` § 3) and `comm`, its command name. The
+`/proc/<pid>/cgroup` (`docs/headless.md` § 3) and `comm`, its command name (on a
+Mac, its audit token, which gives its audit session and its executable's path). The
 system's time zone file and the C library are read as for any process.
 
 ```mermaid
@@ -88,8 +91,8 @@ graph LR
     file[".kdbx / keyfile"] -->|"TB-2 read once per unlock"| serve
     hosts["known_hosts"] -->|"host names"| serve
     serve <-->|"TB-5 message and data in,<br/>answer out"| prompt["prompt programs"]
-    serve -->|"TB-4 data-control"| clip["clipboard"]
-    serve <-->|"TB-6 D-Bus"| bus["tray host, logind,<br/>service manager"]
+    serve -->|"TB-4 data-control, or the pasteboard"| clip["clipboard"]
+    serve <-->|"TB-6 D-Bus, or the OS's notifications"| bus["tray host, logind,<br/>service manager"]
     serve -.->|"TB-7 must not cross"| disk["disk: swap, cores, logs"]
     serve -->|"public keys only"| cache["key cache"]
     serve -->|"two hashes of each passkey"| pcache["passkey cache"]
@@ -149,15 +152,15 @@ Prompts, listings and the log name them.
 
 | ID   | Boundary                                                                                       | Untrusted side |
 | ---- | ---------------------------------------------------------------------------------------------- | -------------- |
-| TB-1 | The control socket under `$XDG_RUNTIME_DIR`: uid separation via filesystem permissions. It accepts one inbound file descriptor with a request, a terminal, which the daemon writes a prompt to and reads A-1 from | Request bytes and the descriptor (ACT-1, ACT-6 must not reach it; ACT-5 clients may be buggy, and a same-uid client can pass any terminal it can open); for a client, whoever answers at the path (ACT-1 must not) |
+| TB-1 | The control socket under `$XDG_RUNTIME_DIR` (on a Mac `~/Library/Application Support/kpa/`): uid separation via filesystem permissions. It accepts one inbound file descriptor with a request, a terminal, which the daemon writes a prompt to and reads A-1 from | Request bytes and the descriptor (ACT-1, ACT-6 must not reach it; ACT-5 clients may be buggy, and a same-uid client can pass any terminal it can open); for a client, whoever answers at the path (ACT-1 must not) |
 | TB-2 | Reading `.kdbx` and keyfile: header and KDF parameters before authentication, payload after     | File bytes (ACT-3) |
 | TB-3 | Decrypted entry content flowing out: to control clients and what they print, from `kpa pick` to `fzf`, to agent clients as identity comments, to the browser extension's popup as the title and username of a login, into prompt messages and their data, into the log | Entry content (ACT-4) |
-| TB-4 | The clipboard (Wayland data-control): visible to every client of the compositor                | Readers (ACT-5) |
-| TB-5 | The prompt subprocesses: each is handed a message and the data behind it, in its environment; the unlock prompt's stdout carries the password, the confirm prompt's an `Allow` or a `Deny`, and a passkey approval prompt's the line chosen of those kpa wrote | The user's view of a prompt: anything that can draw on screen (ACT-6) can imitate it (NG-8). The programs themselves are trusted (ASM-3) |
-| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1) |
+| TB-4 | The clipboard: on Linux Wayland's data-control, visible to every client of the compositor; on a Mac the general pasteboard, which every program of the session reads and which the pasteboard server answers a paste from without asking kpa | Readers (ACT-5) |
+| TB-5 | The prompt subprocesses: each is handed a message and the data behind it, in its environment; the unlock prompt's stdout carries the password, the confirm prompt's an `Allow` or a `Deny`, and a passkey approval prompt's the line chosen of those kpa wrote | The user's view of a prompt: anything that can draw on screen (ACT-6) can imitate it (NG-8). The programs themselves are trusted (ASM-3). On a Mac an approval can be the system's own Touch ID sheet instead, which runs no program and returns no string (ASM-11) |
+| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1). On a Mac there is no bus: the lock and session notifications are distributed notifications, which any process of the user can post (T-10) |
 | TB-7 | Process memory → anything persistent: files, logs (including kpa's own operation log, which a supervisor may persist), stderr, swap, core dumps, child argv/env | Everything persistent (ACT-5, ACT-7) |
-| TB-8 | The agent socket under `$XDG_RUNTIME_DIR/kpa/`, bound and checked like TB-1. Same-uid clients reach it directly; remote hosts reach it through a forwarding channel the user opened | Request bytes, session-bind contents (a host key or host certificate, a session identifier, a signature), and the data to be signed (ACT-5, ACT-6, ACT-10, ACT-11; inside a session-bind, ACT-12) |
-| TB-9 | The browser socket under `$XDG_RUNTIME_DIR/kpa/`, bound and checked like TB-1. The native messaging host a browser starts reaches it, and so does any other process of the user. A `fill` answer on it carries a secret out, and a `passkey_sign_in` answer a signature | Request bytes (ACT-1 and ACT-6 must not reach it; any process of the user can: NG-1, T-18); for the host, whoever answers at the path (ACT-1 must not) |
+| TB-8 | The agent socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. Same-uid clients reach it directly; remote hosts reach it through a forwarding channel the user opened | Request bytes, session-bind contents (a host key or host certificate, a session identifier, a signature), and the data to be signed (ACT-5, ACT-6, ACT-10, ACT-11; inside a session-bind, ACT-12) |
+| TB-9 | The browser socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. The native messaging host a browser starts reaches it, and so does any other process of the user. A `fill` answer on it carries a secret out, and a `passkey_sign_in` answer a signature | Request bytes (ACT-1 and ACT-6 must not reach it; any process of the user can: NG-1, T-18); for the host, whoever answers at the path (ACT-1 must not) |
 | TB-10 | The page and the extension: what the extension reads of a page (the tab's frames, fields and their attributes, and, with the badge on, every page's, for a login form) and writes into it (the values of a fill), and what the page can observe or do in return. With passkeys on, also the call the page script replaces in the page's own world, the events it and the relay exchange, which the page can see and send, and the credential it hands the page | The page: its scripts, frames and markup (ACT-13) |
 
 ## 5. Assumptions
@@ -168,9 +171,13 @@ kpa (see §9).
 - **ASM-1** — The kernel enforces uid separation, file permissions, and
   process isolation between uids.
 - **ASM-2** — `$XDG_RUNTIME_DIR` is per-user, owned by the user, mode
-  `0700`, and on a non-persistent filesystem.
-- **ASM-3** — The config file, the prompt programs it names (`password_prompt`, or
-  the built-in default, `ssh_agent.confirm_prompt` and
+  `0700`, and on a non-persistent filesystem. On a Mac the socket directory is
+  `kpa/` under `~/Library/Application Support`, and the home directory's
+  `Library` is the user's alone: owned by the user, mode `0700`. That
+  directory is persistent, so kpa removes a socket a dead daemon left once
+  nothing answers on it.
+- **ASM-3** — The config file, the prompt programs it names (`password_prompt`, or,
+  on a Mac with it unset, the built-in `osascript` dialog, `ssh_agent.confirm_prompt` and
   `passkeys.confirm_prompt`), the `fzf` that `kpa pick` runs, the
   `kpa-browser-host` a host manifest names, every `$PATH` directory searched to
   find them, the paths the config points to, the `known_hosts` files it lists
@@ -195,7 +202,9 @@ kpa (see §9).
   socket's listener is the daemon's uid and on the desktop, judged like a
   requester (`docs/headless.md` § 3). That tells the desktop's compositor
   from a stale or foreign socket, not from a same-uid process serving one
-  of its own (T-6).
+  of its own (T-6). On a Mac the pasteboard server and the window server stand
+  where the compositor does, and the pasteboard server answers a paste without
+  asking kpa (T-6).
 - **ASM-5** — Dependencies are part of kpa: a bug in one that is reachable
   through kpa is a bug in kpa. Only their memory-hygiene limits are
   accepted (NG-4). `keepass` documents no security properties and fixes
@@ -208,7 +217,10 @@ kpa (see §9).
   malicious is out of scope.
 - **ASM-6** — Host hardening is the user's: swap, hibernation, zram
   writeback, `kernel.yama.ptrace_scope`, `fs.suid_dumpable`, full-disk
-  encryption, and what `/proc` shows one user of another's processes.
+  encryption, and what `/proc` shows one user of another's processes. On a Mac:
+  System Integrity Protection is on, the user hasn't opened their processes to
+  a debugger (T-18), and FileVault is the user's, as disk encryption is on
+  Linux.
 - **ASM-7** — logind sees the user's screen lock in one of two ways, and
   kpa relies on both properties:
   (a) the locker asks logind to lock, through `Manager.LockSession`,
@@ -225,9 +237,19 @@ kpa (see §9).
   `InhibitDelayMaxUSec` (5 s by default). Without logind, no screen lock or
   suspend reaches kpa; without a display session, no screen lock does. The
   idle timer, an explicit lock and the freshness guard depend on neither
-  (`docs/headless.md` § 7).
-- **ASM-8** — The user's `ssh` is OpenSSH 8.9 or later and says what it is
-  doing with the agent: it binds a connection it opens for a forwarded
+  (`docs/headless.md` § 7). On a Mac kpa relies on three behaviours of macOS:
+  the session dictionary (`CGSessionCopyCurrentDictionary`) carries the
+  screen-locked key while the screen is locked, and its on-console key says
+  whether the session is the one on the console; the
+  `com.apple.screenIsLocked` notification is sent when the screen locks; and
+  IOKit holds a sleep for a registered program, up to 30 seconds, until it
+  acknowledges. Apple documents the last, and neither of the first two. A
+  macOS that dropped both the key and the notification would lock nothing on a
+  screen lock; sleep, the idle timer and an explicit lock depend on neither. A
+  screen saver or a dark display that hasn't locked the screen is no lock, as
+  a Linux locker that tells logind nothing isn't.
+- **ASM-8** — The user's `ssh` is OpenSSH 8.9 or later (Apple's is) and says
+  what it is doing with the agent: it binds a connection it opens for a forwarded
   channel with `is_forwarding` before a byte from the remote side crosses
   it, and binds a connection it authenticates on to that session. kpa tells
   forwarded use from local use by those bindings alone (NG-9).
@@ -247,7 +269,15 @@ kpa (see §9).
   GitHub Actions, the actions the workflows name, and the signing
   credentials. kpa does not verify the binaries or packages a user installs
   from a release; the Firefox package is signed by Mozilla for kpa's id,
-  and the Chromium package is unsigned, its id fixed by its public key.
+  and the Chromium package is unsigned, its id fixed by its public key. The
+  macOS binaries a release attaches are signed ad hoc and not notarized: the
+  signature names no one, so it vouches for who built them no more than the
+  pipeline does.
+- **ASM-11** — On a Mac, the system's device check is the user's.
+  LocalAuthentication passes a check only on the user's fingerprint, or the tap
+  of their watch, on a sheet macOS draws; no program can answer one by sending
+  a click; and macOS refuses a check while the screen is locked and outside a
+  login session. kpa trusts it as it trusts the compositor (ASM-4).
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
@@ -398,7 +428,8 @@ for a channel and G-4 for anything persistent:
   violates G-3 and T-4 as written.
 - **G-4 No secret persisted.** kpa itself — the daemon, every CLI process
   and the browser host — never writes A-1 or A-2 to disk or to its own
-  stdout/stderr, and prevents its own core dumps. The host's stdout is the
+  stdout/stderr, and prevents its own core dumps (on a Mac, also a debugger's
+  attach). The host's stdout is the
   one exception: a `fill`'s answer and a passkey sign-in's assertion cross it
   to the browser (G-3.7, G-3.8).
   1. A-3 reaches stdout only as the answer the CLI was asked for: a
@@ -452,7 +483,10 @@ for a channel and G-4 for anything persistent:
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
      `idle_timeout` without activity on it; on explicit request, from the
-     control socket or the tray; and when its file is found changed (G-8).
+     control socket or the tray; and when its file is found changed (G-8). On a
+     Mac it also locks on a switch to another user, and a screen lock whose
+     notification was missed is caught within a second, by the read of the
+     session dictionary.
   2. Activity is a successful `list` or `ssh_keys` of that database, a
      successful `copy` or `fill` from it, a successful local signature with
      one of its keys, a passkey sign-in with one of its passkeys that the
@@ -477,11 +511,19 @@ for a channel and G-4 for anything persistent:
      the same way; a confirm prompt, `ssh_agent.confirm_prompt_timeout`, or
      `passkeys.confirm_prompt_timeout` for a passkey's, if that is set), and a
      terminal prompt ends when its requester leaves or the terminal hangs up.
+     On a Mac one wait has no bound: macOS's own question before a program's
+     first read of a database in a folder it protects (Documents, Desktop,
+     Downloads, iCloud Drive, a cloud provider's folder, an external volume).
+     The unlock stays pending until the user answers it, and since macOS ties
+     the answer to the program's signature, each update of a build from source
+     is asked again.
   7. A copied secret expires after `clipboard_timeout`, and sooner if a
      lock ends the unlock it was read from, even a lock that lands while
      the `copy` is in flight (the copy answers `locked`). No paste asked after
      the lock is answered with the secret; one whose answer had already begun
-     when the lock landed may finish.
+     when the lock landed may finish. On a Mac the pasteboard holds the bytes
+     and answers a paste itself, so a lock clears it, if kpa's copy is still on
+     it, before the lock call returns; a paste made before that got the secret.
   8. A pending request expires five minutes after it was last refused, and
      an approval for one signature after `ssh_agent.retry_window`.
   9. A `fill` leaves nothing in kpa to expire: the values are in the answer
@@ -493,6 +535,10 @@ for a channel and G-4 for anything persistent:
      unlocks the database, since the user typed it, and the sign-in stops
      there. A sign-in that asks nothing has no prompt to end, and kpa
      watches no requester for it.
+  11. On a Mac a sleep waits for the lock: kpa acknowledges the will-sleep
+     message only after every database is locked, so the pasteboard is cleared
+     and the agent's keys are gone before the Mac sleeps. macOS holds the sleep
+     for up to 30 seconds meanwhile, and kpa never keeps a Mac awake.
 - **G-6 Lock clears what kpa owns.** On lock, every copy of A-2 that kpa
   itself made or controls is zeroized, the agent's private keys and the
   host's buffer for an answer included, and
@@ -505,10 +551,13 @@ for a channel and G-4 for anything persistent:
   carries is request content, not a copy kpa made, even where it equals a
   vault value: a passkey request's allow list holds the credential ids the
   site sent, and kpa does not wipe a request's buffers. (Copies inside
-  dependencies: NG-4.)
+  dependencies: NG-4.) On a Mac it also clears the pasteboard, if kpa's copy is
+  still on it (G-5.7).
 - **G-7 Clipboard hygiene.** Every copy carries the
-  `x-kde-passwordManagerHint: secret` tag; expiry never clears a clipboard
-  kpa no longer owns.
+  `x-kde-passwordManagerHint: secret` tag (on a Mac the concealed and transient
+  markers, written for this Mac only, so Universal Clipboard doesn't carry it
+  away); expiry never clears a clipboard kpa no longer owns (on a Mac, only a
+  pasteboard whose change count is the one kpa's write produced).
 - **G-8 Freshness.** kpa never serves data from, or signs with a key of, a
   database whose file has changed since unlock. The file is checked before
   each use, by every request on any socket that reads or asks after the
@@ -581,6 +630,11 @@ for a channel and G-4 for anything persistent:
      two either refuses the unlock or cancels its prompt. A sign-in that
      asks nothing under the site's `confirm` signs only for such a requester
      too. A request that no passkey answers raises no prompt.
+  8. On a Mac, a prompt program or a device check is started only for a
+     requester in the login session, the daemon's own audit session, while the
+     screen isn't locked and the session is on the console. A session off the
+     console counts as locked. macOS itself refuses a device check behind the
+     lock screen and outside a login session.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
   prompt the user answers. Vault content cannot change a key's policy.
@@ -600,6 +654,13 @@ for a channel and G-4 for anything persistent:
   4. A login signed on a bound connection is for the session that
      connection is bound to, and a hostbound login on it must name that
      connection's destination host key.
+  5. On a Mac with a reader, an approval is a fingerprint (or the tap of the
+     user's watch) on the system's sheet, which a program can't answer by
+     sending a click (NG-8) and which offers no password in its place. A failed
+     or dismissed check, a lock, the prompt's timeout and a requester that
+     leaves all end without an approval. Where no check can be made (no reader,
+     the lid closed), an approval is whatever the `confirm_prompt` program takes
+     (NG-8), and with no program a signature that needs one is refused.
 - **G-14 Forwarded signatures are confined.**
   1. A connection whose first session-bind claims forwarding is forwarded,
      whether or not that bind verifies or its host key decodes, and no later
@@ -738,7 +799,10 @@ for a channel and G-4 for anything persistent:
      that could answer, kpa asks whatever `confirm` says. An approval is the
      user's `Allow`, or an account picked from the choice. A `Deny`, a
      failure to ask, a timeout, any answer but a line kpa offered, and an
-     approval that comes after its requester left, sign nothing.
+     approval that comes after its requester left, sign nothing. On a Mac a
+     fingerprint on the system's sheet is an `Allow` (G-13.5), its `Use another
+     authenticator` button is the line of that name, and a choice between
+     accounts or locked databases is always the prompt program's.
   4. A sign-in is signed only in the unlock its passkey was found in: a lock
      between the approval, or the decision to ask nothing, and the signature
      refuses it, and a lock ends the database's `"once"` approvals.
@@ -760,9 +824,17 @@ umask `0177` so it is never connectable by others, mode `0600`; an empty or
 relative `$XDG_RUNTIME_DIR` is treated as unset; an existing parent
 directory must be owned by the user and not group- or world-writable;
 the daemon drops peers whose `SO_PEERCRED` uid differs, and kpa's own
-clients check the daemon's uid the same way before sending; no TCP, no
+clients check the daemon's uid the same way before sending. On a Mac the
+directory is `~/Library/Application Support/kpa/`, made 0700 and checked as
+the Linux one is, the uid is `getpeereid`'s, a socket path over the 103 bytes
+`bind` takes is refused at start with an error that names it, and no
+environment variable names the directory: the daemon runs with launchd's
+environment, a browser's host with the browser's and the CLI with a shell's,
+and all three have to compute the same path, which they do from `$HOME`
+alone. It is not under `$TMPDIR`, where macOS deletes files that go unused
+for some days, a socket included; no TCP, no
 abstract-namespace socket (those ignore filesystem permissions and mount
-namespaces). In scope: a fallback path when `$XDG_RUNTIME_DIR` is unset,
+namespaces). In scope: a fallback path when `$XDG_RUNTIME_DIR` (on a Mac `$HOME`) is unset,
 a pre-existing socket path or directory planted by someone else, a
 permission window between bind and chmod, each of these for a
 user-supplied `--socket` or `ssh_agent.socket`, and a kpa client talking
@@ -821,7 +893,7 @@ terminal a request passed reaching a child process.
 
 **T-5 · Secret persisted to disk** (I) — ACT-5, ACT-7 · TB-7 · A-1–A-3 → G-4  
 Response: `PR_SET_DUMPABLE=0` before config or unlock, in the daemon and in
-every CLI process; no logging of secrets (T-4); the key cache is written
+every CLI process (on a Mac, a zero `RLIMIT_CORE` and `PT_DENY_ATTACH`); no logging of secrets (T-4); the key cache is written
 from public keys alone, and the passkey cache from two hashes of each
 passkey; `kpa pick` holds its list in memory and pipes it
 to `fzf`, with `fzf`'s history turned off on its command line, which wins
@@ -845,12 +917,19 @@ in the passkey cache beyond two hashes for each passkey kpa can sign with; a
 `kpa pick` whose `fzf` writes a history.
 
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  
-Response: sensitivity tag; kpa owns the offer and drops it at expiry.
-Residual: any data-control client can read the offer while it lives;
-managers that ignore the tag (NG-5). A same-uid process that serves a
+Response: sensitivity tag; kpa owns the offer and drops it at expiry. On a Mac
+the copy carries the concealed and transient markers, stays on this Mac, and is
+cleared at expiry or lock.
+Residual: any data-control client can read the offer while it lives (on a Mac,
+any program of the session can read the pasteboard while kpa's copy is on
+it); managers that ignore the tag (NG-5). On a Mac a paste made before a lock
+cleared the pasteboard got the secret, and a daemon that dies leaves its copy
+there until the next one starts, which clears a pasteboard that carries its own
+marker with the two hiding ones, reading the pasteboard's types and never its
+content. A same-uid process that serves a
 socket from inside the desktop and names it in the service manager's
 environment receives the secret directly, no more than `copy` followed by
-`wl-paste` gives it (T-18, NG-1). In scope: a copy without the tag, an
+`wl-paste` gives it (T-18, NG-1). In scope: a copy without the tag (on a Mac, the markers), an
 offer outliving its expiry or the database's lock, the secret lingering
 after the offer is dropped, a secret sent to a socket outside the
 daemon's runtime directory or served by another uid or from outside the
@@ -859,7 +938,12 @@ desktop.
 **T-7 · Expiry clobbers the user's own clipboard** (T) — — · TB-4 · A-5 → G-7  
 Response: expiry and lock destroy kpa's own source and nothing else; the
 compositor clears the selection only if that source still holds it, so a
-replaced offer's drop is a no-op.
+replaced offer's drop is a no-op. A Mac's pasteboard has no source to destroy:
+expiry and lock clear it only while its change count is the one kpa's write
+produced, and a copy any program made since raised the count and stays. macOS
+has no clear that checks the count itself, so a copy another program makes
+between kpa's check and its clear is lost: the one instant of this threat that
+remains (A-5).
 
 **T-8 · Lock doesn't happen, or doesn't hold** (E, I) — ACT-7, ACT-5 · TB-6 · A-2, A-3, A-6 → G-5  
 Response: logind's session `Lock` signal, and `LockedHint` becoming true
@@ -904,6 +988,17 @@ timeout; a clipboard offer, an approval (a passkey's `"once"` included), a
 pending request or a private key outliving its database's lock (an offer
 outlives it if a paste asked after the lock gets the secret).
 
+On a Mac the triggers are others. The `com.apple.screenIsLocked` notification
+locks at once, and the session dictionary, read at start and once a second,
+locks too, so a screen lock whose notification was missed is caught within a
+second and a daemon restarted behind a locked screen starts marked locked. A
+session off the console counts as locked, and the workspace's session-resigned
+notification locks every database when the user switches to another account.
+IOKit's will-sleep message locks everything and is acknowledged only after
+that. Residual: lock detection rests on behaviour Apple doesn't document
+(ASM-7). In scope: a screen lock, a user switch or a sleep that locks nothing,
+and a will-sleep message acknowledged before the lock completes.
+
 **T-9 · Plaintext survives a lock in kpa-owned memory** (I) — ACT-7 · TB-7 · A-1, A-2 → G-6  
 Response: protected values and every kpa-made copy (prompt buffer,
 `list` entries, serialized responses, the clipboard's copy, the agent's
@@ -941,7 +1036,12 @@ suppress a lock, including a signal sent directly to kpa's connection by
 another peer (match rules don't filter those), and a flood of them, sent
 while the watch subscribes or the display session changes; a bus peer
 steering a `copy` to a socket T-6's checks should refuse. Out of scope: a
-spoofed or bus-reachable lock (NG-7).
+spoofed or bus-reachable lock (NG-7). On a Mac there is no bus, and any process
+of the user can post a distributed notification, so `com.apple.screenIsUnlocked`
+never reopens a session: kpa reads the session dictionary, which says whether
+the session is on the console and unlocked. A forged lock notification only
+locks (NG-7). In scope: a notification that stops a lock or marks a locked
+screen unlocked.
 
 **T-11 · Crafted `.kdbx` or keyfile** (T, D, E) — ACT-3 · TB-2 · all → G-9  
 Response: memory-safe language; parsing in the `keepass` crate; only
@@ -1083,7 +1183,7 @@ T-21.
 
 **T-15 · Sandboxed process reaches kpa** (E, I) — ACT-6 · TB-1, TB-6, TB-8, TB-9 · A-1–A-3, A-6 → G-2, G-13  
 Response: the sockets are filesystem paths, absent from a sandbox unless
-granted. The three share `$XDG_RUNTIME_DIR/kpa/` unless `ssh_agent.socket`
+granted. The three share `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`) unless `ssh_agent.socket`
 moves the agent's. A sandbox gets the agent socket alone only through a grant
 of that one file, or of a directory that holds only it; a grant of the shared
 directory is a grant of the control and browser sockets too, and such a
@@ -1098,7 +1198,8 @@ lock. A sandbox with session-bus access can read the tray's state
 (config names, lock state, entry counts, the code of the last failed
 unlock) and activate tray menu items — lock, quit, or raise an unlock
 prompt (only while a display session exists and isn't known to be locked,
-G-12). It reads no entry content.
+G-12). It reads no entry content. On a Mac the tray is in the daemon's own
+process, with no bus to reach it by.
 
 **T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-6 → —  
 Unaddressed: a `copy`, a `fill`, or a signature that an earlier approval
@@ -1121,7 +1222,13 @@ Accepted risk. Response: time only — a locked database yields nothing but
 its public keys and the passkey cache's hashes, and unlocking takes its
 credentials: a password only the user can type, a keyfile, or both. The daemon
 is non-dumpable, so same-uid code cannot attach to it or read its memory: what
-ACT-10 gets is what the sockets serve. Residual: while a database is unlocked,
+ACT-10 gets is what the sockets serve. On a Mac that holds through the
+system's rule for a process's task port: a program with no debugging
+entitlement gets no other process's task port, its own user's included, and a
+debugger gets one only for a process without the hardened runtime, once the user
+has authorised developer tools. The Nix package and the release binaries carry
+the hardened runtime, and a plain `cargo build` doesn't, so a debugger the user
+has authorised attaches to that one. Residual: while a database is unlocked,
 ACT-10 can `list` and `copy` everything those two serve, and on the browser
 socket list the logins of any origin it names, search them and `fill` them (the
 username, password and current code of any entry of a database that serves
@@ -1170,19 +1277,23 @@ and the browser handles the sign-in; an unanswered prompt times out
 requester leaves or the terminal hangs up, and `kpa unlock` waits for the
 daemon after `^C`, so the terminal is back before the shell has it, unless
 another prompt is still up on a terminal of the same device number: the
-last one to end puts it back (`docs/headless.md` § 4). A prompt that has
+last one to end puts it back (`docs/headless.md` § 4). On a Mac a received
+descriptor is marked close-on-exec right after it arrives, under the lock every
+spawn of a prompt program takes too, so no program kpa starts inherits a
+requester's terminal in between. A prompt that has
 to change a terminal while 64 descriptors are held to put terminals back is
 refused as `io`, and the terminal is left as found. For a
 forwarded request the requester is the local `ssh`, so what counts is
 where that `ssh` runs. Residual: a multiplexer attached over SSH runs in
-the desktop's cgroup, so an unlock or a signature from it still raises a
+the desktop's cgroup (on a Mac, the login's audit session), so an unlock or a signature from it still raises a
 prompt on the desk's screen, which the remote user can't see, and a `copy`
 from it lands on the desk's clipboard — bounded by the timeouts
 (`docs/headless.md` § 3). A locker that asks logind to lock but never sets
 `LockedHint` locks the databases without marking the screen (ASM-7), so a
 later prompt can appear behind it, until its timeout. The classification
 says where to ask, not who may ask: same-uid code can move itself into
-the desktop's cgroup, and gets a prompt on screen for it (NG-7). And a
+the desktop's cgroup (on a Mac every process of the user in the login session
+is on the desktop already), and gets a prompt on screen for it (NG-7). And a
 same-uid client can aim a prompt at any terminal it can open, including
 one the user is typing in: the daemon switches its echo off, takes one
 line and puts it back once the last prompt on that terminal has ended.
@@ -1194,7 +1305,8 @@ more than a same-uid process can already do to a terminal it can open
 a display session that is unlocked but not in front, after a switch to
 another virtual terminal: to place a prompt kpa reads whether the session
 is locked, not whether it is active, and nobody sees that prompt until
-the user is back or its timeout ends it. And being on the desktop does
+the user is back or its timeout ends it. On a Mac a session off the console
+counts as locked, so no prompt goes up after a switch to another user. And being on the desktop does
 not mean a person asked: a timer unit under the user's service manager is
 on the desktop, and its request raises a prompt on screen. In scope: a
 prompt on screen for a requester outside the desktop, or while the screen
@@ -1333,8 +1445,9 @@ for the field chooser included, as the first line of its list, and turns
 off the preview a user's `fzf` options may name, which would put each line
 on a program's command line.
 Residual: a prompt program that only takes its text as an argument needs
-a wrapper that copies it onto a command line (the built-in default
-`password_prompt` is one), and for as long as such a prompt is up, other uids can
+a wrapper that copies it onto a command line (the commented examples in
+`config.example.toml` are such wrappers; the built-in `osascript` dialog on a
+Mac isn't, since its script reads the variable), and for as long as such a prompt is up, other uids can
 read what the wrapper copied in the process list (NG-5, ASM-6). A `name`
 in config keeps the entry's title out of it. In scope: kpa itself putting
 a message, its data, or anything from a vault, in a child's argv, the
@@ -1391,6 +1504,12 @@ prompt's message and data, or, for a request kept pending, what
   message with the `"` and `\` inside it escaped. The lines of an account
   prompt are distinct, so none can equal `Deny`, and the answer is matched
   against the lines kpa wrote, never parsed (T-13).
+- On a Mac with a reader, the sheet of a device check names the program and
+  goes on with the reason, a verb phrase made from the same pieces as the
+  message (`"kpa" wants to use key "github" to log in to git@github.com`), so
+  what it shows is what the confirm prompt would. Its fixed second line tells
+  the user to use Touch ID or to enter a password, and the sheet has no
+  password field.
 
 In scope: a prompt or a pending request naming a destination or a
 forwarding host the connection isn't bound to; a name the files don't
@@ -1624,7 +1743,8 @@ scope, or at most hardening.
   DMA attacks on RAM.
 - **NG-3 Host configuration (ASM-6).** Swap, hibernation, zram writeback,
   ptrace scope, `suid_dumpable`, unencrypted disks, a process list that
-  shows other users' command lines.
+  shows other users' command lines; on a Mac, System Integrity Protection
+  turned off, a debugger authorised for the user's processes, FileVault off.
 - **NG-4 Plaintext inside dependencies' memory.** `keepass` does not
   zeroize its decrypted payload buffers, KDF intermediates, or keyfile
   parser copies, and keeps the unprotected values of an entry's old
@@ -1665,7 +1785,11 @@ scope, or at most hardening.
   a prompt is its own, nor to itself that the user gave the answer: a
   compositor client can draw a look-alike, and one the compositor lets
   synthesize input can answer the real one. Prompt authenticity is the
-  prompt programs' and the compositor's concern (ASM-3, ASM-4).
+  prompt programs' and the compositor's concern (ASM-3, ASM-4). On a Mac with a
+  reader an approval is a fingerprint, which a program can't give by sending a
+  click, so a look-alike there can mislead but never answer; where no check can
+  be made (no reader, the lid closed) an approval is whatever the confirm prompt
+  program takes, and the rest of this entry applies in full.
 - **NG-9 Forwarding kpa cannot see.** kpa knows a connection is forwarded
   only because the user's `ssh` says so (ASM-8). Anything else that relays
   the agent socket — an OpenSSH older than 8.9, another SSH

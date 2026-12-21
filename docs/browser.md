@@ -70,7 +70,9 @@ extension sends that request for a user who turns passkeys on in its settings
   the browser reports it, and kpa answers with the matching logins and,
   for a fill, with only the fields asked for, of an entry that matches or
   that a search found.
-- **Its own socket**, `$XDG_RUNTIME_DIR/kpa/browser`, which speaks only
+- **Its own socket**, `kpa/browser` in the socket directory
+  (`$XDG_RUNTIME_DIR` on Linux, `~/Library/Application Support` on a Mac),
+  which speaks only
   what the extension needs, with a version of its own: the one socket
   whose responses carry a secret (§ 7).
 - **No store listings.** Chromium-based browsers load the extension
@@ -120,7 +122,9 @@ extension sends that request for a user who turns passkeys on in its settings
 Desktop browsers on Linux take no outside password provider. Their own
 password managers keep their own stores, and the routes below the browser
 (an emulated security key, `credentialsd`) carry passkeys, never
-passwords. So kpa reaches the page through an extension.
+passwords. So kpa reaches the page through an extension. On a Mac the
+extension serves Firefox and the Chromium-based browsers, and the route
+below that serves the rest is turned down (below).
 
 An extension can't open a Unix socket. It reaches a local program either
 over HTTP or a WebSocket to `localhost`, or through native messaging,
@@ -135,6 +139,19 @@ its own. That extension asks for a page's logins as each page loads, draws
 its menus inside pages, offers to save logins, and keeps the key it pairs
 with in the database, which kpa never writes. Its protocol and behaviour
 belong to another project, so every rule below would be that project's.
+
+**Not a credential provider (macOS).** Safari starts no native messaging
+host: its extensions talk only to an app extension in their own app. And
+macOS's own AutoFill, which Safari and native apps use, takes credentials only
+from a credential provider extension. That is a plug-in in an app bundle,
+signed with an entitlement Apple grants to paid developer accounts, and it
+suggests logins from an index of sites and usernames the provider hands the
+system ahead of time, kept on disk outside the database. kpa has neither the
+app nor the index, and would need a signed bundle, a paid membership and a
+second copy of vault metadata on disk, against its rule that nothing of a
+vault but public keys and hashes is persisted. So Safari and the password
+fields of native apps aren't served, and an app that signs in through a
+browser window is served by the browser's extension.
 
 **Not a menu in the page.** Most extensions put a menu under a page's
 login fields, which needs a script in every page and permission to read
@@ -606,8 +623,10 @@ display session is active and unlocked: `copy`'s gate
 ([`headless.md`](./headless.md) § 5), for the same reason, since a secret
 must reach only the desk. Anything else is `no_display`, a `logins`
 request included, so the popup says kpa can't fill here before it lists
-anything. The host the browser starts runs in the browser's cgroup, so a
-browser on the desktop passes the gate.
+anything. The host the browser starts runs in the browser's cgroup (on a Mac,
+the browser's audit session, which is the login session), so a browser on the
+desktop passes the gate. It finds the socket from the socket directory alone,
+which needs nothing from the browser's environment.
 
 The request is decoded first, so a malformed one, or one of another
 version, is answered as such wherever it comes from; nothing is listed
@@ -821,7 +840,7 @@ or shortcut ────▶ popup
                   background ─── scripting.executeScript ──▶ find and fill scripts
                     │ native messaging: stdin and stdout     (in the tab's page,
                   kpa-browser-host                            isolated world)
-                    │ $XDG_RUNTIME_DIR/kpa/browser
+                    │ kpa/browser, in the socket directory
                   kpa serve: frontends::browser
 ```
 
@@ -1008,7 +1027,7 @@ page ──── navigator.credentials.get ────▶ page script   (the p
                                            background
                                               │ native messaging
                                            kpa-browser-host
-                                              │ $XDG_RUNTIME_DIR/kpa/browser
+                                              │ kpa/browser, in the socket directory
                                            kpa serve: frontends::browser
 ```
 
@@ -1249,8 +1268,9 @@ JSON:
 
 ### 7.3 The socket
 
-`$XDG_RUNTIME_DIR/kpa/browser`, bound and checked like the control socket
-([`protocol.md`](./protocol.md) § Connections): mode 0600, only the
+`$XDG_RUNTIME_DIR/kpa/browser` (on a Mac
+`~/Library/Application Support/kpa/browser`), bound and checked like the
+control socket ([`protocol.md`](./protocol.md) § Connections): mode 0600, only the
 daemon's uid, line-delimited JSON, one request and one response per
 connection, a request line capped at 64 KiB, 5 seconds in all to send it
 and to take the answer, and a cap on concurrent connections. The
@@ -1278,8 +1298,9 @@ Its path is fixed (`frontends::browser::socket_path`), so the host finds it
 with no config. It exists when a database serves logins or passkeys, so
 unless every database sets `serve_logins = false` and none sets
 `serve_passkeys = true`, and failing to bind it stops `kpa serve`, as the
-agent's socket does. With no absolute `$XDG_RUNTIME_DIR`, where the host
-looks, `kpa serve` starts without it: headless setups run that way. The
+agent's socket does. With no socket directory (no absolute `$XDG_RUNTIME_DIR`
+on Linux, no usable `$HOME` on a Mac), where the host looks, `kpa serve`
+starts without it: headless setups run that way. The
 opening lines of `kpa serve` give the socket's path or say why there is
 none.
 
@@ -1603,7 +1624,8 @@ A locked database gives kpa nothing to read, so what tells a sign-in that one
 holds a passkey for the site is a file its last unlock left: the cache of
 hashes. Each unlock of a database that sets `serve_passkeys`, whichever front
 end it came from, scans it as `kpa passkeys` does and writes
-`$XDG_CACHE_HOME/kpa/passkeys/<database>`, where `<database>` is the name in
+`$XDG_CACHE_HOME/kpa/passkeys/<database>` (on a Mac
+`~/Library/Caches/kpa/passkeys/<database>`), where `<database>` is the name in
 the config, in the cache directory beside the SSH key cache. The file is mode
 0600, and written whole and renamed over the old one, so a reader never sees
 half of it.
@@ -1626,7 +1648,8 @@ says that none are known, where no file says that nothing is.
   file until the next unlock, which is then offered for it and finds nothing
   (step 7); one added is known from the next unlock on.
 - **With no file**, as for a database no unlock has left one for, or no cache
-  directory (neither `$XDG_CACHE_HOME` nor `$HOME` is set), nothing is known of
+  directory (neither `$XDG_CACHE_HOME` nor `$HOME` is set, or on a Mac no
+`$HOME`), nothing is known of
   the database: it isn't offered. An unlock scans the database all the same,
   for the lines it logs, and writes nothing. A line that isn't two digests is
   dropped, and at most 4 MiB of a file are read, which is 32,000 passkeys.

@@ -2,8 +2,9 @@
 
 kpa serves the SSH keys stored in its databases, replacing a KeePass
 client's SSH agent integration. The client remains a vault editor if
-wanted, but stops handling SSH. Linux only, like the rest of kpa: a machine without kpa keeps
-its own KeePass client's agent over the same synced vault (§ 2).
+wanted, but stops handling SSH. It runs on Linux and on macOS: a machine kpa
+doesn't run on keeps its own KeePass client's agent over the same synced vault
+(§ 2).
 
 [`design.md`](./design.md) § Scope covers it: kpa serves SSH keys under the
 same read-only rule as everything else. Its claims are in
@@ -15,7 +16,8 @@ unlocking from a terminal.
 ## 1. Overview
 
 - **kpa is the agent.** `kpa serve` listens on a second socket,
-  `$XDG_RUNTIME_DIR/kpa/ssh-agent`, speaks the SSH agent protocol
+  `$XDG_RUNTIME_DIR/kpa/ssh-agent` (on a Mac
+  `~/Library/Application Support/kpa/ssh-agent`), speaks the SSH agent protocol
   ([RFC 9987](https://www.rfc-editor.org/rfc/rfc9987.html)), and signs with
   keys read from unlocked databases. It never hands a key to another agent.
 - **The agent is read-only.** It lists identities and signs. Every message
@@ -85,12 +87,12 @@ What the agent has to serve, and what it leaves to something else.
   and elevates only to activate. A public repository fetched over HTTPS
   needs no agent at all.
 
-**Machines without kpa.** kpa is Linux-only. A machine without it, such as
-a macOS laptop, keeps the SSH agent of its own KeePass client over the same
-synced vault, and kpa changes nothing there. So every machine with a screen
-runs an agent backed by the vault, and headless hosts borrow one by
-forwarding (§ 5). Such a machine also keeps its client's limits: a remote
-shell into it gets keys only while the client is unlocked on that
+**Machines without kpa.** kpa runs on Linux and on macOS. A machine it
+doesn't run on, such as a Windows PC, keeps the SSH agent of its own KeePass
+client over the same synced vault, and kpa changes nothing there. So every
+machine with a screen runs an agent backed by the vault, and headless hosts
+borrow one by forwarding (§ 5). Such a machine also keeps its client's limits:
+a remote shell into it gets keys only while the client is unlocked on that
 machine's screen.
 
 ## 3. What kpa adds over a client-managed agent
@@ -145,9 +147,9 @@ once per key and destination until lock by default.
 | S2  | Commit or tag signing (`ssh-keygen -Y sign`)                 | `SSHSIG` data, no binding                                               | As S1                                                                    | As S1                                                                                      |
 | S3  | `ssh -A` from here; the remote host uses the key | First binding has `is_forwarding` (§ 6.2)                               | Unlock prompt naming the forwarding host and destination, then the confirm prompt for the forwarding session | Sign if this forwarding session is approved for the key and destination. Otherwise a confirm prompt first. SSH logins only. A key with `forwarded = false` is neither listed nor used |
 | S4  | Working on this machine from elsewhere, with no agent forwarded: an SSH login, a terminal-server shell | The requester runs outside the desktop (§ 6.8) | Refused, no prompt. `kpa unlock` in that shell asks on the terminal (§ 6.10) | Sign if approved for that destination. Otherwise refused and remembered; `kpa ssh pending` lists it and `kpa ssh approve <id>` approves it, and the retry signs (§ 6.8). An `ssh -A` started from that shell works the same way |
-| S5  | Screen locked or machine suspended                           | logind (existing lock policy)                                           | Everything is already locked. No prompt                                  | Not possible: a screen lock locks every database                                           |
+| S5  | Screen locked or machine suspended                           | logind, or the Mac's lock and sleep (existing lock policy)              | Everything is already locked. No prompt                                  | Not possible: a screen lock locks every database                                           |
 | S6  | Background jobs: user timers, IDE auto-fetch                 | Indistinguishable from S1. Jobs outside the user manager (cron, system services) fall under S4 | Unlock prompt, with backoff after a cancel (§ 6.6)    | As S1: one confirm prompt per key per destination per unlock, with backoff after a cancel |
-| S7  | Sandboxed app, container                                     | No socket unless granted. The agent socket alone only by a grant of its file, or of a directory that holds only it: the three sockets share `$XDG_RUNTIME_DIR/kpa/` unless `ssh_agent.socket` moves the agent's, and a grant of that directory is a grant of the control and browser sockets too (T-15) | —                                                                        | —                                                                                          |
+| S7  | Sandboxed app, container                                     | No socket unless granted. The agent socket alone only by a grant of its file, or of a directory that holds only it: the three sockets share `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`) unless `ssh_agent.socket` moves the agent's, and a grant of that directory is a grant of the control and browser sockets too (T-15) | —                                                                        | —                                                                                          |
 | S8  | `ssh -A` from here to another machine that runs kpa          | As S3                                                                    | As S3                                                                   | As S3. On the remote, the forwarded agent answers for every key it lists, and the remote's own kpa answers for the rest (§ 8) |
 
 **Why local use is approved once per destination per unlock.** Inside the
@@ -182,8 +184,10 @@ key never needs forwarding: each hop authenticates from the local `ssh`.
 
 ### 6.1 Socket and protocol
 
-- **Socket**: `$XDG_RUNTIME_DIR/kpa/ssh-agent`, bound and checked exactly
-  like the JSON socket (`socket::bind_socket`, `SO_PEERCRED`, T-1). It is
+- **Socket**: `$XDG_RUNTIME_DIR/kpa/ssh-agent`, or on a Mac
+  `~/Library/Application Support/kpa/ssh-agent`, bound and checked exactly
+  like the JSON socket (`socket::bind_socket`, `SO_PEERCRED`, or
+  `getpeereid` on a Mac, T-1). On Linux it is
   inside the directory the systemd sandbox already allows. It has its own
   connection cap (64), separate from the JSON socket's, and within it at
   most 16 forwarded connections: one that a session-bind makes forwarded
@@ -370,7 +374,8 @@ a key goes by is the entry's `Title` field, and `ssh` leaves it out when the
 user marked it protected in their KeePass client.
 
 **The key cache.** After each scan, kpa writes the database's public keys
-to `$XDG_CACHE_HOME/kpa/ssh-keys/<database>`, where `<database>` is the
+to `$XDG_CACHE_HOME/kpa/ssh-keys/<database>` (on a Mac
+`~/Library/Caches/kpa/ssh-keys/<database>`), where `<database>` is the
 config name, mode 0600. The file holds public keys only: no entry titles
 and no key comments, so G-4 holds as written. While a database is locked,
 its keys are listed from this file.
@@ -543,7 +548,20 @@ contract as `password_prompt`, in dmenu style:
   A dialog-style program (`zenity`, `kdialog`) needs a wrapper script that
   prints `Allow` once the user confirms.
 - It is required once any database has `serve_ssh_keys = true`. Without it,
-  `kpa serve` refuses to start.
+  `kpa serve` refuses to start. On a Mac with `device_check` on it is
+  optional, since Touch ID answers (below).
+
+**On a Mac the approval is a fingerprint** where the Mac can make one: the
+system's Touch ID sheet, drawn by macOS, which names the program and goes on
+with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
+(the message above, as a verb phrase). A fingerprint is `Allow`, and no
+program runs. A failed or dismissed check is `Deny`, and the sheet offers no
+password in its place. A lock, the prompt's timeout and a requester that
+leaves close it. Where the Mac can't make a check (no reader, or the lid
+closed), the approval goes to `ssh_agent.confirm_prompt` as on Linux, and with
+none set a signature that needs an approval is refused: `kpa serve` says at
+start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
+§ Configuration and logging has the sheet's details.
 
 The message, delivered the same way `password_prompt`'s is (`KPA_PROMPT_MESSAGE`, with
 the pieces it is made of in `KPA_PROMPT_DATA`, see
@@ -856,8 +874,8 @@ failed to recognize would make it a remote password-guessing oracle.
 | Setting | Where | Default | Meaning |
 | --- | --- | --- | --- |
 | `serve_ssh_keys` | `[[database]]` | `false` | Serve this database's SSH keys (§ 6.4) |
-| `socket` | `[ssh_agent]` | `$XDG_RUNTIME_DIR/kpa/ssh-agent` | The agent socket |
-| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in | The approval program, dmenu style (§ 6.7) |
+| `socket` | `[ssh_agent]` | `$XDG_RUNTIME_DIR/kpa/ssh-agent`; on a Mac `~/Library/Application Support/kpa/ssh-agent` | The agent socket |
+| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in, except on a Mac with `device_check` on | The approval program, dmenu style (§ 6.7) |
 | `confirm_prompt_timeout` | `[ssh_agent]` | `password_prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the signature refused |
 | `backoff` | `[ssh_agent]` | `"2m"` | How long a cancelled prompt holds back prompts for its database (§ 6.6) |
 | `retry_window` | `[ssh_agent]` | `"1m"` | How long an approval of a `confirm = "always"` key from `ssh_approve` stays usable for the retry (§ 6.8) |
@@ -954,6 +972,12 @@ services.kpa = {
 
 ## 8. Wiring a desktop
 
+On a Mac, macOS starts an agent of its own for every login session and puts
+its socket in `SSH_AUTH_SOCK` for everything in the session. Apple's agent
+holds no key unless the user adds one, and Apple's `ssh` is an OpenSSH that
+binds sessions and marks forwarding as ASM-8 needs. Step 4's last bullet
+points a Mac at kpa.
+
 The setup kpa replaces, on a typical NixOS desktop with a KeePass client:
 
 - **gcr-ssh-agent owns `SSH_AUTH_SOCK`.** Some NixOS desktop modules
@@ -980,7 +1004,9 @@ The setup kpa replaces, on a typical NixOS desktop with a KeePass client:
 2. **Turn off what kpa replaces.**
    - Set `services.gnome.gcr-ssh-agent.enable = false`. gnome-keyring keeps
      its Secret Service role.
-   - Turn off the KeePass client's SSH agent integration.
+   - Turn off the KeePass client's SSH agent integration (on a Mac this
+     is the only step: Apple's agent stays, and holds no key unless one is
+     added).
    - gcr injects its own `SSH_AUTH_SOCK` value into the user manager, and
      it would win over step 3.
 3. **Point the desktop at kpa.** `services.kpa.sshAgent.enable` sets
@@ -1046,7 +1072,8 @@ programs' settings.
 - **Screen lockers.** kpa sees the `Lock` signal when the idle daemon runs
   `loginctl lock-session`. Some lockers don't set `LockedHint`. With one of
   those, a prompt raised while the screen is locked waits out its timeout
-  ([`headless.md`](./headless.md) § 6).
+  ([`headless.md`](./headless.md) § 6). On a Mac kpa reads the screen's state
+  as well as hearing the lock notification, so every screen lock is seen.
 - **The approval program has to return a choice.** Tray menus and
   notification actions only work where the desktop renders them, so a
   dmenu-style program is the portable choice.

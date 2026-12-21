@@ -30,8 +30,9 @@ kpa on a Mac: `kpa serve` as a launchd agent, the CLI and `kpa pick`, the
 clipboard, prompts, auto-lock, the menu bar icon, the SSH agent and the
 browser extension's host. Each seam in
 [`docs/portability.md`](./docs/portability.md) gets its macOS side.
-Design: `docs/macos.md`, in review on
-[#211](https://github.com/n6g7/kpa/pull/211).
+Its design is in the docs of each part, from
+[`docs/design.md`](./docs/design.md) § Where kpa runs, and its claims are in
+[`docs/threat-model.md`](./docs/threat-model.md).
 
 - **Logins and passkeys in Firefox and the Chromium-based browsers**,
   through the browser extension, as on Linux.

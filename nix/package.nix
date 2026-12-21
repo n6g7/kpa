@@ -69,7 +69,7 @@ rustPlatform.buildRustPackage {
     cp -r --no-preserve=mode,ownership ${extensionChromium} $out/share/kpa/browser-extension
   '';
 
-  # docs/macos.md § 11: on macOS the binaries carry an ad hoc signature
+  # docs/design.md § Secrets, Hardening: on macOS the binaries carry an ad hoc signature
   # with the hardened runtime flag. It runs in `postFixup`, after the
   # stdenv's own ad hoc signing, which would otherwise drop the flag.
   #
