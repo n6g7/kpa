@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { waitUntil } = require('./wait');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,18 +44,24 @@ async function connect(url) {
   };
 }
 
-async function waitForPort(profile, process) {
+// The port Chromium's DevTools server answers on. The file names the port
+// before the server accepts, and may be read half written, so each try reads
+// it again and asks the server for its version.
+function waitForPort(profile, process, stderr) {
   const file = path.join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 1200; i++) {
-    if (process.exitCode !== null) {
-      throw new Error(`chromium exited with ${process.exitCode}`);
+  return waitUntil(async () => {
+    const port = Number(fs.readFileSync(file, 'utf8').split('\n')[0]);
+    if (!port) {
+      return undefined;
     }
-    if (fs.existsSync(file)) {
-      return Number(fs.readFileSync(file, 'utf8').split('\n')[0]);
-    }
-    await sleep(100);
-  }
-  throw new Error('chromium did not start');
+    await fetch(`http://127.0.0.1:${port}/json/version`);
+    return port;
+  }, {
+    what: 'chromium',
+    gone: () => (process.exitCode === null ? null : `exited with ${process.exitCode}`),
+  }).catch((error) => {
+    throw new Error(`${error.message}\nchromium's stderr:\n${stderr()}`);
+  });
 }
 
 async function startChromium({ binary, tree, profile }) {
@@ -70,8 +77,10 @@ async function startChromium({ binary, tree, profile }) {
     `--user-data-dir=${profile}`,
     `--load-extension=${tree}`,
     'about:blank',
-  ], { stdio: 'ignore' });
-  const port = await waitForPort(profile, process);
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  process.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+  const port = await waitForPort(profile, process, () => stderr);
   const api = (route, method = 'GET') => fetch(`http://127.0.0.1:${port}${route}`, { method }).then((r) => r.json());
 
   return {
