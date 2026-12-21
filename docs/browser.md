@@ -261,8 +261,15 @@ decides an order; then by the databases' order in the config.
 ### 5.1 The popup
 
 The user opens the popup from the extension's toolbar button or its
-keyboard shortcut, `Alt+K` unless they set another in the browser's
-settings. Until then, while the badge (§ 5.8) and passkey sign-in (§ 6.5)
+keyboard shortcut: `Alt+Shift+K`, or `Command+Shift+K` on a Mac, unless
+they set another in the browser's settings (Firefox: `about:addons`, Manage
+Extension Shortcuts; Chrome: `chrome://extensions/shortcuts`). A browser
+applies the suggested shortcut only on a fresh install and owns it after
+that: no policy sets it and kpa has no setting for it. The Mac doesn't use
+Option, because Option plus a letter types a character into a focused field
+instead of running the command (Mozilla bug 1743946).
+
+Until the popup is opened, while the badge (§ 5.8) and passkey sign-in (§ 6.5)
 are off, nothing happens: kpa isn't asked, and nothing of the extension runs
 in the page.
 
@@ -954,7 +961,7 @@ side: Firefox's manifest lists both, and Chromium's service worker has only
 page doesn't have. `extension/manifest.json` holds the rest: the
 permissions, the optional host permissions, the icons, the toolbar action
 that opens `popup.html`, the settings page (`options_ui`, opened in a tab),
-and the `_execute_action` command that suggests the shortcut `Alt+K`.
+and the `_execute_action` command that suggests the shortcuts `Alt+Shift+K` and, on a Mac, `Command+Shift+K`.
 Packaging adds each browser's keys and the version, which is kpa's
 (§ 9.2), so `extension/` itself can't be loaded unpacked; the built trees
 can.

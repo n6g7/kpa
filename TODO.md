@@ -102,3 +102,4 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
   - [x] The docs and the threat model: `passkeys.md`, `threat-model.md` and the security audit skill cover passkey sign-in
   - [x] Security audit of the passkey surface, against `docs/threat-model.md`
   - [x] The high, medium and low findings of its security audit: fixed, or accepted as residuals in `docs/threat-model.md`
+  - [x] The popup's `Alt+K` types a character into a focused field (on macOS, Option+K types `˚`): stop it, or suggest a shortcut that doesn't
