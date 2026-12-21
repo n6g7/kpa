@@ -16,11 +16,12 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
 - [ ] `databases` reads through a `Source`, with the file source beside it
 - [ ] Split the crate into a workspace under `crates/`: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`, and release-please, the Nix package and CI reading the workspace
-- [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app
+- [ ] The dev shell (`nix develop .#android`) and `android/dev`: the emulator, its test setup, and the dev build on a phone
+- [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app's three builds
 - [ ] The app: databases and their documents, unlock, lock, quick unlock
 - [ ] The fill service
 - [ ] The credential service: passwords, then passkeys for listed browsers, then for the apps an entry names
-- [ ] CI: emulator tests, and a signed APK on each release
+- [ ] CI: emulator tests, the check that no build asks for the network, and a signed APK on each release
 - [ ] Security audit of the Android surface, and the threat model covering it (`docs/android.md` § 10)
 - [ ] Fold docs/android.md into the existing docs, per OS
 
