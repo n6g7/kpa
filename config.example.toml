@@ -13,9 +13,10 @@
 #     cargo run -- list
 #     cargo run -- lock
 #
-# The socket defaults to $XDG_RUNTIME_DIR/kpa/sock, so the client
-# subcommands find the daemon with no extra flags. Add `--socket <path>` to
-# both sides to run against a scratch socket instead.
+# The socket defaults to $XDG_RUNTIME_DIR/kpa/sock (on a Mac
+# ~/Library/Application Support/kpa/sock), so the client subcommands find the
+# daemon with no extra flags. Add `--socket <path>` to both sides to run
+# against a scratch socket instead.
 #
 # Relative database paths are resolved against the daemon's working
 # directory, so run `serve` from the repository root. A leading `~/`

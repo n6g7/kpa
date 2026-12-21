@@ -1,11 +1,10 @@
 # kpa — portability
 
-kpa runs on Linux. On macOS it builds, passes its tests and serves, knows
-which requesters are on the desktop and locks with the Mac's screen, user
-switch and sleep; a daemon outside a login session has no display session, as
-on a Linux machine with none (`docs/headless.md` § 7). The rest of macOS
-support is planned (`ROADMAP.md`); Windows is out of scope. Each OS-specific part is one
-seam, so a macOS implementation sits behind it without its callers changing.
+kpa runs on Linux and on macOS. Each OS-specific part is one seam: a module
+with one OS-neutral API and a file per OS, so nothing above it knows which OS
+it runs on. A daemon outside a login session on a Mac has no display session,
+as on a Linux machine with none (`docs/headless.md` § 7). Windows is out of
+scope.
 
 ## The rule
 
@@ -31,15 +30,23 @@ permissions, file modes and umask, `SCM_RIGHTS`, `poll`, termios and
 (`/proc`, `SO_PEERPIDFD`, D-Bus, Wayland, `CLOCK_BOOTTIME` and the rest of
 the seam table) is behind a seam, in its `linux.rs`. Windows is out of scope.
 
+Two parts of the transport read differently on macOS and are written for
+both. A write that must end by a deadline puts its socket in non-blocking
+mode, since macOS ignores `MSG_DONTWAIT` on a blocking Unix socket. And a
+request's first read leaves room for several descriptors, so that a second
+one is counted and refused, where macOS cuts short a control message that
+doesn't fit.
+
 ## Structuring OS-specific code
 
-**A seam with no macOS side yet isn't built there.** The module, or its
-OS-specific part, is compiled for Linux only (the logind side of
-`auto_lock`, `clipboard::wayland`), and `clipboard::system_backend` is `None`
-without a clipboard. What the daemon wires from them is the OS file's:
-`daemon/linux.rs` and `daemon/macos.rs` each register the tray's observer and
-build the tray, and have `auto_lock` watch their display session. A macOS side
-is added by building it and wiring it in `daemon/macos.rs`.
+**A part with no side for an OS isn't built there.** The module, or its
+OS-specific part, is compiled only on the OS that has it (`main_thread/` and
+`clipboard::macos` on macOS, the logind side of `auto_lock` and
+`clipboard::wayland` on Linux), with no stub in its place. What the daemon
+wires from them is the OS file's: `daemon/linux.rs` and `daemon/macos.rs` each
+register the tray's observer and build the tray, and have `auto_lock` watch
+their display session. An OS side is added by building it and wiring it in the
+daemon's file for that OS.
 
 **The OS switch is a compile-time module choice, not a trait.** Each seam is
 one module with one OS-neutral API and an implementation file per OS, picked
@@ -65,7 +72,8 @@ A trait isn't the right tool for the switch itself. A given build has
 exactly one implementation, so a trait adds generics or dynamic dispatch
 with nothing to choose between. It also can't check that the two
 implementations agree: neither compiles on the other OS, so only building
-for both targets does that. A seam's Linux code stays in its `linux.rs`
+for both targets does that, which is why CI runs `cargo fmt`, `clippy` and the
+tests on a Linux and a macOS runner (`.github/workflows/ci.yml`). A seam's Linux code stays in its `linux.rs`
 (`frontends/auto_lock/logind.rs`, `clipboard/wayland/` and
 `frontends/tray/sni.rs` are named for what they use) and its macOS code in
 its `macos.rs`, beside it.
@@ -80,7 +88,10 @@ system dialog shows beside its question's message and data.
 
 **Linux-only crates are Linux-target dependencies** in `Cargo.toml`
 (`zbus`, the Wayland crates, `ksni` and `png`), each used by one seam's
-Linux file.
+Linux file. **macOS-only crates are macOS-target dependencies**: the `objc2`
+bindings for the frameworks the macOS files call (AppKit, Foundation,
+CoreGraphics, LocalAuthentication) and the dispatch queue's, each used by one
+seam's macOS file.
 
 **Traits are for more than one implementation in the same build.** That
 covers:
@@ -100,12 +111,10 @@ needn't return a string) are the pattern to follow.
 
 ## Seams
 
-Every place kpa depends on the OS, what it uses on Linux, and what a macOS
-implementation would build on. The macOS column says what the macOS file
-builds on, or what a macOS file would: a row says so where it isn't built
-yet.
+Every place kpa depends on the OS, what it uses on Linux, and what its macOS
+file builds on.
 
-| Seam | Code | Linux | macOS counterpart | Keep the interface to |
+| Seam | Code | Linux | macOS | Keep the interface to |
 |---|---|---|---|---|
 | Socket peer identity | `authn/` (`linux.rs`, `macos.rs`) | `SO_PEERCRED`, `SO_PEERPIDFD` | `getpeereid`, and the audit token (`LOCAL_PEERTOKEN`) for the peer's audit session and its executable's path, read once at accept | a uid, and at most a pid. No pidfd. |
 | Request origin | `authn/` (`Origin`, `linux.rs`, `macos.rs`), `authz/` (`linux.rs`, `macos.rs`) | the peer's cgroup and command name (`comm`), from `/proc` | no cgroups or `/proc`: the origin is the peer's audit session id, and the desktop is the daemon's own audit session, while it has graphic access. The command name is the last component of the executable's path, from the audit token | `Requester`: the peer's uid, its opaque `Origin` and its command name, read once at connect. `authz::on_desktop(&Requester, &DisplaySession)` is the one place the cgroup is judged, where every failure is outside the desktop. The command name is `None` on failure and only ever shown to the user. |

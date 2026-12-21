@@ -7,7 +7,9 @@ speaks a different protocol ([`ssh-agent.md`](./ssh-agent.md)).
 
 ## Connections
 
-Line-delimited JSON over `$XDG_RUNTIME_DIR/kpa/sock`, mode `0600`.
+Line-delimited JSON over `$XDG_RUNTIME_DIR/kpa/sock`, mode `0600`. On a Mac
+the socket is `~/Library/Application Support/kpa/sock`, and everything below
+holds there unchanged.
 
 **Exactly one request and one response per connection, then the connection
 closes.** This is deliberate, not a limitation to work around later:
@@ -347,4 +349,5 @@ lines, it stays hand-debuggable with `socat`:
 
 ```sh
 echo '{"v":3,"op":"status"}' | socat - UNIX-CONNECT:"$XDG_RUNTIME_DIR/kpa/sock"
+# on a Mac: UNIX-CONNECT:"$HOME/Library/Application Support/kpa/sock"
 ```

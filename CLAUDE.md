@@ -2,16 +2,15 @@
 
 ## Design for Linux and macOS
 
-kpa runs on Linux, and macOS support is under way, designed in
-`docs/macos.md` on PR #211. Every interface you add
-or change must be one a macOS implementation could sit behind without its
-callers changing. Read [`docs/portability.md`](docs/portability.md) before
+kpa runs on Linux and macOS, from one code base. Every interface you add
+or change must be one both OSes can sit behind without its callers changing.
+Read [`docs/portability.md`](docs/portability.md) before
 working on any OS seam it lists: socket peer identity, request origin, file
 locations, lock triggers and D-Bus, the clipboard, the tray, prompts,
 process hardening and the service manager.
 
-- Shape each API around what kpa needs, not the Linux mechanism behind it,
-  and keep Linux types inside the module that uses them.
+- Shape each API around what kpa needs, not the OS mechanism behind it,
+  and keep Linux and macOS types inside the module that uses them.
 - Apply this to the code your task touches. Don't rewrite other code just
   to make it portable.
 - macOS code lives only behind the seams in `docs/portability.md`: a module
@@ -19,8 +18,8 @@ process hardening and the service manager.
   module boundary, never inside callers.
 - macOS-only dependencies are macOS-target dependencies, and Linux-only ones
   Linux-target dependencies.
-- No stub modules: a macOS file implements its seam, or the module isn't
-  built on macOS yet.
+- No stub modules: an OS's file implements its seam, or the module isn't
+  built on that OS.
 - Windows stays out of scope.
 
 ## Keep subsystem dependencies a DAG

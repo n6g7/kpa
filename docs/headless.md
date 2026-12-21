@@ -1,10 +1,11 @@
 # kpa — headless use
 
 kpa's `unlock` runs a graphical prompt and its `copy` offers the secret on
-the Wayland clipboard, both of which assume a desktop. This doc says where each
-request is asked and where a copy lands when the requester is outside the
-desktop: an SSH login or a terminal-server shell into the machine that runs kpa,
-or a machine with no desktop session at all.
+the clipboard (Wayland's on Linux, the pasteboard on a Mac), both of which
+assume a desktop. This doc says where each request is asked and where a copy
+lands when the requester is outside the desktop: an SSH login or a
+terminal-server shell into the machine that runs kpa, or a machine with no
+desktop session at all.
 
 [`design.md`](./design.md) § Unlocking has the flow these rules plug into, and
 § Clipboard the offer. The SSH agent ([`ssh-agent.md`](./ssh-agent.md)) builds on
@@ -35,8 +36,8 @@ display session unlocked (§ 5).
 
 ## 3. Telling the desktop from outside it
 
-kpa takes the peer's pid from the socket (`SO_PEERPIDFD` where the kernel
-has it, `SO_PEERCRED` otherwise) and reads its cgroup from
+**On Linux**, kpa takes the peer's pid from the socket (`SO_PEERPIDFD` where
+the kernel has it, `SO_PEERCRED` otherwise) and reads its cgroup from
 `/proc/<pid>/cgroup`. A requester counts as **from the desktop** when a
 display session exists (`User.Display` is not `/`) and the requester runs
 in one of two places:
@@ -59,6 +60,30 @@ A requester that exits before kpa reads its cgroup counts as outside. Any
 failure to classify errs toward outside, which at worst asks for the
 password on a terminal instead of on screen.
 
+**On a Mac** there are no cgroups and no `/proc`. macOS gives every login a
+session of its own (the audit session), which every process started in it
+inherits and none can leave without root. The daemon reads the peer's uid
+with `getpeereid` and its audit token from the socket (`LOCAL_PEERTOKEN`)
+once, when it accepts the connection, and keeps the session's id from the
+token. That id is the counterpart of the cgroup. A requester counts as
+**from the desktop** when it runs in the daemon's own audit session, while
+that session has graphic access (§ 7). The daemon is a launch agent in the
+login session, so its session is the one the Dock, the terminals and the
+browsers run in; an SSH login gets a session of its own, marked remote, with
+no graphic access. A requester whose token can't be read counts as outside,
+like one that exits before its cgroup is read. The command name `kpa ssh
+pending` shows is the last component of the peer's executable path, read by
+the audit token, or nothing.
+
+| Requester on a Mac | Counts as |
+| --- | --- |
+| A terminal, a launcher, a browser or an app started in the session the user logged in to at the Mac | On the desktop |
+| Someone using the Mac through Screen Sharing, in the user's own session | On the desktop |
+| An SSH login to the Mac | Outside the desktop |
+| A cron job, or a launchd job outside the login session | Outside the desktop |
+| A multiplexer started at the Mac and attached over SSH | On the desktop (the limit below) |
+| Anything, while `kpa serve` itself runs outside a login session | Outside: there is no display session |
+
 **This decides where to ask, not who may ask.** A same-uid process can
 launder work into another cgroup, through `systemd-run --user` or by asking
 the compositor to spawn it. The most it gets from that is a prompt on
@@ -72,12 +97,14 @@ screen (NG-7), or a terminal prompt it has to answer itself.
   there asks on the terminal, and `kpa copy` there is refused. The
   launcher and desktop terminals are unaffected.
 - **A multiplexer started from the desktop and attached over SSH** runs in
-  the desktop's cgroup. An unlock from it raises the graphical prompt on
-  the desk's screen, which the remote user can't see. The prompt timeout
-  (§ 6) bounds that. A `copy` from it lands on the desk's clipboard.
+  the desktop's cgroup (on a Mac, its audit session). An unlock from it
+  raises the graphical prompt on the desk's screen, which the remote user
+  can't see. The prompt timeout (§ 6) bounds that. A `copy` from it lands on
+  the desk's clipboard.
 - **A graphical session that isn't the desk**, such as a remote desktop,
-  counts as outside. logind names one display session per user, and a
-  screen prompt opens with the daemon's own environment, on the desk.
+  counts as outside on Linux. logind names one display session per user, and
+  a screen prompt opens with the daemon's own environment, on the desk. (On a
+  Mac, Screen Sharing in the user's own session is the desk's.)
 
 ## 4. Unlocking from a terminal
 
@@ -94,6 +121,20 @@ close-on-exec so a prompt program never inherits it. `kpa unlock <db>`
 passes its controlling terminal, `/dev/tty`, when it has one, as `ssh` and
 `sudo` find theirs, so redirecting stdin doesn't change which terminal it is.
 No other command passes one.
+
+macOS can't mark a received descriptor close-on-exec in the same call, so
+there kpa sets the flag right after the receive. A lock (`spawn_gate`) covers
+the receive and the flag, and every spawn of a prompt program takes it too, so
+no program kpa starts inherits a requester's terminal in between. Linux needs
+no such lock. A request with more than one descriptor is counted and refused
+on both: the first read of a request leaves room for several, since macOS cuts
+short a control message that doesn't fit. A terminal from an SSH login works
+in the daemon, which sits in another session, if the descriptor is on the
+terminal's own node. A descriptor opened on `/dev/tty` fails every call with
+`EIO` once it is in another session, so on a Mac the CLI finds its controlling
+terminal's device (`e_tdev` of `proc_pidinfo`), opens that node,
+`/dev/ttysNNN`, and passes it. Such a descriptor is read and written through
+itself alone, across sessions.
 
 **Where the daemon asks.**
 
@@ -161,7 +202,8 @@ whatever the description's flags are.
 
 The daemon counts prompts per device number of the terminal (`TIOCGDEV`, which
 gives a descriptor opened on `/dev/tty` its terminal's real device, where
-`fstat` gives every one `/dev/tty`'s). A device number does not identify a
+`fstat` gives every one `/dev/tty`'s; on a Mac the node the CLI passes is the
+terminal's own, so its `st_rdev` is the device). A device number does not identify a
 terminal: a requester in another pty file system, such as a container's, can
 pass a terminal that has the same number as another's. Such terminals are
 each protected the same way: each has echo off while a prompt is on it. The
@@ -216,7 +258,9 @@ process can already do (NG-1, NG-7, T-19).
 `copy` succeeds only when both of these hold:
 
 - the requester is on the desktop (§ 3);
-- the display session is active and its `LockedHint` is false.
+- the display session is active and not locked: on Linux its `LockedHint` is
+  false, and on a Mac it is on the console with its screen unlocked
+  ([`design.md`](./design.md) § Locking).
 
 Otherwise it fails with `no_display` and the clipboard is left alone. A
 locker that only sends the `Lock` signal never reports the unlock (ASM-7),
@@ -302,7 +346,10 @@ for a prompt on a terminal as for one on screen (§ 4).
 - **No prompt on screen while the screen is known to be locked.** A locker
   that only sends the `Lock` signal never reports the unlock (ASM-7). Then
   kpa doesn't know the screen is locked, and the timeout bounds the cost.
-  A terminal prompt isn't behind the locker, so it is still allowed.
+  A terminal prompt isn't behind the locker, so it is still allowed. On a
+  Mac kpa reads the screen's state as well as hearing the notification, so
+  its lock is known within a second, and macOS itself refuses a Touch ID
+  check behind the lock screen.
 - **The tray has no requester.** A click on its "Unlock" is asked on screen
   only while there is a display session that isn't known to be locked, and
   is `no_prompt` otherwise. Where the daemon runs (the desktop's cgroup or
@@ -311,18 +358,26 @@ for a prompt on a terminal as for one on screen (§ 4).
 
 ## 7. Lock policy without a desktop
 
-The daemon itself runs without a desktop. It starts with the systemd user
-manager (`default.target`), not with the graphical session; the tray is
+On Linux the daemon itself runs without a desktop. It starts with the systemd
+user manager (`default.target`), not with the graphical session; the tray is
 optional (without a tray host, kpa logs it and carries on); and the lock
 policy talks to logind on the system bus. A machine reached only from outside
 the desktop needs a user manager running before anyone logs in graphically:
 the remote session can open a logind session, or lingering can be enabled.
 
+On a Mac the daemon is a launch agent in the login session, so it runs from
+login to logout, and a Mac nobody is logged in to isn't served. The display
+session is the daemon's own audit session, and it exists when that session
+has graphic access. A `kpa serve` started by hand from an SSH login has none:
+it starts no event loop and no menu bar item, no prompt goes on screen, no
+copy lands, and it watches nothing, so neither a screen lock nor a sleep of
+the Mac locks it.
+
 The lock triggers are the same everywhere; what differs is which of them can
 fire:
 
-- **No display session**: the idle timer, suspend, explicit lock, and the
-  freshness guard.
+- **No display session**: the idle timer, explicit lock, and the freshness
+  guard, and on Linux suspend.
 - **A display session while working from outside it**: all of the above,
   plus the desk's screen lock. Screen lock is an event, not a state. It
   locks everything when it happens, including what a remote session
