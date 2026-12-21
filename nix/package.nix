@@ -2,6 +2,12 @@
   lib,
   rustPlatform,
   jq,
+  stdenv,
+  # The `codesign` for the build's ad hoc signature, on macOS: Apple's isn't
+  # in the build sandbox.
+  darwin,
+  fetchFromGitHub,
+  libplist,
   # The unpacked Chromium extension (nix/extension.nix), carried in the
   # package for `services.kpa.browsers` to link.
   extensionChromium,
@@ -12,6 +18,21 @@
   rev ? null,
 }:
 
+let
+  # sigtool 0.2 is the first to take `-o runtime`; nixpkgs' before it
+  # doesn't. Drop the override once the flake's nixpkgs carries 0.2.
+  sigtool = darwin.sigtool.overrideAttrs (old: rec {
+    version = "0.2.3";
+    patches = [ ];
+    buildInputs = old.buildInputs ++ [ libplist ];
+    src = fetchFromGitHub {
+      owner = "nix-community";
+      repo = "sigtool";
+      rev = "v${version}";
+      hash = "sha256-bybUgdGArOPkhjIby58TGtwv1kOGgWi9MEL+Bb7SV8A=";
+    };
+  });
+in
 rustPlatform.buildRustPackage {
   pname = "kpa";
   version = (lib.importTOML ../Cargo.toml).package.version;
@@ -20,7 +41,7 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ../Cargo.lock;
 
-  nativeBuildInputs = [ jq ];
+  nativeBuildInputs = [ jq ] ++ lib.optionals stdenv.hostPlatform.isDarwin [ sigtool ];
 
   # What a browser needs to start `kpa-browser-host` for kpa's extension
   # (docs/browser.md § 9.1, § 9.3): a native messaging host manifest for
@@ -46,6 +67,23 @@ rustPlatform.buildRustPackage {
 
     mkdir -p $out/share/kpa
     cp -r --no-preserve=mode,ownership ${extensionChromium} $out/share/kpa/browser-extension
+  '';
+
+  # docs/macos.md § 11: on macOS the binaries carry an ad hoc signature
+  # with the hardened runtime flag. It runs in `postFixup`, after the
+  # stdenv's own ad hoc signing, which would otherwise drop the flag.
+  #
+  # The hardened runtime validates the libraries a process loads: one
+  # signed by another party, a Nix store library included, doesn't load.
+  # The binaries' `libiconv` is the system's, which the stdenv otherwise
+  # points at its own copy, so it is pointed back before signing.
+  postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
+    for binary in $out/bin/*; do
+      otool -L "$binary" | awk '/^\t\/nix\/store\/.*libiconv/ { print $1 }' | while read -r lib; do
+        install_name_tool -change "$lib" "/usr/lib/$(basename "$lib")" "$binary"
+      done
+    done
+    sh ${../build_support/codesign-adhoc.sh} $out/bin/*
   '';
 
   env = lib.optionalAttrs (rev != null) {

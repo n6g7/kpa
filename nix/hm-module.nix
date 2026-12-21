@@ -11,25 +11,53 @@ self:
 }:
 let
   cfg = config.services.kpa;
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   settingsFormat = pkgs.formats.toml { };
 
   # The agent's socket: `settings.ssh_agent.socket` if set, else kpa's
-  # default under the runtime directory (docs/ssh-agent.md § 7). Spelled
-  # once for the environment and the shells, where `$XDG_RUNTIME_DIR` and
-  # `$HOME` expand, and once for `ssh_config`, where `%i` and `~` do. The
-  # variables are unbraced: environment.d, bash and zsh read `$VAR` as
-  # well as `${VAR}`, and fish reads only `$VAR`.
+  # default (docs/ssh-agent.md § 7, docs/macos.md § 4): under the runtime
+  # directory on Linux, in `~/Library/Application Support` on macOS. Spelled
+  # three ways: for the environment and the shells, where `$XDG_RUNTIME_DIR`
+  # and `$HOME` expand (quoted where used, as the macOS path has a space; the
+  # variables are unbraced because environment.d, bash and zsh read `$VAR`
+  # as well as `${VAR}`, and fish reads only `$VAR`); for `ssh_config`,
+  # where `%i` and `~` do; and in full, for `launchctl setenv`.
   agentSocket = (cfg.settings.ssh_agent or { }).socket or null;
   envAgentSocket =
     if agentSocket == null then
-      "$XDG_RUNTIME_DIR/kpa/ssh-agent"
+      if isDarwin then "$HOME/Library/Application Support/kpa/ssh-agent" else "$XDG_RUNTIME_DIR/kpa/ssh-agent"
     else if lib.hasPrefix "~/" agentSocket then
       "$HOME/" + lib.removePrefix "~/" agentSocket
     else
       agentSocket;
-  sshConfigAgentSocket = if agentSocket == null then "/run/user/%i/kpa/ssh-agent" else agentSocket;
+  sshConfigAgentSocket =
+    if agentSocket != null then
+      agentSocket
+    else if isDarwin then
+      "~/Library/Application Support/kpa/ssh-agent"
+    else
+      "/run/user/%i/kpa/ssh-agent";
+  fullAgentSocket =
+    if lib.hasPrefix "$HOME/" envAgentSocket then
+      config.home.homeDirectory + "/" + lib.removePrefix "$HOME/" envAgentSocket
+    else
+      envAgentSocket;
 
-  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+  # Where a shell's own `SSH_AUTH_SOCK` is not an agent to keep: unset, or on
+  # macOS the listener launchd opens for its own `ssh-agent`, which holds no
+  # key unless the user adds one. A forwarded agent's socket, set by `sshd`,
+  # is kept.
+  launchdListener = "*/com.apple.launchd.*/Listeners";
+  posixUnset =
+    if isDarwin then
+      ''[ -z "$SSH_AUTH_SOCK" ] || case "$SSH_AUTH_SOCK" in ${launchdListener}) true ;; *) false ;; esac''
+    else
+      ''[ -z "$SSH_AUTH_SOCK" ]'';
+  fishUnset =
+    if isDarwin then
+      "not set -q SSH_AUTH_SOCK; or string match -q '${launchdListener}' -- $SSH_AUTH_SOCK"
+    else
+      "not set -q SSH_AUTH_SOCK";
 
   # `pick.keyBinding` (`ctrl-s`, `alt-s`) in each shell's own spelling.
   # The option's type admits only those two shapes, so the match holds
@@ -142,9 +170,13 @@ in
       default = false;
       description = ''
         Wire kpa's SSH agent (`settings.ssh_agent.socket`, by default
-        `$XDG_RUNTIME_DIR/kpa/ssh-agent`) into the session, as `docs/ssh-agent.md` § 8 describes: `SSH_AUTH_SOCK` for
-        the graphical session, an `ssh_config` fallback for sessions
-        outside it, and a login-shell default for tools that read neither.
+        `$XDG_RUNTIME_DIR/kpa/ssh-agent` on Linux and
+        `~/Library/Application Support/kpa/ssh-agent` on macOS) into the
+        session, as `docs/ssh-agent.md` § 8 describes: an `ssh_config`
+        block and a login-shell default for tools that read neither, and
+        `SSH_AUTH_SOCK` for the graphical session (environment.d on Linux,
+        a second launch agent running `launchctl setenv` on macOS, for apps
+        started from the Dock or the Finder).
 
         This option only adds kpa's own wiring. It does not turn off
         `services.gnome.gcr-ssh-agent` or a KeePass client's SSH agent
@@ -380,49 +412,75 @@ in
       };
     })
 
-    # docs/ssh-agent.md § 8, steps 3-4: point the session, and sessions
-    # outside it, at kpa's agent socket. This only adds kpa's own wiring
-    # (§ 8 step 2, narrowing `ForwardAgent`, and turning off another
-    # agent are left to the caller, as the option above says).
+    # docs/ssh-agent.md § 8, steps 3-4, and docs/macos.md § 12: point the
+    # session, and sessions outside it, at kpa's agent socket. This only
+    # adds kpa's own wiring (§ 8 step 2, narrowing `ForwardAgent`, and
+    # turning off another agent are left to the caller, as the option above
+    # says).
     (lib.mkIf (cfg.enable && cfg.sshAgent.enable) {
-      # Reaches the graphical session and everything it starts
-      # (environment.d), including tools that read `SSH_AUTH_SOCK`
-      # directly rather than `ssh_config`.
-      systemd.user.sessionVariables.SSH_AUTH_SOCK = lib.mkDefault envAgentSocket;
-
-      # A fallback for sessions environment.d doesn't reach (an SSH
-      # login, a terminal-server shell): a forwarded agent that lists
+      # A fallback for sessions the desktop's environment doesn't reach (an
+      # SSH login, a terminal-server shell): a forwarded agent that lists
       # keys wins, kpa answers otherwise. `programs.ssh.enable` is left
       # alone — a caller who manages `~/.ssh/config` some other way gets
       # no block, rather than having home-manager start managing that
       # file for them. Keyed by something other than the literal `"*"`
       # attribute, this block always renders before a catch-all set the
       # usual way, at `programs.ssh.settings."*"`: that one setting alone
-      # is always written last, regardless of this block's position.
+      # is always written last, regardless of this block's position. The
+      # path is quoted, for the space in a Mac's.
       programs.ssh.settings.kpa-ssh-agent = {
         header = ''Match host * exec "test -z '$SSH_AUTH_SOCK' || ! ssh-add -l >/dev/null 2>&1"'';
-        IdentityAgent = sshConfigAgentSocket;
+        IdentityAgent = ''"${sshConfigAgentSocket}"'';
       };
 
-      # A second fallback, for tools that read neither environment.d nor
-      # `ssh_config`: default `SSH_AUTH_SOCK` in login shells, leaving a
-      # forwarded agent's socket (set by sshd) alone. Only the shells
-      # already managed by home-manager gain this; others are untouched.
+      # A second fallback, for tools that read neither the desktop's
+      # environment nor `ssh_config`: default `SSH_AUTH_SOCK` in login
+      # shells, leaving a forwarded agent's socket (set by sshd) alone. Only
+      # the shells already managed by home-manager gain this; others are
+      # untouched.
       programs.bash.profileExtra = lib.mkIf config.programs.bash.enable ''
-        if [ -z "$SSH_AUTH_SOCK" ]; then
+        if ${posixUnset}; then
           export SSH_AUTH_SOCK="${envAgentSocket}"
         fi
       '';
       programs.zsh.profileExtra = lib.mkIf config.programs.zsh.enable ''
-        if [ -z "$SSH_AUTH_SOCK" ]; then
+        if ${posixUnset}; then
           export SSH_AUTH_SOCK="${envAgentSocket}"
         fi
       '';
       programs.fish.loginShellInit = lib.mkIf config.programs.fish.enable ''
-        if not set -q SSH_AUTH_SOCK
+        if ${fishUnset}
             set -gx SSH_AUTH_SOCK "${envAgentSocket}"
         end
       '';
+    })
+
+    # Linux: the graphical session and everything it starts
+    # (environment.d), including tools that read `SSH_AUTH_SOCK` directly
+    # rather than `ssh_config`.
+    (lib.mkIf (cfg.enable && cfg.sshAgent.enable && !isDarwin) {
+      systemd.user.sessionVariables.SSH_AUTH_SOCK = lib.mkDefault envAgentSocket;
+    })
+
+    # macOS: the apps started from the Dock or the Finder, which read no
+    # shell profile. A second launch agent puts kpa's socket in launchd's
+    # environment at login, over the listener of the system's own agent;
+    # the apps started after it inherit it.
+    (lib.mkIf (cfg.enable && cfg.sshAgent.enable && isDarwin) {
+      launchd.agents.kpa-ssh-auth-sock = {
+        enable = true;
+        config = {
+          Label = "kpa-ssh-auth-sock";
+          ProgramArguments = [
+            "/bin/launchctl"
+            "setenv"
+            "SSH_AUTH_SOCK"
+            fullAgentSocket
+          ];
+          LimitLoadToSessionType = "Aqua";
+          RunAtLoad = true;
+        };
+      };
     })
 
     # The `pick.keyBinding` key, in the shells home-manager manages. Each
