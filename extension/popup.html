@@ -30,7 +30,7 @@
     #settings { all: unset; box-sizing: border-box; display: flex; padding: 3px; color: var(--dim); cursor: pointer; }
     #settings:hover { color: var(--fg); }
     #settings:focus-visible { outline: 2px solid var(--accent); }
-    #settings svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    #settings svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #origin[data-scheme="http"]::before { content: "http "; color: var(--err); }
 
     #searchbar { display: flex; align-items: center; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
@@ -84,7 +84,7 @@
 </head>
 <body>
   <header id="head"><img src="icons/kpa-48.png" alt=""><span class="name">kpa</span><span id="origin"></span>
-    <button id="settings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></button>
+    <button id="settings" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
   </header>
   <div id="searchbar"><input id="search" type="search" maxlength="64" placeholder="Search every entry" aria-label="Search every entry" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
   <p id="status"></p>
