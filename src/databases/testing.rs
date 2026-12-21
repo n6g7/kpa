@@ -101,6 +101,7 @@ impl TestEntry {
 pub(super) fn build(entries: Vec<TestEntry>) -> keepass::Database {
     let mut db = keepass::Database::new();
     let mut bin_id = None;
+    let mut shared = std::collections::HashMap::new();
     {
         let mut root = db.root_mut();
         for entry in entries {
@@ -132,9 +133,17 @@ pub(super) fn build(entries: Vec<TestEntry>) -> keepass::Database {
             }
             match entry.icon {
                 Some(TestIcon::Standard(number)) => added.set_icon_builtin(number),
-                Some(TestIcon::Custom(data)) => {
-                    added.set_icon_custom_new(data);
-                }
+                // Entries given the same bytes share one custom icon, as
+                // KeePass does.
+                Some(TestIcon::Custom(data)) => match shared.get(&data) {
+                    Some(id) => added
+                        .set_icon_custom(*id)
+                        .expect("a custom icon of the database"),
+                    None => {
+                        let id = added.set_icon_custom_new(data.clone()).id();
+                        shared.insert(data, id);
+                    }
+                },
                 None => {}
             }
             added.set_unprotected(fields::TITLE, entry.title);

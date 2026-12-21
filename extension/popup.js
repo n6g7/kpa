@@ -128,7 +128,64 @@ function resultUrl(login) {
   return url;
 }
 
-// A match on one row: its number, title and username, for a search result
+// The formats of image the popup draws, and the shape of their base64: a
+// `data:` URI is built from an image of the answer only if both hold, and the
+// entry shows the key glyph otherwise.
+const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif'];
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+// The `data:` URI of the custom icon `login` names in the answer's `icons`, or
+// null if it names none or what the answer holds for it is not an image to draw.
+function imageSource(login, icons) {
+  const id = login.icon && login.icon.custom;
+  if (typeof id !== 'string' || !icons || !Object.hasOwn(icons, id)) {
+    return null;
+  }
+  const image = icons[id];
+  if (!image || !IMAGE_MIMES.includes(image.mime) || typeof image.data !== 'string'
+    || image.data === '' || !BASE64.test(image.data)) {
+    return null;
+  }
+  return `data:${image.mime};base64,${image.data}`;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgNode(tag, attributes) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    node.setAttribute(name, value);
+  }
+  return node;
+}
+
+// The glyph of a line without a custom icon: Lucide's `key-round` (ISC), in the
+// colour of the text around it.
+function keyGlyph() {
+  const glyph = element('span', 'icon glyph', '');
+  const svg = svgNode('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  svg.append(
+    svgNode('path', { d: 'M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z' }),
+    svgNode('circle', { cx: '16.5', cy: '7.5', r: '.5', fill: 'currentColor' }),
+  );
+  glyph.append(svg);
+  return glyph;
+}
+
+// A line's icon: the entry's own image, which the title names, so it has no
+// text of its own; or the key.
+function iconOf(row) {
+  if (!row.image) {
+    return keyGlyph();
+  }
+  const image = document.createElement('img');
+  image.className = 'icon';
+  image.alt = '';
+  image.src = row.image;
+  return image;
+}
+
+// A match on one row: its number, icon, title and username, for a search result
 // where it belongs, its database (when the lines come from more than one), and
 // what a pick would fill. A field kpa left out is absent. A login with nothing
 // to fill can't be picked.
@@ -137,7 +194,7 @@ function loginLine(row, index, showDb) {
   const line = document.createElement('li');
   line.className = lineClass(row);
   line.addEventListener('click', () => pick(row));
-  line.append(element('span', 'number', numberOf(index)));
+  line.append(element('span', 'number', numberOf(index)), iconOf(row));
   const who = element('span', 'who', '');
   if (login.title) {
     who.append(element('span', 'title', login.title));
@@ -271,7 +328,11 @@ function showLogins(answer) {
   kindColors = Object.fromEntries((page ? page.fields : []).map((field) => [field.kind, field.color]));
   searchBar.hidden = false;
   showOrigin(answer.origin);
-  const logins = answer.logins.map((login) => ({ login, kinds: fillsOf(login, page) }));
+  const logins = answer.logins.map((login) => ({
+    login,
+    kinds: fillsOf(login, page),
+    image: imageSource(login, answer.icons),
+  }));
   // The login picked on the previous page goes first, if this page can take it.
   const again = logins.findIndex((row) => isPickable(row) && isPrevious(row.login, answer.previous));
   if (again >= 0) {
@@ -336,7 +397,12 @@ function showResults(query, answer) {
     keyList.replaceChildren(...(answer.page ? answer.page.fields.map(keyLine) : []));
   }
   const page = listedPage || null;
-  rows = answer.results.map((login) => ({ login, kinds: fillsOf(login, page), fromSearch: true }));
+  rows = answer.results.map((login) => ({
+    login,
+    kinds: fillsOf(login, page),
+    image: imageSource(login, answer.icons),
+    fromSearch: true,
+  }));
   const databases = new Set(answer.results.map((login) => login.db));
   rows.forEach((row, index) => { row.line = loginLine(row, index, databases.size > 1); });
   select(rows.find(isPickable));

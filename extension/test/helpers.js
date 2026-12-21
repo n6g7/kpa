@@ -441,6 +441,8 @@ function fakeDocument() {
   const listeners = {};
   const body = new FakeElement('body');
   let active = body;
+  // The tag of each element made with `createElement`.
+  const created = [];
   const elements = {
     status: new FakeElement('p'),
     logins: new FakeElement('ul'),
@@ -460,7 +462,12 @@ function fakeDocument() {
       return active;
     },
     getElementById: (id) => elements[id],
-    createElement: (tag) => new FakeElement(tag),
+    createElement: (tag) => {
+      created.push(tag);
+      return new FakeElement(tag);
+    },
+    createElementNS: (namespace, tag) => new FakeElement(tag),
+    created,
     addEventListener: (type, fn) => { listeners[type] = fn; },
     // A key pressed, with `target` focused (the focused element by default);
     // whether the browser's own action for it was prevented, and whether the
@@ -543,6 +550,13 @@ async function loadPopup({ tabId = 7, ask, firefox = false }) {
         name: url.attributes['aria-label'],
       };
     },
+    // Each login line's icon: the `src` and `alt` of its image, or 'key' for the
+    // glyph; and how many `<img>` elements the popup has made.
+    icons: () => logins.children.map((line) => {
+      const icon = line.child('icon');
+      return icon.tag === 'img' ? { src: icon.src, alt: icon.alt } : 'key';
+    }),
+    imagesMade: () => document.created.filter((tag) => tag === 'img').length,
     // Every line, logins then Unlock lines, by its number.
     numbers: () => lines().map((line) => line.child('number').textContent),
     // Each login line's title, username and database, as many as it has, and
