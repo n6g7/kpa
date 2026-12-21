@@ -13,10 +13,10 @@
 use std::sync::mpsc::Receiver;
 
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{StandardItem, SubMenu};
+use ksni::menu::StandardItem;
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
-use super::menu::{Action, Entry, menu};
+use super::menu::{Action, Entry, Icon, menu};
 use super::{Controls, LastError, LockShape, lock_shape, refresh_when_told, status_lines};
 use crate::databases::Snapshot;
 use crate::log;
@@ -226,21 +226,34 @@ fn build_menu(databases: &[Snapshot], last_error: Option<&LastError>) -> Vec<Men
     menu(databases, last_error).into_iter().map(item).collect()
 }
 
+/// `title` as a dbusmenu label: its `_` marks a mnemonic unless doubled, and
+/// a database's name shows as written.
+fn label(title: &str) -> String {
+    title.replace('_', "__")
+}
+
+/// The theme icon for `icon`.
+fn icon_name(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Locked => "changes-prevent-symbolic",
+        Icon::Unlocked => "changes-allow-symbolic",
+        Icon::Failed => "dialog-warning-symbolic",
+        Icon::LockAll => "system-lock-screen-symbolic",
+    }
+}
+
 fn item(entry: Entry) -> MenuItem<TrayItem> {
     match entry {
         Entry::Separator => MenuItem::Separator,
-        Entry::Submenu { title, entries } => MenuItem::SubMenu(SubMenu {
-            label: title,
-            submenu: entries.into_iter().map(item).collect(),
-            ..Default::default()
-        }),
         Entry::Item {
             title,
             enabled,
             action,
+            icon,
         } => MenuItem::Standard(StandardItem {
-            label: title,
+            label: label(&title),
             enabled,
+            icon_name: icon.map(icon_name).unwrap_or_default().to_string(),
             activate: Box::new(move |item: &mut TrayItem| match &action {
                 Action::Lock(db) => item.trigger_lock(db.as_deref()),
                 Action::Unlock(name) => item.start_unlock(name),
@@ -386,23 +399,17 @@ mod tests {
             .iter()
             .map(|item| match item {
                 MenuItem::Standard(i) => i.label.as_str(),
-                MenuItem::SubMenu(i) => i.label.as_str(),
                 MenuItem::Separator => "---",
-                MenuItem::Checkmark(_) | MenuItem::RadioGroup(_) => unreachable!(),
+                MenuItem::SubMenu(_) | MenuItem::Checkmark(_) | MenuItem::RadioGroup(_) => {
+                    unreachable!()
+                }
             })
             .collect()
     }
 
-    /// The "Lock" (`0`) or "Unlock" (`1`) entry of the `database`th submenu.
-    fn submenu_entry(
-        menu: &[MenuItem<TrayItem>],
-        database: usize,
-        entry: usize,
-    ) -> &StandardItem<TrayItem> {
-        let MenuItem::SubMenu(submenu) = &menu[database] else {
-            panic!("expected a submenu");
-        };
-        let MenuItem::Standard(item) = &submenu.submenu[entry] else {
+    /// The `index`th item, as a standard one.
+    fn standard(menu: &[MenuItem<TrayItem>], index: usize) -> &StandardItem<TrayItem> {
+        let MenuItem::Standard(item) = &menu[index] else {
             panic!("expected a standard item");
         };
         item
@@ -415,35 +422,19 @@ mod tests {
 
         assert_eq!(
             labels(&menu),
-            vec!["personal", "work", "---", "Lock all", "---", "Quit"]
+            vec![
+                "Unlock personal",
+                "Lock work",
+                "---",
+                "Lock all",
+                "---",
+                "Quit"
+            ]
         );
-
-        let MenuItem::SubMenu(personal_sub) = &menu[0] else {
-            panic!("expected a submenu");
-        };
-        assert_eq!(labels(&personal_sub.submenu), vec!["Lock", "Unlock"]);
+        assert!(standard(&menu, 0).enabled);
+        assert!(standard(&menu, 1).enabled);
         assert!(
-            !submenu_entry(&menu, 0, 0).enabled,
-            "personal is already locked"
-        );
-        assert!(
-            submenu_entry(&menu, 0, 1).enabled,
-            "personal is locked, so it's unlockable"
-        );
-        assert!(
-            submenu_entry(&menu, 1, 0).enabled,
-            "work is unlocked, so Lock has something to do"
-        );
-        assert!(
-            !submenu_entry(&menu, 1, 1).enabled,
-            "work is already unlocked"
-        );
-
-        let MenuItem::Standard(lock_all) = &menu[3] else {
-            panic!("expected a standard item");
-        };
-        assert!(
-            lock_all.enabled,
+            standard(&menu, 3).enabled,
             "work is unlocked, so Lock all has something to do"
         );
     }
@@ -454,7 +445,7 @@ mod tests {
         let menu = build_menu(&all_locked, None);
         assert_eq!(
             labels(&menu),
-            vec!["personal", "---", "Lock all", "---", "Quit"]
+            vec!["Unlock personal", "---", "Lock all", "---", "Quit"]
         );
         let MenuItem::Standard(lock_all) = &menu[2] else {
             panic!("expected a standard item");
@@ -463,20 +454,22 @@ mod tests {
     }
 
     #[test]
-    fn the_erroring_database_s_submenu_label_names_the_failure() {
+    fn the_erroring_database_s_label_names_the_failure() {
         let databases = [locked("personal"), locked("work")];
         let error = ("work".to_string(), "wrong_credentials");
         let menu = build_menu(&databases, Some(&error));
 
-        let MenuItem::SubMenu(personal_sub) = &menu[0] else {
-            panic!("expected a submenu");
-        };
-        assert_eq!(personal_sub.label, "personal");
+        assert_eq!(
+            labels(&menu)[..2],
+            ["Unlock personal", "Unlock work (unlock failed)"]
+        );
+    }
 
-        let MenuItem::SubMenu(work_sub) = &menu[1] else {
-            panic!("expected a submenu");
-        };
-        assert_eq!(work_sub.label, "work (unlock failed)");
+    #[test]
+    fn an_underscore_in_a_name_is_not_a_mnemonic() {
+        let menu = build_menu(&[locked("my_db")], None);
+
+        assert_eq!(labels(&menu)[0], "Unlock my__db");
     }
 
     #[test]
@@ -496,7 +489,14 @@ mod tests {
         );
         assert_eq!(
             labels(&ksni::Tray::menu(&fx.item)),
-            vec!["personal", "work", "---", "Lock all", "---", "Quit"]
+            vec![
+                "Unlock personal",
+                "Unlock work",
+                "---",
+                "Lock all",
+                "---",
+                "Quit"
+            ]
         );
         assert_eq!(
             ksni::Tray::icon_pixmap(&fx.item)[0].data,
@@ -514,7 +514,10 @@ mod tests {
             ksni::Tray::icon_pixmap(&fx.item)[0].data,
             fallback_icon(&[unlocked("work", 1)], false)[0].data
         );
-        assert!(submenu_entry(&ksni::Tray::menu(&fx.item), 1, 0).enabled);
+        assert_eq!(
+            labels(&ksni::Tray::menu(&fx.item))[..2],
+            ["Unlock personal", "Lock work"]
+        );
     }
 
     #[test]
@@ -558,7 +561,7 @@ mod tests {
         fx.item.last_error = Some(("work".to_string(), "wrong_credentials"));
 
         let menu = ksni::Tray::menu(&fx.item);
-        (submenu_entry(&menu, 0, 0).activate)(&mut fx.item);
+        (standard(&menu, 0).activate)(&mut fx.item);
 
         let state: Vec<bool> = fx
             .databases
@@ -571,10 +574,7 @@ mod tests {
 
         fx.item.last_error = Some(("work".to_string(), "wrong_credentials"));
         let menu = ksni::Tray::menu(&fx.item);
-        let MenuItem::Standard(lock_all) = &menu[3] else {
-            panic!("expected a standard item");
-        };
-        (lock_all.activate)(&mut fx.item);
+        (standard(&menu, 3).activate)(&mut fx.item);
 
         assert!(fx.databases.snapshot().iter().all(Snapshot::is_locked));
         assert_eq!(fx.item.last_error, None);
@@ -609,7 +609,7 @@ mod tests {
             thread::spawn(move || {
                 let mut item = service.lock().unwrap();
                 let menu = build_menu(&databases.snapshot(), None);
-                (submenu_entry(&menu, 0, 0).activate)(&mut item);
+                (standard(&menu, 0).activate)(&mut item);
                 events.lock().unwrap().push("lock returned");
             })
         };
