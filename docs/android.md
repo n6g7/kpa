@@ -266,7 +266,7 @@ github.com?`.
 ### 5.2 Quick unlock
 
 After a full unlock the user can turn on quick unlock for that database,
-for a period they choose, 14 days by default. kpa then creates an AES-GCM
+for a period they choose, 3 days by default. kpa then creates an AES-GCM
 key in Android Keystore, in StrongBox where the phone has it and in its
 trusted execution environment otherwise. The key can be used only after a
 strong biometric check, once per use, and only until the period ends. It
