@@ -9,10 +9,12 @@ use objc2::rc::Retained;
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
-use objc2_app_kit::{NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2_app_kit::{
+    NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+};
 use objc2_foundation::{NSData, NSObject, NSSize, NSString};
 
-use super::super::menu::{Action, Entry, menu};
+use super::super::menu::{Action, Entry, Icon, menu};
 use super::Shared;
 use crate::databases::Snapshot;
 use crate::frontends::tray::{LastError, LockShape, lock_shape, status_lines};
@@ -132,9 +134,13 @@ impl Item {
                     title,
                     enabled,
                     action,
+                    icon,
                 } => {
                     let item = self.menu_item(&title);
                     item.setEnabled(enabled);
+                    if let Some(image) = icon.and_then(symbol) {
+                        item.setImage(Some(&image));
+                    }
                     // SAFETY: the menu keeps only an unretained pointer to the
                     // target, which `Item` owns for as long as the menu.
                     unsafe { item.setTarget(Some(&self.target)) };
@@ -142,14 +148,6 @@ impl Item {
                     unsafe { item.setAction(Some(sel!(activate:))) };
                     item.setTag(actions.len() as Tag);
                     actions.push(action);
-                    into.addItem(&item);
-                }
-                Entry::Submenu { title, entries } => {
-                    let item = self.menu_item(&title);
-                    let submenu = NSMenu::new(self.mtm);
-                    submenu.setAutoenablesItems(false);
-                    self.fill(&submenu, entries, actions);
-                    item.setSubmenu(Some(&submenu));
                     into.addItem(&item);
                 }
             }
@@ -168,6 +166,22 @@ impl Item {
             )
         }
     }
+}
+
+/// The SF Symbol for `icon`, as a template image so the menu colours it. None
+/// where the system has no such symbol.
+fn symbol(icon: Icon) -> Option<Retained<NSImage>> {
+    let name = match icon {
+        Icon::Locked | Icon::LockAll => "lock",
+        Icon::Unlocked => "lock.open",
+        Icon::Failed => "exclamationmark.triangle",
+    };
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
+    image.setTemplate(true);
+    Some(image)
 }
 
 /// The padlock for `shape`, as a template image.

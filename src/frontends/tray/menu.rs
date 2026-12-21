@@ -1,5 +1,6 @@
-//! What the menu shows, as data, on any OS: one submenu per database (`Lock`,
-//! `Unlock`, only the applicable one enabled), `Lock all`, then `Quit`. A pure
+//! What the menu shows, as data, on any OS: one item per database (`Unlock <name>`
+//! while it is locked, `Lock <name>` while it is unlocked), `Lock all`, then
+//! `Quit`. A pure
 //! function of the databases' [`Snapshot`]s, tested with no menu toolkit; the
 //! OS's item turns it into its own menu (`sni.rs`, `macos/item.rs`).
 
@@ -15,25 +16,35 @@ pub(super) enum Action {
     Quit,
 }
 
+/// What an entry's icon shows, which each OS draws with one of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Icon {
+    /// A database that is locked.
+    Locked,
+    /// A database that is unlocked.
+    Unlocked,
+    /// A database whose last unlock failed.
+    Failed,
+    LockAll,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Entry {
     Item {
         title: String,
         enabled: bool,
         action: Action,
-    },
-    Submenu {
-        title: String,
-        entries: Vec<Entry>,
+        icon: Option<Icon>,
     },
     Separator,
 }
 
-fn item(title: &str, enabled: bool, action: Action) -> Entry {
+fn item(title: &str, enabled: bool, action: Action, icon: Option<Icon>) -> Entry {
     Entry::Item {
         title: title.to_string(),
         enabled,
         action,
+        icon,
     }
 }
 
@@ -41,17 +52,22 @@ pub(super) fn menu(databases: &[Snapshot], last_error: Option<&LastError>) -> Ve
     let mut entries: Vec<Entry> = databases
         .iter()
         .map(|db| {
-            let title = if last_error.is_some_and(|(failed, _)| failed == &db.name) {
-                format!("{} (unlock failed)", db.name)
+            if db.is_locked() {
+                let failed = last_error.is_some_and(|(failed, _)| failed == &db.name);
+                let (title, icon) = if failed {
+                    (format!("Unlock {} (unlock failed)", db.name), Icon::Failed)
+                } else {
+                    (format!("Unlock {}", db.name), Icon::Locked)
+                };
+                item(&title, true, Action::Unlock(db.name.clone()), Some(icon))
             } else {
-                db.name.clone()
-            };
-            Entry::Submenu {
-                title,
-                entries: vec![
-                    item("Lock", !db.is_locked(), Action::Lock(Some(db.name.clone()))),
-                    item("Unlock", db.is_locked(), Action::Unlock(db.name.clone())),
-                ],
+                let title = format!("Lock {}", db.name);
+                item(
+                    &title,
+                    true,
+                    Action::Lock(Some(db.name.clone())),
+                    Some(Icon::Unlocked),
+                )
             }
         })
         .collect();
@@ -62,9 +78,10 @@ pub(super) fn menu(databases: &[Snapshot], last_error: Option<&LastError>) -> Ve
         "Lock all",
         any_unlocked(databases),
         Action::Lock(None),
+        Some(Icon::LockAll),
     ));
     entries.push(Entry::Separator);
-    entries.push(item("Quit", true, Action::Quit));
+    entries.push(item("Quit", true, Action::Quit, None));
     entries
 }
 
@@ -72,16 +89,6 @@ pub(super) fn menu(databases: &[Snapshot], last_error: Option<&LastError>) -> Ve
 mod tests {
     use super::*;
     use crate::frontends::tray::testing::{locked, unlocked};
-
-    fn submenu<'a>(entries: &'a [Entry], title: &str) -> &'a [Entry] {
-        entries
-            .iter()
-            .find_map(|entry| match entry {
-                Entry::Submenu { title: t, entries } if t == title => Some(entries.as_slice()),
-                _ => None,
-            })
-            .expect("a submenu with that title")
-    }
 
     fn enabled(entries: &[Entry], label: &str) -> bool {
         entries
@@ -98,9 +105,9 @@ mod tests {
         assert_eq!(
             menu(&[], None),
             vec![
-                item("Lock all", false, Action::Lock(None)),
+                item("Lock all", false, Action::Lock(None), Some(Icon::LockAll)),
                 Entry::Separator,
-                item("Quit", true, Action::Quit),
+                item("Quit", true, Action::Quit, None),
             ]
         );
     }
@@ -109,23 +116,21 @@ mod tests {
     fn a_database_offers_the_one_of_lock_and_unlock_that_applies() {
         let entries = menu(&[locked("personal"), unlocked("work", 3)], None);
 
-        let personal = submenu(&entries, "personal");
-        assert!(!enabled(personal, "Lock"));
-        assert!(enabled(personal, "Unlock"));
-        let work = submenu(&entries, "work");
-        assert!(enabled(work, "Lock"));
-        assert!(!enabled(work, "Unlock"));
-    }
-
-    #[test]
-    fn the_entries_name_their_database() {
-        let entries = menu(&[locked("personal")], None);
-
         assert_eq!(
-            submenu(&entries, "personal"),
+            &entries[..2],
             [
-                item("Lock", false, Action::Lock(Some("personal".into()))),
-                item("Unlock", true, Action::Unlock("personal".into())),
+                item(
+                    "Unlock personal",
+                    true,
+                    Action::Unlock("personal".into()),
+                    Some(Icon::Locked)
+                ),
+                item(
+                    "Lock work",
+                    true,
+                    Action::Lock(Some("work".into())),
+                    Some(Icon::Unlocked)
+                ),
             ]
         );
     }
@@ -145,7 +150,39 @@ mod tests {
 
         let entries = menu(&[locked("personal"), locked("work")], Some(&error));
 
-        submenu(&entries, "personal (unlock failed)");
-        submenu(&entries, "work");
+        assert_eq!(
+            &entries[..2],
+            [
+                item(
+                    "Unlock personal (unlock failed)",
+                    true,
+                    Action::Unlock("personal".into()),
+                    Some(Icon::Failed)
+                ),
+                item(
+                    "Unlock work",
+                    true,
+                    Action::Unlock("work".into()),
+                    Some(Icon::Locked)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unlocked_database_shows_no_failure() {
+        let error = ("work".to_string(), "wrong_credentials");
+
+        let entries = menu(&[unlocked("work", 1)], Some(&error));
+
+        assert_eq!(
+            entries[0],
+            item(
+                "Lock work",
+                true,
+                Action::Lock(Some("work".into())),
+                Some(Icon::Unlocked)
+            )
+        );
     }
 }

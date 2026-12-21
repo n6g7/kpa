@@ -326,9 +326,12 @@ asked). They are different protocols with different refusals.
   [`browser.md`](./browser.md). It and `control` share `transport`, the
   one-request socket, and `authz`'s gate for a secret.
 - **`tray`** is a StatusNotifierItem over D-Bus (`ksni`) on Linux and an
-  `NSStatusItem` in the menu bar on macOS: icon, tooltip and a per-database
-  Lock / Unlock menu. No tray host, or one that disappears and returns, is a
-  normal state on Linux, and a hidden menu bar item changes nothing on macOS. It has no requester, so its one gate is
+  `NSStatusItem` in the menu bar on macOS: icon, tooltip and a menu with one
+  item per database, "Unlock X" while it is locked and "Lock X" while it is
+  unlocked, marked "(unlock failed)" after a failed unlock, each with an icon
+  of its state (a theme icon on Linux, an SF Symbol on macOS). No tray host,
+  or one that disappears and returns, is a normal state on Linux, and a hidden
+  menu bar item changes nothing on macOS. It has no requester, so its one gate is
   `display_allows_prompt`, and it learns of every lock through an observer that
   only sends on a channel, since a menu "Lock" runs inside the service's lock.
 - **`auto_lock`** is the OS side of the lock triggers: `logind.rs` watches the
