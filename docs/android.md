@@ -63,10 +63,21 @@ and copy (not planned on the roadmap), no way to create or save anything
 
 The core, `Databases`, lives in the app's process and is created the
 first time the process needs it. The services and screens call it
-directly: there is no socket and no protocol between them. The fill
-service and the credential service are the Android front ends, the
-counterparts of the browser front end on Linux and macOS
-(`frontends::browser`), and like it they unlock, lock and read the core.
+directly: there is no socket and no protocol between them. Four front
+ends drive it, each in `kpa-android`'s `src/frontends/`, as the desktop's
+are in `kpa`'s:
+
+| Front end | Counterpart on Linux and macOS | Does |
+| --- | --- | --- |
+| `fill` | `browser`: its logins | the fill service's decisions: the form's fields, the matches, the suggestions, the values of a pick |
+| `credentials` | `browser`: its passkeys | the credential service's: the options, the entries, the assertion or password a pick answers with |
+| `app` | `tray` | the app's own screen: each database's state, unlock, lock, and turning quick unlock on and off |
+| `auto_lock` | `auto_lock` | what locks without a request: the screen turning off, which Kotlin passes on from the system's broadcast, and the idle tick |
+
+Like the desktop's, they don't use each other. `fill`, `credentials` and
+`app` each unlock: the four steps of an unlock and the request screen's
+question are in `unlock.rs`, below them, as what the desktop's front ends
+share is in `ssh/`.
 
 No kpa window needs to be open for a fill or a sign-in. The system binds
 the services when a request comes, starting kpa's process if it isn't
@@ -107,7 +118,7 @@ kpa becomes a Cargo workspace of three crates:
 | --- | --- | --- |
 | `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys` and `logins` (§ 3.4), and below them `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem | `kpa-core` |
-| `kpa-android` | a `cdylib`: the Android front ends, the document source (§ 4.2), and the API UniFFI exports | `kpa-core` |
+| `kpa-android` | a `cdylib`: the Android front ends (§ 3.1), the document source (§ 4.2), and the API UniFFI exports | `kpa-core` |
 
 Each crate is a directory under `crates/`, named as the crate is. The root
 `Cargo.toml` is the workspace alone: its members, and the version, edition
@@ -135,8 +146,9 @@ the front ends (`Databases::configs`), and `passkeys` reads a site's
 settings and takes its cache's directory from `paths`. `config` and
 `paths` stay in `kpa`: they read a TOML file and environment variables the
 app doesn't have. `databases` takes a description of its own instead (a
-database's name, its source, its keyfile, what it serves and its idle
-timeout), and `passkeys` the directory its cache goes in. `kpa` builds
+database's name, its source, its keyfile and what it serves, and the one
+idle timeout every database's timer runs to), and `passkeys` the directory
+its cache goes in. `kpa` builds
 both from the config file, and keeps what only it reads, the SSH key and
 passkey site overrides, in `config`. The app builds both from its
 settings.
@@ -196,7 +208,7 @@ network: kpa has no network access, but the provider does. An unlock
 waits on the request screen, where backing out ends it.
 
 Settings live in the app, not in a TOML file: each database's name,
-document, keyfile, whether it serves logins and passkeys, and idle
+document, keyfile, and whether it serves logins and passkeys, and the idle
 timeout. They are kept in the app's private storage and left out of
 backups (§ 7).
 
@@ -294,15 +306,19 @@ strong biometric each time, and only for the period.
 
 ### 5.3 What locks a database
 
-- **The screen turning off** locks every database. It is the phone's
-  counterpart of the desktop's screen lock (G-5.1).
-- **Idle**, after each database's own timeout, 30 minutes by default. A
-  fill counts as activity once answered, and a passkey sign-in once
-  signed, since every one is the user's pick. So does an unlock. A listing
-  of suggestions doesn't, as a `logins` request doesn't on the desktop
-  ([`browser.md`](./browser.md) § 5.7).
+- **The screen turning off** locks every database (`auto_lock`). It is the
+  phone's counterpart of the desktop's screen lock (G-5.1).
+- **Idle**: each database after the idle timeout, 30 minutes by default,
+  without activity on it. A fill counts as activity once answered, and a
+  passkey sign-in once signed, since every one is the user's pick. So does
+  an unlock. A listing of suggestions doesn't, as a `logins` request
+  doesn't on the desktop ([`browser.md`](./browser.md) § 5.7). `auto_lock`
+  runs the desktop's idle tick on a thread. Android freezes a process it
+  has cached, and the tick with it, so each front end also has the core
+  lock the databases past their timeout before it reads one, on the clock
+  that counts sleep.
 - **The file changing** (§ 4.2).
-- **The app's Lock button**, for one database or all.
+- **The app's Lock button**, for one database or all (`app`).
 - **The process ending.** Android stops it at will. The memory goes back to
   the kernel without kpa zeroizing it (§ 10).
 
@@ -613,12 +629,17 @@ crates/
   kpa/                  kpa serve, the CLI and kpa-browser-host: the root's src/, tests/
                         and build.rs, less what moved to kpa-core
   kpa-android/src/
-    lib.rs              the exported API: Core, its records, its callbacks
+    lib.rs              the exported API: the core, a handle per front end, their
+                        records and callbacks
     source.rs           the document source, over the Kotlin callback
     callers.rs          the list of browsers, checking a caller against it, and the
                         origin of an app's certificate
-    fill/               the fill service's decisions: fields, matches, the response
-    credentials/        the credential service's: options, entries, answers
+    unlock.rs           the four steps of an unlock, around the request screen's question
+    frontends/
+      fill/             the fill service's decisions: fields, matches, the response
+      credentials/      the credential service's: options, entries, answers
+      app.rs            the app's screen: state, unlock, lock, quick unlock
+      auto_lock.rs      screen off and the idle tick
 android/app/src/main/
   AndroidManifest.xml
   res/xml/              the autofill service and credential provider metadata
@@ -633,8 +654,8 @@ android/app/src/main/
 fuzz/                   its own package, as now
 ```
 
-`fill/` and `credentials/` are front ends, and don't use each other. What
-they share is in `callers.rs` and in `kpa-core`: `logins` and `passkeys`.
+The four front ends don't use each other. What they share is in
+`callers.rs`, `unlock.rs` and `kpa-core`: `logins` and `passkeys`.
 
 **Testing**
 
@@ -648,7 +669,9 @@ they share is in `callers.rs` and in `kpa-core`: `logins` and `passkeys`.
   Manager requests as JSON; the caller and origin rules, an app's passkey
   offered only to the package its entry names, and the client data naming
   that app's certificate; assertions checked against the public key, with
-  the throwaway keys of `passkeys::testing`;
+  the throwaway keys of `passkeys::testing`; a request past the idle
+  timeout that no tick has seen, as after a frozen process, finding its
+  database locked;
   and the races: a lock between the pick and the answer, and a file that
   changes between two reads.
 - **On an emulator in CI**: instrumented tests with a test app that has a
