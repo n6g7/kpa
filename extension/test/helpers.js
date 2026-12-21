@@ -450,6 +450,7 @@ function fakeDocument() {
     escfield: new FakeElement('span'),
     searchbar: new FakeElement('div'),
     search: new FakeElement('input'),
+    settings: new FakeElement('button'),
   };
   elements.search.focus = () => { active = elements.search; };
   elements.search.blur = () => { active = body; };
@@ -485,11 +486,13 @@ async function loadPopup({ tabId = 7, ask, firefox = false }) {
   const document = fakeDocument();
   const sent = [];
   let closed = false;
+  let optionsOpened = 0;
   const chrome = {
     tabs: { query: async () => [{ id: tabId }] },
     runtime: {
       // Only Firefox has this.
       ...(firefox && { getBrowserInfo: async () => ({ name: 'Firefox' }) }),
+      openOptionsPage: async () => { optionsOpened += 1; },
       sendMessage: async (message) => {
         sent.push(plain(message));
         return ask(message);
@@ -498,13 +501,18 @@ async function loadPopup({ tabId = 7, ask, firefox = false }) {
   };
   run('popup.js', { chrome, document, window: { close: () => { closed = true; } } });
   await settle();
-  const { status, logins, locked, key, origin, searchbar, search, escfield } = document.elements;
+  const { status, logins, locked, key, origin, searchbar, search, escfield, settings } = document.elements;
   const lines = () => [...logins.children, ...locked.children];
   const fillsOf = (line) => line.child('fills');
   return {
     sent,
     press: (keyName, modifiers) => document.press(keyName, undefined, modifiers),
     closed: () => closed,
+    // The settings button: a click on it, a key pressed with it focused, and
+    // how many times the options page was opened.
+    clickSettings: () => settings.click(),
+    pressOnSettings: (keyName) => document.press(keyName, settings),
+    optionsOpened: () => optionsOpened,
     // What the hint for Esc says it does in the search field.
     escapeHint: () => escfield.textContent,
     status: () => status.textContent,

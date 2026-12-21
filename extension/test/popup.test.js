@@ -1310,3 +1310,29 @@ test('a search result is not marked, even when it is that entry', async () => {
   await settle();
   assert.equal(popup.logins().flat().includes('last pick'), false);
 });
+
+test('the settings button opens the options page and closes the popup', async () => {
+  const popup = await loadPopup(answering(loginsAnswer([])));
+  assert.equal(popup.optionsOpened(), 0);
+  popup.clickSettings();
+  assert.equal(popup.optionsOpened(), 1);
+  assert.equal(popup.closed(), false);
+  await settle();
+  assert.equal(popup.closed(), true);
+});
+
+test('the settings button leaves the focus where it was and keeps its keys', async () => {
+  const popup = await loadPopup(answering(loginsAnswer([
+    { db: 'personal', uuid: 'u1', title: 'Example', username: 'alice', has: ['password'] },
+  ])));
+  assert.equal(popup.searchFocused(), false);
+  // Enter on the button clicks it; it doesn't pick the selected login.
+  popup.pressOnSettings('Enter');
+  assert.deepEqual(popup.sent, [{ type: 'logins', tabId: 7 }]);
+  // The list's keys don't act while the button has the focus.
+  assert.equal(popup.pressOnSettings('/').prevented, false);
+  assert.equal(popup.searchFocused(), false);
+  // Esc still closes the popup.
+  popup.pressOnSettings('Escape');
+  assert.equal(popup.closed(), true);
+});

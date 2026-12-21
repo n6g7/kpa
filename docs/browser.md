@@ -269,7 +269,10 @@ in the page.
 Opening the popup sends kpa a `logins` request for the tab's origin
 (§ 7.4). The popup shows:
 
-- a header: kpa's icon, `kpa` and the page's host, plain `http` marked;
+- a header: kpa's icon, `kpa` and the page's host, plain `http` marked, and
+  at its right end a gear button, `Settings`, that opens the extension's
+  options page (`runtime.openOptionsPage()`) and closes the popup. Tab
+  reaches it, and it doesn't take the focus when the popup opens;
 - a search field, once kpa has answered the listing (below);
 - a status line, toned as information, warning, error or waiting, saying
   why there is nothing, when that is so: no login for the site (in an

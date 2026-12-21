@@ -24,6 +24,7 @@ const keyList = document.getElementById('key');
 const originLine = document.getElementById('origin');
 const searchBar = document.getElementById('searchbar');
 const searchBox = document.getElementById('search');
+const settingsButton = document.getElementById('settings');
 
 // Firefox closes its popup on Esc before the page sees the key, so there Esc
 // from the search field can't go back to the list: it closes the popup, as it
@@ -499,6 +500,11 @@ function onFieldKey(event) {
 // The keys of the list: the up arrow on its first line goes to the search field
 // above it.
 function onListKey(event) {
+  // The settings button has its own keys (Enter and Space click it); only Esc
+  // is the list's.
+  if (event.target === settingsButton && event.key !== 'Escape') {
+    return;
+  }
   const pickable = rows.filter(isPickable);
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -525,6 +531,12 @@ document.addEventListener('keydown', (event) => {
   } else {
     onListKey(event);
   }
+});
+
+// The settings button opens the extension's options page, then closes the
+// popup, which Chromium leaves open.
+settingsButton.addEventListener('click', () => {
+  chrome.runtime.openOptionsPage().then(() => window.close(), showError);
 });
 
 searchBox.addEventListener('input', () => search().catch(showError));
