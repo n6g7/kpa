@@ -136,6 +136,16 @@ let
     ];
   };
   mac = evaluateOn darwinPkgs { enable = true; };
+  macBrowsers = evaluateOn darwinPkgs {
+    enable = true;
+    browsers = [
+      "firefox"
+      "chromium"
+      "google-chrome"
+      "brave"
+      "vivaldi"
+    ];
+  };
   withoutKpa = evaluate { browsers = [ "firefox" ]; };
 
   expect =
@@ -219,6 +229,27 @@ assert expect "the launch agent's PATH when set"
   }).launchd.agents.kpa.config.EnvironmentVariables.PATH
   "/opt/prompts/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 assert expect "the config file on a Mac" (linked mac).config [ "kpa/config.toml" ];
+# A Mac's browsers read their manifests under `~/Library/Application Support`.
+assert expect "the browsers on a Mac" (linked macBrowsers) {
+  home = [
+    "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/kpa.json"
+    "Library/Application Support/Chromium/NativeMessagingHosts/kpa.json"
+    "Library/Application Support/Google/Chrome/NativeMessagingHosts/kpa.json"
+    "Library/Application Support/Mozilla/NativeMessagingHosts/kpa.json"
+    "Library/Application Support/Vivaldi/NativeMessagingHosts/kpa.json"
+  ];
+  config = [ "kpa/config.toml" ];
+  data = [ "kpa/browser-extension" ];
+};
+assert expect "the sources of a Mac's firefox and chrome"
+  [
+    (sourceOf macBrowsers.home.file."Library/Application Support/Mozilla/NativeMessagingHosts/kpa.json")
+    (sourceOf macBrowsers.home.file."Library/Application Support/Google/Chrome/NativeMessagingHosts/kpa.json")
+  ]
+  [
+    "${kpa}/lib/mozilla/native-messaging-hosts/kpa.json"
+    "${kpa}/etc/chromium/native-messaging-hosts/kpa.json"
+  ];
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
   false
   true

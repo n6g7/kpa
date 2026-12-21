@@ -1844,9 +1844,12 @@ update on its own would run ahead of a kpa its user has pinned.
 `services.kpa.browsers` lists the browsers to write host manifests for
 (`"firefox"`, `"chromium"`, `"google-chrome"`, `"brave"`, `"vivaldi"`),
 none by default. For each one listed, the module links the package's
-manifest where that browser reads it: `~/.mozilla/native-messaging-hosts/`
-for Firefox, `NativeMessagingHosts/` under the browser's directory in the
-config home for the others. When a Chromium-based browser is listed, it
+manifest where that browser reads it. On Linux that is
+`~/.mozilla/native-messaging-hosts/` for Firefox and `NativeMessagingHosts/`
+under the browser's directory in the config home for the others. On a Mac
+every browser's is under `~/Library/Application Support/`: `Mozilla/` for
+Firefox, `Chromium/`, `Google/Chrome/`, `BraveSoftware/Brave-Browser/` and
+`Vivaldi/` for the others, each with a `NativeMessagingHosts/` below. When a Chromium-based browser is listed, it
 also links the unpacked Chromium extension at a stable path,
 `$XDG_DATA_HOME/kpa/browser-extension` (`xdg.dataFile`), the one to load,
 so an upgrade reaches the browser at its next start. Firefox needs no
@@ -1867,8 +1870,9 @@ Chromium extension at `share/kpa/browser-extension`.
 
 `kpa browser register` needs no daemon. It writes `kpa.json` into the
 manifest directory of each browser § 9.3 lists whose own configuration
-directory exists (`~/.mozilla` for Firefox, the browser's directory in the
-config home for the others), and says on stdout what it did for each:
+directory exists (on Linux `~/.mozilla` for Firefox and the browser's
+directory in the config home for the others; on a Mac the browser's
+directory under `~/Library/Application Support/`), and says on stdout what it did for each:
 wrote it, found it already up to date, or left it alone as managed
 elsewhere. With no such browser it prints `wrote nothing: no supported
 browser has a configuration directory` and exits 0.
@@ -1890,7 +1894,8 @@ needs an absolute path, and the command fails if the host isn't on `PATH`.
 - A browser whose manifest can't be written is reported on stderr and the
   command exits non-zero, but the other browsers are still written.
 
-The browsers' directories come from `$HOME` and `$XDG_CONFIG_HOME`. A
+On Linux the browsers' directories come from `$HOME` and `$XDG_CONFIG_HOME`,
+and on a Mac from `$HOME` alone. A
 variable that is empty or holds a relative path counts as unset, as the
 XDG Base Directory specification says, and `kpa serve` and every other
 command find their config file by the same rule.
@@ -2089,7 +2094,7 @@ src/
                         the locked databases on offer, the prompts, the flow, and
                         `approvals.rs`, the `"once"` approvals, which a lock ends
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
-    register.rs         the host manifests, and the browsers' directories for them
+    register/           the host manifests, and (`linux.rs`, `macos.rs`) the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
 extension/
   manifest.json         what both browsers read
@@ -2165,12 +2170,13 @@ nix/
 - **Portability.** The socket, the host and the extension have no Linux type
   in an interface they share. Who is asking goes through the request-origin
   seam, and a requester leaving, which the sign-in and the host's watch of
-  its stdin depend on, through the seam of that name, which isn't checked on
-  macOS yet ([`portability.md`](./portability.md)); the socket's path is
+  its stdin depend on, through the seam of that name (`input_wait/`, which
+  waits with `poll` on Linux and `kqueue` on a Mac,
+  [`portability.md`](./portability.md)); the socket's path is
   `frontends::browser::socket_path(runtime_dir)`, under the runtime
-  directory `paths` resolves; `register.rs` is the host-manifest seam. On
-  macOS, host manifests have other directories and the same code serves
-  Chromium and Firefox there.
+  directory `paths` resolves; `register/` is the host-manifest seam, with
+  the browsers' directories in a file per OS. The same code serves Chromium
+  and Firefox on both.
 - **Dependencies.** `url`, for parsing entry URLs and putting hosts in
   their ASCII form. The extension has none.
 
@@ -2486,7 +2492,11 @@ nix/
 
   CI runs the check in its `browser-e2e` job, which lets the runner's user
   have KVM before Nix is installed. Without KVM the VM boots in software
-  and the check takes minutes.
+  and the check takes minutes. The check is Linux's alone: it is a NixOS VM
+  with logind's session, and a Mac has no such machine to boot, no packaged
+  Chromium to drive, and, on a CI runner, no login session for kpa's gate to
+  find the browsers in. On a Mac the browser's manifests are checked by
+  `hm-module-browsers` and `register`'s tests, and the rest by hand.
 - **The home-manager module**, in a flake check (`hm-module-browsers`,
   `nix/hm-module-check.nix`) that evaluates it against stubbed
   home-manager options, since the flake has no home-manager input: several

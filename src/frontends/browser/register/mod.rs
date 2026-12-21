@@ -3,7 +3,9 @@
 //! each supported browser that is installed, with no home-manager.
 //!
 //! A manifest names the host by absolute path and the extension that may
-//! start it, by the id the extension's own manifest fixes.
+//! start it, by the id the extension's own manifest fixes. Where each browser
+//! keeps its configuration and reads manifests is the OS's own, in
+//! `linux.rs` and `macos.rs`.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -14,6 +16,13 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::paths::Paths;
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod imp;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod imp;
 
 /// The program the manifests name.
 const HOST_NAME: &str = "kpa-browser-host";
@@ -61,32 +70,6 @@ impl Browser {
         }
     }
 
-    /// The browser's own configuration directory, which exists once it is
-    /// installed and has run, and the directory it reads host manifests
-    /// from.
-    fn directories(self, home: &Path, config: &Path) -> Directories {
-        let chromium_based = |name: &str| {
-            let configuration = config.join(name);
-            Directories {
-                manifests: configuration.join("NativeMessagingHosts"),
-                configuration,
-            }
-        };
-        match self {
-            Browser::Firefox => {
-                let configuration = home.join(".mozilla");
-                Directories {
-                    manifests: configuration.join("native-messaging-hosts"),
-                    configuration,
-                }
-            }
-            Browser::Chromium => chromium_based("chromium"),
-            Browser::GoogleChrome => chromium_based("google-chrome"),
-            Browser::Brave => chromium_based("BraveSoftware/Brave-Browser"),
-            Browser::Vivaldi => chromium_based("vivaldi"),
-        }
-    }
-
     /// The manifest this browser reads, naming the host at `host`.
     fn manifest(self, host: &str) -> String {
         let mut manifest = HostManifest {
@@ -110,6 +93,8 @@ impl Browser {
     }
 }
 
+/// Where one browser keeps its own configuration, which exists once it is
+/// installed and has run, and the directory it reads host manifests from.
 struct Directories {
     configuration: PathBuf,
     manifests: PathBuf,
@@ -188,7 +173,7 @@ pub fn register(paths: &Paths, host: &Path) -> Result<Vec<Registration>, Error> 
     Ok(Browser::ALL
         .into_iter()
         .filter_map(|browser| {
-            let directories = browser.directories(home, config);
+            let directories = imp::directories(browser, home, config);
             directories.configuration.is_dir().then(|| {
                 let manifest = directories.manifests.join(MANIFEST_NAME);
                 let outcome = install(&manifest, &browser.manifest(host));
@@ -233,8 +218,8 @@ mod tests {
 
     use super::*;
 
-    const CHROMIUM_MANIFEST: &str = include_str!("../../../extension/manifest.chromium.json");
-    const FIREFOX_MANIFEST: &str = include_str!("../../../extension/manifest.firefox.json");
+    const CHROMIUM_MANIFEST: &str = include_str!("../../../../extension/manifest.chromium.json");
+    const FIREFOX_MANIFEST: &str = include_str!("../../../../extension/manifest.firefox.json");
 
     #[test]
     fn the_chromium_id_is_the_one_the_extensions_key_determines() {

@@ -53,15 +53,31 @@ let
         fish = "\\e${letter}";
       };
 
-  # Where each Chromium-based browser keeps its configuration, under
-  # `xdg.configHome`; its host manifests go in `NativeMessagingHosts/` there.
-  # Firefox's are in `~/.mozilla/native-messaging-hosts/`.
-  chromiumBasedDirectories = {
-    chromium = "chromium";
-    google-chrome = "google-chrome";
-    brave = "BraveSoftware/Brave-Browser";
-    vivaldi = "vivaldi";
-  };
+  # Where each browser reads host manifests. On Linux a Chromium-based
+  # browser keeps its configuration under `xdg.configHome` and reads
+  # `NativeMessagingHosts/` there, and Firefox reads
+  # `~/.mozilla/native-messaging-hosts/`. On a Mac they are all under
+  # `~/Library/Application Support`.
+  chromiumBasedDirectories =
+    if isDarwin then
+      {
+        chromium = "Chromium";
+        google-chrome = "Google/Chrome";
+        brave = "BraveSoftware/Brave-Browser";
+        vivaldi = "Vivaldi";
+      }
+    else
+      {
+        chromium = "chromium";
+        google-chrome = "google-chrome";
+        brave = "BraveSoftware/Brave-Browser";
+        vivaldi = "vivaldi";
+      };
+  firefoxManifests =
+    if isDarwin then
+      "Library/Application Support/Mozilla/NativeMessagingHosts"
+    else
+      ".mozilla/native-messaging-hosts";
   chromiumBasedBrowsers = builtins.filter (browser: chromiumBasedDirectories ? ${browser}) cfg.browsers;
 
   # Terminal flow control swallows these two keys before a shell reads them.
@@ -182,6 +198,9 @@ in
         that kpa's browser extension can start `kpa-browser-host` in them.
         None by default, so no manifest is written. Each manifest names the
         host in `package` and the extension that may start it.
+
+        The manifests go where the OS's browsers read them: under
+        `~/Library/Application Support` on a Mac.
 
         When one of the Chromium-based browsers is listed, the module also
         keeps the unpacked Chromium extension at
@@ -334,15 +353,26 @@ in
     # (`nix/package.nix`), linked where each browser reads them, and the
     # unpacked Chromium extension at a stable path.
     (lib.mkIf (cfg.enable && cfg.browsers != [ ]) {
-      home.file = lib.optionalAttrs (builtins.elem "firefox" cfg.browsers) {
-        ".mozilla/native-messaging-hosts/kpa.json".source = "${cfg.package}/lib/mozilla/native-messaging-hosts/kpa.json";
-      };
+      home.file =
+        lib.optionalAttrs (builtins.elem "firefox" cfg.browsers) {
+          "${firefoxManifests}/kpa.json".source = "${cfg.package}/lib/mozilla/native-messaging-hosts/kpa.json";
+        }
+        // lib.optionalAttrs isDarwin (
+          lib.listToAttrs (
+            map (browser: {
+              name = "Library/Application Support/${chromiumBasedDirectories.${browser}}/NativeMessagingHosts/kpa.json";
+              value.source = "${cfg.package}/etc/chromium/native-messaging-hosts/kpa.json";
+            }) chromiumBasedBrowsers
+          )
+        );
 
-      xdg.configFile = lib.listToAttrs (
-        map (browser: {
-          name = "${chromiumBasedDirectories.${browser}}/NativeMessagingHosts/kpa.json";
-          value.source = "${cfg.package}/etc/chromium/native-messaging-hosts/kpa.json";
-        }) chromiumBasedBrowsers
+      xdg.configFile = lib.optionalAttrs (!isDarwin) (
+        lib.listToAttrs (
+          map (browser: {
+            name = "${chromiumBasedDirectories.${browser}}/NativeMessagingHosts/kpa.json";
+            value.source = "${cfg.package}/etc/chromium/native-messaging-hosts/kpa.json";
+          }) chromiumBasedBrowsers
+        )
       );
 
       xdg.dataFile = lib.optionalAttrs (chromiumBasedBrowsers != [ ]) {

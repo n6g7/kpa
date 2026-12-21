@@ -8,6 +8,69 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+/// Each browser's name, its own directory under the home, and the directory
+/// it reads host manifests from.
+#[cfg(target_os = "linux")]
+const DIRECTORIES: [(&str, &str, &str); 5] = [
+    ("firefox", ".mozilla", ".mozilla/native-messaging-hosts"),
+    (
+        "chromium",
+        ".config/chromium",
+        ".config/chromium/NativeMessagingHosts",
+    ),
+    (
+        "google-chrome",
+        ".config/google-chrome",
+        ".config/google-chrome/NativeMessagingHosts",
+    ),
+    (
+        "brave",
+        ".config/BraveSoftware/Brave-Browser",
+        ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    ),
+    (
+        "vivaldi",
+        ".config/vivaldi",
+        ".config/vivaldi/NativeMessagingHosts",
+    ),
+];
+#[cfg(target_os = "macos")]
+const DIRECTORIES: [(&str, &str, &str); 5] = [
+    (
+        "firefox",
+        "Library/Application Support/Firefox",
+        "Library/Application Support/Mozilla/NativeMessagingHosts",
+    ),
+    (
+        "chromium",
+        "Library/Application Support/Chromium",
+        "Library/Application Support/Chromium/NativeMessagingHosts",
+    ),
+    (
+        "google-chrome",
+        "Library/Application Support/Google/Chrome",
+        "Library/Application Support/Google/Chrome/NativeMessagingHosts",
+    ),
+    (
+        "brave",
+        "Library/Application Support/BraveSoftware/Brave-Browser",
+        "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    ),
+    (
+        "vivaldi",
+        "Library/Application Support/Vivaldi",
+        "Library/Application Support/Vivaldi/NativeMessagingHosts",
+    ),
+];
+
+fn directories(browser: &str) -> (&'static str, &'static str) {
+    DIRECTORIES
+        .iter()
+        .find(|(name, ..)| *name == browser)
+        .map(|(_, configuration, manifests)| (*configuration, *manifests))
+        .expect("a browser kpa registers")
+}
+
 /// A scratch home with a `PATH` directory holding `kpa-browser-host`.
 struct Setup {
     dir: tempfile::TempDir,
@@ -38,13 +101,18 @@ impl Setup {
         fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).expect("chmod");
     }
 
-    /// Makes `name`, a browser's configuration directory under the home.
-    fn browser(&self, name: &str) {
-        fs::create_dir_all(self.home().join(name)).expect("browser directory");
+    /// Makes `browser`'s own directory under the home, as installing it does.
+    fn browser(&self, browser: &str) {
+        fs::create_dir_all(self.home().join(directories(browser).0)).expect("browser directory");
     }
 
-    fn manifest(&self, directory: &str) -> PathBuf {
-        self.home().join(directory).join("kpa.json")
+    /// The directory `browser` reads host manifests from.
+    fn manifests(&self, browser: &str) -> PathBuf {
+        self.home().join(directories(browser).1)
+    }
+
+    fn manifest(&self, browser: &str) -> PathBuf {
+        self.manifests(browser).join("kpa.json")
     }
 
     fn register_with_path(&self, path: &std::ffi::OsStr) -> Output {
@@ -73,26 +141,19 @@ fn read(path: &Path) -> Value {
 #[test]
 fn a_manifest_is_written_for_each_browser_that_is_installed_and_only_those() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
-    setup.browser(".config/chromium");
-    setup.browser(".config/BraveSoftware/Brave-Browser");
+    for browser in ["firefox", "chromium", "brave"] {
+        setup.browser(browser);
+    }
 
     let output = setup.register();
 
     assert!(output.status.success(), "{output:?}");
-    assert!(setup.manifest(".mozilla/native-messaging-hosts").is_file());
-    assert!(
-        setup
-            .manifest(".config/chromium/NativeMessagingHosts")
-            .is_file()
-    );
-    assert!(
-        setup
-            .manifest(".config/BraveSoftware/Brave-Browser/NativeMessagingHosts")
-            .is_file()
-    );
-    assert!(!setup.home().join(".config/google-chrome").exists());
-    assert!(!setup.home().join(".config/vivaldi").exists());
+    for browser in ["firefox", "chromium", "brave"] {
+        assert!(setup.manifest(browser).is_file(), "{browser}");
+    }
+    for browser in ["google-chrome", "vivaldi"] {
+        assert!(!setup.home().join(directories(browser).0).exists());
+    }
     let said = stdout(&output);
     for browser in ["firefox", "chromium", "brave"] {
         assert!(said.contains(&format!("{browser}: wrote ")), "{said}");
@@ -104,23 +165,16 @@ fn a_manifest_is_written_for_each_browser_that_is_installed_and_only_those() {
 #[test]
 fn the_other_chromium_based_browsers_have_directories_of_their_own() {
     let setup = Setup::new();
-    setup.browser(".config/google-chrome");
-    setup.browser(".config/vivaldi");
+    setup.browser("google-chrome");
+    setup.browser("vivaldi");
 
     assert!(setup.register().status.success());
 
-    assert!(
-        setup
-            .manifest(".config/google-chrome/NativeMessagingHosts")
-            .is_file()
-    );
-    assert!(
-        setup
-            .manifest(".config/vivaldi/NativeMessagingHosts")
-            .is_file()
-    );
+    assert!(setup.manifest("google-chrome").is_file());
+    assert!(setup.manifest("vivaldi").is_file());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_configuration_home_of_its_own_moves_the_chromium_browsers() {
     let setup = Setup::new();
@@ -144,16 +198,40 @@ fn a_configuration_home_of_its_own_moves_the_chromium_browsers() {
     );
 }
 
+/// A Mac's browsers are under the home's `Library` whatever the
+/// configuration home is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_configuration_home_of_its_own_does_not_move_the_browsers() {
+    let setup = Setup::new();
+    let config = setup.dir.path().join("config");
+    fs::create_dir_all(config.join("chromium")).unwrap();
+    setup.browser("chromium");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kpa"))
+        .args(["browser", "register"])
+        .env_clear()
+        .env("HOME", setup.home())
+        .env("XDG_CONFIG_HOME", &config)
+        .env("PATH", setup.bin())
+        .output()
+        .expect("run kpa");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(setup.manifest("chromium").is_file());
+    assert!(!config.join("chromium/NativeMessagingHosts").exists());
+}
+
 #[test]
 fn the_manifests_name_the_host_and_the_extensions_that_may_start_it() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
-    setup.browser(".config/chromium");
+    setup.browser("firefox");
+    setup.browser("chromium");
     let host = setup.bin().join("kpa-browser-host");
 
     assert!(setup.register().status.success());
 
-    let mut chromium = read(&setup.manifest(".config/chromium/NativeMessagingHosts"));
+    let mut chromium = read(&setup.manifest("chromium"));
     let origin = chromium["allowed_origins"][0]
         .as_str()
         .expect("an origin")
@@ -177,7 +255,7 @@ fn the_manifests_name_the_host_and_the_extensions_that_may_start_it() {
             "allowed_origins": [],
         })
     );
-    let firefox = read(&setup.manifest(".mozilla/native-messaging-hosts"));
+    let firefox = read(&setup.manifest("firefox"));
     assert_eq!(
         firefox,
         json!({
@@ -193,7 +271,7 @@ fn the_manifests_name_the_host_and_the_extensions_that_may_start_it() {
 #[test]
 fn a_link_on_path_stays_a_link() {
     let setup = Setup::new();
-    setup.browser(".config/chromium");
+    setup.browser("chromium");
     let store = setup.dir.path().join("store");
     fs::create_dir(&store).unwrap();
     setup.install_host(&store);
@@ -208,16 +286,16 @@ fn a_link_on_path_stays_a_link() {
     let output = setup.register_with_path(profile.as_os_str());
 
     assert!(output.status.success(), "{output:?}");
-    let manifest = read(&setup.manifest(".config/chromium/NativeMessagingHosts"));
+    let manifest = read(&setup.manifest("chromium"));
     assert_eq!(manifest["path"], json!(profile.join("kpa-browser-host")));
 }
 
 #[test]
 fn a_second_run_changes_nothing() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
+    setup.browser("firefox");
     assert!(setup.register().status.success());
-    let manifest = setup.manifest(".mozilla/native-messaging-hosts");
+    let manifest = setup.manifest("firefox");
     let before = fs::read(&manifest).unwrap();
     // A run that tried to write would fail here: no new file fits.
     let hosts = manifest.parent().unwrap();
@@ -238,7 +316,7 @@ fn a_second_run_changes_nothing() {
 #[test]
 fn a_manifest_that_names_another_host_is_rewritten() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
+    setup.browser("firefox");
     assert!(setup.register().status.success());
     let moved = setup.dir.path().join("moved");
     fs::create_dir(&moved).unwrap();
@@ -247,7 +325,7 @@ fn a_manifest_that_names_another_host_is_rewritten() {
     let output = setup.register_with_path(moved.as_os_str());
 
     assert!(output.status.success(), "{output:?}");
-    let manifest = read(&setup.manifest(".mozilla/native-messaging-hosts"));
+    let manifest = read(&setup.manifest("firefox"));
     assert_eq!(manifest["path"], json!(moved.join("kpa-browser-host")));
     assert!(stdout(&output).contains("firefox: wrote "));
 }
@@ -255,9 +333,9 @@ fn a_manifest_that_names_another_host_is_rewritten() {
 #[test]
 fn a_manifest_that_is_a_link_is_left_alone_and_the_others_are_written() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
-    setup.browser(".config/chromium");
-    let hosts = setup.home().join(".mozilla/native-messaging-hosts");
+    setup.browser("firefox");
+    setup.browser("chromium");
+    let hosts = setup.manifests("firefox");
     fs::create_dir_all(&hosts).unwrap();
     let managed = setup.dir.path().join("managed.json");
     fs::write(&managed, "{}\n").unwrap();
@@ -278,28 +356,19 @@ fn a_manifest_that_is_a_link_is_left_alone_and_the_others_are_written() {
         "{said}"
     );
     assert!(said.contains("chromium: wrote "), "{said}");
-    assert!(
-        setup
-            .manifest(".config/chromium/NativeMessagingHosts")
-            .is_file()
-    );
+    assert!(setup.manifest("chromium").is_file());
 }
 
 #[test]
 fn with_no_host_on_path_nothing_is_written() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
+    setup.browser("firefox");
 
     let output = setup.register_with_path(setup.dir.path().as_os_str());
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("kpa-browser-host is not on PATH"));
-    assert!(
-        !setup
-            .home()
-            .join(".mozilla/native-messaging-hosts")
-            .exists()
-    );
+    assert!(!setup.manifests("firefox").exists());
 }
 
 #[test]
@@ -316,19 +385,17 @@ fn with_no_browser_installed_it_says_so_and_writes_nothing() {
 #[test]
 fn a_browser_whose_manifest_cannot_be_written_does_not_stop_the_others() {
     let setup = Setup::new();
-    setup.browser(".mozilla");
-    setup.browser(".config/chromium");
+    setup.browser("firefox");
+    setup.browser("chromium");
     // A file where the manifests' directory goes.
-    fs::write(setup.home().join(".mozilla/native-messaging-hosts"), "").unwrap();
+    let hosts = setup.manifests("firefox");
+    fs::create_dir_all(hosts.parent().unwrap()).unwrap();
+    fs::write(hosts, "").unwrap();
 
     let output = setup.register();
 
     assert!(!output.status.success());
-    assert!(
-        setup
-            .manifest(".config/chromium/NativeMessagingHosts")
-            .is_file()
-    );
+    assert!(setup.manifest("chromium").is_file());
     assert!(String::from_utf8_lossy(&output.stderr).contains("firefox:"));
 }
 
