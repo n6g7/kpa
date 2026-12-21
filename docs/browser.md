@@ -305,10 +305,18 @@ Opening the popup sends kpa a `logins` request for the tab's origin
   (`no_display`), `kpa serve` not reachable or the host not installed, or a
   kpa that speaks another version of the protocol;
 - a thin legend of the highlight's colours (§ 5.3);
-- one row per match: its number, its title and username, its database, and
-  three squares that say which of username, password and code a pick fills
-  (§ 5.3). As in `list`, a protected title or username is left out, and
-  every string is shown as text, never as markup. The database's name is
+- one row per match: its number, a 16 by 16 icon, its title and username,
+  its database, and three squares that say which of username, password and
+  code a pick fills (§ 5.3). As in `list`, a protected title or username is
+  left out, and every string is shown as text, never as markup. The icon is
+  the entry's own image when it has a custom one (§ 7.4), drawn as an
+  `<img>` with no alt text, since the title names the entry, and Lucide's
+  `key-round` (ISC), inline in the text's colour, for every other row: an
+  entry with a standard icon too, since the popup has no glyph per standard
+  number. An image is drawn only from a `data:` URI of `image/png`,
+  `image/jpeg` or `image/gif` with strictly valid base64; any other answer
+  shows the key and builds no image. The popup fetches no favicon, the
+  page's or the browser's, and asks for no permission for icons; The database's name is
   left out of every row when all the logins and Unlock lines shown come
   from one database, since the popup can't see the databases that have
   nothing to show;
@@ -342,7 +350,7 @@ lines are hidden while results show, since locked databases aren't
 searched. An empty field brings the page's logins back, and an answer to an
 earlier query that arrives after a later one is dropped.
 
-A result is a row like a login's: its number, title and username, where it
+A result is a row like a login's: its number, icon, title and username, where it
 belongs, its database (when the results come from more than one) and the
 three squares of what a pick fills. Where it belongs is the host kpa gives,
 or `no URL`. For a result that doesn't match the page, the host is in the
@@ -1335,8 +1343,8 @@ the control socket.
 
 | Request | Carries | Answer |
 | --- | --- | --- |
-| `logins` | `origin` | `logins`: per match its `db`, `uuid`, `title` and `username` (each left out when protected or empty) and `has`, which of `username`, `password` and `totp` it has; `locked`: the locked databases that serve logins |
-| `search` | `origin`, `query`: at most 256 bytes | `results`: at most 20, each with a login's `db`, `uuid`, `title`, `username` and `has`, the `host` of its URL (left out when there is none to show) and `matches_origin` |
+| `logins` | `origin` | `logins`: per match its `db`, `uuid`, `title` and `username` (each left out when protected or empty), `has`, which of `username`, `password` and `totp` it has, and `icon`; `locked`: the locked databases that serve logins; `icons` |
+| `search` | `origin`, `query`: at most 256 bytes | `results`: at most 20, each with a login's `db`, `uuid`, `title`, `username`, `has` and `icon`, the `host` of its URL (left out when there is none to show) and `matches_origin`; `icons` |
 | `fill` | `origin`, `db`, `uuid`, `fields`: some of `username`, `password`, `totp`, and `from_search`, false unless given | `values`: each asked field's value, `totp` being the current code |
 | `unlock` | `origin`, `db` | once the database is unlocked; a database that is unlocked already answers at once |
 | `passkey_sign_in` | `origin`, `top_origin`, `site`, `allow`, `challenge`, `waiting`, false unless given | `credential_id`, `client_data`, `authenticator_data`, `signature`, `user_handle`, each base64url without padding |
@@ -1363,6 +1371,31 @@ protected one included. The `host` is that of the URL that matches the
 page, a protected one included, else of the first URL that isn't
 protected. A search is a read: it counts as no activity. The gate is
 `logins`'s.
+
+**Icons.** An entry's `icon` in a `logins` or `search` answer is `{"standard": n}`
+or `{"custom": "<id>"}`, under the rules of `list`'s (`protocol.md` § Icons,
+decided by `src/icons/`): left out for no icon, for the default key, for a
+protected title or URL, a protected URL that matched the page included, and
+for an image kpa doesn't serve. The answer's `icons` is one map for all its
+entries, by id, of the custom images they name, each `{"mime": "image/png",
+"data": "<base64>"}`, so entries that share an icon send its bytes once. It
+is left out when empty:
+
+```
+{"v":3,"ok":true,"logins":[{"db":"personal","uuid":"…","title":"Shop","has":["password"],
+  "icon":{"custom":"3f2b9c1e-6a47-4d0e-8b15-7c9e2a4d5f60"}}],"locked":[],
+ "icons":{"3f2b9c1e-6a47-4d0e-8b15-7c9e2a4d5f60":{"mime":"image/png","data":"iVBORw0KGgo…"}}}
+```
+
+An answer carries at most 256 KiB of base64 icon data, so that it stays
+under the 1 MiB the host passes (§ 7.2): `too_large` would drop the whole
+list. Images are added in the order the entries are answered, and one that
+doesn't fit is left out of the map, with the `icon` of the entries that name
+it: they are listed without one. It is never an error. Two databases that give
+one id different images keep the first. `fill`, `unlock` and
+`passkey_sign_in` list nothing and carry no icon. An older extension ignores
+these fields, and the protocol's `v` stays 3: a newer extension with an older
+kpa sees no icons.
 
 **`passkey_sign_in`** signs a page in to a site with a passkey a database
 holds (§ 7.5). Its answer is serialized into a zeroizing buffer, like
@@ -2120,6 +2153,7 @@ src/
     matching.rs         an entry's URLs against an origin, and which entries are offered
     logins.rs           the listing and its order
     search.rs           the search: its results and their order
+    icons.rs            the icons of logins and results, and the 256 KiB budget of the images
     fill.rs             the fill
     unlock.rs           the unlock from the popup and its message, and the unlock on screen a
                         passkey sign-in shares

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::icons::{Images, WireIcon};
 use super::origin::Origin;
 
 /// The version of the browser protocol this build speaks. Every answer
@@ -195,6 +196,10 @@ pub struct Login {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     pub has: Vec<Field>,
+    /// The entry's icon, left out when it has none or its image didn't fit the
+    /// answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WireIcon>,
 }
 
 /// One entry a search found: what a login says, and what shows it for the
@@ -213,6 +218,18 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     pub matches_origin: bool,
+    /// As for a [`Login`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WireIcon>,
+}
+
+/// The answer to `search`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Searched {
+    /// What a search found, the best first.
+    pub results: Vec<Found>,
+    /// The images the results' custom icons name.
+    pub icons: Images,
 }
 
 /// The answer to `logins`.
@@ -222,6 +239,8 @@ pub struct Logins {
     pub logins: Vec<Login>,
     /// The locked databases that serve logins.
     pub locked: Vec<String>,
+    /// The images the logins' custom icons name.
+    pub icons: Images,
 }
 
 /// The answer to `fill`: the value of each field asked for, in the order the
@@ -403,8 +422,7 @@ impl Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response {
     Logins(Logins),
-    /// What a search found, the best first.
-    Search(Vec<Found>),
+    Search(Searched),
     Fill(Values),
     /// The database is unlocked.
     Unlocked,
@@ -424,10 +442,16 @@ impl Serialize for Response {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("logins", &answer.logins)?;
                 map.serialize_entry("locked", &answer.locked)?;
+                if !answer.icons.is_empty() {
+                    map.serialize_entry("icons", &answer.icons)?;
+                }
             }
-            Response::Search(found) => {
+            Response::Search(answer) => {
                 map.serialize_entry("ok", &true)?;
-                map.serialize_entry("results", found)?;
+                map.serialize_entry("results", &answer.results)?;
+                if !answer.icons.is_empty() {
+                    map.serialize_entry("icons", &answer.icons)?;
+                }
             }
             Response::Unlocked => map.serialize_entry("ok", &true)?,
             Response::PasskeySignIn(signed) => {
@@ -506,6 +530,13 @@ mod tests {
         Origin::parse(text).expect("an origin")
     }
 
+    fn searched(results: Vec<Found>) -> Searched {
+        Searched {
+            results,
+            icons: Images::default(),
+        }
+    }
+
     #[test]
     fn a_logins_request_names_an_origin() {
         let request = decode_request(r#"{"v":3,"op":"logins","origin":"https://example.com"}"#);
@@ -568,6 +599,7 @@ mod tests {
                     title: Some("GitHub".to_string()),
                     username: Some("alice".to_string()),
                     has: vec![Field::Username, Field::Password, Field::Totp],
+                    icon: None,
                 },
                 Login {
                     db: "work".to_string(),
@@ -575,9 +607,11 @@ mod tests {
                     title: None,
                     username: None,
                     has: vec![Field::Totp],
+                    icon: None,
                 },
             ],
             locked: vec!["archive".to_string()],
+            icons: Images::default(),
         });
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
@@ -778,7 +812,7 @@ mod tests {
     #[test]
     fn a_search_answers_with_its_results_in_order_and_no_locked_list() {
         let uuid = Uuid::nil();
-        let answer = Response::Search(vec![
+        let answer = Response::Search(searched(vec![
             Found {
                 db: "personal".to_string(),
                 uuid,
@@ -787,6 +821,7 @@ mod tests {
                 has: vec![Field::Username, Field::Password],
                 host: Some("github.com".to_string()),
                 matches_origin: true,
+                icon: None,
             },
             Found {
                 db: "work".to_string(),
@@ -796,8 +831,9 @@ mod tests {
                 has: vec![Field::Totp],
                 host: None,
                 matches_origin: false,
+                icon: None,
             },
-        ]);
+        ]));
 
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
@@ -819,7 +855,7 @@ mod tests {
             })
         );
         assert_eq!(
-            serde_json::to_value(Response::Search(Vec::new())).unwrap(),
+            serde_json::to_value(Response::Search(searched(Vec::new()))).unwrap(),
             json!({"v": 3, "ok": true, "results": []})
         );
     }

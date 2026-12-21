@@ -109,7 +109,7 @@ graph LR
 | --- | ------------------------------------------------------------------------------- | ----------- |
 | A-1 | Credentials: master password, keyfile contents, anything password-equivalent (e.g. derived keys) | Highest |
 | A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries. What a request carries is not A-2, even where it equals one of these, such as a credential id on a passkey request's allow list (§ 9) | High |
-| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. An entry's icon, which `list` names and `icons` serves: it is metadata like a title, and a favicon names its site. kpa's config `name` labels are not A-3 | Medium |
+| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. An entry's icon, which `list` names and `icons` serves, and the browser socket's `logins` and `search` name and carry: it is metadata like a title, and a favicon names its site. kpa's config `name` labels are not A-3 | Medium |
 | A-4 | Integrity of the `.kdbx` and keyfile on disk, and of their directories          | High        |
 | A-5 | The user's clipboard contents that kpa didn't put there                         | Low         |
 | A-6 | Signing capability: a signature the user didn't intend. It authenticates as the user elsewhere (an SSH signature, or a passkey assertion for a site), or signs commits and files | High |
@@ -354,7 +354,11 @@ for a channel and G-4 for anything persistent:
      and sent only if it is a PNG, JPEG or GIF by its magic bytes, at most
      64 KiB and 256 by 256 pixels (`src/icons/`): SVG, which is markup, and
      anything else never reaches a client. The checks read headers and bound
-     their own walk, and nothing is decoded.
+     their own walk, and nothing is decoded. The browser socket's `logins`
+     and `search` go through the same decision, and the extension's popup
+     draws a custom image only from a `data:` URI of one of those three
+     types and a strict base64 text, as an `<img>` and never as markup;
+     it fetches no favicon of a page.
   5. A TOTP seed never leaves the process: what `copy` offers and `fill`
      answers for `totp` is the code of the moment. "TOTP seed" means the entry's `otp` field or one
      of its `TimeOtp-Secret`, `-Hex`, `-Base32` and `-Base64` fields (KeePass
@@ -700,7 +704,11 @@ for a channel and G-4 for anything persistent:
      the logins that match an origin, a search of the logins by a typed
      query, a fill of one of them, an unlock of a database that serves
      logins and a passkey sign-in, which kpa signs only after the user
-     approves it on screen, unless its site's `confirm` says otherwise. A search answers at most 20 entries, with no title or
+     approves it on screen, unless its site's `confirm` says otherwise. A `logins` or `search` answer names an entry's icon
+     as `list` does (A-3) and carries the custom images those name, at most
+     256 KiB of base64 in all, whatever the entries: an entry whose title or URL
+     is protected has no icon there, and an image over the budget is left out,
+     never the list. A search answers at most 20 entries, with no title or
      username that is protected, and none of a database that opts out. It can't `list`
      every entry, `copy`, approve an SSH signature, list the passkeys a
      database holds, or reach a database that opts out (or, for a passkey

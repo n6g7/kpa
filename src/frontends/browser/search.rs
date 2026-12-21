@@ -4,8 +4,9 @@
 //! says of each whether it matches the page, so that the popup can tell a
 //! suggestion for the page from a pick of the user's own.
 
+use super::icons::icon_of;
 use super::matching::{Closeness, Query, find};
-use super::proto::{Found, SearchRequest};
+use super::proto::{Found, SearchRequest, Searched};
 use super::{Api, unprotected};
 use crate::databases::fields;
 
@@ -20,9 +21,9 @@ impl Api {
     /// it finds nothing. A locked database is not searched, and not listed:
     /// `logins` offers to unlock it. Nothing is counted as activity, as for
     /// `logins`: a search reads, and fills nothing.
-    pub(super) fn search(&self, request: &SearchRequest) -> Vec<Found> {
+    pub(super) fn search(&self, request: &SearchRequest) -> Searched {
         let Some(query) = Query::parse(&request.query) else {
-            return Vec::new();
+            return Searched::default();
         };
         let mut hits: Vec<(Option<Closeness>, String, Found)> = Vec::new();
         for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
@@ -41,6 +42,7 @@ impl Api {
                     has: hit.has,
                     host: hit.host.map(|host| host.to_string()),
                     matches_origin: hit.closeness.is_some(),
+                    icon: icon_of(&entry),
                 };
                 Some((
                     hit.closeness,
@@ -60,7 +62,13 @@ impl Api {
                 .then_with(|| a_title.cmp(b_title))
         });
         hits.truncate(MAX_RESULTS);
-        hits.into_iter().map(|(_, _, found)| found).collect()
+        let mut results: Vec<Found> = hits.into_iter().map(|(_, _, found)| found).collect();
+        let icons = self.attach_images(
+            results
+                .iter_mut()
+                .map(|found| (found.db.as_str(), found.uuid, &mut found.icon)),
+        );
+        Searched { results, icons }
     }
 }
 
@@ -89,7 +97,7 @@ mod tests {
     }
 
     fn searched(fx: &Fixture, query: &str, page: &str) -> Vec<Found> {
-        fx.api.search(&request(query, page))
+        fx.api.search(&request(query, page)).results
     }
 
     #[test]

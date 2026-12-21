@@ -61,9 +61,12 @@
       border-bottom: 1px solid var(--line); border-left: 3px solid transparent; cursor: pointer; }
     .line.selected { background: var(--tint); border-left-color: var(--accent); }
     .line.unpickable { cursor: default; color: var(--dim); }
-    .login { grid-template-columns: 22px 1fr auto auto; }
+    .login { grid-template-columns: 22px 18px 1fr auto auto; }
     .unlock { grid-template-columns: 22px 1fr; color: var(--accent); }
     .number { color: var(--dim); font: 12px ui-monospace, monospace; padding-top: 1px; }
+    .icon { width: 16px; height: 16px; margin-top: 1px; object-fit: contain; }
+    .glyph { display: flex; color: var(--dim); }
+    .glyph svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
     .title { font-weight: 600; }
     .username { color: var(--dim); }

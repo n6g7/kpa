@@ -2,6 +2,7 @@
 //! database that serves logins, in the order they are shown (`docs/browser.md`
 //! § 4.5, § 5.1), and the locked databases the user could unlock to see more.
 
+use super::icons::icon_of;
 use super::matching::{Closeness, offered};
 use super::origin::Origin;
 use super::proto::{Login, Logins};
@@ -30,6 +31,7 @@ impl Api {
                         username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
                         has: offered.has,
                         title,
+                        icon: icon_of(&entry),
                     };
                     Some((offered.closeness, sort_key(login.title.as_deref()), login))
                 })),
@@ -45,9 +47,16 @@ impl Api {
                 .cmp(b_closeness)
                 .then_with(|| a_title.cmp(b_title))
         });
+        let mut logins: Vec<Login> = listed.into_iter().map(|(_, _, login)| login).collect();
+        let icons = self.attach_images(
+            logins
+                .iter_mut()
+                .map(|login| (login.db.as_str(), login.uuid, &mut login.icon)),
+        );
         Logins {
-            logins: listed.into_iter().map(|(_, _, login)| login).collect(),
+            logins,
             locked,
+            icons,
         }
     }
 }

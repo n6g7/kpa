@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 const { loadPopup, settle } = require('./helpers');
 
@@ -1335,4 +1337,96 @@ test('the settings button leaves the focus where it was and keeps its keys', asy
   // Esc still closes the popup.
   popup.pressOnSettings('Escape');
   assert.equal(popup.closed(), true);
+});
+
+// A one-pixel PNG, as base64.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const ID_A = '11111111-1111-1111-1111-111111111111';
+const ID_B = '22222222-2222-2222-2222-222222222222';
+
+const entry = (title, icon) => ({
+  db: 'personal', uuid: `u-${title}`, title, has: ['password'], ...(icon && { icon }),
+});
+
+test('a line has an icon column between its number and its title', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'popup.html'), 'utf8');
+  assert.match(html, /\.login \{ grid-template-columns: 22px 18px 1fr auto auto; \}/);
+  assert.match(html, /\.unlock \{ grid-template-columns: 22px 1fr; /);
+  const popup = await loadPopup(answering(loginsAnswer([entry('Example')])));
+  const classes = popup.line(0).children.map((child) => child.className);
+  assert.deepEqual(classes.slice(0, 3), ['number', 'icon glyph', 'who']);
+});
+
+test('a custom icon is drawn as an image, with no alt text, from the answer\'s icons', async () => {
+  const popup = await loadPopup(answering({
+    ...loginsAnswer([
+      entry('One', { custom: ID_A }),
+      entry('Shared', { custom: ID_A }),
+      entry('Other', { custom: ID_B }),
+    ]),
+    icons: {
+      [ID_A]: { mime: 'image/png', data: PNG },
+      [ID_B]: { mime: 'image/gif', data: 'R0lGODlhAQABAAAAACw=' },
+    },
+  }));
+  assert.deepEqual(popup.icons(), [
+    { src: `data:image/png;base64,${PNG}`, alt: '' },
+    { src: `data:image/png;base64,${PNG}`, alt: '' },
+    { src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', alt: '' },
+  ]);
+});
+
+test('search results draw their icons too', async () => {
+  const popup = await searchingPopup({
+    searching: () => found([
+      { db: 'personal', uuid: 'u1', title: 'Shop', has: ['password'], matches_origin: true, icon: { custom: ID_A } },
+      { db: 'personal', uuid: 'u2', title: 'Plain', has: ['password'], matches_origin: false },
+    ], { icons: { [ID_A]: { mime: 'image/jpeg', data: PNG } } }),
+  });
+  popup.type('s');
+  await settle();
+  assert.deepEqual(popup.icons(), [{ src: `data:image/jpeg;base64,${PNG}`, alt: '' }, 'key']);
+});
+
+test('a line without a custom icon shows the key, standard icons included', async () => {
+  const popup = await loadPopup(answering(loginsAnswer([
+    entry('None'),
+    entry('Standard', { standard: 5 }),
+    // An icon the answer doesn't hold, as when it was past the budget.
+    entry('Missing', { custom: ID_A }),
+  ])));
+  assert.deepEqual(popup.icons(), ['key', 'key', 'key']);
+  assert.equal(popup.imagesMade(), 0);
+});
+
+test('an image of the wrong type or with bad base64 is not drawn', async () => {
+  const bad = [
+    { mime: 'image/svg+xml', data: PNG },
+    { mime: 'image/png; charset=x', data: PNG },
+    { mime: 'IMAGE/PNG', data: PNG },
+    { mime: 'text/html', data: PNG },
+    { mime: 'image/png', data: 'not base64!' },
+    { mime: 'image/png', data: `${PNG}"onerror="x` },
+    { mime: 'image/png', data: 'abc' },
+    { mime: 'image/png', data: '' },
+    { mime: 'image/png', data: 42 },
+    { mime: 'image/png' },
+    null,
+    'image/png',
+  ];
+  const ids = bad.map((_, index) => `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`);
+  const popup = await loadPopup(answering({
+    ...loginsAnswer(ids.map((id, index) => entry(`Bad ${index}`, { custom: id }))),
+    icons: Object.fromEntries(ids.map((id, index) => [id, bad[index]])),
+  }));
+  assert.deepEqual(popup.icons(), bad.map(() => 'key'));
+  assert.equal(popup.imagesMade(), 0);
+});
+
+test('an icon named like a property of every object is not looked up there', async () => {
+  const popup = await loadPopup(answering({
+    ...loginsAnswer([entry('Odd', { custom: 'constructor' }), entry('Odder', { custom: 7 })]),
+    icons: {},
+  }));
+  assert.deepEqual(popup.icons(), ['key', 'key']);
 });
