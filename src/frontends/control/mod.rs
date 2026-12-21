@@ -1,5 +1,5 @@
 //! kpa's own socket: the front end `kpa status`, `unlock`, `lock`, `list`,
-//! `copy`, `ssh keys` and `passkeys` talk to. [`Api`] answers each request against the
+//! `copy`, `ssh keys`, `passkeys` and `icons` talk to. [`Api`] answers each request against the
 //! databases, and [`CopyState`] ends a clipboard offer when the unlock it came
 //! from is locked. The connections are the [`transport`](crate::transport)'s.
 
@@ -9,6 +9,7 @@ pub mod proto;
 mod authz;
 mod copy;
 mod handler;
+mod icons;
 mod offer;
 mod passkeys;
 mod read;
@@ -104,6 +105,7 @@ impl Api {
             Op::SshApprove(approve) => Response::SshApprove(self.ssh_approve(approve)),
             Op::SshGrants => Response::SshGrants(self.ssh_grants()),
             Op::Passkeys(passkeys) => Response::Passkeys(self.passkeys(passkeys)),
+            Op::Icons(icons) => Response::Icons(self.icons(icons)),
         }
     }
 
@@ -331,6 +333,7 @@ fn wire_entries(db_name: &str, open: &Open<'_>) -> Vec<WireEntry> {
             url: unprotected(&entry, fields::URL).map(str::to_owned),
             group: entry.group().to_string(),
             fields: offer::names(&entry),
+            icon: icons::wire_icon(&entry),
         })
         .collect()
 }

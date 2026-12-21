@@ -39,7 +39,7 @@ use crate::log;
 use decrypted::Decrypted;
 use vault::Stamp;
 
-pub use entry::{Attachment, Entry, Field};
+pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
 pub use secret::{Secret, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};

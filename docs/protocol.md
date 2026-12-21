@@ -37,6 +37,10 @@ deliberate too: rather than engineer backward compatibility, we make skew
 impossible to ignore. The daemon holds only a cache of decrypted data, so
 restarting it costs one re-unlock.
 
+A new op, or an optional field on an answer (`list`'s `icon`), is additive and
+leaves `v` as it is: a client ignores a field it doesn't know, and an older
+daemon answers an op it doesn't know with `malformed_request`.
+
 `v` is the *protocol* version, not the build. `status`'s `version` field is
 the running daemon's build version (the string `kpa version` prints for the
 CLI itself), piggybacked on `status` because it is the one extra thing `kpa
@@ -65,6 +69,8 @@ always exits `0`.
 {"v":3,"op":"ssh_grants"}
 {"v":3,"op":"passkeys"}                     // db omitted = all unlocked
 {"v":3,"op":"passkeys","db":"personal"}     // the passkeys the vault holds
+{"v":3,"op":"icons"}                        // db omitted = all unlocked
+{"v":3,"op":"icons","db":"personal"}        // the custom icons its entries use
 ```
 
 No request carries the master password. An `unlock` is asked for it by the
@@ -82,8 +88,11 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_approve` | approves one of them by its id | no |
 | `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
 | `passkeys` | the passkeys the unlocked databases hold | no |
+| `icons` | the custom icons the entries `list` names (§ Icons) | yes, for each database read |
 
-A `list`, `ssh_keys` or `passkeys` for every database reads each one under its
+An `icons` has no `no_display` check: that is `copy`'s alone.
+
+A `list`, `ssh_keys`, `passkeys` or `icons` for every database reads each one under its
 own guard of the core, one after another, so a lock can land between two of
 them. A stale database fails the whole request, naming the first one; any stale
 ones after it are locked too.
@@ -155,7 +164,11 @@ ordinary fields.
 {"ok":true,"v":3,"entries":[{"db":"personal","uuid":"…","title":"GitHub",
                              "username":"alice","url":"https://github.com",
                              "group":"Dev",
-                             "fields":["UserName","Password","totp","PASSWORD"]}]}
+                             "fields":["UserName","Password","totp","PASSWORD"],
+                             "icon":{"custom":"3f2b9c1e-6a47-4d0e-8b15-7c9e2a4d5f60"}}]}
+
+{"ok":true,"v":3,"icons":[{"db":"personal","id":"3f2b9c1e-6a47-4d0e-8b15-7c9e2a4d5f60",
+                           "mime":"image/png","data":"iVBORw0KGgo…"}]}
 
 {"ok":true,"v":3,"copied":"Password","expires_in":30}
 
@@ -220,7 +233,7 @@ derived from a database file's contents.
 | `version_mismatch` | the request's `v` isn't the daemon's |
 | `malformed_request` | not JSON of a shape the daemon knows, an oversized line, bad descriptors |
 | `unknown_db` | the name isn't configured |
-| `locked` | the database is locked: asked of by `list`, `copy`, `ssh_keys` or `passkeys`, or a `lock` ended this `unlock` while it prompted or derived (the lock wins: what the unlock opened is discarded, and a prompt still open is killed) |
+| `locked` | the database is locked: asked of by `list`, `copy`, `ssh_keys`, `passkeys` or `icons`, or a `lock` ended this `unlock` while it prompted or derived (the lock wins: what the unlock opened is discarded, and a prompt still open is killed) |
 | `stale` | the file changed on disk after it was unlocked, or while it was read; the database is dropped, unlock again |
 | `unlock_in_progress` | an `unlock` of the same database is already prompting; refused, not queued |
 | `no_prompt` | an `unlock` has nowhere to ask: no screen the request may be asked on, no terminal passed; names no database |
@@ -332,6 +345,47 @@ its `title` (as above) and a `reason` in words: a site id that isn't a host name
 WebAuthn's 1023 and 64 bytes, a private key that isn't PKCS#8 that parses or is
 too large to read, an algorithm other than those three, or an RSA key of under
 2048 bits. The answer never holds a credential id, a user handle or a key.
+
+## Icons
+
+**`list`'s `icon`.** An entry's `icon` is `{"standard": n}`, for one of
+KeePass's own icons, numbered 1 to 68 and drawn by the client, or `{"custom":
+"<uuid>"}`, for an image the database holds, which `icons` serves under that
+id. It is left out when:
+
+- the entry has none, or has the default key (standard 0), which a client
+  draws as its own key glyph;
+- the entry's title or URL is protected. A favicon names its site, and would
+  reveal one the user chose to hide, so a protected title or URL takes the
+  icon with it, as it takes its own value;
+- the entry's custom icon fails the checks below. KeePass keeps no standard
+  number beside a custom icon, so there is none to fall back to.
+
+`list` never names a custom icon the database lacks: an entry whose custom
+icon is missing has its standard number instead.
+
+**`icons`.** `{"v":3,"op":"icons"}` covers every unlocked database and
+`{"v":3,"op":"icons","db":"personal"}` one. It reads databases as `list` does:
+a locked database is skipped without a `db` and fails with `locked` when named,
+an unknown name fails with `unknown_db`, a stale one with `stale`, and each
+database read counts as activity. The answer holds each custom icon that an
+`icon` of the entries `list` would give names, once per database, in the
+order the entries come, as `db`, `id`, `mime` and `data`, the image's bytes
+in standard base64. An icon no entry names is not sent. The browser socket has
+no `icons`.
+
+**Checks.** Entries can be written by other people, so an image is sent, and
+named by `list`, only if it is:
+
+- a PNG, JPEG or GIF, told by its magic bytes (`mime` comes from them): SVG
+  and anything else is left out, so no markup reaches a launcher;
+- at most 64 KiB;
+- at most 256 by 256 pixels, read from the PNG's IHDR chunk, the GIF's logical
+  screen and the JPEG's first start-of-frame segment. A header cut short, or a
+  side of zero, fails the check.
+
+`kpa icons [db]` prints the answer as `kpa list` prints its own: the daemon's
+response line.
 
 ## CLI output
 

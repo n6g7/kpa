@@ -112,6 +112,7 @@ fn log_response(response: &Response) {
         | Response::List(_)
         | Response::SshKeys(_)
         | Response::Passkeys(_)
+        | Response::Icons(_)
         | Response::SshPending(_)
         | Response::SshGrants(_) => {}
     }

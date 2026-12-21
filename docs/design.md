@@ -506,8 +506,9 @@ response per connection**: "which response is this?" is answered by which
 socket it arrived on, and a client that wants several ops opens several
 connections. `v` is checked on every request and a mismatch is rejected, not
 negotiated. The ops are `status`, `unlock`, `lock`, `list`, `copy`,
-`ssh_keys`, `ssh_pending`, `ssh_approve`, `ssh_grants` and `passkeys`. No
-request carries the master password.
+`ssh_keys`, `ssh_pending`, `ssh_approve`, `ssh_grants`, `passkeys` and `icons`
+(the custom icons the entries `list` names, which `list` itself names by a
+standard number or a uuid). No request carries the master password.
 
 **`list` never returns secrets** — it is an index. A field the user marked
 protected is omitted, not de-protected, and `fields` names what `copy` can be

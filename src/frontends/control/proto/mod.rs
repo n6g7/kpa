@@ -4,7 +4,7 @@
 //! One module per op, since an op's payload type and its error type belong
 //! together and nothing outside that op needs either: [`status`],
 //! [`unlock`], [`lock`], [`list`], [`copy`], [`ssh_keys`], [`ssh_pending`],
-//! [`ssh_approve`], [`ssh_grants`], [`passkeys`]. The ops that only read what
+//! [`ssh_approve`], [`ssh_grants`], [`passkeys`], [`icons`]. The ops that only read what
 //! the unlocked databases hold share one error, [`read_error`]. [`request`]
 //! holds the request half plus the failures that precede dispatch, and
 //! [`error`] the wire vocabulary all of them share.
@@ -15,6 +15,7 @@
 
 mod copy;
 mod error;
+mod icons;
 mod list;
 mod lock;
 mod passkeys;
@@ -29,7 +30,8 @@ mod unlock;
 
 pub use copy::{CopyError, CopyOutcome, CopyRequest, TOTP};
 pub use error::ErrorCode;
-pub use list::{ListRequest, ListResponse, WireEntry};
+pub use icons::{IconsReport, IconsRequest, WireImage};
+pub use list::{ListRequest, ListResponse, WireEntry, WireIcon};
 pub use lock::{LockError, LockRequest};
 pub use passkeys::{PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey};
 pub use read_error::ReadError;
@@ -97,6 +99,8 @@ pub enum Response {
     SshGrants(Vec<WireGrant>),
     /// `Ok` carries what the scan of the databases found.
     Passkeys(Result<PasskeysReport, ReadError>),
+    /// `Ok` carries the custom icons the entries name.
+    Icons(Result<IconsReport, ReadError>),
     /// Rejected before the daemon knew which op was even being asked for,
     /// so it belongs to no op's `Result`.
     Protocol(ProtocolError),
@@ -175,6 +179,11 @@ impl Serialize for Response {
                 }
             }
             Response::Passkeys(Err(err)) => serialize_error(&mut map, &err.fields())?,
+            Response::Icons(Ok(report)) => {
+                map.serialize_entry("ok", &true)?;
+                map.serialize_entry("icons", &report.icons)?;
+            }
+            Response::Icons(Err(err)) => serialize_error(&mut map, &err.fields())?,
             Response::Protocol(err) => serialize_error(&mut map, &err.fields())?,
         }
         map.end()
@@ -235,6 +244,7 @@ mod tests {
                 url: None,
                 group: "Dev".to_string(),
                 fields: vec!["username".to_string(), "password".to_string()],
+                icon: None,
             }],
         }));
         assert_eq!(
@@ -249,6 +259,49 @@ mod tests {
                     "username": "alice",
                     "group": "Dev",
                     "fields": ["username", "password"],
+                }],
+            })
+        );
+
+        // An entry's icon is `{"standard": n}` or `{"custom": uuid}`.
+        let icon = |icon| {
+            serde_json::to_value(WireEntry {
+                db: "personal".to_string(),
+                uuid: uuid::Uuid::nil(),
+                title: None,
+                username: None,
+                url: None,
+                group: "Dev".to_string(),
+                fields: Vec::new(),
+                icon: Some(icon),
+            })
+            .expect("entry should serialize")["icon"]
+                .clone()
+        };
+        assert_eq!(icon(WireIcon::Standard(5)), json!({"standard": 5}));
+        assert_eq!(
+            icon(WireIcon::Custom(uuid::Uuid::nil())),
+            json!({"custom": "00000000-0000-0000-0000-000000000000"})
+        );
+
+        let icons = Response::Icons(Ok(IconsReport {
+            icons: vec![WireImage {
+                db: "personal".to_string(),
+                id: uuid::Uuid::nil(),
+                mime: "image/png".to_string(),
+                data: "iVBORw0KGgo=".to_string(),
+            }],
+        }));
+        assert_eq!(
+            serde_json::to_value(&icons).expect("icons should serialize"),
+            json!({
+                "v": 3,
+                "ok": true,
+                "icons": [{
+                    "db": "personal",
+                    "id": "00000000-0000-0000-0000-000000000000",
+                    "mime": "image/png",
+                    "data": "iVBORw0KGgo=",
                 }],
             })
         );
@@ -458,6 +511,7 @@ mod tests {
                 url: None,
                 group: "Dev".to_string(),
                 fields: vec!["password".to_string()],
+                icon: None,
             }],
         };
         let wire = serde_json::to_string(&Response::List(Ok(list.clone()))).unwrap();
@@ -537,6 +591,7 @@ mod tests {
                 url: None,
                 group: "Web".to_string(),
                 fields: Vec::new(),
+                icon: None,
             }],
         }));
 

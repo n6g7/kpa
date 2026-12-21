@@ -17,8 +17,8 @@ use kpa::frontends::control::client::{
     ssh_requests_report, status_report,
 };
 use kpa::frontends::control::proto::{
-    CopyRequest, ListRequest, LockRequest, Op, PasskeysReport, PasskeysRequest, SshApproveRequest,
-    SshKeysReport, SshKeysRequest, StatusResponse,
+    CopyRequest, IconsRequest, ListRequest, LockRequest, Op, PasskeysReport, PasskeysRequest,
+    SshApproveRequest, SshKeysReport, SshKeysRequest, StatusResponse,
 };
 use kpa::hardening;
 use kpa::log::{self, Level, Status};
@@ -77,6 +77,9 @@ enum Command {
     /// List entries: every unlocked database, or just one.
     #[command(visible_alias = "ls")]
     List { db: Option<String> },
+    /// The custom icons the listed entries use, as base64 images: every
+    /// unlocked database, or just one (`docs/protocol.md` § Icons).
+    Icons { db: Option<String> },
     /// Copy one field of one entry to the clipboard; the daemon drops it
     /// again after `clipboard_timeout`. `field` is one of the names `list`
     /// gives for the entry, spelled exactly as it shows: `Password`,
@@ -236,6 +239,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             |locked: lock_report::Locked, paint| lock_report::locked(&locked, paint),
         ),
         Command::List { db } => client::run_client(&socket_path, Op::List(ListRequest { db })),
+        Command::Icons { db } => client::run_client(&socket_path, Op::Icons(IconsRequest { db })),
         Command::Copy { db, uuid, field } => {
             client::run_client(&socket_path, Op::Copy(CopyRequest { db, uuid, field }))
         }

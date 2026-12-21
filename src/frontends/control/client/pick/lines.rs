@@ -86,6 +86,7 @@ mod tests {
             url: None,
             group: "Dev".to_string(),
             fields: Vec::new(),
+            icon: None,
         }
     }
 

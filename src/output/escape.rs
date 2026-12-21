@@ -196,6 +196,7 @@ mod tests {
                 url: None,
                 group: "Web\u{9b}".to_string(),
                 fields: Vec::new(),
+                icon: None,
             }],
         }));
         let line = format!(

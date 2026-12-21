@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::VERSION;
 use super::copy::CopyRequest;
 use super::error::{ErrorCode, ErrorFields};
+use super::icons::IconsRequest;
 use super::list::ListRequest;
 use super::lock::LockRequest;
 use super::passkeys::PasskeysRequest;
@@ -66,6 +67,7 @@ pub enum Op {
     SshApprove(SshApproveRequest),
     SshGrants,
     Passkeys(PasskeysRequest),
+    Icons(IconsRequest),
 }
 
 /// Why `decode_request` gave up. Deliberately one bucket for every JSON/shape
@@ -211,6 +213,16 @@ mod tests {
                 json!({"v": 3, "op": "passkeys"}),
             ),
             (
+                Op::Icons(IconsRequest {
+                    db: Some("personal".to_string()),
+                }),
+                json!({"v": 3, "op": "icons", "db": "personal"}),
+            ),
+            (
+                Op::Icons(IconsRequest { db: None }),
+                json!({"v": 3, "op": "icons"}),
+            ),
+            (
                 Op::Copy(CopyRequest {
                     db: "personal".to_string(),
                     uuid: uuid(),
@@ -316,6 +328,16 @@ mod tests {
             (
                 r#"{"v":3,"op":"passkeys"}"#,
                 Op::Passkeys(PasskeysRequest { db: None }),
+            ),
+            (
+                r#"{"v":3,"op":"icons","db":"personal"}"#,
+                Op::Icons(IconsRequest {
+                    db: Some("personal".to_string()),
+                }),
+            ),
+            (
+                r#"{"v":3,"op":"icons"}"#,
+                Op::Icons(IconsRequest { db: None }),
             ),
             (
                 r#"{"v":3,"op":"copy","db":"personal","uuid":"00000000-0000-0000-0000-000000000000","field":"Password"}"#,

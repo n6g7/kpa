@@ -27,6 +27,13 @@ pub(crate) struct TestEntry {
     in_recycle_bin: bool,
     hidden_from_browsers: bool,
     group_hidden_from_browsers: bool,
+    icon: Option<TestIcon>,
+}
+
+#[derive(Clone)]
+enum TestIcon {
+    Standard(usize),
+    Custom(Vec<u8>),
 }
 
 impl TestEntry {
@@ -38,6 +45,7 @@ impl TestEntry {
             in_recycle_bin: false,
             hidden_from_browsers: false,
             group_hidden_from_browsers: false,
+            icon: None,
         }
     }
 
@@ -51,6 +59,18 @@ impl TestEntry {
     /// `Title` replaces the title.
     pub(crate) fn protected_field(mut self, key: &str, value: &str) -> TestEntry {
         self.fields.push((key.to_string(), value.to_string(), true));
+        self
+    }
+
+    /// One of KeePass's own icons, by its number.
+    pub(crate) fn standard_icon(mut self, number: usize) -> TestEntry {
+        self.icon = Some(TestIcon::Standard(number));
+        self
+    }
+
+    /// A custom icon holding `data`, whatever it is.
+    pub(crate) fn custom_icon(mut self, data: impl Into<Vec<u8>>) -> TestEntry {
+        self.icon = Some(TestIcon::Custom(data.into()));
         self
     }
 
@@ -109,6 +129,13 @@ pub(super) fn build(entries: Vec<TestEntry>) -> keepass::Database {
                         last_modification_time: None,
                     },
                 );
+            }
+            match entry.icon {
+                Some(TestIcon::Standard(number)) => added.set_icon_builtin(number),
+                Some(TestIcon::Custom(data)) => {
+                    added.set_icon_custom_new(data);
+                }
+                None => {}
             }
             added.set_unprotected(fields::TITLE, entry.title);
             for (key, value, protected) in entry.fields {

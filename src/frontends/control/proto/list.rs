@@ -56,4 +56,20 @@ pub struct WireEntry {
     /// the wire when empty, like the `Option` fields above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// The entry's icon, left out when it has none, for the default key and
+    /// when the entry's title or URL is protected (`docs/protocol.md`
+    /// § Icons).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)]
+    pub icon: Option<WireIcon>,
+}
+
+/// An entry's icon.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireIcon {
+    /// One of KeePass's icons, 1 to 68.
+    Standard(u8),
+    /// An image of the database, which `icons` serves under this id.
+    Custom(Uuid),
 }
