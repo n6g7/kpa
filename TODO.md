@@ -12,14 +12,17 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 0.8.0: Android
 
 - [ ] Design: the app, its fill service and its credential service, per `docs/android.md` (in review)
-- [ ] Split the crate into a workspace: `kpa-core`, `kpa` and `kpa-android`
-- [ ] `databases` reads through a `Source`, with the file source in `kpa-core`
+- [ ] Move what the Android front ends share with the browser's below the front ends: login matching as a `logins` subsystem, and the passkey origin check, candidates and locked databases into `passkeys`
+- [ ] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
+- [ ] `databases` reads through a `Source`, with the file source beside it
+- [ ] Split the crate into a workspace: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`
 - [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app
 - [ ] The app: databases and their documents, unlock, lock, quick unlock
 - [ ] The fill service
 - [ ] The credential service: passwords, then passkeys
 - [ ] CI: emulator tests, and a signed APK on each release
-- [ ] Threat model: cover the Android app (`docs/android.md` § 10)
+- [ ] Security audit of the Android surface, and the threat model covering it (`docs/android.md` § 10)
+- [ ] Fold docs/android.md into the existing docs, per OS
 
 ### 1.0.0
 

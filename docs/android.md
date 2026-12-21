@@ -1,22 +1,24 @@
 # kpa — Android
 
-kpa for Android is an app that reads the same `.kdbx` files as the desktop
-daemon, read-only, and serves them to other apps through Android's own
-services: logins through the Autofill service and Credential Manager, and
-passkey sign-in through Credential Manager. It is milestone 0.8.0 on the
-[roadmap](../ROADMAP.md), and it builds on the milestones before it: the
-login matching of the browser extension (0.5.0) and the `passkeys`
-subsystem ([`passkeys.md`](./passkeys.md), 0.6.0).
+kpa for Android is an app that reads the same `.kdbx` files as `kpa serve`,
+read-only, and serves them to other apps through Android's own services:
+logins through the Autofill service and Credential Manager, and passkey
+sign-in through Credential Manager. It is milestone 0.8.0 on the
+[roadmap](../ROADMAP.md). It serves what the browser extension serves on
+Linux and macOS, by the same rules: logins match as
+[`browser.md`](./browser.md) § 4 says, and passkeys are found, chosen and
+signed with as [`passkeys.md`](./passkeys.md) says.
 
 **Not built yet.** This doc is the design the implementation follows.
 Nothing in the repository implements it, and the other docs don't describe
 it. The steps are in [`TODO.md`](../TODO.md).
 
-It keeps the desktop's rules: kpa writes no database, a database opts in
-to serving passkeys, private keys never leave kpa, a locked database is
-unlocked on demand, and a lock ends everything. What changes is the
-platform. There is no daemon, no socket and no prompt program, and the
-system names the app a request is for.
+It keeps the rules kpa keeps on Linux and macOS ([`design.md`](./design.md)
+§ Where kpa runs): it writes no database, a database opts in to serving
+passkeys, private keys never leave, a question appears only where someone
+can see it, a locked database is unlocked on demand, and a lock ends
+everything. What changes is the platform. There is no daemon, no socket and
+no prompt program, and the system names the app a request is for.
 
 ## 1. Overview
 
@@ -42,14 +44,16 @@ and copy (not planned on the roadmap), no way to create or save anything
 | # | Situation | Database unlocked | Database locked |
 | --- | --- | --- | --- |
 | F1 | A login form in an app that an entry names (§ 6.2) | The system's suggestions list the entry; picking one fills the form | One suggestion per locked database, `Unlock personal`; picking it unlocks, then lists |
-| F2 | A login form on a page, in a browser on kpa's list (§ 6.1) | The entries that match the page's domain | As F1 |
-| F3 | A login form nothing matches | One suggestion, `Search kpa`, which opens the request screen on every entry of the unlocked databases; the one picked fills the form | As F1 |
+| F2 | A login form on a page, in a browser on kpa's list (§ 6.1) | The entries that match the page (§ 6.2) | As F1 |
+| F3 | A login form nothing matches | One suggestion, `Search kpa`, which opens the request screen on every entry of the unlocked databases that serve logins; the one picked fills the form | As F1 |
 | F4 | A one-time code field | The matching entries that hold a TOTP seed; the code is made when the user picks one | As F1 |
 | F5 | A form with no login or code field | Nothing | Nothing |
-| C1 | A passkey sign-in in a browser on kpa's list | The system's sheet lists kpa's accounts for the site. Picking one runs the device check, then signs | The sheet has `Unlock personal` for a database whose cache has the site (§ 6.3) |
-| C2 | A passkey sign-in in any other app | kpa offers nothing (§ 6.3) | The same |
-| C3 | A password request through Credential Manager | As F1 and F2 | As F1 |
-| C4 | A registration, or a save | kpa offers nothing (§ 9) | The same |
+| C1 | A passkey sign-in in a browser on kpa's list | The system's sheet lists kpa's accounts for the site, beside the phone's other providers. Picking one runs the device check, then signs | The sheet has `Unlock personal` for a database whose cache of hashes has the site (§ 6.3) |
+| C2 | A page that waits for a passkey, in a browser on kpa's list | As C1, for what the browser asks of Credential Manager: nothing is signed before the user picks an account | As C1 |
+| C3 | A passkey sign-in in any other app | kpa offers nothing (§ 6.3) | The same |
+| C4 | A sign-in to a site kpa holds no passkey for | kpa offers nothing, and the sheet lists the other providers | The same: the cache has no hash for it |
+| C5 | A password request through Credential Manager | As F1 and F2 | As F1 |
+| C6 | A registration, or a save | kpa offers nothing (§ 9) | The same |
 | X1 | Android stops kpa's process | Every database is locked | — |
 
 ## 3. The app and the core
@@ -60,8 +64,8 @@ The core, `Databases`, lives in the app's process and is created the
 first time the process needs it. The services and screens call it
 directly: there is no socket and no protocol between them. The fill
 service and the credential service are the Android front ends, the
-counterparts of `control` and the SSH agent, and like them they unlock,
-lock and read the core.
+counterparts of the browser front end on Linux and macOS
+(`frontends::browser`), and like it they unlock, lock and read the core.
 
 Android stops a background process whenever it needs the memory. For kpa
 that is a lock of every database (§ 5.3). No foreground service keeps the
@@ -92,21 +96,65 @@ kpa becomes a Cargo workspace of three crates:
 
 | Crate | Is | Uses |
 | --- | --- | --- |
-| `kpa-core` | `databases`, `passkeys`, login matching, `cancel`, `log` | — |
-| `kpa` | the daemon and the CLI for Linux and macOS: every other subsystem | `kpa-core` |
+| `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys` and `logins` (§ 3.4), and below them `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
+| `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem | `kpa-core` |
 | `kpa-android` | a `cdylib`: the Android front ends, the document source (§ 4.2), and the API UniFFI exports | `kpa-core` |
 
-Android can't build `zbus`, the Wayland client or `ksni`, and the app has
-no use for them. A crate boundary is the one dependency rule Cargo
-enforces, so `kpa-android` can't reach into the daemon by accident. The
+The Linux-only and macOS-only crates are target dependencies already
+([`portability.md`](./portability.md)), so a build for Android leaves them
+out. What one package can't do is keep the daemon out of the app. Its
+library holds the sockets, the prompts, the clipboard and the front ends,
+most of them seams with no Android side, and an Android build of it would
+leave each out with a `#[cfg]` of its own. A crate boundary is the one
+dependency rule Cargo enforces, so `kpa-android` can't reach into the
+daemon by accident, and `kpa-core` can't reach up into either app. The
 subsystem rules of [`module-structure.md`](./module-structure.md) hold
 within each crate. The test helpers other subsystems use
-(`Databases::for_test`, `databases::testing`) move behind a `testing`
-feature of `kpa-core`.
+(`Databases::for_test`, `databases::testing`, `passkeys::testing`) move
+behind a `testing` feature of `kpa-core`, which the other two crates turn
+on for their tests.
 
-`databases` takes its own description of a database: its name, its source,
-its keyfile, whether it serves passkeys, and its idle timeout. The daemon
-builds it from the config file, and the app from its settings.
+**Settings, not `config`.** Two subsystems of `kpa-core` read `config`'s
+types: `databases` holds each database's `DatabaseConfig` and hands it to
+the front ends (`Databases::configs`), and `passkeys` reads a site's
+settings and takes its cache's directory from `paths`. `config` and
+`paths` stay in `kpa`: they read a TOML file and environment variables the
+app doesn't have. `databases` takes a description of its own instead (a
+database's name, its source, its keyfile, what it serves and its idle
+timeout), and `passkeys` the directory its cache goes in. `kpa` builds
+both from the config file, and keeps what only it reads, the SSH key and
+passkey site overrides, in `config`. The app builds both from its
+settings.
+
+**Seams.** `clock` is an OS seam, and Rust names Android an OS of its own
+(`target_os = "android"`), not Linux. So `clock` gains an Android side,
+`CLOCK_BOOTTIME` as on Linux. `log` becomes a seam: a side for Linux and
+macOS that writes to stderr, as it does now, and an Android side that
+writes to logcat. Both are picked at compile time, as `portability.md`
+picks every OS's code.
+
+### 3.4 What the front ends share
+
+The Android front ends serve what the browser front end serves, by the
+same rules, and front ends don't use each other. So what they share moves
+below them, into `kpa-core`:
+
+- **Login matching**, as a `logins` subsystem: the page's origin, an
+  entry's URLs, the rule, which entries are offered and their order
+  ([`browser.md`](./browser.md) §§ 4.1 to 4.5, now
+  `frontends/browser/matching.rs` and `origin.rs`). It takes an origin, or
+  an app's package (§ 6.2), and an open database's entries, and returns
+  the matches. It knows nothing of the browser socket's wire types.
+- **The parts of a passkey sign-in that aren't the browser's**, into
+  `passkeys`: the origin against the site's id (`site.rs`), the candidates
+  without the `confirm` rule (`candidates.rs`), and the locked databases on
+  offer (`locked.rs`), all now in `frontends/browser/passkeys/`.
+
+What stays in `frontends::browser` is the browser's own: its gate, its
+prompts and their lines, `confirm` and the approvals `"once"` keeps, the
+client data kpa writes, and the flow. `passkeys` already knows nothing of
+browsers ([`passkeys.md`](./passkeys.md) § 11): it takes a site's id, a
+hash and an allow list, and returns an assertion.
 
 ## 4. Database files
 
@@ -119,35 +167,51 @@ holds below kpa's own code (G-1). Any document provider works, such as the
 phone's storage, a sync app's folder, or a cloud drive. A keyfile is
 chosen the same way.
 
+A read waits on the provider, which may fetch the document from the
+network: kpa has no network access, but the provider does. An unlock
+waits on the request screen, where backing out ends it.
+
 Settings live in the app, not in a TOML file: each database's name,
-document, keyfile, whether it serves passkeys, and idle timeout. They are
-kept in the app's private storage and left out of backups (§ 7).
+document, keyfile, whether it serves logins and passkeys, and idle
+timeout. They are kept in the app's private storage and left out of
+backups (§ 7).
 
 ### 4.2 Reading, and the freshness guard
 
 The core reads a database through a source. On Linux and macOS the source
 is a path. On Android it is a document: `kpa-android` opens it read-only
 through the content resolver, and the core reads it whole and closes it
-before key derivation, as it does a file.
+before key derivation, as it does a file. The size ceilings (128 MiB for a
+database, 16 MiB for a keyfile) and the key derivation ceilings are the
+core's, and hold as they are ([`design.md`](./design.md) § Files and
+freshness).
 
-The change token is the size and last-modified time the provider reports,
-read before and after the read, as the desktop's `fstat` calls bracket
-it. A provider that reports no last-modified time gets the SHA-256 of the
-document's bytes as its token, at the cost of reading the document again
-for each check.
+The freshness guard is the desktop's (G-8), with the document's metadata in
+place of `stat`. At unlock the core records the size and last-modified time
+the provider reports, and a SHA-256 of the bytes. Before each use of an
+unlocked database (a listing of suggestions, a fill, a search, a sign-in),
+it asks the provider for the two again and, if they match, reads the
+document again and compares the digest. Any difference locks the database.
+A provider that reports no last-modified time is compared on the size and
+the digest. The check runs on a thread, under the desktop's 2 s deadline,
+and a provider that doesn't answer in time counts as changed.
 
-The freshness guard is the desktop's (G-8). Before each read of an
-unlocked database (a fill, a search, a sign-in), the core asks the source
-for the current token under a deadline. A changed token, or a provider
-that doesn't answer in time, locks the database.
+So each check reads the document again. For a document on the phone that is
+a read of local storage. A provider that fetches the document from the
+network for each read makes each check wait on it, and one slower than the
+deadline locks the database at every check: such a database is kept in a
+sync app's local folder instead.
 
-**The seam.** `databases` defines a `Source` trait with two methods: open
-for reading, and the current change token. The file source is in
-`kpa-core`. The document source is in `kpa-android`, over a callback into
-Kotlin, because the content resolver is reachable only through the JVM.
-That makes it a callback that can't be avoided, which is when a subsystem
-defines a trait, rather than an OS switch inside `kpa-core`. The trait
-names bytes and a token, never a URI or a descriptor type.
+**The seam.** `databases` defines a `Source` trait with two methods: read
+the whole content, under a ceiling, and the current metadata, a value two
+of which compare. The core makes the digest from what the first returns.
+The file source is in `kpa-core`, over today's reads, with the file's
+fingerprint as its metadata. The document source is in `kpa-android`, over
+a callback into Kotlin, because the content resolver is reachable only
+through the JVM. That makes it a callback that can't be avoided, which is
+when a subsystem defines a trait, rather than an OS switch inside
+`kpa-core`. The trait names bytes and a value to compare, never a URI or a
+descriptor type.
 
 ## 5. Unlocking and locking
 
@@ -160,26 +224,32 @@ keyboard's personalized learning off, and is excluded from autofill, so no
 other autofill service sees it. The keyfile is read through its grant.
 
 The password goes to Rust as bytes and is held in a zeroizing buffer for
-the unlock (G-3). On the way it passes through the UI toolkit's own
+the unlock (G-3.1). On the way it passes through the UI toolkit's own
 strings, which kpa can't zeroize (§ 10).
 
 **Unlock on demand** is a fill or a sign-in whose user picked `Unlock
-<database>`. It follows the steps every front end follows
+<database>`. It follows the four steps every front end follows
 ([`design.md`](./design.md) § Unlocking): take the database's unlock and
-its token, ask, finish, then go on with the request. The desktop's check
-that the display session allows a prompt has no counterpart: the request
-screen opens only on an unlocked phone (§ 6.4). It shows which app or
-site the unlock is for.
+its token, read the gate, ask, finish, then go on with the request. The
+browser socket's gate, a requester on the desktop while the display
+session is active and unlocked, has a phone's counterpart: the request
+screen opens only from the user's pick on an unlocked phone (§ 6.4), and
+the screen turning off locks every database, which cancels the unlock's
+token and closes the screen. It says what the unlock is for, as the
+desktop's question does: `Unlock database personal to sign in to
+github.com?`.
 
 ### 5.2 Quick unlock
 
-After a full unlock the user can turn on quick unlock for that database.
-kpa then creates an AES-GCM key in Android Keystore, in StrongBox where the
-phone has it and in its trusted execution environment otherwise. The key
-can be used only after a strong biometric check, once per use, and is
-invalidated when a new fingerprint or face is enrolled. Android also
-invalidates it if the screen lock is removed. kpa encrypts the master password with it
-and keeps the ciphertext in the app's private storage, out of backups.
+After a full unlock the user can turn on quick unlock for that database,
+for a period they choose, 14 days by default. kpa then creates an AES-GCM
+key in Android Keystore, in StrongBox where the phone has it and in its
+trusted execution environment otherwise. The key can be used only after a
+strong biometric check, once per use, and only until the period ends. It
+is invalidated when a new fingerprint or face is enrolled, and Android
+also invalidates it if the screen lock is removed. kpa encrypts the master
+password with it and keeps the ciphertext in the app's private storage,
+out of backups.
 
 A quick unlock is a `BiometricPrompt` bound to that key. The decrypted
 password goes to Rust as for a full unlock, and the unlock runs the
@@ -187,21 +257,25 @@ database's KDF as usual. kpa stores the password, never a key derived from
 it, so a quick unlock is no shortcut past the KDF, and a password or KDF
 changed in another client just makes it fail.
 
-Quick unlock ends when the user turns it off, when Android invalidates the
-key, and when an unlock with it fails. kpa then deletes the ciphertext and
-asks for the password.
+Each full unlock while quick unlock is on replaces the key and the
+ciphertext and starts the period again, so the master password is typed
+at least once per period. Quick unlock ends when the user turns it off,
+when its period ends, when Android invalidates the key, and when an unlock
+with it fails. kpa then deletes the ciphertext and asks for the password.
 
 This is the one way A-1 is persisted on Android (G-4): encrypted under a
-key that never leaves the phone's secure hardware, and usable only with a
-strong biometric each time.
+key that never leaves the phone's secure hardware, usable only with a
+strong biometric each time, and only for the period.
 
 ### 5.3 What locks a database
 
 - **The screen turning off** locks every database. It is the phone's
-  counterpart of the desktop's screen lock (G-5).
+  counterpart of the desktop's screen lock (G-5.1).
 - **Idle**, after each database's own timeout, 30 minutes by default. A
-  fill or a sign-in the user picked resets it, and so does an unlock. A
-  listing of suggestions doesn't.
+  fill counts as activity once answered, and a passkey sign-in once
+  signed, since every one is the user's pick. So does an unlock. A listing
+  of suggestions doesn't, as a `logins` request doesn't on the desktop
+  ([`browser.md`](./browser.md) § 5.7).
 - **The file changing** (§ 4.2).
 - **The app's Lock button**, for one database or all.
 - **The process ending.** Android stops it at will. The memory goes back to
@@ -220,13 +294,14 @@ Manager, it is the caller's package and signing certificates.
 
 **Browsers.** kpa ships the list of browsers Google publishes for
 credential providers: each browser's package and its signing certificates.
-A browser on that list is trusted for the web origin it names, which is
-Credential Manager's origin, and the page's domain in a fill request. Any
-other app is only its package name, and a web domain in its form is
-ignored. An app writes its own view structure, so any app can put any
-domain in a fill request; only a listed browser's word for it means
-anything. The list is updated with each kpa release, and a browser missing
-from it is treated as an app.
+A browser on that list is trusted for the web origin it names, as the
+desktop trusts the browser with the tab's URL (ASM-9). That is Credential
+Manager's origin, and in a fill request the page's scheme and domain
+(`webScheme`, `webDomain`), with no port. Any other app is only its package
+name, and a web domain in its form is ignored. An app writes its own view
+structure, so any app can put any domain in a fill request; only a listed
+browser's word for it means anything. The list is updated with each kpa
+release, and a browser missing from it is treated as an app.
 
 kpa declares the listed browsers in its manifest's `<queries>`, so it can
 read their signing certificates. It never asks to see every installed app.
@@ -235,21 +310,27 @@ read their signing certificates. It never asks to see every installed app.
 
 On a fill request, Kotlin flattens the form into plain data: each fillable
 field's autofill id, autofill hints, input type and HTML attributes, plus
-the page's domain and the app's package. Rust decides which fields hold
-the username, the password and a one-time code, trying hints first, then
-the input type, then the HTML attributes. A form with none of them gets no
-answer, and the system shows nothing.
+the page's scheme and domain and the app's package. Rust decides which
+fields hold the username, the password and a one-time code, trying hints
+first, then the input type, then the HTML attributes. A form with none of
+them gets no answer, and the system shows nothing.
 
 **Which entries match** depends on the caller:
 
-- **A listed browser**: the entries whose URLs match the page's domain, by
-  the browser extension's rules (0.5.0).
+- **A listed browser**: the entries [`browser.md`](./browser.md) § 4.3's
+  rule matches to the page's scheme and host. Android reports no port, so
+  an entry URL that names one matches no page here; `Search kpa` finds it.
 - **Any other app**: the entries that name its package, through an
-  `androidapp://<package>` URL, the form Keepass2Android writes, or an
-  `AndroidApp` or `AndroidApp_<n>` field, the form KeePassDX writes.
+  `androidapp://<package>` URL among the entry's URLs (`URL` and the
+  `KP2A_URL` fields, [`browser.md`](./browser.md) § 4.2), the form
+  Keepass2Android writes, or an `AndroidApp` or `AndroidApp_<n>` field, the
+  form KeePassDX writes. The browser extension ignores both.
 
-Every database serves logins, as every database serves `copy` on the
-desktop. Only passkeys need a database to opt in.
+Which entries are offered, and in what order, is
+[`browser.md`](./browser.md) §§ 4.4 and 4.5's: from a database that serves
+logins (on unless its settings turn it off), not in the recycle bin, not
+hidden from browsers (`BrowserHideEntry`), and with a username, a password
+or a TOTP seed. Only passkeys need a database to opt in.
 
 **What the response holds.** Each matching entry is one suggestion, in the
 system's dropdown and among the keyboard's inline suggestions. It shows
@@ -260,9 +341,15 @@ at once and shows nothing. So the password, and a TOTP code made at that
 moment, reach the system only for the entry the user picked.
 
 After the matches come one `Unlock <database>` suggestion per locked
-database, and last, `Search kpa`, which opens the request screen on every
-entry of the unlocked databases. The entry the user picks there fills the
-form.
+database that serves logins, and last, `Search kpa`, which opens the
+request screen on every entry of the unlocked databases that serve logins.
+The entry the user picks there fills the form, skipping the match rule and
+nothing else, as a pick from the popup's search does on the desktop
+([`browser.md`](./browser.md) § 5.5).
+
+A fill is logged as on the desktop ([`browser.md`](./browser.md) § 5.7):
+the fields, the entry's title and the database, never the page or the app,
+which would put the entry's URL in the log.
 
 The fill service never asks to save a login (§ 9).
 
@@ -276,14 +363,18 @@ screen, and the user's pick starts the second.
 - **A passkey**: the request's JSON names the site's id and may list the
   credential ids the site accepts. A caller that isn't a listed browser
   gets nothing. A listed browser's origin is checked against the site's id
-  by the rules the desktop uses ([`passkeys.md`](./passkeys.md) § 6.3).
-  The candidates and the locked databases on offer are those of
-  [`passkeys.md`](./passkeys.md) § 5.2, steps 3 and 4: one entry per
-  candidate account, named by the account and its database, and one
-  `Unlock <database>` action per locked database whose cache of hashes has
-  the site.
+  by [`passkeys.md`](./passkeys.md) § 6.4's rules, and one that fails gets
+  nothing. The candidates and the locked databases on offer are
+  [`passkeys.md`](./passkeys.md) § 5.2's, from the code § 3.4 moves into
+  `passkeys`: one entry per candidate account, at most 20, named by the
+  account and its database, and one `Unlock <database>` action per locked
+  database whose cache of hashes has the site.
 - **A password**: the entries that match the caller by § 6.2's rules, and
-  one `Unlock <database>` action per locked database.
+  one `Unlock <database>` action per locked database that serves logins.
+
+A request kpa has nothing for gets an empty answer, and the system's sheet
+lists the phone's other providers alone. As on the desktop, a site kpa
+holds no passkey for sees no kpa.
 
 **Second phase.** The pick opens the request screen with what was picked.
 It reads the request again, checks the caller and the origin again, and
@@ -292,16 +383,27 @@ checks that the database is still in the unlock the entry came from. Then:
 - **A passkey sign-in** runs the device check, then answers with the
   assertion the `passkeys` subsystem makes ([`passkeys.md`](./passkeys.md)
   § 5.4). A listed browser sends the hash of the client data it wrote, with
-  the page's origin in it, and kpa signs over that hash.
+  the page's origin in it, and kpa signs over that hash. On the desktop kpa
+  writes the client data; here the browser does, for every provider.
 - **A password** answers with the username and password, with no check.
 
 **The device check** is a `BiometricPrompt` that takes a strong biometric
-or the phone's screen lock. Every passkey sign-in asks it, after the pick,
-unless the same request's unlock has just asked (a quick unlock, or the
-master password). So the "user verified" flag rests on a check made for
-that sign-in, not only on the unlocked database as on the desktop. There is
-no `confirm` setting on Android. The pick in the system's sheet is the
-approval, and nothing can skip the check.
+or the phone's screen lock, the counterpart of a Mac's Touch ID approval
+([`portability.md`](./portability.md) § Seams, Prompts). Unlike a Mac's, it
+takes the screen lock in place of a biometric, which the system draws as it
+draws the biometric sheet, so a phone without a biometric still signs in.
+Every passkey sign-in asks it, after the pick, unless the same request's
+unlock has just asked (a quick unlock, or the master password). So the
+"user verified" flag rests on a check made for that sign-in, not only on
+the unlocked database as on the desktop.
+
+There is no `confirm` setting on Android, and no `autofill` one. The pick
+in the system's sheet is the approval, and nothing can skip the check. A
+page that waits for a passkey gets kpa's accounts only where the system
+shows them, and nothing is signed until the user picks one, which is what
+the desktop's `autofill` guards. Nor is there a `Use another
+authenticator`: the system's sheet lists the phone's other providers
+beside kpa.
 
 **Apps get no passkeys.** A passkey request from an app that isn't a listed
 browser gets nothing from kpa, and the phone's other providers answer it.
@@ -332,7 +434,7 @@ phone. Nothing in kpa opens a screen by itself (G-12).
   and no permission to see every installed app.
 - **Backups.** Backup is off, and the data extraction rules exclude
   everything: the settings, the quick-unlock ciphertext and the cache of
-  hashes.
+  hashes, which is in the app's no-backup directory.
 - **No network.** kpa has no network surface on Android either (ACT-2). It
   costs two things: apps get no passkeys (§ 6.3), and the list of browsers
   is updated only by updating kpa.
@@ -344,9 +446,12 @@ phone. Nothing in kpa opens a screen by itself (G-12).
 - **The library.** `cargo-ndk` builds `kpa-android` for `arm64-v8a`, and
   for `x86_64` for the emulator. Gradle packs the libraries, and the
   UniFFI bindings are generated during the build.
-- **The release.** CI builds the APK, signs it with kpa's release key, and
-  attaches it to the GitHub release that release-please makes, so the app's
-  version is kpa's. It is not in Google Play.
+- **CI.** A job builds the APK and runs the emulator tests (§ 11). Like
+  the other slow jobs, it runs only for a change to what it builds from.
+- **The release.** CI signs the APK with kpa's release key and attaches it
+  to the GitHub release, beside the Linux and macOS binaries and the
+  extension's packages, so the app's version is kpa's. It is not in Google
+  Play.
 - **The dev shell.** The flake's dev shell provides the SDK, the NDK and
   `cargo-ndk`, from nixpkgs' `androidenv`.
 
@@ -369,14 +474,16 @@ What this design claims and what it accepts, in the terms of
 start its screens are part of the platform, and trusted. The apps they ask
 for are not: a form, a request's JSON, and any origin or domain that isn't
 a listed browser's are untrusted data. So are the bytes of a document
-(ACT-3).
+(ACT-3). There is no socket (TB-1, TB-8, TB-9) and no page kpa writes
+into (TB-10): a request reaches kpa only through the system, and the
+system fills the form.
 
 **The actors on Android.** Other apps each run as their own uid, which is
-ACT-1's place. A listed browser is trusted for the origin it names, as the
-desktop browser is. The keyboard and accessibility services are trusted
-with the screen, as the compositor is (ASM-4). Someone holding the phone
-is ACT-7. Root, an unlocked bootloader and a compromised secure element
-are NG-2.
+ACT-1's place. A listed browser is trusted for the origin it names, as
+ASM-9 trusts the desktop browser with the tab's URL. The keyboard and
+accessibility services are trusted with the screen, as the compositor is
+(ASM-4). Someone holding the phone is ACT-7. Root, an unlocked bootloader
+and a compromised secure element are NG-2.
 
 **Claims**
 
@@ -384,21 +491,23 @@ are NG-2.
   create or save path.
 - **No network, and no way in but the system** (G-2). Only the system binds
   the services, and the request screen isn't exported.
-- **A secret leaves only for the user's pick** (G-3). A login's password,
-  and its TOTP code, go only into the answer for the entry picked. A
-  passkey's private key never leaves: only assertions do, for databases
-  that opt in, to listed browsers.
-- **What is persisted** (G-4): the settings, the cache of hashes
-  ([`passkeys.md`](./passkeys.md) § 4.3), and the quick-unlock ciphertext
-  (§ 5.2). None of it is in a backup.
+- **A secret leaves only for the user's pick** (G-3.7, G-3.8). A login's
+  username, password and TOTP code go only into the answer for the entry
+  picked, as a `fill`'s do. A passkey's private key never leaves: only
+  assertions do, for databases that opt in, to listed browsers.
+- **What is persisted** (G-4): the settings, the cache of hashes (as G-4.2
+  says of the desktop's), and the quick-unlock ciphertext (§ 5.2). None of
+  it is in a backup.
 - **Bounded exposure** (G-5, G-6): § 5.3.
 - **Freshness, file input and entry content** hold as on the desktop (G-8,
-  G-9, G-10).
+  G-9, G-10), with the document's metadata in place of `stat`.
 - **No screen where nobody can see it** (G-12): § 6.4.
-- **A passkey sign-in needs an unlocked database that opts in, the user's
-  pick, and the device check** (G-13).
-- **A web origin is a listed browser's word**, checked against the site's
-  id. Any other app's domain is ignored.
+- **A passkey signs only for the origin a listed browser reported, from an
+  unlocked database that opts in, after the user's pick and the device
+  check** (G-17). G-17.2's rules for the origin and the site's id hold,
+  but the browser writes the client data, not kpa. G-17.3's `confirm` and
+  G-17.5's `autofill` have no counterpart: every sign-in is picked and
+  checked.
 
 **Accepted**
 
@@ -408,6 +517,9 @@ are NG-2.
   picking it is the user's call.
 - **Whoever writes entries in a database can name any package** (ACT-4),
   and so add a suggestion to that app's forms.
+- **A listed browser writes the client data kpa signs.** One that names
+  another origin in it than the one it reported gets a signature for that
+  origin. kpa trusts it as ASM-9 trusts the desktop browser.
 - **The master password passes through the UI toolkit's strings**, which
   kpa can't zeroize (NG-4).
 - **A stopped process isn't zeroized by kpa**: its memory goes back to the
@@ -416,62 +528,74 @@ are NG-2.
   as the compositor sees the clipboard.
 - **The keyboard sees the master password typed**, and accessibility
   services see the screen and can tap it.
-- **Quick unlock trusts the phone's biometrics and secure hardware.**
-  Whoever passes the strong biometric unlocks the database, and a
-  compromised secure element gives up the master password.
+- **Quick unlock trusts the phone's biometrics and secure hardware**, as
+  ASM-11 trusts a Mac's device check. Whoever passes the strong biometric
+  within the period unlocks the database, and a compromised secure element
+  gives up the master password.
 - **No passkeys for apps** (§ 6.3).
 
 ## 11. Code
 
-`kpa-android` holds the Android front ends, the document source and the
-exported API. `kpa-core` gains the `Source` trait (§ 4.2) and an Android
-backend for `log`, which writes to logcat. That backend is picked at
-compile time, the way [`portability.md`](./portability.md) picks an OS's
-code.
+`kpa-core` holds what both apps serve from (§ 3.3, § 3.4). `kpa-android`
+holds the Android front ends, the document source and the exported API.
 
 ```
-kpa-android/
-  src/
-    lib.rs              the exported API: Core, its records, its callbacks
-    source.rs           the document source, over the Kotlin callback
-    callers.rs          the list of browsers, and checking a caller against it
-    fill/               the fill service's decisions: fields, matches, the response
-    credentials/        the credential service's: options, entries, answers
-android/
-  app/src/main/
-    AndroidManifest.xml
-    res/xml/            the autofill service and credential provider metadata
-    kotlin/.../
-      KpaApplication.kt   loads the library and creates the core
-      MainActivity.kt     the app
-      FillService.kt      AutofillService: the form in, a FillResponse out
-      CredentialService.kt  CredentialProviderService: the first phase
-      RequestActivity.kt  the request screen: the second phase, and fills
-      QuickUnlock.kt      Keystore and BiometricPrompt
-      Documents.kt        the Kotlin side of the document source
+Cargo.toml              the workspace
+kpa-core/src/
+  databases/            as now, reading through a Source (§ 4.2)
+  logins/               login matching (§ 3.4): to an origin, or to an app's package
+  passkeys/             as now, with the origin check, the candidates and the locked databases
+  otp.rs  host_name.rs  cache_file.rs  cancel.rs
+  clock/                linux.rs, macos.rs, android.rs
+  log/                  stderr on Linux and macOS, logcat on Android
+kpa/                    kpa serve, the CLI and kpa-browser-host: src/ and tests/ as now,
+                        less what moved to kpa-core
+kpa-android/src/
+  lib.rs                the exported API: Core, its records, its callbacks
+  source.rs             the document source, over the Kotlin callback
+  callers.rs            the list of browsers, and checking a caller against it
+  fill/                 the fill service's decisions: fields, matches, the response
+  credentials/          the credential service's: options, entries, answers
+android/app/src/main/
+  AndroidManifest.xml
+  res/xml/              the autofill service and credential provider metadata
+  kotlin/.../
+    KpaApplication.kt   loads the library and creates the core
+    MainActivity.kt     the app
+    FillService.kt      AutofillService: the form in, a FillResponse out
+    CredentialService.kt  CredentialProviderService: the first phase
+    RequestActivity.kt  the request screen: the second phase, and fills
+    QuickUnlock.kt      Keystore and BiometricPrompt
+    Documents.kt        the Kotlin side of the document source
+fuzz/                   its own package, as now
 ```
 
 `fill/` and `credentials/` are front ends, and don't use each other. What
-they share is in `callers.rs` and in `kpa-core`: the login matching and
-`passkeys`.
+they share is in `callers.rs` and in `kpa-core`: `logins` and `passkeys`.
 
 **Testing**
 
-- **`kpa-core`** as today, plus the document source's token rules against a
-  fake source.
+- **`kpa-core`** as now, plus the source's rules against a fake source: a
+  changed size, time or digest, a provider with no time, and one past the
+  deadline.
+- **`kpa`** as now: the browser front end's tests pin that the move of
+  matching and of the sign-in's parts changes nothing it answers.
 - **`kpa-android`'s decisions** on the host, with no device: forms as
   Kotlin flattens them, recorded from real apps and browsers; Credential
   Manager requests as JSON; the caller and origin rules; assertions checked
-  against the public key; and the races: a lock between the pick and the
-  answer, and a file that changes between two reads.
+  against the public key, with the throwaway keys of `passkeys::testing`;
+  and the races: a lock between the pick and the answer, and a file that
+  changes between two reads.
 - **On an emulator in CI**: instrumented tests with a test app that has a
   login form and one that calls Credential Manager. Debug builds accept a
   test list of browsers, so a sign-in can be tested end to end.
-- **Fuzzing**: flattened forms and request JSON.
+- **Fuzzing**: flattened forms and request JSON, as targets beside
+  `browser_request.rs`.
 
 ## Sources
 
 - [`AutofillService`](https://developer.android.com/reference/android/service/autofill/AutofillService)
+- [`ViewStructure.setWebDomain`](https://developer.android.com/reference/android/view/ViewStructure#setWebDomain(java.lang.String))
 - [`CredentialProviderService` (Jetpack)](https://developer.android.com/reference/androidx/credentials/provider/CredentialProviderService)
 - [Credential Manager calls from privileged apps](https://developer.android.com/identity/sign-in/privileged-apps)
 - [`KeyGenParameterSpec.Builder`](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder)
