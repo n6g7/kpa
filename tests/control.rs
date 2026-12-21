@@ -1969,6 +1969,103 @@ mod passkeys {
     }
 }
 
+/// `list`'s `icon` and the `icons` op (`docs/protocol.md` § Icons), against
+/// `common::icons_db()`.
+mod icons {
+    use serde_json::{Value, json};
+
+    use super::{InProcessDaemon, common, config_toml};
+
+    fn daemon() -> InProcessDaemon {
+        let config = config_toml(
+            &format!("printf %s {}", common::PASSWORD),
+            &common::icons_db().display().to_string(),
+        );
+        InProcessDaemon::start(&config)
+    }
+
+    fn entries(listed: &Value) -> &Vec<Value> {
+        listed["entries"].as_array().expect("entries")
+    }
+
+    /// The `icon` of the entry titled `title`, `Null` when it has none.
+    fn icon_of(listed: &Value, title: &str) -> Value {
+        entries(listed)
+            .iter()
+            .find(|e| e["title"] == title)
+            .unwrap_or_else(|| panic!("no entry {title:?} in {listed}"))["icon"]
+            .clone()
+    }
+
+    #[test]
+    fn list_names_standard_and_custom_icons_and_no_others() {
+        let daemon = daemon();
+        daemon.unlock("personal");
+
+        let listed = daemon.run(&["list", "personal"]);
+
+        assert_eq!(icon_of(&listed, "Plain"), Value::Null);
+        assert_eq!(icon_of(&listed, "Default key"), Value::Null);
+        assert_eq!(icon_of(&listed, "Standard"), json!({"standard": 5}));
+        // A custom icon the database lacks falls back to the entry's number.
+        assert_eq!(icon_of(&listed, "Dangling"), json!({"standard": 7}));
+        for refused in ["Svg", "Wide", "Heavy"] {
+            assert_eq!(icon_of(&listed, refused), Value::Null, "{refused}");
+        }
+        let custom = icon_of(&listed, "Custom");
+        assert_eq!(custom, icon_of(&listed, "Shared"));
+        assert!(custom["custom"].is_string(), "{custom}");
+        // A protected URL, or a protected title (which `list` leaves out),
+        // keeps the icon out.
+        assert_eq!(icon_of(&listed, "Hidden url"), Value::Null);
+        for entry in entries(&listed).iter().filter(|e| e["title"].is_null()) {
+            assert!(entry["icon"].is_null(), "{entry}");
+        }
+        let named = entries(&listed).iter().filter(|e| !e["icon"].is_null());
+        assert_eq!(named.count(), 4, "{listed}");
+    }
+
+    #[test]
+    fn icons_serves_the_named_custom_icon_once() {
+        let daemon = daemon();
+        daemon.unlock("personal");
+        let listed = daemon.run(&["list", "personal"]);
+        let id = icon_of(&listed, "Custom")["custom"].clone();
+
+        for args in [&["icons"][..], &["icons", "personal"][..]] {
+            let answer = daemon.run(args);
+
+            assert_eq!(answer["ok"], true, "{answer}");
+            assert_eq!(answer["v"], 3);
+            let icons = answer["icons"].as_array().expect("icons");
+            assert_eq!(icons.len(), 1, "{answer}");
+            assert_eq!(icons[0]["db"], "personal");
+            assert_eq!(icons[0]["id"], id);
+            assert_eq!(icons[0]["mime"], "image/png");
+            let data = icons[0]["data"].as_str().expect("data");
+            assert!(data.starts_with("iVBORw0KGgo"), "{data}");
+        }
+    }
+
+    #[test]
+    fn icons_fails_on_a_locked_or_unknown_database() {
+        let daemon = daemon();
+
+        let locked = daemon.run(&["icons", "personal"]);
+        assert_eq!(locked["ok"], false);
+        assert_eq!(locked["error"], "locked");
+        assert_eq!(locked["db"], "personal");
+
+        let unknown = daemon.run(&["icons", "nope"]);
+        assert_eq!(unknown["error"], "unknown_db");
+
+        // With no name, a locked database is skipped.
+        let all = daemon.run(&["icons"]);
+        assert_eq!(all["ok"], true);
+        assert_eq!(all["icons"], json!([]));
+    }
+}
+
 /// A client that passes a terminal with its `unlock` (`docs/headless.md`
 /// § 4): the daemon asks on it where it can't ask on screen. The test is the
 /// client, over the socket directly, and the user at the pty.

@@ -19,17 +19,18 @@ HOSTILE_DB="$OUT/fixture-hostile.kdbx"
 FIELDS_DB="$OUT/fixture-fields.kdbx"
 SSH_DB="$OUT/fixture-ssh.kdbx"
 PASSKEYS_DB="$OUT/fixture-passkeys.kdbx"
+ICONS_DB="$OUT/fixture-icons.kdbx"
 # The keys of the passkeys that sign in through the browser socket's tests, one
 # file each (`es256`, `eddsa`, `rs256`), which check a signature with them.
 PASSKEY_KEYS_DIR="$OUT/passkey-keys"
 
-if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
+if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$ICONS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
     exit 0
 fi
 
 # Some fixture is missing, so rebuild all of them: keepassxc-cli's db-create
 # refuses to overwrite an existing file, so a partial set can't be topped up.
-rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$PASSKEYS_DB"
+rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$PASSKEYS_DB" "$ICONS_DB"
 rm -rf "$PASSKEY_KEYS_DIR"
 
 # Password-only db with one group and one entry. keepassxc-cli's interactive
@@ -327,6 +328,99 @@ kp.move_entry(entry, recycle_bin)
 
 # An ordinary login, which is no passkey.
 entry = kp.add_entry(group, "Plain login", "ivan", "pw-plain", url="https://plain.example.com")
+
+kp.save()
+PYEOF
+
+# Icon fixtures (`src/icons/`): standard, default, custom (shared by two
+# entries), and entries whose custom icon must not be served (SVG, over 256
+# pixels, over 64 KiB, dangling), and entries whose protected title or URL
+# keeps their icon out. pykeepass has no custom-icon API, so the icons are
+# written into the XML directly.
+python3 - "$ICONS_DB" <<'PYEOF'
+import base64
+import struct
+import sys
+import uuid
+import zlib
+
+from lxml import etree
+from pykeepass import create_database
+
+path = sys.argv[1]
+
+
+def png(side, pad=0):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x10\x20\x30" * side for _ in range(side))
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+    return data + b"\x00" * pad
+
+
+kp = create_database(path, password="testpass123")
+group = kp.add_group(kp.root_group, "Web")
+icons = {}
+
+
+def custom(name, data):
+    icons[name] = (str(uuid.uuid4()), data)
+    return icons[name][0]
+
+
+def entry(title, icon_id=None, custom_icon=None, url=None):
+    e = kp.add_entry(group, title, "alice", "pw", url=url)
+    element = e._element
+    e.icon = str(icon_id if icon_id is not None else 0)
+    if custom_icon is not None:
+        sibling = etree.Element("CustomIconUUID")
+        sibling.text = base64.b64encode(uuid.UUID(custom_icon).bytes).decode()
+        element.find("IconID").addnext(sibling)
+    # `keepass` collects a run of <String> elements only when they are
+    # contiguous, so <AutoType> goes back to the end of the entry.
+    auto_type = element.find("AutoType")
+    if auto_type is not None:
+        element.remove(auto_type)
+        element.append(auto_type)
+    return e
+
+
+good = custom("good", png(16))
+entry("Plain")
+entry("Default key", icon_id=0)
+entry("Standard", icon_id=5)
+entry("Custom", icon_id=0, custom_icon=good)
+entry("Shared", icon_id=0, custom_icon=good)
+entry("Svg", custom_icon=custom("svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>'))
+entry("Wide", custom_icon=custom("wide", png(300)))
+entry("Heavy", custom_icon=custom("heavy", png(16, pad=70000)))
+entry("Dangling", icon_id=7, custom_icon=str(uuid.uuid4()))
+# A custom icon that no entry names.
+custom("unused", png(8))
+
+hidden_title = entry("Hidden title", icon_id=5, custom_icon=good)
+hidden_url = entry("Hidden url", icon_id=5, custom_icon=good, url="https://hidden.example.com")
+for e, key in ((hidden_title, "Title"), (hidden_url, "URL")):
+    for string in e._element.findall("String"):
+        if string.find("Key").text == key:
+            string.find("Value").set("Protected", "True")
+
+meta = kp.tree.getroot().find("Meta")
+holder = meta.find("CustomIcons")
+if holder is None:
+    holder = etree.SubElement(meta, "CustomIcons")
+for icon_id, data in icons.values():
+    icon = etree.SubElement(holder, "Icon")
+    etree.SubElement(icon, "UUID").text = base64.b64encode(uuid.UUID(icon_id).bytes).decode()
+    etree.SubElement(icon, "Data").text = base64.b64encode(data).decode()
 
 kp.save()
 PYEOF

@@ -35,9 +35,10 @@ are the dependency graph; there is no arrow between two front ends.
 | `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session`, `main_thread` (macOS) |
 | `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
+| `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, and the format, size and dimension checks on a custom image | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
-| `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
+| `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `clipboard`, `display_session`, `transport`, `config` |
 | `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `display_session`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `display_session`, `main_thread` (macOS) |
@@ -112,6 +113,7 @@ src/
   passkeys/      finding and signing with passkeys; the cache of hashes
   ssh/           what control and ssh_agent share about SSH: keys, approvals
   otp.rs         the code of the moment from an entry's seed
+  icons/         the icon an entry shows, and the checks on a custom image
   frontends/
     control/     kpa's own socket, its handlers, wire types (`proto/`) and the CLI's client
     browser/     the browser socket, the native messaging host (`host.rs`) and its manifests (`register.rs`)

@@ -139,6 +139,16 @@ pub fn passkeys_db() -> PathBuf {
     ensure_fixtures().join("fixture-passkeys.kdbx")
 }
 
+/// A database for `list`'s `icon` and `icons` (`tests/fixture.sh`): entries
+/// `"Plain"` (no icon), `"Default key"` (standard 0), `"Standard"` (5),
+/// `"Custom"` and `"Shared"` (one valid PNG), and `"Dangling"` (a custom icon
+/// the database lacks, over standard 7) are named; `"Svg"`, `"Wide"` (300 by
+/// 300) and `"Heavy"` (over 64 KiB) hold custom icons that fail the checks;
+/// `"Hidden title"` and `"Hidden url"` have a protected title or URL.
+pub fn icons_db() -> PathBuf {
+    ensure_fixtures().join("fixture-icons.kdbx")
+}
+
 /// A `Databases` holding the one fixture at `path`, named `"fixture"`,
 /// unlocked with the fixtures' password.
 pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {

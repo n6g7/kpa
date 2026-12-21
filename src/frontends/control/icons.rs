@@ -1,0 +1,181 @@
+//! Icons on the wire: the `icon` of each entry `list` answers, and the
+//! `icons` op, which serves the custom icons those name. What an entry's
+//! icon is, and whether it may be named or sent, is the
+//! [`icons`](crate::icons) subsystem's; this maps it to the wire.
+
+use std::collections::HashSet;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+
+use super::Api;
+use super::proto::{IconsReport, IconsRequest, ReadError, WireIcon, WireImage};
+use crate::databases::Entry;
+use crate::icons::{self, Icon};
+
+/// The `icon` `list` gives `entry`.
+pub(super) fn wire_icon(entry: &Entry<'_>) -> Option<WireIcon> {
+    match icons::of(entry)? {
+        Icon::Standard(number) => Some(WireIcon::Standard(number)),
+        Icon::Custom(custom) => Some(WireIcon::Custom(custom.id())),
+    }
+}
+
+impl Api {
+    /// Each custom icon the entries `list` would give name, once per
+    /// database, in the order the entries come. Like `list` it counts as
+    /// activity for each database it reads.
+    pub(super) fn icons(&self, request: &IconsRequest) -> Result<IconsReport, ReadError> {
+        let mut report = IconsReport::default();
+        self.read_covered(request.db.as_deref(), |name, open| {
+            let mut seen = HashSet::new();
+            for entry in open.entries() {
+                let Some(Icon::Custom(custom)) = icons::of(&entry) else {
+                    continue;
+                };
+                if seen.insert(custom.id()) {
+                    report.icons.push(WireImage {
+                        db: name.to_string(),
+                        id: custom.id(),
+                        mime: custom.mime().to_string(),
+                        data: BASE64.encode(custom.bytes()),
+                    });
+                }
+            }
+            open.touch();
+        })?;
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::databases::testing::TestEntry;
+    use crate::frontends::control::proto::ListRequest;
+    use crate::frontends::control::testing::{Fixture, fixture};
+
+    /// A PNG header of `side` by `side` pixels, and nothing else.
+    fn png(side: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend_from_slice(&side.to_be_bytes());
+        bytes.extend_from_slice(&side.to_be_bytes());
+        bytes
+    }
+
+    fn request(db: Option<&str>) -> IconsRequest {
+        IconsRequest {
+            db: db.map(str::to_string),
+        }
+    }
+
+    fn listed(fx: &Fixture, db: &str) -> Vec<Option<WireIcon>> {
+        let list = ListRequest {
+            db: Some(db.to_string()),
+        };
+        fx.api
+            .list(&list)
+            .expect("lists")
+            .iter()
+            .map(|entry| entry.icon)
+            .collect()
+    }
+
+    #[test]
+    fn list_gives_standard_and_custom_icons_and_leaves_out_the_rest() {
+        let fx = fixture();
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                TestEntry::new("none"),
+                TestEntry::new("default").standard_icon(0),
+                TestEntry::new("standard").standard_icon(5),
+                TestEntry::new("custom").custom_icon(png(16)),
+                TestEntry::new("svg").custom_icon("<svg/>"),
+                TestEntry::new("big").custom_icon(png(257)),
+                TestEntry::new("")
+                    .protected_field("Title", "hidden")
+                    .standard_icon(5),
+                TestEntry::new("site")
+                    .protected_field("URL", "https://hidden.test")
+                    .custom_icon(png(16)),
+            ],
+        );
+
+        let icons = listed(&fx, "personal");
+
+        assert_eq!(icons[..3], [None, None, Some(WireIcon::Standard(5))]);
+        assert!(matches!(icons[3], Some(WireIcon::Custom(_))));
+        assert_eq!(icons[4..], [None, None, None, None]);
+    }
+
+    #[test]
+    fn icons_serves_each_custom_icon_the_entries_name() {
+        let fx = fixture();
+        fx.databases.install_for_test(
+            "personal",
+            vec![
+                TestEntry::new("a").custom_icon(png(16)),
+                TestEntry::new("b").custom_icon(png(32)),
+                TestEntry::new("standard").standard_icon(5),
+                TestEntry::new("svg").custom_icon("<svg/>"),
+                TestEntry::new("")
+                    .protected_field("Title", "hidden")
+                    .custom_icon(png(64)),
+            ],
+        );
+        fx.databases
+            .install_for_test("work", vec![TestEntry::new("c").custom_icon(png(8))]);
+
+        let all = fx.api.icons(&request(None)).expect("icons");
+        let one = fx.api.icons(&request(Some("work"))).expect("icons");
+
+        let shown: Vec<_> = all
+            .icons
+            .iter()
+            .map(|image| (image.db.as_str(), image.mime.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("personal", "image/png"),
+                ("personal", "image/png"),
+                ("work", "image/png")
+            ]
+        );
+        assert_eq!(BASE64.decode(&all.icons[0].data).expect("base64"), png(16));
+        assert_eq!(one.icons, all.icons[2..]);
+        // What `list` names is what `icons` serves.
+        let named: Vec<_> = listed(&fx, "personal")
+            .into_iter()
+            .flatten()
+            .filter_map(|icon| match icon {
+                WireIcon::Custom(id) => Some(id),
+                WireIcon::Standard(_) => None,
+            })
+            .collect();
+        assert_eq!(named, [all.icons[0].id, all.icons[1].id]);
+    }
+
+    #[test]
+    fn icons_fails_as_list_does() {
+        let fx = fixture();
+        fx.databases
+            .install_for_test("personal", vec![TestEntry::new("a").custom_icon(png(16))]);
+
+        assert_eq!(
+            fx.api.icons(&request(Some("work"))),
+            Err(ReadError::Locked {
+                db: "work".to_string()
+            })
+        );
+        assert_eq!(
+            fx.api.icons(&request(Some("nope"))),
+            Err(ReadError::UnknownDb {
+                db: "nope".to_string()
+            })
+        );
+        // Without a name, the locked database is skipped.
+        assert_eq!(fx.api.icons(&request(None)).expect("icons").icons.len(), 1);
+    }
+}

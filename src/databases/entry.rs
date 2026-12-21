@@ -15,7 +15,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use keepass::Database;
 use keepass::db::{
-    AttachmentRef, CustomDataItem, CustomDataValue, EntryId, EntryRef, GroupId, GroupRef,
+    AttachmentRef, CustomDataItem, CustomDataValue, CustomIconRef, EntryId, EntryRef, GroupId,
+    GroupRef,
 };
 use uuid::Uuid;
 
@@ -48,6 +49,28 @@ pub struct Field<'a> {
     /// Whether the user marked the field protected in their KeePass client.
     /// What that is worth is for the front end to decide.
     pub protected: bool,
+}
+
+/// The icon an entry is stored with.
+pub enum StoredIcon<'a> {
+    /// One of KeePass's own, by its number (0 is the default key).
+    Standard(usize),
+    /// An image the database holds.
+    Custom(StoredImage<'a>),
+}
+
+/// A custom icon of the database: whatever bytes it was given, which may be
+/// no image at all.
+pub struct StoredImage<'a>(CustomIconRef<'a>);
+
+impl StoredImage<'_> {
+    pub fn id(&self) -> Uuid {
+        self.0.id().uuid()
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0.data
+    }
 }
 
 /// An attachment of an entry, which only derives: nothing in kpa needs one
@@ -108,6 +131,19 @@ impl<'a> Entry<'a> {
             group = above.parent().map(|parent| parent.id());
         }
         false
+    }
+
+    /// The icon the entry is stored with. A custom icon the database lacks is
+    /// read as the entry's standard icon when `keepass` loads the file, so
+    /// one named here is always held.
+    pub fn icon(&self) -> Option<StoredIcon<'a>> {
+        match self.entry.icon()? {
+            keepass::db::Icon::BuiltIn(number) => Some(StoredIcon::Standard(*number)),
+            keepass::db::Icon::Custom(id) => self
+                .db
+                .custom_icon(*id)
+                .map(|icon| StoredIcon::Custom(StoredImage(icon))),
+        }
     }
 
     /// The entry's string fields that have a value, in no particular order.

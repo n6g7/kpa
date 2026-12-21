@@ -109,7 +109,7 @@ graph LR
 | --- | ------------------------------------------------------------------------------- | ----------- |
 | A-1 | Credentials: master password, keyfile contents, anything password-equivalent (e.g. derived keys) | Highest |
 | A-2 | Secret entry content. Every field value except an unprotected title, username or URL (and a passkey's unprotected site id and account name, A-3): passwords, Notes, custom fields, TOTP seeds and the codes made from them, and any field whose value carries `Protected="True"` or `ProtectInMemory="True"` (KeePass clients honour both). Every attachment, the SSH private keys the agent signs with among them. A passkey's private key, credential id and user handle. Old versions of entries. What a request carries is not A-2, even where it equals one of these, such as a credential id on a passkey request's allow list (§ 9) | High |
-| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. kpa's config `name` labels are not A-3 | Medium |
+| A-3 | Entry metadata: titles, usernames, URLs, groups, custom field *names* (`list`'s `fields` array — never a custom field's *value*, which is A-2 like any other field value), attachment names, and the database's own name and description stored in the `.kdbx`. A passkey's site id and account name, which `passkeys` lists and a prompt names. They are custom field values, so A-2 by the rule above, but they name a site and an account as a URL and a username do, so kpa treats them the same and leaves out one the user marked protected. The exception is a sign-in's prompts and log line, which name the request's site, the page's host and not the entry's field, whether or not the passkey's site id is protected. An entry's icon, which `list` names and `icons` serves: it is metadata like a title, and a favicon names its site. kpa's config `name` labels are not A-3 | Medium |
 | A-4 | Integrity of the `.kdbx` and keyfile on disk, and of their directories          | High        |
 | A-5 | The user's clipboard contents that kpa didn't put there                         | Low         |
 | A-6 | Signing capability: a signature the user didn't intend. It authenticates as the user elsewhere (an SSH signature, or a passkey assertion for a site), or signs commits and files | High |
@@ -300,7 +300,7 @@ for a channel and G-4 for anything persistent:
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
 | A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3). A passkey's credential id and user handle also reach the extension, in the assertion of a sign-in (G-3.8), and from it the page that asked (G-16.5) |
 | A-2 TOTP seeds, attachments, SSH private keys, passkey private keys, old versions of entries | Nothing outside the process |
-| A-3 | The answers to `list`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
+| A-3 | The answers to `list`, `icons`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
 | A-6 | Signatures on the agent socket, under G-13 and G-14, and passkey assertions on the browser socket, under G-17 |
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
@@ -347,6 +347,14 @@ for a channel and G-4 for anything persistent:
      or a protected Notes' *name* still appears there — a name alone
      carries none of A-2, the same way a title's existence isn't A-2
      either.
+     An entry's icon is A-3, and it follows the title and URL: an entry
+     whose title or URL is protected has no `icon` in `list` and its custom
+     icon is not served by `icons`, since a favicon would name the hidden
+     site. Entries can be written by other people, so a custom icon is named
+     and sent only if it is a PNG, JPEG or GIF by its magic bytes, at most
+     64 KiB and 256 by 256 pixels (`src/icons/`): SVG, which is markup, and
+     anything else never reaches a client. The checks read headers and bound
+     their own walk, and nothing is decoded.
   5. A TOTP seed never leaves the process: what `copy` offers and `fill`
      answers for `totp` is the code of the moment. "TOTP seed" means the entry's `otp` field or one
      of its `TimeOtp-Secret`, `-Hex`, `-Base32` and `-Base64` fields (KeePass

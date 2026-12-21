@@ -1,4 +1,4 @@
-//! What `list`, `ssh_keys` and `passkeys` fail with. They read what the
+//! What `list`, `ssh_keys`, `passkeys` and `icons` fail with. They read what the
 //! unlocked databases hold in memory, so they can only fail on *which*
 //! database was asked for, never on reading one.
 
