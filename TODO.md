@@ -15,11 +15,11 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Move what the Android front ends share with the browser's below the front ends: login matching as a `logins` subsystem, and the passkey origin check, candidates and locked databases into `passkeys`
 - [ ] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
 - [ ] `databases` reads through a `Source`, with the file source beside it
-- [ ] Split the crate into a workspace: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`
+- [ ] Split the crate into a workspace under `crates/`: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`, and release-please, the Nix package and CI reading the workspace
 - [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app
 - [ ] The app: databases and their documents, unlock, lock, quick unlock
 - [ ] The fill service
-- [ ] The credential service: passwords, then passkeys
+- [ ] The credential service: passwords, then passkeys for listed browsers, then for the apps an entry names
 - [ ] CI: emulator tests, and a signed APK on each release
 - [ ] Security audit of the Android surface, and the threat model covering it (`docs/android.md` § 10)
 - [ ] Fold docs/android.md into the existing docs, per OS
