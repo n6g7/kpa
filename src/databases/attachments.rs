@@ -235,6 +235,7 @@ mod tests {
 
     use super::*;
     use crate::databases::file::{self, FileError, FileKind};
+    use crate::databases::file_source::FileSource;
 
     const PASSWORD: &str = "pw";
 
@@ -675,7 +676,7 @@ mod tests {
         let path = dir.path().join("database.kdbx");
         std::fs::write(&path, file).expect("write the file");
         let password = Zeroizing::new(PASSWORD.to_string());
-        let (db, _stamp) = file::open(&path, Some(&password), None)?;
+        let (db, _stamp) = file::open(&FileSource::new(path), Some(&password), None)?;
         Ok(pool_of(&db).iter().map(|(_, size)| size).sum())
     }
 

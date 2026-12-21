@@ -3,9 +3,9 @@
 //! the clipboard or the display session.
 //!
 //! - An unlocked database is read through an [`Open`] guard, which holds the
-//!   core's lock and runs the freshness guard first. The guard's `stat` runs
-//!   without that lock, under a deadline: a file that doesn't answer reads as
-//!   changed.
+//!   core's lock and runs the freshness guard first. The guard's look at the
+//!   database's [`Source`] runs without that lock, under a deadline: a source
+//!   that doesn't answer reads as changed.
 //! - Unlocking is [`Databases::begin_unlock`], whatever the front end does to
 //!   get a password, then [`Unlocking::finish`].
 //! - Every lock replaces the database's cancel source, which cancels the
@@ -21,10 +21,12 @@ mod attachments;
 mod decrypted;
 mod entry;
 mod file;
+mod file_source;
 mod freshness;
 mod kdf;
 mod observer;
 mod secret;
+mod source;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
@@ -43,6 +45,8 @@ use crate::lock_cause::LockCause;
 use crate::log;
 use decrypted::Decrypted;
 use file::Stamp;
+use file_source::FileSource;
+use source::Source;
 
 pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
@@ -125,6 +129,9 @@ pub use kdf::KdfCeiling;
 /// built once, shared as an `Arc`.
 pub struct Databases {
     configs: Vec<DatabaseConfig>,
+    /// What each config's database and keyfile are read through, in config
+    /// order.
+    sources: Vec<Sources>,
     idle_timeout: Duration,
     /// One slot per config, in config order.
     slots: Mutex<Vec<Slot>>,
@@ -135,6 +142,25 @@ pub struct Databases {
     /// How many freshness checks have run, for tests that count them.
     #[cfg(test)]
     freshness_checks: std::sync::atomic::AtomicUsize,
+}
+
+/// Where one database, and its keyfile, are read from.
+struct Sources {
+    database: Arc<dyn Source>,
+    keyfile: Option<Arc<dyn Source>>,
+}
+
+impl Sources {
+    /// The files `config` names.
+    fn of_files(config: &DatabaseConfig) -> Sources {
+        Sources {
+            database: Arc::new(FileSource::new(config.path.clone())),
+            keyfile: config
+                .keyfile
+                .clone()
+                .map(|path| Arc::new(FileSource::new(path)) as Arc<dyn Source>),
+        }
+    }
 }
 
 struct Slot {
@@ -151,7 +177,7 @@ struct Slot {
 /// What an unlocked database holds.
 struct Loaded {
     db: Decrypted,
-    /// The file's stamp when `db` was read.
+    /// The database's stamp when `db` was read.
     stamp: Stamp,
     /// Where this database's idle timer runs from, on a clock that counts
     /// the machine's sleep.
@@ -203,6 +229,7 @@ impl Databases {
             })
             .collect();
         Databases {
+            sources: configs.iter().map(Sources::of_files).collect(),
             configs,
             idle_timeout,
             slots: Mutex::new(slots),
