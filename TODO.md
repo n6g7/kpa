@@ -18,6 +18,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] The menu bar icon on macOS
 - [ ] SSH and Nix wiring on macOS: ssh_config, SSH_AUTH_SOCK for shells and apps, the hardened runtime
 - [ ] Security audit of the macOS surface, and the threat model for both OSes
+- [ ] Release binaries for macOS on Apple silicon
 - [ ] Fold docs/macos.md into the existing docs, per OS
 
 ### 0.8.0: Android

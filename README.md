@@ -28,6 +28,18 @@ just never trigger a lock, silently.
 
 ## Install
 
+Each release also carries `kpa-<version>-<target>.tar.gz` with `kpa` and
+`kpa-browser-host`, for Linux (`x86_64` and `aarch64`, static musl) and for
+macOS on Apple silicon (`aarch64-apple-darwin`; Intel Macs aren't
+supported). The macOS binaries are signed ad hoc and not notarized, so a
+browser-downloaded archive is quarantined: clear that before running them.
+
+```sh
+tar -xzf kpa-<version>-aarch64-apple-darwin.tar.gz
+xattr -dr com.apple.quarantine kpa-<version>-aarch64-apple-darwin
+./kpa-<version>-aarch64-apple-darwin/kpa version
+```
+
 The flake exposes a package (`nix build`, or `nix profile install
 github:n6g7/kpa`) and a home-manager module:
 
