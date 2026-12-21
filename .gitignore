@@ -17,3 +17,5 @@
 # Security audit reports (the security-audit skill). Kept out of the public
 # repo while they describe unfixed findings.
 /docs/audits/
+/result
+/result-*
