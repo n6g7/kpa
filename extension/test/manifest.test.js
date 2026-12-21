@@ -26,7 +26,10 @@ test('the shared manifest grants no host at install, and the badge waits for the
   assert.deepEqual(shared.options_ui, { page: 'options.html', open_in_tab: true });
   assert.equal(shared.web_accessible_resources, undefined);
   assert.equal(shared.externally_connectable, undefined);
-  assert.equal(shared.commands._execute_action.suggested_key.default, 'Alt+K');
+  assert.deepEqual(shared.commands._execute_action.suggested_key, {
+    default: 'Alt+Shift+K',
+    mac: 'Command+Shift+K',
+  });
 });
 
 test('the settings page is the one the manifest names, and loads its script', () => {
