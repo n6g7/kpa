@@ -86,7 +86,8 @@ jobs:
   # kpa-<version>-<target>.tar.gz, where <target> is the Rust target triple
   # (x86_64-unknown-linux-musl). Each platform builds natively on its own
   # runner, so a platform is a line in the matrix and its target's standard
-  # library in the flake's `binaries` shell.
+  # library in the flake's `binaries` shell. The macOS archive is for Apple
+  # silicon only; its binaries are signed ad hoc and not notarized (README).
   binaries:
     needs: changes
     if: needs.changes.outputs.binaries == 'true'
@@ -97,6 +98,8 @@ jobs:
             runner: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     permissions:
       # Attaching the archive to the release.
@@ -118,6 +121,31 @@ jobs:
 
       - name: Build
         run: nix develop .#binaries -c cargo build --release --locked --target ${{ matrix.target }}
+
+      # The dev shell's linker points the binaries at its own libiconv, which
+      # the hardened runtime refuses to load (another signer) and which a Mac
+      # without Nix lacks: they are pointed at the system's copy, then signed
+      # ad hoc with the hardened runtime, as the Nix package's are. Anything
+      # left that isn't a system library fails the build.
+      - name: Link the system libraries and sign (macOS)
+        if: runner.os == 'macOS'
+        env:
+          DIR: target/${{ matrix.target }}/release
+        run: |
+          for binary in "$DIR/kpa" "$DIR/kpa-browser-host"; do
+            otool -L "$binary" | awk '/^\t\/nix\/store\// { print $1 }' | while read -r lib; do
+              install_name_tool -change "$lib" "/usr/lib/$(basename "$lib")" "$binary"
+            done
+          done
+          sh build_support/codesign-adhoc.sh "$DIR/kpa" "$DIR/kpa-browser-host"
+          for binary in "$DIR/kpa" "$DIR/kpa-browser-host"; do
+            codesign --verify --strict "$binary"
+            codesign -dv "$binary" 2>&1 | grep -E 'flags=.*runtime'
+            if otool -L "$binary" | tail -n +2 | grep -Ev '^\s/(usr/lib|System)/'; then
+              echo "::error::$binary links a library outside /usr/lib and /System"
+              exit 1
+            fi
+          done
 
       # Run outside the dev shell, with an empty environment: a binary that
       # needs a library the runner lacks (musl's loader, for one) fails here.
@@ -150,9 +178,24 @@ jobs:
           mkdir -p "dist/$NAME"
           cp "target/$TARGET/release/kpa" "target/$TARGET/release/kpa-browser-host" \
             LICENSE README.md "dist/$NAME/"
-          tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # bsdtar: no extended attributes, and root's ids.
+            COPYFILE_DISABLE=1 tar -C dist --uid 0 --gid 0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
+          else
+            tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
+          fi
           tar -tvzf "dist/$NAME.tar.gz"
           echo "archive=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT"
+
+      # A pull request's or manual run's archives are kept for a few days, to
+      # try by hand.
+      - name: Keep the archive
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: kpa-${{ matrix.target }}
+          path: ${{ steps.pack.outputs.archive }}
+          retention-days: 7
 
       - name: Attach the archive to the release
         if: env.TAG != ''

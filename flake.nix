@@ -156,15 +156,20 @@
         # rustc nixpkgs packages, the version every other build uses, with
         # the standard library of each target a release ships a binary for.
         # The Linux targets are musl's, so that the binaries link statically
-        # and run on any distribution. A target added to the job's matrix is
+        # and run on any distribution; the macOS one is Apple silicon's. A
+        # target added to the job's matrix is
         # added here.
         devShells.binaries = pkgs.mkShell {
           packages = [
             (rustBin.stable.${pkgs.rustc.version}.minimal.override {
-              targets = [
-                "x86_64-unknown-linux-musl"
-                "aarch64-unknown-linux-musl"
-              ];
+              targets =
+                if pkgs.stdenv.hostPlatform.isDarwin then
+                  [ "aarch64-apple-darwin" ]
+                else
+                  [
+                    "x86_64-unknown-linux-musl"
+                    "aarch64-unknown-linux-musl"
+                  ];
             })
           ];
         };
