@@ -61,6 +61,7 @@ let
       ../extension/test/e2e
       ../extension/test/witness.js
       ../extension/test/find/chromium.js
+      ../extension/test/find/wait.js
       ../extension/test/find/firefox.js
     ];
   };
