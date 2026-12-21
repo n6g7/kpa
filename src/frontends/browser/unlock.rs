@@ -138,7 +138,7 @@ fn unlock_failed(name: &str, err: VaultError) -> Error {
             db,
             detail: Some(refused.to_string()),
         },
-        VaultError::NotFound(_) | VaultError::KeyfileNotFound(_) => Error::UnlockFailed {
+        VaultError::NotFound(_) => Error::UnlockFailed {
             db,
             detail: Some("the database file or its keyfile was not found".to_string()),
         },

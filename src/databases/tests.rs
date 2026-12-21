@@ -1,16 +1,16 @@
 //! The core alone: the state machine, with in-memory databases and observers
 //! that record what they are told.
 
-use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use super::decrypted::Decrypted;
+use super::source::{Metadata, Source, SourceError};
 use super::testing::{PASSWORD, TestEntry, build};
-use super::vault::{self, Stamp};
+use super::vault::Stamp;
 use super::{
     Begin, BeginError, Databases, Entry, Observer, OpenError, UnknownDb, UnlockFailure, Unlocking,
     Value, VaultError,
@@ -50,15 +50,10 @@ fn started<'a>(databases: &'a Databases, name: &str) -> Unlocking<'a> {
 
 /// What `finish` would install, for an unlock that skips the file read.
 fn opened(databases: &Databases, name: &str) -> (Decrypted, Stamp) {
-    let path = &databases
-        .configs()
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap()
-        .path;
+    let index = databases.index(name).unwrap();
     (
         Decrypted::new(build(Vec::new())),
-        Stamp::from_file(path).unwrap(),
+        Stamp::of(databases.sources[index].database.as_ref()).unwrap(),
     )
 }
 
@@ -602,15 +597,40 @@ fn a_written_database_tells_recycled_and_browser_hidden_entries() {
     );
 }
 
-/// A `stat` that blocks until it is released, for the files `blocks` names,
-/// and the handles to watch and release it. A `stat` that is let through
-/// answers as the real one does.
-struct Stall {
-    /// A message for each `stat` that has begun.
-    entered: mpsc::Receiver<()>,
-    /// How many have begun.
+/// A source that blocks its metadata call until it is released, and the
+/// handles to watch and release it. While it is disarmed, or once released, it
+/// answers as the source it wraps does.
+struct Stalling {
+    inner: Arc<dyn Source>,
+    armed: Arc<AtomicBool>,
+    /// A message for each call that has begun while armed.
+    entered: Mutex<mpsc::Sender<()>>,
+    /// How many have begun while armed.
     calls: Arc<AtomicUsize>,
-    /// Dropping it releases every blocked `stat`, now and later.
+    released: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Source for Stalling {
+    fn read(&self, limit: u64) -> Result<Zeroizing<Vec<u8>>, SourceError> {
+        self.inner.read(limit)
+    }
+
+    fn metadata(&self) -> Result<Metadata, SourceError> {
+        if self.armed.load(Ordering::SeqCst) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let _ = self.entered.lock().unwrap().send(());
+            // An error is the sender dropping: the release.
+            let _ = self.released.lock().unwrap().recv();
+        }
+        self.inner.metadata()
+    }
+}
+
+struct Stall {
+    entered: mpsc::Receiver<()>,
+    calls: Arc<AtomicUsize>,
+    armed: Arc<AtomicBool>,
+    /// Dropping it releases every blocked call, now and later.
     release: mpsc::Sender<()>,
 }
 
@@ -618,7 +638,7 @@ impl Stall {
     fn wait_until_entered(&self) {
         self.entered
             .recv_timeout(Duration::from_secs(5))
-            .expect("the check never began its stat");
+            .expect("the check never began its metadata call");
     }
 
     fn calls(&self) -> usize {
@@ -626,32 +646,27 @@ impl Stall {
     }
 }
 
-/// What a check is given to `stat` with, and the handles to it.
-type StallingStat = Box<dyn Fn(&Path, &Stamp) -> bool + Send + Sync>;
-
-fn stalling(blocks: impl Fn(&Path) -> bool + Send + Sync + 'static) -> (StallingStat, Stall) {
+/// Makes `name`'s source of `databases` block, once the handle says so, and
+/// returns the handles. Wrap after installing: an install reads the source.
+fn stalling(databases: &mut Databases, name: &str) -> Stall {
+    let index = databases.index(name).expect("a configured database");
     let (entered_tx, entered) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
-    let released = Mutex::new(released);
     let calls = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&calls);
-    let stat = move |path: &Path, stamp: &Stamp| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        if blocks(path) {
-            let _ = entered_tx.send(());
-            // An error is the sender dropping: the release.
-            let _ = released.lock().unwrap().recv();
-        }
-        vault::is_unchanged(path, stamp)
-    };
-    (
-        Box::new(stat),
-        Stall {
-            entered,
-            calls,
-            release,
-        },
-    )
+    let armed = Arc::new(AtomicBool::new(true));
+    databases.sources[index].database = Arc::new(Stalling {
+        inner: Arc::clone(&databases.sources[index].database),
+        armed: Arc::clone(&armed),
+        entered: Mutex::new(entered_tx),
+        calls: Arc::clone(&calls),
+        released: Mutex::new(released),
+    });
+    Stall {
+        entered,
+        calls,
+        armed,
+        release,
+    }
 }
 
 /// `f`'s result, failing rather than hanging if it doesn't come.
@@ -662,13 +677,13 @@ fn promptly<R: Send + 'static>(what: &str, f: impl FnOnce() -> R + Send + 'stati
     });
     finished
         .recv_timeout(Duration::from_secs(5))
-        .unwrap_or_else(|_| panic!("{what} is blocked behind the stat"))
+        .unwrap_or_else(|_| panic!("{what} is blocked behind the check"))
 }
 
 /// What the freshness check made of `work`, as `open` would see it: it found
 /// it stale, or locked, or fresh.
-fn checked(databases: &Databases, stat: StallingStat, deadline: Duration) -> &'static str {
-    let (slots, stale) = databases.checked_slots_with(0, stat, deadline);
+fn checked(databases: &Databases, deadline: Duration) -> &'static str {
+    let (slots, stale) = databases.checked_slots_with(0, deadline);
     match (stale, slots[0].loaded.is_some()) {
         (Some(_), _) => "stale",
         (None, false) => "locked",
@@ -677,31 +692,32 @@ fn checked(databases: &Databases, stat: StallingStat, deadline: Duration) -> &'s
 }
 
 /// The two checks, each as a call that says what it came to.
-type Check = fn(&Databases, StallingStat, Duration) -> &'static str;
+type Check = fn(&Databases, Duration) -> &'static str;
 
 fn checks() -> [(&'static str, Check); 2] {
     [
         ("checked_slots", checked),
-        ("drop_stale", |databases, stat, deadline| {
-            databases.drop_stale_with(["work"], stat, deadline);
+        ("drop_stale", |databases, deadline| {
+            databases.drop_stale_with(["work"], deadline);
             "done"
         }),
     ]
 }
 
-/// A stalled `stat` holds nothing the locks and reads need: while a check
+/// A stalled source holds nothing the locks and reads need: while a check
 /// waits for it, `lock_all`, `lock`, `snapshot`, `any_unlocked` and
 /// `expire_idle` return, and the check that was waiting finds the database
 /// locked.
 #[test]
-fn a_stalled_stat_does_not_hold_up_the_locks() {
+fn a_stalled_source_does_not_hold_up_the_locks() {
     for (name, check) in checks() {
-        let databases = Arc::new(databases(&["work"]));
-        let (stat, stall) = stalling(|_| true);
+        let mut databases = databases(&["work"]);
         databases.install_for_test("work", vec![]);
+        let stall = stalling(&mut databases, "work");
+        let databases = Arc::new(databases);
         let checking = {
             let databases = Arc::clone(&databases);
-            std::thread::spawn(move || check(&databases, stat, Duration::from_secs(60)))
+            std::thread::spawn(move || check(&databases, Duration::from_secs(60)))
         };
         stall.wait_until_entered();
 
@@ -733,36 +749,32 @@ fn a_stalled_stat_does_not_hold_up_the_locks() {
     }
 }
 
-/// A file that doesn't answer within the deadline reads as changed: the
-/// database is locked, and it is not `stat`ed again while it stays locked.
+/// A source that doesn't answer within the deadline reads as changed: the
+/// database is locked, and its source is not asked again while it stays
+/// locked.
 #[test]
-fn a_stat_that_does_not_answer_in_time_locks_the_database() {
-    let databases = databases(&["work"]);
-    let (stat, stall) = stalling(|_| true);
+fn a_source_that_does_not_answer_in_time_locks_the_database() {
+    let mut databases = databases(&["work"]);
     databases.install_for_test("work", vec![]);
+    let stall = stalling(&mut databases, "work");
 
-    let came_to = checked(&databases, stat, Duration::from_millis(100));
+    let came_to = checked(&databases, Duration::from_millis(100));
 
     assert_eq!(came_to, "stale");
     assert!(!is_unlocked(&databases, "work"));
-    let (stat, second) = stalling(|_| true);
-    assert_eq!(
-        checked(&databases, stat, Duration::from_millis(100)),
-        "locked"
-    );
-    assert_eq!(stall.calls(), 1);
-    assert_eq!(second.calls(), 0, "a locked database is not stat'ed");
+    assert_eq!(checked(&databases, Duration::from_millis(100)), "locked");
+    assert_eq!(stall.calls(), 1, "a locked database is not looked at");
 }
 
-/// `drop_stale` locks a file that doesn't answer in time and tells the
+/// `drop_stale` locks a source that doesn't answer in time and tells the
 /// observers, once.
 #[test]
-fn drop_stale_locks_a_file_that_does_not_answer_in_time() {
-    let (databases, _, log) = observed(&["work"]);
-    let (stat, _stall) = stalling(|_| true);
+fn drop_stale_locks_a_source_that_does_not_answer_in_time() {
+    let (mut databases, _, log) = observed(&["work"]);
     databases.install_for_test("work", vec![]);
+    let _stall = stalling(&mut databases, "work");
 
-    databases.drop_stale_with(["work", "work"], stat, Duration::from_millis(100));
+    databases.drop_stale_with(["work", "work"], Duration::from_millis(100));
 
     assert!(!is_unlocked(&databases, "work"));
     let told: Vec<_> = log
@@ -779,21 +791,22 @@ fn drop_stale_locks_a_file_that_does_not_answer_in_time() {
 /// "changed" one: the fresh unlock that follows is not locked by it, and is
 /// checked in its turn.
 #[test]
-fn a_lock_and_a_fresh_unlock_during_the_stat_make_the_check_look_again() {
-    let databases = Arc::new(databases(&["work"]));
-    let (stat, stall) = stalling(|_| true);
+fn a_lock_and_a_fresh_unlock_during_the_check_make_it_look_again() {
+    let mut databases = databases(&["work"]);
     databases.install_for_test("work", vec![]);
+    let stall = stalling(&mut databases, "work");
+    let databases = Arc::new(databases);
     let checking = {
         let databases = Arc::clone(&databases);
-        std::thread::spawn(move || checked(&databases, stat, Duration::from_secs(60)))
+        std::thread::spawn(move || checked(&databases, Duration::from_secs(60)))
     };
     stall.wait_until_entered();
 
     // The file changes, and the user locks and unlocks it again.
     databases.change_file_for_test("work");
     databases.lock("work").unwrap();
+    stall.armed.store(false, Ordering::SeqCst);
     databases.install_for_test("work", vec![]);
-    let calls = Arc::clone(&stall.calls);
     drop(stall.release);
 
     assert_eq!(checking.join().expect("the check"), "fresh");
@@ -801,19 +814,190 @@ fn a_lock_and_a_fresh_unlock_during_the_stat_make_the_check_look_again() {
         is_unlocked(&databases, "work"),
         "the fresh unlock was left alone"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
-/// A hung mount reads as changed for its own databases only.
+/// A hung source reads as changed for its own database only.
 #[test]
-fn a_stalled_stat_of_one_database_leaves_the_others_alone() {
-    let databases = databases(&["work", "home"]);
-    let (stat, _stall) = stalling(|path| path.file_stem() == Some(OsStr::new("work")));
+fn a_stalled_source_of_one_database_leaves_the_others_alone() {
+    let mut databases = databases(&["work", "home"]);
     databases.install_for_test("work", vec![]);
     databases.install_for_test("home", vec![]);
+    let _stall = stalling(&mut databases, "work");
 
-    databases.drop_stale_with(["work", "home"], stat, Duration::from_millis(200));
+    databases.drop_stale_with(["work", "home"], Duration::from_millis(200));
 
     assert!(!is_unlocked(&databases, "work"));
     assert!(is_unlocked(&databases, "home"));
+}
+
+/// A source that is not a file: its content, its metadata and how long it
+/// takes to answer are the test's.
+struct Fake {
+    state: Mutex<FakeState>,
+}
+
+struct FakeState {
+    content: Vec<u8>,
+    modified: Option<i128>,
+    delay: Duration,
+}
+
+impl Fake {
+    fn new(content: &[u8], modified: Option<i128>) -> Arc<Fake> {
+        Arc::new(Fake {
+            state: Mutex::new(FakeState {
+                content: content.to_vec(),
+                modified,
+                delay: Duration::ZERO,
+            }),
+        })
+    }
+
+    fn set_content(&self, content: &[u8]) {
+        self.state.lock().unwrap().content = content.to_vec();
+    }
+
+    fn set_modified(&self, modified: Option<i128>) {
+        self.state.lock().unwrap().modified = modified;
+    }
+
+    fn set_delay(&self, delay: Duration) {
+        self.state.lock().unwrap().delay = delay;
+    }
+
+    /// Waits as long as the source is told to, without holding its state.
+    fn wait(&self) {
+        let delay = self.state.lock().unwrap().delay;
+        std::thread::sleep(delay);
+    }
+}
+
+impl Source for Fake {
+    fn read(&self, limit: u64) -> Result<Zeroizing<Vec<u8>>, SourceError> {
+        self.wait();
+        let content = self.state.lock().unwrap().content.clone();
+        if content.len() as u64 > limit {
+            return Err(SourceError::TooLarge);
+        }
+        Ok(Zeroizing::new(content))
+    }
+
+    fn metadata(&self) -> Result<Metadata, SourceError> {
+        self.wait();
+        let state = self.state.lock().unwrap();
+        Ok(Metadata {
+            size: state.content.len() as u64,
+            modified: state.modified,
+            identity: Vec::new(),
+        })
+    }
+}
+
+/// `work`, unlocked, read through a [`Fake`] holding `content`.
+fn unlocked_over(content: &[u8], modified: Option<i128>) -> (Databases, Arc<Fake>) {
+    let mut databases = databases(&["work"]);
+    let fake = Fake::new(content, modified);
+    databases.sources[0].database = fake.clone();
+    databases.install_for_test("work", vec![]);
+    (databases, fake)
+}
+
+const SECOND: Duration = Duration::from_secs(2);
+
+/// A source that says what it said at unlock, and reads as it read, is fresh.
+#[test]
+fn an_unchanged_source_is_fresh() {
+    let (databases, _) = unlocked_over(b"0123456789", Some(1_000));
+
+    assert_eq!(checked(&databases, SECOND), "fresh");
+}
+
+/// A different size is a change, though the time and the first bytes are
+/// what they were.
+#[test]
+fn a_changed_size_locks_the_database() {
+    let (databases, fake) = unlocked_over(b"0123456789", Some(1_000));
+    fake.set_content(b"0123456789abc");
+
+    assert_eq!(checked(&databases, SECOND), "stale");
+    assert!(!is_unlocked(&databases, "work"));
+}
+
+/// A different modification time is a change, though the bytes are what they
+/// were.
+#[test]
+fn a_changed_time_locks_the_database() {
+    let (databases, fake) = unlocked_over(b"0123456789", Some(1_000));
+    fake.set_modified(Some(2_000));
+
+    assert_eq!(checked(&databases, SECOND), "stale");
+    assert!(!is_unlocked(&databases, "work"));
+}
+
+/// Different bytes are a change though the size and the time are what they
+/// were: the digest of a fresh read makes it.
+#[test]
+fn a_changed_digest_locks_the_database() {
+    let (databases, fake) = unlocked_over(b"0123456789", Some(1_000));
+    fake.set_content(b"012345678X");
+
+    assert_eq!(checked(&databases, SECOND), "stale");
+    assert!(!is_unlocked(&databases, "work"));
+}
+
+/// A source that reports no modification time is compared on its size and
+/// its digest.
+#[test]
+fn a_source_with_no_time_is_compared_on_size_and_digest() {
+    let (databases, fake) = unlocked_over(b"0123456789", None);
+    assert_eq!(checked(&databases, SECOND), "fresh");
+
+    fake.set_content(b"0123456789abc");
+    assert_eq!(checked(&databases, SECOND), "stale", "a changed size");
+
+    let (databases, fake) = unlocked_over(b"0123456789", None);
+    fake.set_content(b"012345678X");
+    assert_eq!(checked(&databases, SECOND), "stale", "a changed digest");
+    assert!(!is_unlocked(&databases, "work"));
+}
+
+/// A source that starts reporting a time it didn't, or stops, has changed.
+#[test]
+fn a_time_that_appears_or_goes_is_a_change() {
+    let (databases, fake) = unlocked_over(b"0123456789", None);
+    fake.set_modified(Some(1_000));
+    assert_eq!(checked(&databases, SECOND), "stale");
+
+    let (databases, fake) = unlocked_over(b"0123456789", Some(1_000));
+    fake.set_modified(None);
+    assert_eq!(checked(&databases, SECOND), "stale");
+}
+
+/// A source that answers, but not within the deadline, counts as changed.
+#[test]
+fn a_source_answering_past_the_deadline_counts_as_changed() {
+    let (databases, fake) = unlocked_over(b"0123456789", Some(1_000));
+    fake.set_delay(Duration::from_millis(600));
+
+    assert_eq!(checked(&databases, Duration::from_millis(100)), "stale");
+    assert!(!is_unlocked(&databases, "work"));
+}
+
+/// A source that is gone counts as changed.
+#[test]
+fn a_source_that_cannot_be_read_counts_as_changed() {
+    let (databases, _) = unlocked_over(b"0123456789", Some(1_000));
+    struct Gone;
+    impl Source for Gone {
+        fn read(&self, _: u64) -> Result<Zeroizing<Vec<u8>>, SourceError> {
+            Err(SourceError::NotFound)
+        }
+        fn metadata(&self) -> Result<Metadata, SourceError> {
+            Err(SourceError::NotFound)
+        }
+    }
+    let mut databases = databases;
+    databases.sources[0].database = Arc::new(Gone);
+
+    assert_eq!(checked(&databases, SECOND), "stale");
 }

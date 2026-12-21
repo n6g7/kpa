@@ -237,7 +237,7 @@ fn missing_file_errors_cleanly() {
     let missing = common::password_db().with_file_name("does-not-exist.kdbx");
 
     match vault_error(&missing, Some(common::PASSWORD), None) {
-        VaultError::NotFound(path) => assert_eq!(path, missing),
+        VaultError::NotFound(file) => assert_eq!(file, VaultFile::Database),
         other => panic!("expected NotFound, got a different error: {other}"),
     }
 }
