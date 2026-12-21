@@ -170,15 +170,23 @@ pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {
 /// `"Ecdsa"` or `"Rsa"`), for building a `[[database.ssh_key]]` override
 /// before a daemon that serves it has started: a fresh fixture has
 /// different keys every run.
+///
+/// The unlock logs `unlocked "fixture"` to the process's stderr, so it runs
+/// under a capture turn: a test in another thread that is capturing stderr
+/// at the same moment doesn't find that line in its log.
 pub fn ssh_fixture_fingerprint(title: &str) -> String {
-    let db = unlocked_fixture(&ssh_db());
-    kpa::ssh::keys::scan(&db.open("fixture").expect("unlocked"))
-        .found
-        .into_iter()
-        .find(|key| key.entry_title.as_deref() == Some(title))
-        .unwrap_or_else(|| panic!("no {title:?} key found in the ssh fixture"))
-        .fingerprint
-        .to_string()
+    let mut fingerprint = String::new();
+    capture_stderr(|| {
+        let db = unlocked_fixture(&ssh_db());
+        fingerprint = kpa::ssh::keys::scan(&db.open("fixture").expect("unlocked"))
+            .found
+            .into_iter()
+            .find(|key| key.entry_title.as_deref() == Some(title))
+            .unwrap_or_else(|| panic!("no {title:?} key found in the ssh fixture"))
+            .fingerprint
+            .to_string();
+    });
+    fingerprint
 }
 
 /// A config whose one database is `db_path` under the name `"personal"`,
