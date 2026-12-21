@@ -400,7 +400,9 @@ mod tests {
             .map(|item| match item {
                 MenuItem::Standard(i) => i.label.as_str(),
                 MenuItem::Separator => "---",
-                MenuItem::Checkmark(_) | MenuItem::RadioGroup(_) => unreachable!(),
+                MenuItem::SubMenu(_) | MenuItem::Checkmark(_) | MenuItem::RadioGroup(_) => {
+                    unreachable!()
+                }
             })
             .collect()
     }
