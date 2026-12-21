@@ -137,8 +137,7 @@ fn the_sleep_hold_is_told_after_the_secret_holders() {
     assert_eq!(*probe.live_when_told.lock().unwrap(), [false]);
 }
 
-/// What only a build with a tray tests.
-#[cfg(target_os = "linux")]
+/// What the tray adds to the daemon.
 mod tray {
     use std::sync::mpsc;
     use std::time::Duration;

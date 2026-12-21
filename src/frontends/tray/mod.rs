@@ -9,11 +9,11 @@
 //! nothing real. Its one gate is [`display_allows_prompt`](crate::authz::display_allows_prompt); lock needs none.
 //!
 //! This file is what the tray is on any OS: [`Controls`], what its entries
-//! do; [`lock_shape`] and [`status_lines`], what it shows, as pure functions
-//! of the databases' [`Snapshot`]s; and the loop that has the OS's item
+//! do; [`lock_shape`], [`status_lines`] and `menu.rs`, what it shows, as pure
+//! functions of the databases' [`Snapshot`]s; and the loop that has the OS's item
 //! refresh ([`Tray::run`]). The unlock click's flow is `unlock.rs`. The item
 //! itself is the OS's: `sni.rs` on Linux, a StatusNotifierItem over D-Bus,
-//! via `ksni`.
+//! via `ksni`, and `macos/`, an `NSStatusItem` in the menu bar.
 //!
 //! The tray learns of every lock and unlock, whatever caused it, as an
 //! observer ([`Changed`]) that only sends on a channel. The loop wakes and
@@ -22,8 +22,11 @@
 //! menu callback, and a menu "Lock" runs [`Databases::lock`], which tells the
 //! observer.
 
+mod menu;
 mod unlock;
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "linux")]
 mod sni;
 #[cfg(test)]
@@ -33,6 +36,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 
+#[cfg(target_os = "macos")]
+use self::macos as imp;
 #[cfg(target_os = "linux")]
 use self::sni as imp;
 use crate::cancel::CancelToken;

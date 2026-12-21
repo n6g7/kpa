@@ -15,7 +15,7 @@ numbers this page describes.
 | Unlocked | green | raised, its right leg out of the body | the tray once any database is unlocked |
 | Error | red | closed | the tray after an unlock started from its menu fails |
 | Badge | the unlocked icon with a magenta disc in its bottom-right corner | raised | nothing yet: it is drawn in the overview only |
-| Monochrome | black, one colour | as above | nothing yet: it is for a menu bar that colours its icons itself, as macOS does |
+| Monochrome | black, one colour | as above | the macOS tray, in the lock state's variant, as a template image the menu bar colours itself |
 
 The badge would show how many logins kpa has for the page in the browser's
 current tab. It is on the unlocked icon only, since kpa can't count the logins
@@ -69,7 +69,8 @@ The background is transparent.
   the master cropped to the icon's box. The icon is taller than it is wide, so
   the 16 px one fills the square's height and 14 px of its width.
 - `mono/<state>-22.png`, `-32` and `-44` are the monochrome set at the
-  tray's sizes.
+  tray's sizes. The macOS tray embeds the 32 px ones and shows them 16
+  points wide.
 
 ## Changing it
 
