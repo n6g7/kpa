@@ -1,10 +1,10 @@
-//! What the menu shows, as data: one submenu per database (`Lock`, `Unlock`,
-//! only the applicable one enabled), `Lock all`, then `Quit`. A pure function
-//! of the databases' [`Snapshot`]s, so it is tested with no AppKit; `item.rs`
-//! turns it into an `NSMenu`.
+//! What the menu shows, as data, on any OS: one submenu per database (`Lock`,
+//! `Unlock`, only the applicable one enabled), `Lock all`, then `Quit`. A pure
+//! function of the databases' [`Snapshot`]s, tested with no menu toolkit; the
+//! OS's item turns it into its own menu (`sni.rs`, `macos/item.rs`).
 
+use super::{LastError, any_unlocked};
 use crate::databases::Snapshot;
-use crate::frontends::tray::{LastError, any_unlocked};
 
 /// What a click on a menu entry does.
 #[derive(Clone, Debug, PartialEq, Eq)]

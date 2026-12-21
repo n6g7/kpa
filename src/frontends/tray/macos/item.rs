@@ -1,5 +1,5 @@
 //! The `NSStatusItem` and its `NSMenu`: AppKit objects, main thread only.
-//! What they show is decided elsewhere ([`menu`], [`lock_shape`],
+//! What they show is decided elsewhere ([`menu`](super::super::menu), [`lock_shape`],
 //! [`status_lines`]); this file draws it and hands a click back to [`Shared`].
 
 use std::cell::RefCell;
@@ -12,8 +12,8 @@ use objc2::{
 use objc2_app_kit::{NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{NSData, NSObject, NSSize, NSString};
 
+use super::super::menu::{Action, Entry, menu};
 use super::Shared;
-use super::menu::{Action, Entry, menu};
 use crate::databases::Snapshot;
 use crate::frontends::tray::{LastError, LockShape, lock_shape, status_lines};
 

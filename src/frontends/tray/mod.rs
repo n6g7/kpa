@@ -9,8 +9,8 @@
 //! nothing real. Its one gate is [`display_allows_prompt`](crate::authz::display_allows_prompt); lock needs none.
 //!
 //! This file is what the tray is on any OS: [`Controls`], what its entries
-//! do; [`lock_shape`] and [`status_lines`], what it shows, as pure functions
-//! of the databases' [`Snapshot`]s; and the loop that has the OS's item
+//! do; [`lock_shape`], [`status_lines`] and `menu.rs`, what it shows, as pure
+//! functions of the databases' [`Snapshot`]s; and the loop that has the OS's item
 //! refresh ([`Tray::run`]). The unlock click's flow is `unlock.rs`. The item
 //! itself is the OS's: `sni.rs` on Linux, a StatusNotifierItem over D-Bus,
 //! via `ksni`, and `macos/`, an `NSStatusItem` in the menu bar.
@@ -22,6 +22,7 @@
 //! menu callback, and a menu "Lock" runs [`Databases::lock`], which tells the
 //! observer.
 
+mod menu;
 mod unlock;
 
 #[cfg(target_os = "macos")]

@@ -16,9 +16,8 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
-use super::{
-    Controls, LastError, LockShape, any_unlocked, lock_shape, refresh_when_told, status_lines,
-};
+use super::menu::{Action, Entry, menu};
+use super::{Controls, LastError, LockShape, lock_shape, refresh_when_told, status_lines};
 use crate::databases::Snapshot;
 use crate::log;
 
@@ -221,62 +220,35 @@ fn fallback_icon(databases: &[Snapshot], has_error: bool) -> Vec<ksni::Icon> {
     pngs.iter().map(|png| decode_icon(png)).collect()
 }
 
-/// `docs/design.md` § Front ends (the tray): one submenu per database (Lock, Unlock —
-/// only the applicable one enabled), then Lock all, then Quit. A free
-/// function so it's testable against a plain `&[Snapshot]`.
+/// The shared [`menu`] as `ksni` items. A free function so it's testable
+/// against a plain `&[Snapshot]`.
 fn build_menu(databases: &[Snapshot], last_error: Option<&LastError>) -> Vec<MenuItem<TrayItem>> {
-    let mut items: Vec<MenuItem<TrayItem>> = databases
-        .iter()
-        .map(|db| {
-            let lock_name = db.name.clone();
-            let unlock_name = db.name.clone();
-            let label = if last_error.is_some_and(|(err_db, _)| err_db == &db.name) {
-                format!("{} (unlock failed)", db.name)
-            } else {
-                db.name.clone()
-            };
-            MenuItem::SubMenu(SubMenu {
-                label,
-                submenu: vec![
-                    MenuItem::Standard(StandardItem {
-                        label: "Lock".to_string(),
-                        enabled: !db.is_locked(),
-                        activate: Box::new(move |item: &mut TrayItem| {
-                            item.trigger_lock(Some(&lock_name))
-                        }),
-                        ..Default::default()
-                    }),
-                    MenuItem::Standard(StandardItem {
-                        label: "Unlock".to_string(),
-                        enabled: db.is_locked(),
-                        activate: Box::new(move |item: &mut TrayItem| {
-                            item.start_unlock(&unlock_name)
-                        }),
-                        ..Default::default()
-                    }),
-                ],
-                ..Default::default()
-            })
-        })
-        .collect();
+    menu(databases, last_error).into_iter().map(item).collect()
+}
 
-    if !databases.is_empty() {
-        items.push(MenuItem::Separator);
+fn item(entry: Entry) -> MenuItem<TrayItem> {
+    match entry {
+        Entry::Separator => MenuItem::Separator,
+        Entry::Submenu { title, entries } => MenuItem::SubMenu(SubMenu {
+            label: title,
+            submenu: entries.into_iter().map(item).collect(),
+            ..Default::default()
+        }),
+        Entry::Item {
+            title,
+            enabled,
+            action,
+        } => MenuItem::Standard(StandardItem {
+            label: title,
+            enabled,
+            activate: Box::new(move |item: &mut TrayItem| match &action {
+                Action::Lock(db) => item.trigger_lock(db.as_deref()),
+                Action::Unlock(name) => item.start_unlock(name),
+                Action::Quit => std::process::exit(0),
+            }),
+            ..Default::default()
+        }),
     }
-    items.push(MenuItem::Standard(StandardItem {
-        label: "Lock all".to_string(),
-        enabled: any_unlocked(databases),
-        activate: Box::new(|item: &mut TrayItem| item.trigger_lock(None)),
-        ..Default::default()
-    }));
-    items.push(MenuItem::Separator);
-    items.push(MenuItem::Standard(StandardItem {
-        label: "Quit".to_string(),
-        activate: Box::new(|_: &mut TrayItem| std::process::exit(0)),
-        ..Default::default()
-    }));
-
-    items
 }
 
 #[cfg(test)]

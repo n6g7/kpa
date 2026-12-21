@@ -12,7 +12,6 @@
 //! exists and the daemon works as before.
 
 mod item;
-mod menu;
 
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,7 +20,7 @@ use dispatch2::MainThreadBound;
 use objc2::MainThreadMarker;
 
 use self::item::Item;
-use self::menu::Action;
+use super::menu::Action;
 use super::{Controls, LastError, refresh_when_told};
 use crate::log;
 use crate::main_thread;
