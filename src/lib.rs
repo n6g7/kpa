@@ -19,6 +19,7 @@ pub mod hardening;
 pub mod host_name;
 pub mod icons;
 pub mod log;
+pub mod logins;
 #[cfg(target_os = "macos")]
 pub mod main_thread;
 pub mod otp;
@@ -30,6 +31,7 @@ pub mod socket;
 mod spawn_gate;
 pub mod ssh;
 pub mod transport;
+pub mod web_origin;
 
 /// The crate version alone (e.g. `0.1.0`) when built from an exact release
 /// tag, `{crate_version}+{short hash}` otherwise. Set by `build.rs`.

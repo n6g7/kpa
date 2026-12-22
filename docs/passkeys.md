@@ -950,11 +950,11 @@ src/
   cache_file.rs               the atomic, mode 0600 write both caches use
   config.rs                   serve_passkeys, autofill_passkeys, PasskeysConfig,
                               PasskeyConfig, DatabaseConfig::passkey_settings, validation
+  web_origin.rs               Origin: the page's origin as kpa reads it
   databases/mod.rs            fields::PASSKEY_* names; the private key is DeriveOnly
   frontends/browser/
     mod.rs                    Api, the gate, one arm per op (`PasskeySignIn`)
     proto.rs                  SignInRequest, SignedIn, the errors, the protocol's version
-    origin.rs                 Origin: the page's origin as kpa reads it
     unlock.rs                 the unlock on screen a sign-in shares with the popup
     host.rs                   kpa-browser-host's relay; it watches stdin while it waits
     passkeys/

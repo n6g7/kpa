@@ -12,7 +12,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::icons::{Images, WireIcon};
-use super::origin::Origin;
+use crate::web_origin::Origin;
 
 /// The version of the browser protocol this build speaks. Every answer
 /// carries it, whatever version the request claimed.
@@ -172,6 +172,16 @@ pub enum Field {
     Username,
     Password,
     Totp,
+}
+
+impl From<crate::logins::Field> for Field {
+    fn from(field: crate::logins::Field) -> Field {
+        match field {
+            crate::logins::Field::Username => Field::Username,
+            crate::logins::Field::Password => Field::Password,
+            crate::logins::Field::Totp => Field::Totp,
+        }
+    }
 }
 
 impl Field {

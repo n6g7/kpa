@@ -5,10 +5,10 @@
 //! suggestion for the page from a pick of the user's own.
 
 use super::icons::icon_of;
-use super::matching::{Closeness, Query, find};
-use super::proto::{Found, SearchRequest, Searched};
+use super::proto::{Field, Found, SearchRequest, Searched};
 use super::{Api, unprotected};
 use crate::databases::fields;
+use crate::logins::{Closeness, Query, find, order_found, sort_key};
 
 /// The most results one search answers: the popup shows what fits, and what a
 /// query leaves out the user narrows by typing more.
@@ -39,28 +39,15 @@ impl Api {
                     uuid: entry.uuid(),
                     title: unprotected(&entry, fields::TITLE).map(str::to_owned),
                     username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
-                    has: hit.has,
+                    has: hit.has.into_iter().map(Field::from).collect(),
                     host: hit.host.map(|host| host.to_string()),
                     matches_origin: hit.closeness.is_some(),
                     icon: icon_of(&entry),
                 };
-                Some((
-                    hit.closeness,
-                    super::logins::sort_key(found.title.as_deref()),
-                    found,
-                ))
+                Some((hit.closeness, sort_key(found.title.as_deref()), found))
             }));
         }
-        // Stable, so what ties keeps the databases' order. A match for the
-        // page sorts before one that isn't (`None` is the lesser `Option`, so
-        // the test comes first).
-        hits.sort_by(|(a_closeness, a_title, _), (b_closeness, b_title, _)| {
-            a_closeness
-                .is_none()
-                .cmp(&b_closeness.is_none())
-                .then_with(|| a_closeness.cmp(b_closeness))
-                .then_with(|| a_title.cmp(b_title))
-        });
+        order_found(&mut hits);
         hits.truncate(MAX_RESULTS);
         let mut results: Vec<Found> = hits.into_iter().map(|(_, _, found)| found).collect();
         let icons = self.attach_images(
