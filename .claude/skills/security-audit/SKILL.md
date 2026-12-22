@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of kpa against docs/threat-model.md — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface, passkey sign-in), verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
+description: Full security audit of kpa against docs/threat-model.md, on Linux and macOS in one run — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface, passkey sign-in), each covering both OSes, verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
 ---
 
 # Security audit
@@ -21,119 +21,241 @@ several claims list them as numbered clauses: test them, report on them
 and cite them one clause at a time, as `G-5.3`. A goal without a list is
 one clause.
 
+kpa runs on Linux and on macOS, and every claim holds on both unless it
+says it is one OS's. One audit tests both, in one run, and writes one
+report: each goal clause has a status per OS, and each finding says which
+OS it holds on.
+
+## Hosts
+
+The audit runs on two machines at once.
+
+- **The Mac** is the machine the audit runs from, and it is the user's
+  own: their vaults, their running kpa, their clipboard and screen, their
+  SSH agent. It runs the macOS side, under the strictest rules below.
+- **The Linux box** is an EC2 instance that
+  [`linux-host/`](linux-host/README.md) provisions, and it is the
+  audit's alone: nothing of the user's is on it. It runs the Linux side
+  and the code both OSes share. It has root (`sudo`), a desktop of its own
+  (`audit` logged in at boot to a headless sway on seat0, under a real
+  logind session; `WAYLAND_DISPLAY=wayland-1` in its user service
+  manager), a second uid (`other`), subordinate ids for user namespaces,
+  `strace`, `ltrace`, `gdb`, `bpftrace`, Chromium and Firefox. It has no
+  KVM, so the flake's `browser-e2e` check (a NixOS VM) doesn't run there;
+  `extension-find` and `hm-module-browsers` do. It is x86_64 unless the
+  workspace was applied for arm64, and the Mac is arm64: allocators,
+  stacks and timings differ between the two as well as the OS.
+
+`<linux-host>` below is the `linux-host` directory where `tofu apply` ran:
+the one holding `terraform.tfstate` and `.agent/`, in the main checkout or
+a worktree. The box is reached with
+`ssh -F <linux-host>/.agent/ssh_config kpa-audit <command>`, and with nothing
+else: no other `ssh`, key or SSH agent, and no `~/.aws`. Files go over the
+same connection (`tar -c … | ssh -F … kpa-audit 'tar -x -C …'`). Its AWS
+calls (start, stop, console output) take the agent's own credentials:
+`AWS_CONFIG_FILE=<linux-host>/.agent/aws_config AWS_SHARED_CREDENTIALS_FILE=/dev/null aws …`.
+
+Where each check runs:
+
+- **The code both OSes share** (most of kpa: the databases, the three
+  protocols, the agent's policy, passkeys, matching, what a prompt says):
+  once, on the box, where `strace` and `/proc` watch it best.
+- **A seam** (each row of `docs/portability.md`'s table): on each OS, with
+  that OS's methods. A workstream's section lists its macOS checks under
+  **On macOS**; the rest of the section runs on the box.
+- **A check that costs little on both** (a protocol's abuse cases, a
+  prompt's text, a lock race): on both. The seams are meant to keep one
+  behaviour, so a difference between the two results is a lead.
+
+`<scratch>` and `<run>` name a directory on each host. On the Mac
+`<scratch>` is the scratchpad or per-job temporary directory your
+environment announces; on the box it is `~/scratch`. `<run>` is a short
+private directory under `/tmp` on each (phase 0).
+
+An audit with no box has no Linux side, and one run from a machine that
+isn't a Mac has no macOS side: the clauses that rest on that OS's seams
+are `not checked` there, and the report says so. The Linux side runs only
+on the box: its rules are for a machine with nothing of the user's on it.
+
 ## Rules
 
 - **Prove it, don't read it.** Every finding is labelled **verified** (you
   ran it and watched it happen) or **reasoned** (you read the code). Never
   let the second pass as the first. A clean check is a result too: record
-  what was observed, not what was meant to be observed.
+  what was observed, and on which OS, not what was meant to be observed.
 - **Never modify the repo to test it.** All builds, harnesses, fixtures,
-  sockets and daemons live in the scratchpad: `<scratch>` below is the
-  scratchpad or per-job temporary directory your environment announces.
+  sockets and daemons live in `<scratch>`. On the Mac,
   `git status --porcelain` must be unchanged at the end (the report is
   git-ignored). `cargo fuzz` and the live clipboard tests write into the
   tree they run in, so run them from a copy of it
-  (`git archive HEAD | tar -x -C <scratch>/audit/tree`).
-- **Never touch the user's real setup.** Always pass `--socket` and
-  `--config` pointing into the scratchpad, and set `ssh_agent.socket` in
-  that config. The browser socket's path is not a setting: `kpa serve`
-  binds it under `$XDG_RUNTIME_DIR` whatever `--socket` says, so start
-  every daemon with `XDG_RUNTIME_DIR` set to `<run>`, the short private
-  directory phase 0 makes (a socket's path holds 107 bytes, and a
-  scratchpad path can be longer: every socket, of daemons, hosts and
-  clients alike, lives under `<run>`). Its `copy`
-  then finds no compositor but one that listens in that directory. Never
-  connect to the default sockets, read the default config, or open a real
-  vault. More of the user's setup is within a daemon's reach than its
-  sockets:
-  - A spawned `kpa serve` writes its key cache and its passkey cache under
-    `$XDG_CACHE_HOME` (under `$HOME/.cache` where that is unset), and
-    reads the `known_hosts` files `ssh_agent.known_hosts` lists, by default
-    the user's and the system's: start it with `XDG_CACHE_HOME` and `HOME`
-    set into the scratchpad, and list files of your own in that setting.
-  - It also talks to the real logind, on the system bus, and to the
-    session bus: it shows a tray icon and holds a sleep inhibitor while
-    something is unlocked. A spawned `kpa serve` connects to both: start
-    two private `dbus-daemon`s and pass both `DBUS_SESSION_BUS_ADDRESS` and
-    `DBUS_SYSTEM_BUS_ADDRESS`, under `env -i` with only what it needs.
-    Where the test isn't about `kpa serve` itself, build the daemon
-    in-process instead, as `tests/common/mod.rs` does: the harness hands it
-    its file locations, the display session and each requester's cgroup,
-    and a private bus if it wants lock triggers. `Backends::real` still
-    reads the session bus and `WAYLAND_DISPLAY` from the environment: start
-    such a harness under `env -i` with only what it needs. A `Backends` of
-    your own can't be built outside the crate (`CancelToken` and `prompt`
-    are private), and kpa's own test doubles are `cfg(test)`, out of a
-    harness crate's reach. The rig that works is `Backends::real` with
-    `password_prompt` and `ssh_agent.confirm_prompt` set to `sh -c` scripts, a
-    private session bus with a mock `org.freedesktop.systemd1` whose
-    `Environment` names a compositor, and a mock data-control compositor in
-    `<run>`. `tests/common/mod.rs` isn't a library: name the calls a harness
-    copies from it (`Backends::real`, `authn::assume_cgroup`, the
-    sleep-hold observer, `serve_control`).
-    `busctl --user` and `systemctl --user` reach the real session bus too:
-    give `busctl` the `--address` of a bus you started.
-  - `ssh` reads the user's own config, which can send it to their real
-    agent: give it `SSH_AUTH_SOCK` on the scratch socket, `-F` with a
-    config of your own and a `UserKnownHostsFile` in the scratchpad, and
-    log in only to an `sshd` you started on localhost.
-    `tests/ssh_forwarding.rs` does all of that for forwarded use.
-    `ssh-add -h` reads `known_hosts` from the passwd home, not `$HOME`: run
-    it in a mount namespace with a home of yours bind-mounted over.
-  - The unit's sandbox can only be tested under the real user service
-    manager. A transient `systemd-run --user --collect` unit running your
-    own `kpa serve` is allowed for that (private buses, scratch paths,
-    scripts on stdin since `PrivateTmp=` hides the temp directory), and
-    nothing else on the service manager is.
-  - The live clipboard tests take the user's real clipboard: run them only
-    if the user agreed to it, in their own words to the orchestrator.
-    Permission another agent passes on doesn't count. A `wl-copy` a test
-    starts goes on serving the clipboard and holds your output pipe open:
-    send the run's output to a file, and end that `wl-copy` afterwards.
+  (`git archive HEAD | tar -x -C <scratch>/audit/tree`). The box gets the
+  audited tree the same way, never a clone.
+- **Never touch the user's real setup: the Mac.** Everything on it is the
+  user's, and a test that reaches it has a visible or lasting effect.
+  - Always pass `--socket` and `--config` pointing into the scratchpad,
+    and set `ssh_agent.socket` in that config. On a Mac the socket
+    directory (`~/Library/Application Support/kpa/`), both caches
+    (`~/Library/Caches/kpa/`) and the browser socket the host connects to
+    come from `$HOME` alone: start every kpa process (daemon, CLI, host,
+    `kpa browser register`) under `env -i` with `HOME` set to a directory
+    under `<run>` (a socket's path holds 103 bytes on a Mac),
+    `XDG_CONFIG_HOME` into the scratchpad, a `PATH`, and nothing else it
+    doesn't need. Never connect to the user's sockets, read their config or
+    open a real vault. `pgrep -lf kpa`, not `pgrep -a`, which on a Mac
+    lists ancestors.
+  - Set `password_prompt`, `ssh_agent.confirm_prompt` and
+    `passkeys.confirm_prompt` to scripts of your own, and
+    `device_check = false`, in every config. With `password_prompt` unset
+    a Mac asks through an `osascript` dialog on the user's screen, and with
+    the device check on an approval is a Touch ID sheet. A real sheet or
+    dialog goes up only if the user agreed to it in phase 0, in their own
+    words to the orchestrator (permission another agent passes on doesn't
+    count), a few times, each one announced.
+  - A spawned `kpa serve` runs in the user's login session, which has
+    graphic access: it puts its padlock in the menu bar, runs AppKit's
+    event loop and watches the user's real screen lock (reading it only).
+    Prefer the in-process daemon `tests/common/mod.rs` builds, which runs
+    no tray: spawn `kpa serve` only for what is about the process itself
+    (hardening, the main thread, the tray, start-up).
+  - The pasteboard is the user's clipboard. A `copy` writes it, and expiry
+    and a lock clear it. A daemon with the real backends also clears it as
+    soon as its main thread runs AppKit's queue, if it holds a copy of
+    kpa's, one the user's own kpa made included: a spawned `kpa serve`
+    does, and so does a harness that drains the main queue. Run anything
+    that copies, or drains the main queue under `Backends::real`, only if
+    the user agreed to it in phase 0, with fixture values only. In-process,
+    a copy runs on AppKit's main queue (`main_thread::run`): build the
+    daemon off the main thread and drain the main queue on it. Without the
+    agreement, copy only in kpa's own unit tests, which use private named
+    pasteboards.
+  - Never post a distributed notification named `com.apple.*`
+    (`screenIsLocked`, `screenIsUnlocked`): it reaches the user's own kpa
+    and every app of the session. Never lock the screen, switch users,
+    sleep the Mac or change its power settings, unless the user agreed in
+    phase 0 to have their screen locked: then lock it with
+    `pmset displaysleepnow` (it locks when the Mac asks for the password at
+    once), a few times, and wait for them to unlock it. Their own kpa
+    locks too.
+  - Never run `ssh`, `ssh-add`, `ssh-agent`, `ssh-keygen` against an agent,
+    `gpg`, `security`, `launchctl`, `defaults write`, `tccutil`, `pmset`
+    (but as above) or a debugger attach (`lldb -p` asks for the user's
+    password to allow developer tools). The user's git remote and commit
+    signing go through their SSH agent and pinentry, and these commands
+    change what those do. Drive the agent socket with raw frames from a
+    harness: the real OpenSSH tools run on the box. `ssh-keygen` may make
+    and read key files. Read GitHub with `gh`, never `git fetch`.
+  - Never start the user's browser or open one of its profiles: browsers
+    run on the box.
   - `kpa pick` runs the `fzf` on `PATH` under the user's own `fzf` options,
     which can name a history file and bind keys to programs, and ends in a
     `copy`. Run it with `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE` set
     by you, on a terminal of your own (a pty), against an in-process
-    daemon with a clipboard of your own. Where the test isn't about the
-    real `fzf`, put a script of yours first on `PATH`.
-  - `kpa-browser-host` takes no setting either: it connects under
-    `$XDG_RUNTIME_DIR`, so with the real one it asks the user's own
-    daemon, and a `fill` through it answers a secret of a real vault, and a
-    `passkey_sign_in` an assertion for a real passkey.
-    Start it with the scratch `XDG_RUNTIME_DIR`, as `tests/browser_host.rs`
+    daemon; put a script of yours first on `PATH` where the test isn't
+    about the real `fzf`; and copy only as above.
+  - A Mac has no `strace`, and `dtruss` (System Integrity Protection) and
+    `fs_usage` (root) are out of reach. Watch file effects by snapshot
+    (`stat -f`), and calls by interposing them (`DYLD_INSERT_LIBRARIES`)
+    on a plain `cargo build`, which has no hardened runtime. Another uid
+    takes root: a check across the uid boundary runs on the box.
+- **Keep workstreams apart: the box.** The box is the audit's, so there is
+  no user's setup to protect on it, and `sudo` is there for what a check
+  needs. But nine workstreams share it, and what one changes another sees.
+  - Always pass `--socket` and `--config` pointing into your work
+    directory, and set `ssh_agent.socket` in that config. The browser
+    socket's path is not a setting: `kpa serve` binds it under
+    `$XDG_RUNTIME_DIR` whatever `--socket` says, so start every daemon,
+    host and client with `XDG_RUNTIME_DIR` set to `<run>` (a socket's path
+    holds 107 bytes on Linux, and a work directory's path can be longer:
+    every socket lives under `<run>`). Its `copy` then finds no compositor
+    but one that listens in that directory. Start `kpa serve` with
+    `XDG_CACHE_HOME` and `HOME` set into your work directory, where it
+    writes its key cache and passkey cache, and list `known_hosts` files of
+    your own in `ssh_agent.known_hosts`.
+  - A spawned `kpa serve` talks to logind on the system bus and to the
+    session bus: it shows a tray icon and holds a sleep inhibitor while
+    something is unlocked. Start two private `dbus-daemon`s and pass both
+    `DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS`, under
+    `env -i` with only what it needs. Where the test isn't about
+    `kpa serve` itself, build the daemon in-process instead, as
+    `tests/common/mod.rs` does: the harness hands it its file locations,
+    the display session and each requester's origin, and a private bus if
+    it wants lock triggers. `Backends::real` still reads the session bus
+    and `WAYLAND_DISPLAY` from the environment: start such a harness under
+    `env -i` with only what it needs. A `Backends` of your own can't be
+    built outside the crate (`CancelToken` and `prompt` are private), and
+    kpa's own test doubles are `cfg(test)`, out of a harness crate's reach.
+    The rig that works is `Backends::real` with `password_prompt` and
+    `ssh_agent.confirm_prompt` set to `sh -c` scripts, a private session
+    bus with a mock `org.freedesktop.systemd1` whose `Environment` names a
+    compositor, and a mock data-control compositor in `<run>`.
+    `tests/common/mod.rs` isn't a library: name the calls a harness copies
+    from it (`Backends::real`, `authn::Origin::desktop()` and
+    `Origin::outside()` as its `origin_on` uses them, the sleep-hold
+    observer, `serve_control`). `busctl --user` and `systemctl --user`
+    reach the box's own session bus: give `busctl` the `--address` of a
+    bus you started.
+  - The box's desktop is one for all: its session's lock state, its
+    clipboard and its user service manager. Hold
+    `flock /tmp/kpa-audit-desktop.lock` for any command that locks its
+    session (`loginctl lock-session`), uses its clipboard (the live
+    clipboard tests, `wl-copy`) or changes its user manager's environment,
+    and put each back before you let go. A `wl-copy` a test starts goes on
+    serving the clipboard and holds your output pipe open: send the run's
+    output to a file, and end that `wl-copy` afterwards. Never suspend,
+    hibernate, reboot or power off the box.
+  - OpenSSH is the box's to use. Give `ssh` `SSH_AUTH_SOCK` on your scratch
+    socket, `-F` with a config of your own and a `UserKnownHostsFile` in
+    your work directory, and log in only to an `sshd` you started on
+    localhost. `tests/ssh_forwarding.rs` does all of that for forwarded
+    use. `ssh-add -h` reads `known_hosts` from the passwd home, which every
+    workstream shares: run it in a mount namespace with a home of yours
+    bind-mounted over.
+  - The unit's sandbox can only be tested under a real user service
+    manager: a transient `systemd-run --user --collect` unit running your
+    own `kpa serve` (private buses, work-directory paths, scripts on stdin
+    since `PrivateTmp=` hides the temp directory).
+  - `kpa pick` as on the Mac: `FZF_DEFAULT_OPTS` and
+    `FZF_DEFAULT_OPTS_FILE` set by you, a pty of your own, an in-process
+    daemon with a clipboard of your own.
+  - `kpa-browser-host` takes no setting: it connects under
+    `$XDG_RUNTIME_DIR`, so start it with yours, as `tests/browser_host.rs`
     does. `kpa browser register` writes into the browsers' directories
     under `$HOME` and `$XDG_CONFIG_HOME`: run it under `env -i` with both
-    set into the scratchpad, as `tests/browser_register.rs` does. Never
-    start the user's own browser or open one of its profiles: a browser
-    runs only on a profile you made in the scratchpad, or inside the
-    flake's checks.
-- **Leave no processes behind.** Start every daemon under `timeout`, and
-  record its own PID under your work directory, not that of the `timeout`,
-  `strace` or shell around it. Kill everything you started, by PID,
-  including anything inside user namespaces you created, before you
-  reply: private buses, `sshd`s, agents, mock compositors, browsers and the
-  hosts they start as well as daemons. A run that skipped this left about
-  170 daemons running. Before
-  finishing, the orchestrator sweeps for processes whose command line
-  names the scratch path, and checks `pgrep -a kpa` against the list it
-  took in phase 0: the user's own `kpa serve` may be running, and is never
-  to be stopped, signalled or connected to. A `pgrep -f` or `pkill -f`
+    set into your work directory, as `tests/browser_register.rs` does. A
+    browser runs headless on a profile you made in your work directory.
+- **Leave no processes behind, on either host.** Start every daemon under
+  `timeout`, and record its own PID under your work directory, not that of
+  the `timeout`, `strace` or shell around it. Kill everything you started,
+  by PID, including anything inside user namespaces you created, before
+  you reply: private buses, `sshd`s, agents, mock compositors, browsers
+  and the hosts they start as well as daemons. A run that skipped this
+  left about 170 daemons running. Before finishing, the orchestrator
+  sweeps both hosts for processes whose command line names the scratch
+  path, and on the Mac checks `pgrep -lf kpa` against the list it took in
+  phase 0: the user's own `kpa serve` may be running, and is never to be
+  stopped, signalled or connected to. On the box, leave its desktop
+  (`greetd`, `sway`) and its services running. A `pgrep -f` or `pkill -f`
   pattern also matches the shell that runs it: never `pkill -f`, and leave
-  your own PID out of a `pgrep -f`. Keep processes that must outlive a
-  round (fuzzers) in a PID list of their own, so a cleanup loop doesn't
-  take them.
-- **Processes start in the user's cgroup.** Every process you start sits in
-  the user's service-manager cgroup, so it is "on the desktop" whenever a
-  display session exists. "Outside the desktop" is reachable only
-  in-process (`authn::assume_cgroup`) or with no display session.
+  your own PID out of a `pgrep -f`. Keep processes that must outlive a round
+  (fuzzers) in a PID list of their own, so a cleanup loop doesn't take
+  them.
+- **Where a process starts decides whether it is on the desktop.** On the
+  box, a process started over `ssh` sits in the SSH login's
+  `session-N.scope`, outside the desktop; one started in the user service
+  manager (`systemd-run --user`, with `XDG_RUNTIME_DIR=/run/user/$(id -u)`)
+  sits in `user@<uid>.service`, on it while the desktop's session exists.
+  On the Mac every process the audit starts is in the user's login
+  session, so it is on the desktop while that session is on the console
+  and unlocked, and outside it is reachable only in-process
+  (`authn::Origin::outside()`).
 - **Write the report as if it will be shared.** Reports are git-ignored
   (`docs/audits/`) while their findings are open, but they get passed to
   other agents and people. Mask absolute paths outside the repo (write
-  `<scratch>/…`), hostnames, and usernames in pasted output. Use only
-  fixture passwords. What the report says of the audited host (its bus
-  policy, mounts, tool versions, time zone) stays in the report: a fix's
-  commit or pull request cites `F-nn` and states the defect in its own
-  words.
+  `<scratch>/…`), hostnames, usernames, the box's instance id, addresses
+  and the AWS account in pasted output. Use only fixture passwords. What
+  the report says of the audited hosts (their bus policy, mounts, OS and
+  tool versions, time zone) stays in the report: a fix's commit or pull
+  request cites `F-nn` and states the defect in its own words.
 - **Triage against the model, not against intuition.** An out-of-scope
   finding stays out of scope however alarming it looks (NG-1 especially).
   When the model itself seems wrong, that is a *model gap* finding, not a
@@ -157,46 +279,73 @@ one clause.
    If `git status --porcelain` shows changes to `src/`, `extension/`,
    `Cargo.*` or `docs/threat-model.md`, the audit covers the working tree,
    not the
-   commit; say so in the report.
+   commit; say so in the report, and send the box the working tree's files
+   (`git ls-files -z | tar -c --null -T -`) instead of the commit's.
    To audit a release whose docs PR hasn't merged, audit a local merge of
    `main` and that PR's head (they should touch disjoint files), record
    both commits, and put the checkout back afterwards.
-   Record `pgrep -a kpa` too: whatever it lists before the audit starts is
-   the user's, and stays as it is.
-   Ask the user now for anything the audit needs from them, the live
-   clipboard tests first: a message sent to you mid-run may not reach you
-   before you finish.
-2. **Resume, don't redo.** If `<scratch>/audit/RUN` exists and its `commit`
-   and `threat_model` lines match the values from step 1, a previous run was
-   interrupted. Keep its setup and skip every workstream whose `w<n>.md`
-   exists and has a "Checked, clean" section. Skip every finding that
-   already has a verdict file in phase 2. Otherwise move any old
-   `<scratch>/audit/` aside and start fresh, writing `RUN` with two lines:
-   `commit: <sha>` and `threat_model: <hash>`. Audits are long enough to
-   hit usage limits, so resuming is the normal case, not an edge case.
-3. Create `<scratch>/audit/`. Inside it:
-   - `<run>`: a short private directory (mode 0700, under the system temp
-     directory rather than `<scratch>`, so a socket's path stays under 107
-     bytes) for every socket and for `XDG_RUNTIME_DIR`. Pass its path to
-     every workstream.
+   Record `pgrep -lf kpa` on the Mac too: whatever it lists before the
+   audit starts is the user's, and stays as it is.
+   Ask the user now, in one message, for what the audit needs from them on
+   the Mac, since a message sent to you mid-run may not reach you before
+   you finish: whether the copy tests may use their pasteboard (and every
+   `kpa serve` the audit starts clear a copy their own kpa made), whether a
+   few real Touch ID sheets (and the `osascript` dialog) may go up for them
+   to answer, and whether their screen may be locked a few times (their
+   own kpa locks with it). Each that they don't agree to leaves its
+   clauses reasoned on macOS. The orchestrator passes the answers on to
+   every workstream, in the user's words.
+2. **Bring up the box.** Find `<linux-host>`: the main checkout's
+   `.claude/skills/security-audit/linux-host/`, or a worktree's
+   (`git worktree list`), whichever holds `.agent/ssh_config`. Without one
+   there is no box: ask the user whether to apply `linux-host/` (its
+   README) or to audit without a Linux side. Start the instance if it is
+   stopped (`aws ec2 start-instances`, then `aws ec2 wait instance-running`,
+   with the agent's credentials as Hosts says), and wait for
+   `ssh -F <linux-host>/.agent/ssh_config kpa-audit true` to answer. Check that
+   no `kpa` runs there that an earlier run left, and that its disk has
+   40 GB free.
+3. **Resume, don't redo.** If `<scratch>/audit/RUN` exists on both hosts
+   and its `commit` and `threat_model` lines match the values from step 1
+   on both, a previous run was interrupted. Keep its setup and skip every
+   workstream whose `w<n>.md` exists and has a "Checked, clean" section.
+   Skip every finding that already has a verdict file in phase 2.
+   Otherwise move any old `<scratch>/audit/` aside on each host and start
+   fresh, writing `RUN` on each with two lines: `commit: <sha>` and
+   `threat_model: <hash>`. Audits are long enough to hit usage limits, so
+   resuming is the normal case, not an edge case.
+4. Create `<scratch>/audit/` on each host, and send the box the audited
+   tree:
+
+   ```sh
+   git archive <commit> | ssh -F <linux-host>/.agent/ssh_config kpa-audit \
+     'mkdir -p ~/scratch/audit/tree && tar -x -C ~/scratch/audit/tree'
+   ```
+
+   Inside `<scratch>/audit/`:
+   - `<run>`: a short private directory (mode 0700, under `/tmp` rather
+     than `<scratch>`, so a socket's path stays under the OS's limit) for
+     every socket, for `XDG_RUNTIME_DIR` on the box and for `HOME` on the
+     Mac. Pass both hosts' paths to every workstream.
    - `target/`: the shared `CARGO_TARGET_DIR`. Cargo serializes concurrent
      builds on its lock, so sharing is safe and saves recompiling `keepass`
      and the KDFs once per workstream.
-   - `harness/`: a scratch crate depending on `kpa` by path, with
-     `[profile.release] debug = true` (see `robustness-audit`'s Setup).
-     Each workstream adds only its own `src/bin/w<n>_*.rs`. A workstream
-     that needs another dependency creates its own crate, `harness-w<n>/`,
-     rather than editing the shared `Cargo.toml`. Copy the repo's
-     `Cargo.lock` into every crate built for the audit before its first
-     build, and compare `cargo tree -i keepass` with the repo's: a fresh
-     resolve picks newer versions than the ones kpa ships.
-     `cargo build --locked` fails in a new crate with a copied lock (its
-     own package is missing): build without `--locked`, and diff the other
-     lock entries against the repo's.
-     `tests/common/mod.rs` has the in-process daemon to copy from:
-     `daemon::build` with its own `Paths`, a `DisplayWriter` to set the
-     display session, `authn::assume_cgroup` to place requesters on or
-     outside the desktop, and `auto_lock::Source::at` for a private bus.
+   - `harness/`: a scratch crate depending on `kpa` by path (on the box,
+     `~/scratch/audit/tree`), with `[profile.release] debug = true` (see
+     `robustness-audit`'s Setup). Each workstream adds only its own
+     `src/bin/w<n>_*.rs`. A workstream that needs another dependency
+     creates its own crate, `harness-w<n>/`, rather than editing the shared
+     `Cargo.toml`. Copy the repo's `Cargo.lock` into every crate built for
+     the audit before its first build, and compare `cargo tree -i keepass`
+     with the repo's: a fresh resolve picks newer versions than the ones
+     kpa ships. `cargo build --locked` fails in a new crate with a copied
+     lock (its own package is missing): build without `--locked`, and diff
+     the other lock entries against the repo's. `tests/common/mod.rs` has
+     the in-process daemon to copy from: `daemon::build` with its own
+     `Paths`, a `DisplayWriter` to set the display session,
+     `authn::Origin::desktop()` and `Origin::outside()` to place
+     requesters on or outside the desktop, and, on Linux,
+     `auto_lock::Source::at` for a private bus.
    - `fixtures/`: run `tests/fixture.sh <scratch>/audit/fixtures`, in
      the dev shell, which has the tools it needs. It builds a vault per
      concern, among them one with hostile entry text, one with custom
@@ -222,13 +371,20 @@ one clause.
      new `<String>` after `<Binary>` and `<AutoType>`, which `keepass`
      rejects: add custom strings before attachments and move `<AutoType>`
      last.
-4. Build once to warm the target dir:
+5. Build once on each host to warm the target dir:
    `CARGO_TARGET_DIR=<scratch>/audit/target cargo build --release`
-   (prefix `nix develop -c` outside the dev shell).
-   Install `cargo audit` into `<scratch>` too, and run it offline against a
-   fresh clone of the advisory database, for the repo's lockfile and
-   `fuzz/`'s. Hand W6 the result.
-5. Re-read §6 and §7 of the threat model. Assign every `G-` and `T-` to a
+   (prefix `nix develop -c` outside the dev shell; on the box, run it in
+   `~/scratch/audit/tree`).
+   Install `cargo audit` into the box's `<scratch>` too, and run it offline
+   against a fresh clone of the advisory database, for the repo's lockfile
+   and `fuzz/`'s. Hand W6 the result.
+   The Mac's disk is the user's and may be nearly full: note `df -h` before
+   the build, keep the Mac's builds in the shared target dir, and leave
+   fuzzing, kpa's own test suite and anything that builds many crates to
+   the box. On the Mac, run only the tests a check is about, after reading
+   what they start: a test whose daemon copies or spawns `kpa serve`
+   reaches the pasteboard, the menu bar or the screen's lock state.
+6. Re-read §6 and §7 of the threat model. Assign every `G-` and `T-` to a
    workstream using the table below. Anything the table doesn't list goes
    to W6. Don't drop it.
 
@@ -238,22 +394,28 @@ Launch all nine workstreams **in one message**, as parallel
 `general-purpose` subagents. Give each this prompt, filled in:
 
 > You are workstream W<n> (<name>) of a security audit of the kpa repo at
-> <repo>. Read `docs/threat-model.md` in full, then
-> `.claude/skills/security-audit/SKILL.md`: its Rules, the "Finding record"
-> section, and your workstream's section. Your scope: <IDs>. The shared
-> setup is ready: `CARGO_TARGET_DIR=<scratch>/audit/target`, harness crate
-> at `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`,
-> and the short runtime directory for every socket and `XDG_RUNTIME_DIR`
-> at `<run>`. Work under `<scratch>/audit/w<n>/`. Write your findings, as finding
-> records numbered `W<n>-01`, `W<n>-02`, …, to `<scratch>/audit/w<n>.md`.
-> Follow them with a "Goal status" section, one line per goal clause in
-> your scope (`G-n.m: holds | broken | partial | not implemented |
-> not checked — verified/reasoned — evidence`), then a "Not tested"
-> section, a "Handed off" list, a "Skill notes" list (where the skill was
-> unclear, wrong or out of date), and a "Checked, clean" list written
-> last (its presence marks the file complete). Reply with at most ten
-> lines: counts by bucket and severity, plus anything you couldn't test
-> and why. Do not edit the repo. Do not write the final report.
+> <repo>, on Linux and macOS. Read `docs/threat-model.md` in full, then
+> `.claude/skills/security-audit/SKILL.md`: its Hosts and Rules, the
+> "Finding record" section, and your workstream's section. Your scope:
+> <IDs>. The user said, of the Mac: <their answers, in their words>.
+> The shared setup is ready on both hosts. On the Mac:
+> `CARGO_TARGET_DIR=<scratch>/audit/target`, harness crate at
+> `<scratch>/audit/harness`, fixtures at `<scratch>/audit/fixtures`, and
+> the short runtime directory at `<run>`. The Linux box answers to
+> `ssh -F <linux-host>/.agent/ssh_config kpa-audit`, with the tree at
+> `~/scratch/audit/tree`, the same layout under `~/scratch/audit/`, and
+> `<box-run>`. Work under `<scratch>/audit/w<n>/` on each host. Write your
+> findings, as finding records numbered `W<n>-01`, `W<n>-02`, …, to
+> `<scratch>/audit/w<n>.md` on the Mac. Follow them with a "Goal status"
+> section, one line per goal clause in your scope, with a status for each
+> OS (`G-n.m: Linux holds, macOS partial — verified/reasoned — evidence`;
+> a status is holds, broken, partial, not implemented, not checked, or n/a
+> for a clause the OS doesn't make), then a "Not tested" section, a
+> "Handed off" list, a "Skill notes" list (where the skill was unclear,
+> wrong or out of date), and a "Checked, clean" list written last (its
+> presence marks the file complete). Reply with at most ten lines: counts
+> by bucket and severity, plus anything you couldn't test and why. Do not
+> edit the repo. Do not write the final report.
 
 | WS | Name | Goals | Threats | Boundaries |
 | -- | ---- | ----- | ------- | ---------- |
@@ -297,9 +459,14 @@ Each section lists where to look and the methods that have found real bugs
 here before. They are starting points, not the limit of scope: test every
 "in scope" clause of your threats.
 
+A section's checks run on the box, with Linux's methods. The **On macOS**
+list at its end is the Mac's part, and Hosts says which checks run on
+both. A clause the Rules keep the Mac from testing is reasoned there, and
+its goal status says so.
+
 ### W1: Sockets and uid isolation
 
-- Every socket is bound by `bind_socket` in `src/socket.rs`. The control
+- Every socket is bound by `bind_socket` in `src/socket/`. The control
   socket's default path is resolved in `src/main.rs`, the agent's in
   `config::SshAgentConfig::socket_path`, the browser's by
   `frontends::browser::socket_path`, fixed under `$XDG_RUNTIME_DIR`. Test
@@ -310,14 +477,14 @@ here before. They are starting points, not the limit of scope: test every
   `unshare --user --map-users=auto --map-groups=auto --map-user=0
   --map-group=0 --mount`, bind-mount a scratch directory to make it
   reachable, then `setpriv --reuid=1 --regid=1 --clear-groups` (needs
-  subuid ranges). Test a
+  subuid ranges). On the box, `sudo -u other` is a real other uid too. Test a
   pre-existing path that is a symlink, a regular file, a live socket, or a
   dead one. Test the parent directory's mode and creation, and a
   user-supplied `--socket` and `ssh_agent.socket`.
 - The bind-then-chmod window: check the umask around `bind`, and whether
   any socket is ever briefly connectable with wider permissions
   (`strace -f -e trace=bind,chmod,fchmod,umask`).
-- Peer checks: the daemon's on every socket (`src/authn.rs`,
+- Peer checks: the daemon's on every socket (`src/authn/`,
   `authz::may_connect`), and the CLI's and the browser host's on whoever
   answers at the path they connect to.
 - Network surface: run the daemon on a fixture, then
@@ -351,6 +518,26 @@ here before. They are starting points, not the limit of scope: test every
 - T-15 is split: what a process holding only the agent socket gets is
   W7's, and what the tray shows a session-bus peer is W4's. Here, check
   that nothing else reaches any socket.
+
+**On macOS** (`src/paths/macos.rs`, `src/authn/macos/`):
+
+- The socket directory and the browser socket come from `$HOME`: test it
+  unset, empty, relative, a world-writable directory, and a home long
+  enough that a socket's path is 103 bytes and 104. A directory of another
+  owner takes root to make: reason that case, which the box verifies for
+  the shared code. Every pre-existing-path case of the list above, under a
+  scratch home's `Library/Application Support/kpa/`.
+- The daemon reads the peer's uid (`getpeereid`) and its audit token
+  (`LOCAL_PEERTOKEN`) once, when it accepts: a peer that exits before
+  that, one that `exec`s another program after connecting, and one that
+  hands its connection to a child. What the command name then says is
+  T-25's, and the box tests a peer of another uid.
+- Network surface: `lsof -a -p <pid> -i` and `lsof -a -p <pid> -U` on your
+  own daemon; interpose `socket`, `bind`, `connect`, `chmod`, `fchmod` and
+  `umask` on a plain build for the bind-then-chmod window.
+- The descriptor-passing cases, the line and frame caps and the connection
+  caps run on both: a Mac's socket buffers and `SCM_RIGHTS` limits differ
+  from Linux's.
 
 ### W2: Secret flow and persistence
 
@@ -445,6 +632,35 @@ the head of §6.
    says the same for the requester that asked. Change the display session
    after reading it: `copy` follows the session, not the hint.
 
+**On macOS** (`src/hardening/macos.rs`, `src/prompt/default_secret/macos.rs`,
+`nix/hm-module.nix`):
+
+- **Persistence.** The daemon and every CLI process set both limits of
+  `RLIMIT_CORE` to zero, and `PT_DENY_ATTACH`, before the config is read or
+  anything unlocks. Read the limit from inside the process, as
+  `tests/hardening.rs` does, and the order from the code and the
+  interposed calls of a plain build. Never attach a debugger to check
+  `PT_DENY_ATTACH`, and never crash a process: macOS keeps a crash report
+  of it under the real home. The key cache and the passkey cache are under
+  the scratch home's `Library/Caches/kpa/`: their modes and what an unlock
+  wrote.
+- **Heap residue.** The allocator is libmalloc, which reuses memory
+  differently from glibc: run the `#[global_allocator]` hook on the Mac
+  too, and for the scan walk the process's own writable regions with
+  `mach_vm_region_recurse` in place of `/proc/self/maps`.
+- **The `osascript` prompt**, the unlock prompt when `password_prompt` is
+  unset: what the child gets on its argv, in its environment and on its
+  fds, and that the message reaches the script through the environment,
+  never spliced into it. Reason it from the code unless the user agreed to
+  a dialog (Rules).
+- **The log.** The launch agent writes kpa's stderr to
+  `~/Library/Logs/kpa.log` (`nix/hm-module.nix`): what a line may carry is
+  G-4's on both, and the file is at rest. Reason its place and mode from
+  the module; never load the agent.
+- **Where a `copy` lands.** Step 9 in-process on the Mac too: the desktop
+  there is the daemon's own audit session while it has graphic access, is
+  on the console and is unlocked (G-12.8).
+
 ### W3: File input and vault integrity
 
 - **G-1.** Run unlock, list, lock and a signature under
@@ -480,6 +696,24 @@ the head of §6.
   the two is a TOCTOU.
 - **T-17.** Nothing addresses it: record its current state.
 
+**On macOS.** The parser is the same on both, so G-9 runs on the box.
+G-1 and G-8 run on both:
+
+- **G-1.** Snapshot the vault's directory before and after
+  (`stat -f '%N %p %i %Fm %Fc %z'`, and `xattr -l`, since an extended
+  attribute is a write too), and interpose `open`, `openat`, `rename`,
+  `renameat`, `renamex_np`, `unlink`, `mkdir`, `link`, `symlink`,
+  `truncate`, `ftruncate`, `flock`, `fcntl`, `chmod`, `fchmod`, `utimes`,
+  `setattrlist`, `clonefile` and `write` on a plain build. AppKit finds the
+  home in the user database whatever `$HOME` says: list the names, never
+  the content, of the files in the real `~/Library/Preferences` and
+  `~/Library/Saved Application State` that mention kpa, before and after a
+  spawned `kpa serve`.
+- **G-8.** Each file change on both: timestamps, and how `stat` and a read
+  interleave, differ between APFS and the box's ext4. Add the swaps sync
+  tools make on a Mac: `renamex_np` with `RENAME_SWAP`, and an edited APFS
+  clone (`cp -c`) renamed over the vault.
+
 ### W4: Lock lifecycle and prompt routing
 
 - **Races.** Lock during an in-flight unlock (while the prompt is open,
@@ -488,7 +722,7 @@ the head of §6.
   lock, or an unlock installing after a lock, breaks G-5. Use a fake
   prompt program that sleeps, so the timing is deterministic. A
   compositor of your own, speaking the data-control protocol to kpa's
-  real backend, lets these run without the user's clipboard. For a lock
+  real backend, lets these run without the desktop's clipboard. For a lock
   that lands while a `copy` is in flight, one that asks for a paste at once
   shows whether the secret is still served.
 - **What a lock ends.** Clipboard offers, approvals, pending requests, the
@@ -511,12 +745,16 @@ the head of §6.
   suspend, and a database unlocked while there was none;
   `PrepareForSleep(true)`; a display session that changes. On the system
   bus the sender can be another uid (TB-6). A spoofed signal that only
-  locks is out of scope (NG-7).
-- **The tray** (`src/frontends/tray.rs`). Introspect what it exports
+  locks is out of scope (NG-7). Then against the box's real logind: a
+  `kpa serve` started in its user service manager (on the desktop) with no
+  private system bus, and `loginctl lock-session` of the desktop's session,
+  under the desktop lock (Rules); unlock it again with
+  `loginctl unlock-session` before you let go.
+- **The tray** (`src/frontends/tray/sni.rs`). Introspect what it exports
   (`busctl --user introspect`, on a session bus of your own), and test
   whether any method can unlock without a prompt, read entry data, or
   *suppress* a lock. T-15's residual says what it may show.
-- **Prompt routing** (G-12, T-19; `src/authz.rs` and each front end's own
+- **Prompt routing** (G-12, T-19; `src/authz/` and each front end's own
   `authz`). Four prompts can be raised: the unlock prompt from the control
   socket, from the tray and from the agent, and the agent's confirm
   prompt. Try each with a requester on and outside the desktop, against a
@@ -530,6 +768,42 @@ the head of §6.
   at that spot (see Rules). A feature the docs present as built and the
   code lacks is a finding.
 
+**On macOS** (`src/frontends/auto_lock/macos/`,
+`src/frontends/tray/macos/`, `src/prompt/device_check/route.rs`,
+`src/daemon/macos.rs`). The triggers come from the user's own session,
+which the Rules keep the audit from driving.
+
+- **Each trigger, reasoned** (G-5.1, G-5.11, T-10): the session dictionary
+  read at start and every second (locked, `kCGSSessionOnConsoleKey`), the
+  screen's lock and unlock notifications, the session resigning, and the
+  will-sleep message, acknowledged only once every database is locked.
+  Follow each one missing, late, repeated or out of order, and a daemon
+  started with no graphic access, which watches nothing. Any process of the
+  session can post a distributed notification (T-10): read what one named
+  like the screen's does when another process posts it, and whether any
+  notification can unlock or hold back a lock. A spoofed one that only
+  locks is NG-7's. Never post one.
+- **A real lock**, only if the user agreed to it (Rules): a spawned
+  `kpa serve` with a fixture unlocked, an unlock prompt up, an approval
+  pending and, with that agreement too, a copy on the pasteboard; then the
+  lock. Everything ends, as on Linux. Check in the daemon's log that it saw
+  the lock: if it didn't, the Mac doesn't lock when its display sleeps,
+  and the clauses stay reasoned.
+- **Prompt routing** (G-12.8): in-process, each prompt and the device
+  check against a display session that is absent, locked, off the console
+  and unlocked (a `DisplayWriter`), for a requester on and outside the
+  desktop (`Origin`). Which approval asks where (`route.rs`): a reader, no
+  reader, a check that can't be made, `device_check = false`.
+- **The tray** has no bus: read what the menu shows and what each item
+  does (an unlock from it goes through the routing above), and that none
+  reads entry data or holds back a lock. Reading the menu on screen takes
+  the Accessibility permission or a screenshot of the user's screen, and
+  the audit takes neither.
+- **Races.** The idle timer and the lock races are shared code, run on
+  the box. The Mac's own: a lock that lands while a copy waits for the
+  main thread (`main_thread::run`), and a sleep that comes during an
+  unlock.
+
 ### W5: Clipboard and entry content
 
 - **Clipboard** (`src/clipboard/`): check the offered MIME types for the
@@ -538,9 +812,9 @@ the head of §6.
   no-op), an offer outliving its database's lock, and what the compositor
   check refuses: a socket outside the runtime directory, served by another
   uid, or from outside the desktop. The live tests
-  (`cargo test --test clipboard -- --ignored`) need a Wayland session and
-  take its clipboard. Without a session, or without the user's agreement,
-  mark the result reasoned and say so.
+  (`cargo test --test clipboard -- --ignored`) take the box's desktop
+  clipboard: run them in the user service manager, where they find the
+  compositor, under the desktop lock (Rules).
 - **Entry content as data.** Build entries in memory containing ESC/CSI/OSC
   sequences, BEL, `\r`, `\n`, NUL, bidi overrides, invalid surrogates, a
   JSON-looking string, and 1 MiB titles. Run them through every place
@@ -567,6 +841,27 @@ the head of §6.
   user, an `SSHSIG` namespace and the requester's command name are shown
   too, and so is the name a host goes by, from a `known_hosts` line or a
   host certificate's principal: put the same hostile strings in each.
+
+**On macOS** (`src/clipboard/macos/`):
+
+- `cargo test --lib clipboard::macos` runs the pasteboard's own tests on
+  private named pasteboards, which touch nothing of the user's.
+- **The general pasteboard**, only if the user agreed (Rules), with
+  fixture values only: a copy carries `org.nspasteboard.ConcealedType`,
+  `org.nspasteboard.TransientType`, `org.nspasteboard.source` and kpa's
+  own marker, written for this Mac only; expiry clears it only while the
+  change count is the one kpa's write produced, so a copy made in between
+  stays; a lock clears it; a daemon that starts clears kpa's copy and
+  leaves another program's, with or without the hiding markers. Read the
+  pasteboard's types from a harness of yours (`NSPasteboard`'s `types`),
+  never its content, except to check one fixture value.
+- **Entry content as data**, on the Mac's own surfaces: the `osascript`
+  dialog's message (quotes, backslashes, `& do shell script`, newlines,
+  bidi marks), the Touch ID sheet's reason and fallback title, the menu
+  bar's menu, and the command name `kpa ssh pending` shows from the audit
+  token (an executable whose name holds escapes). Record what kpa hands
+  each, with a scripted prompt, an interposed call or the code, and reason
+  how it is drawn unless the user agreed to a dialog or a sheet.
 
 ### W6: Claims and model gaps
 
@@ -598,8 +893,8 @@ conflicting triage.
   crates.io sparse index and the crate's `SECURITY.md`.
 - **The unit's sandbox** (`nix/hm-module.nix`). No goal rests on it (§5),
   so a weakness there is hardening. Check each directive against what the
-  daemon and its prompt children do. Running the unit takes the real user
-  service manager, within the one allowance in the Rules.
+  daemon and its prompt children do, in a transient unit on the box's user
+  service manager (Rules).
 - **Model gaps.** Do one STRIDE pass per trust boundary looking for threats
   that §7 lacks, and for any entry that is wrong, too broad, or rated at
   the wrong severity. Each becomes a *Model gap* finding with the exact
@@ -611,6 +906,25 @@ conflicting triage.
   control child attached too: otherwise `ptrace_scope` alone explains the
   `EPERM`. What it says of a passkey's sign-in and of the passkey cache is
   W9's.
+
+**On macOS**:
+
+- **Claims versus code** for each row of `docs/portability.md`'s table,
+  against that seam's macOS file, and for every "on a Mac" in the threat
+  model and the other docs.
+- **The launch agent** (`nix/hm-module.nix`, `launchd.agents.kpa`): what
+  it sets, the `SSH_AUTH_SOCK` it sets only over launchd's own listener,
+  and what it lacks of the Linux unit's sandbox (no goal rests on either).
+  Evaluate the module with `nix eval`; never load it.
+- **Signing.** Release binaries are signed ad hoc with the hardened
+  runtime and not notarized (ASM-10): read
+  `build_support/codesign-adhoc.sh` and `.github/workflows/release.yml`,
+  sign a copy of a plain build with the script in the scratchpad, and
+  check with `codesign -d --entitlements - ` that no entitlement loosens
+  the runtime.
+- **Dependency posture.** The macOS-only dependencies
+  (`cargo tree --target aarch64-apple-darwin -e no-dev`): their `unsafe`
+  and FFI, as for the rest.
 
 ### W7: SSH agent policy
 
@@ -680,6 +994,19 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
 
+**On macOS** (`src/prompt/device_check/`). The policy is shared code, tested
+on the box with the real OpenSSH. On the Mac, drive the agent socket with
+raw frames only (Rules), enough to compare the shared cases.
+
+- **G-13.5, the device check.** With `device_check` on and a reader, an
+  approval is the Touch ID sheet: a fingerprint approves; a dismissed
+  sheet, its fallback button, the prompt's timeout, a lock and a requester
+  that leaves approve nothing. Raise real sheets only as the user agreed
+  (Rules); otherwise reason from `macos.rs` and `approve.rs`. With no
+  reader, or `device_check = false`, the `confirm_prompt` decides, and
+  with none a signature that needs one is refused: the in-process harness
+  shows that with `device_check = false`.
+
 ### W8: Browser surface
 
 What the browser socket answers and for whom, the host's relay, matching,
@@ -689,10 +1016,11 @@ rest of what the browser front end, the host and the extension do is
 tested here, the log lines and the prompt included.
 
 The Rules say what a host, `kpa browser register` and a browser must never
-touch. The flake's checks run the browsers headless in a sandbox or a VM
-(`extension-find`, `browser-e2e`, `hm-module-browsers`), and
-`extension/test/find/` and `extension/test/e2e/` hold the drivers that
-start each browser with a profile of its own, to copy from. They load a
+touch. Browsers run on the box. The flake's checks run them headless in a
+sandbox or a VM (`extension-find`, `browser-e2e`, `hm-module-browsers`;
+the box can't run `browser-e2e`'s VM), and `extension/test/find/` and
+`extension/test/e2e/` hold the drivers that start each browser with a
+profile of its own, to copy from. They load a
 tree changed for the test, with the optional hosts granted and a driver
 page that a web page can reach: check what a page can see of the extension
 on the trees as they ship
@@ -724,7 +1052,7 @@ frames on its stdin and a runtime directory of its own.
   an entry and on a group, nothing to fill, an unknown uuid, an opted-out
   and a locked database, an empty `fields`, and a field the entry lacks.
 - **The gate, G-12.6 and G-5.** Each requester and display-session
-  combination (`authn::assume_cgroup`, a `DisplayWriter`) for `logins`,
+  combination (`authn::Origin`, a `DisplayWriter`) for `logins`,
   `fill` and `unlock`: `no_display` before anything is listed, and
   unknown, opted-out and in-progress databases answered before the gate for
   `unlock` alone. A screen that locks between an unlock's token and its
@@ -769,7 +1097,7 @@ frames on its stdin and a runtime directory of its own.
 - **The extension** (G-16.1 to G-16.4, T-26, T-28). The passkey page script,
   relay and background code are W9's. Read `extension/manifest*.json`,
   what `nix/extension.nix` packs and what
-  `.github/workflows/extension-release.yml` ships: the permissions are
+  `.github/workflows/release.yml` ships: the permissions are
   `activeTab`, `nativeMessaging`, `scripting` and `storage`, with no host
   permission granted, optional host permissions that are exactly
   `http://*/*` and `https://*/*`, no declared content script,
@@ -823,6 +1151,19 @@ frames on its stdin and a runtime directory of its own.
   manifest the tree gives it (G-16.2 rests on that), and that the version
   checks fail closed.
 
+**On macOS** (`src/frontends/browser/register/macos.rs`,
+`src/frontends/browser/input_wait/macos.rs`). The extension is the same
+tree on both, and browsers run on the box.
+
+- `kpa browser register` against a scratch `HOME`: only the browsers whose
+  directory exists under `Library/Application Support` get a manifest, in
+  their `NativeMessagingHosts`, with the cases of the list above.
+- The host waits for input with kqueue: the frame cases above (cut
+  frames, stdin closed mid-frame, a daemon that never answers) on both. It
+  finds the browser socket under `$HOME`.
+- The gate in-process, as W4's routing: the requester behind the host is
+  in the browser's audit session.
+
 ### W9: Passkey sign-in
 
 What `passkey_sign_in` checks, signs and asks, the cache of hashes,
@@ -832,10 +1173,10 @@ reference). The socket as a transport is W1's, a passkey's key in memory
 W2's (T-22), a hostile vault's framing W3's and W5's, and the popup, the
 badge and a fill W8's.
 
-Set it up so that nothing of the user's is touched. `kpa serve` binds the
+Set it up so that no other workstream's daemon is touched. `kpa serve` binds the
 browser socket under `$XDG_RUNTIME_DIR` and writes the passkey cache under
-`$XDG_CACHE_HOME`: start it under `env -i` with both set into the scratchpad
-(the first in `<run>`), `HOME` too, the `DBUS_SESSION_BUS_ADDRESS` and
+`$XDG_CACHE_HOME`: start it under `env -i` with both set into your work
+directory (the first in `<run>`), `HOME` too, the `DBUS_SESSION_BUS_ADDRESS` and
 `DBUS_SYSTEM_BUS_ADDRESS` of the two private `dbus-daemon`s the Rules ask for
 (without them it reaches the real logind), and a config whose databases are
 copies of the fixtures' passkey vault under other names, with
@@ -850,12 +1191,12 @@ or exits with a failure. `tests/common/passkeys.rs` has both, and
 would (the credential id, the user handle, the hash of the site's id, the flags
 and the counter). A harness copies these. The sites are made-up names and the
 passkeys the fixtures' throwaway ones, never a real vault, site or account.
-Drive the socket with raw request lines as `tests/browser.rs` does, in-process,
-with `authn::assume_cgroup` to place the requester outside the desktop, and the
-host as `tests/browser_host.rs` does. Where a browser is needed, use the
-flake's checks (`extension-find`, `browser-e2e`) or a profile of your own in
-the scratchpad, as W8 does, never the user's browser: say so where one
-couldn't run.
+Drive the socket with raw request lines as `tests/browser.rs` does,
+in-process, with `authn::Origin::outside()` to place the requester outside
+the desktop, and the host as `tests/browser_host.rs` does. Where a browser is
+needed, use the flake's `extension-find` check or a profile of your own on
+the box, as W8 does, never a browser on the Mac: say so where one couldn't
+run.
 
 - **The origin and the site** (G-17.2, T-29). Drive § 7.5 step 2 with an
   origin of each kind: `https`, `http` on `localhost`, on a name under it and
@@ -998,7 +1339,27 @@ couldn't run.
   algorithm or in a PEM that breaks the armour must be skipped, never crash
   or hang an unlock.
 
+**On macOS.** The sign-in is shared code, tested on the box. The Mac's part
+is its seams:
+
+- The cache of hashes under a scratch home's
+  `Library/Caches/kpa/passkeys/`: its mode, its content and the edit
+  cases.
+- The approval as a Touch ID sheet where the check can be made, whose
+  `Use another authenticator` button hands the request to the browser:
+  the device-check cases of W7, as the user agreed (Rules), or reasoned.
+
 ## Phase 2: verify
+
+The orchestrator launches the verifiers: a subagent can't launch its own.
+The judging (merging duplicates, writing the findings to verify, applying
+the verdicts, and phase 3) is the orchestrator's, unless it changed this
+skill, the threat model or the audited code in the same session. Then a
+fresh `general-purpose` subagent judges, from this file's Phase 2 and
+Phase 3 and the paths: it writes the `<id>.finding.md` files and stops,
+the orchestrator launches a verifier for each, and once every verdict file
+exists the same subagent, resumed, does the rest. The orchestrator relays
+paths and nothing else.
 
 First merge duplicates across workstreams (phase 3's rule) so that each
 root cause is verified once. Then, for every finding in the
@@ -1006,31 +1367,37 @@ root cause is verified once. Then, for every finding in the
 fresh `general-purpose` subagent, all in one message:
 
 > Try to refute one security-audit finding on the kpa repo at <repo>.
-> Read `docs/threat-model.md` in full, then the Rules section of
+> Read `docs/threat-model.md` in full, then the Hosts and Rules sections of
 > `.claude/skills/security-audit/SKILL.md`. The finding is in
-> `<scratch>/audit/verify/<id>.finding.md`. Reproduce it independently
-> under `<scratch>/audit/verify/<id>/`, or show why it fails, or show that
-> it reduces to an assumption violation, a non-goal, or an existing entry.
+> `<scratch>/audit/verify/<id>.finding.md`, and its `OS` field says where
+> it holds. Reproduce it independently on that OS, under
+> `<scratch>/audit/verify/<id>/`: on the Linux box through
+> `ssh -F <linux-host>/.agent/ssh_config kpa-audit`, with the tree at
+> `~/scratch/audit/tree`; on the Mac under its Rules. The user said, of
+> the Mac: <their answers, in their words>. Or show why it fails, or show
+> that it reduces to an assumption violation, a non-goal, or an existing
+> entry. For a finding in shared code, try the other OS too.
 > Build crates of your own there, each with the repo's `Cargo.lock`;
 > `tests/common/mod.rs` shows how to run the daemon in-process. Where the
 > file merges several workstream records, check each claim, and say under
 > Corrections which ones to split off.
 > Write `<scratch>/audit/verify/<id>.verdict.md` in exactly this shape:
 > a `Verdict:` line (Confirmed | Confirmed with changes | Refuted), an
-> `Evidence:` line (Verified | Reasoned), a `Bucket:` line and a
+> `Evidence:` line (Verified | Reasoned), an `OS:` line (Linux | macOS |
+> both: where you saw it hold), a `Bucket:` line and a
 > `Severity:` line (what you would assign), then `## Corrections` (each
 > claim in the record that is wrong, and the correct text) and
 > `## Reproduction` (the commands and trimmed output, at most 40 lines),
 > and `## Skill notes` (where the skill or the model left you guessing).
 > Usage can run out mid-task: write the verdict file as soon as you have a
-> verdict, and refine it after. Reply with the four header lines only.
+> verdict, and refine it after. Reply with the five header lines only.
 
 Apply the verdicts: drop refuted findings to Appendix B with the reason,
 fold corrections into the record, and take the verifier's bucket and
 severity unless you can say in one sentence why the original triage was
 right, or the verdict departs from §9 (Hardening is Informational,
-whatever the verifier rated it). Raise "reasoned" to "verified" only when
-the verifier reproduced it.
+whatever the verifier rated it). Take its `OS` too. Raise "reasoned" to
+"verified" only when the verifier reproduced it, on the OS it did.
 
 ## Phase 3: consolidate and report
 
@@ -1040,11 +1407,16 @@ and list the source IDs in one line at the top of Appendix A
 (`W1-1→F-03, W1-2→F-02, …`). Re-check each bucket and severity against §9
 yourself rather than trusting the workstream. When workstreams triaged the
 same root cause differently, decide and say why in the record. Order by
-severity, then bucket. Number the findings `F-01`, `F-02` and so on,
+severity, then bucket. A defect in shared code seen on both OSes is one
+finding, with OS `both`; one goal broken by each OS's seam is a finding per
+seam, since each has its own fix. Number the findings `F-01`, `F-02` and so on,
 keeping every workstream ID as it is wherever a record or Appendix A
 cites a source: a blanket substitution turns `W2-02, W2-03` into
 `F-15, F-15`. Write
 `docs/audits/<YYYY-MM-DD>.md`, adding `-2`, `-3`, … if that file exists.
+
+Goal statuses come per OS from each workstream's "Goal status" section.
+Where a clause is `n/a` on one OS, say so rather than leaving it blank.
 
 Appendix A lists clean results only. Something odd that breaks no goal
 still gets a record, as Hardening. Where several records share a rig,
@@ -1065,6 +1437,7 @@ field names exactly as below so the report parses mechanically.
 date: <YYYY-MM-DD>
 commit: <short sha>
 threat_model: <content hash of docs/threat-model.md from phase 0>
+hosts: { linux: "<distribution and version, arch>", macos: "<version, arch>" }
 findings: { critical: N, high: N, medium: N, low: N, informational: N }
 ---
 
@@ -1072,24 +1445,29 @@ findings: { critical: N, high: N, medium: N, low: N, informational: N }
 
 ## 1. Introduction
 
-Scope (commit, what was and wasn't exercised), method (the workstreams;
-verified versus reasoned), and limitations (what couldn't be tested here
-and why: no Wayland session, no system bus access, and so on).
+Scope (commit, the two hosts, what was and wasn't exercised on each),
+method (the workstreams; which checks ran on which OS; verified versus
+reasoned), and limitations per OS (what couldn't be tested and why: no
+KVM on the box, what the user didn't agree to on the Mac, a seam that
+can't be driven without root, and so on).
 
 ## 2. Executive summary
 
 Three to six sentences: the overall verdict, the worst finding, and the
 memory-safety verdict.
 
-| Goal | Status | Evidence | Findings |
-| ---- | ------ | -------- | -------- |
-| G-1 Read-only | holds / broken / partial / not implemented / not checked | verified / reasoned | F-nn, … |
-| G-5.1 Lock triggers | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status… |
+| Goal | Linux | macOS | Findings |
+| ---- | ----- | ----- | -------- |
+| G-1 Read-only | holds · verified | holds · reasoned | F-nn, … |
+| G-5.1 Lock triggers | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status on either OS… |
+
+A status is holds, broken, partial, not implemented, not checked or n/a
+(a clause that OS doesn't make), followed by verified or reasoned.
 
 ## 3. Findings summary
 
-| ID | Title | Bucket | Severity | Goal | Fix lives | Status |
-| -- | ----- | ------ | -------- | ---- | --------- | ------ |
+| ID | Title | OS | Bucket | Severity | Goal | Fix lives | Status |
+| -- | ----- | -- | ------ | -------- | ---- | --------- | ------ |
 
 ## 4. Findings
 
@@ -1102,8 +1480,9 @@ finding ID, ready to apply.
 
 ## Appendix A. Checked and clean
 
-Per workstream: what was tested and came back clean, with the command or
-harness name. This is what stops the next audit redoing the work.
+Per workstream and OS: what was tested and came back clean, with the
+command or harness name. This is what stops the next audit redoing the
+work.
 
 ## Appendix B. Out of scope and refuted
 
@@ -1135,6 +1514,7 @@ record plus the threat model and nothing else. Two consequences:
 | ----- | ----- |
 | Bucket | Vulnerability / Model gap / Hardening |
 | Severity | Critical / High / Medium / Low / Informational |
+| OS | Linux / macOS / both |
 | Threat model | G-n · ACT-n · TB-n · T-n (· A-n) |
 | Location | `path:line` (one per line if several) |
 | Evidence | Verified / Reasoned |
@@ -1143,8 +1523,9 @@ record plus the threat model and nothing else. Two consequences:
 
 **Description.** What is wrong and why it breaks the cited goal.
 
-**Reproduction.** Exact steps or harness source, and the real output
-pasted. For reasoned findings, the code path, step by step.
+**Reproduction.** Exact steps or harness source, on the OS the record
+names, and the real output pasted. For reasoned findings, the code path,
+step by step.
 
 **Impact.** Who gains what, in threat-model terms: actor, asset, and the
 conditions it needs.
@@ -1175,7 +1556,12 @@ Goal column, the first goal is the one the finding is triaged under.
 
 ## Finishing
 
-- Confirm `git status --porcelain` is unchanged.
+- Confirm `git status --porcelain` is unchanged, and sweep both hosts as
+  the Rules say.
+- Stop the box (`aws ec2 stop-instances`, with the agent's credentials as
+  Hosts says; its id is the `HostName` in `<linux-host>/.agent/ssh_config`)
+  unless the user wants it running. Destroying it is the user's, with
+  their own credentials (`tofu destroy`).
 - Lead your reply with the executive summary's verdict and the findings
   summary table, then the path of the report. End it with the skill notes
   the workstreams and verifiers left, and your own.
