@@ -557,9 +557,9 @@ with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
 (the message above, as a verb phrase). A fingerprint is `Allow`, and no
 program runs. A failed or dismissed check is `Deny`, and the sheet offers no
 password in its place. A lock, the prompt's timeout and a requester that
-leaves close it. Where the Mac can't make a check (no reader, or the lid
-closed), the approval goes to `ssh_agent.confirm_prompt` as on Linux, and with
-none set a signature that needs an approval is refused: `kpa serve` says at
+leaves close it. Where the Mac can't make a check (no reader, the lid
+closed, or a reader locked out by too many wrong fingers), the approval goes
+to `ssh_agent.confirm_prompt` as on Linux, and with none set a signature that needs an approval is refused: `kpa serve` says at
 start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
 § Configuration and logging has the sheet's details.
 
