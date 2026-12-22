@@ -19,6 +19,7 @@ use crate::config::DatabaseConfig;
 use crate::databases::{Databases, Observer};
 use crate::log;
 use crate::ssh::keys::{self, ServedKey};
+use crate::ssh::wiped::WipedBox;
 
 /// What the agent keeps for each database: the scan of the unlock the
 /// database is in, and the backoff.
@@ -56,8 +57,10 @@ pub(super) struct Scanned {
     /// Ed25519 seed or an ECDSA scalar sits inline in a `PrivateKey`, and
     /// the map moves its entries without wiping the old table when it
     /// grows. A box moves as a pointer, and the key stays where it was
-    /// read until it drops.
-    pub(super) private_keys: HashMap<Fingerprint, Box<PrivateKey>>,
+    /// read until it drops. [`WipedBox`] zeroes the whole block when it
+    /// drops: the padding of a `PrivateKey` can hold a seed left on the
+    /// stack by an earlier decode, which zeroizing the fields doesn't reach.
+    pub(super) private_keys: HashMap<Fingerprint, WipedBox<PrivateKey>>,
 }
 
 impl SshState {
@@ -277,7 +280,7 @@ mod tests {
             .get_mut("personal")
             .unwrap()
             .private_keys
-            .insert(fingerprint, Box::new(test_key(1)));
+            .insert(fingerprint, WipedBox::new(test_key(1)));
 
         databases.lock("personal").unwrap();
 
