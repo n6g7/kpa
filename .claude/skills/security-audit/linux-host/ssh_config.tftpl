@@ -1,0 +1,26 @@
+# Written by OpenTofu (agent.tf). Used only as `ssh -F ${dir}/ssh_config kpa-audit`.
+# Its AWS calls use the agent's own configuration and nothing from the
+# environment or ~/.aws. The host key is taken on first use: the connection
+# only reaches the box through Session Manager, with the agent's credentials.
+Host kpa-audit
+  HostName ${instance_id}
+  User audit
+  ProxyCommand env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ROLE_ARN -u AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONFIG_FILE=${dir}/aws_config AWS_SHARED_CREDENTIALS_FILE=/dev/null aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p
+  IdentityFile ${dir}/id_ed25519
+  IdentitiesOnly yes
+  IdentityAgent none
+  AddKeysToAgent no
+  ForwardAgent no
+  ForwardX11 no
+  ClearAllForwardings yes
+  PermitLocalCommand no
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile ${dir}/known_hosts
+  GlobalKnownHostsFile /dev/null
+  UpdateHostKeys no
+  ControlMaster auto
+  ControlPath /tmp/kpa-audit-%C
+  ControlPersist 30m
+  ServerAliveInterval 30
+  ServerAliveCountMax 4
+  LogLevel ERROR

@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+region = "eu-west-3" # the AWS region nearest to you
+
+# Optional:
+# architecture        = "x86_64"             # or "arm64", to match the Linux machines kpa runs on
+# instance_type       = "c7i.4xlarge"        # 16 vCPU, 32 GiB
+# root_volume_gb      = 100
+# agent_allowed_cidrs = ["203.0.113.7/32"]   # your public IP: the agent's access key works from nowhere else
+# idle_stop_hours     = 3
