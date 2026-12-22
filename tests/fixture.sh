@@ -18,19 +18,20 @@ KDBX4_DB="$OUT/fixture-kdbx4.kdbx"
 HOSTILE_DB="$OUT/fixture-hostile.kdbx"
 FIELDS_DB="$OUT/fixture-fields.kdbx"
 SSH_DB="$OUT/fixture-ssh.kdbx"
+SSH_KDBX3_DB="$OUT/fixture-ssh-kdbx3.kdbx"
 PASSKEYS_DB="$OUT/fixture-passkeys.kdbx"
 ICONS_DB="$OUT/fixture-icons.kdbx"
 # The keys of the passkeys that sign in through the browser socket's tests, one
 # file each (`es256`, `eddsa`, `rs256`), which check a signature with them.
 PASSKEY_KEYS_DIR="$OUT/passkey-keys"
 
-if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$ICONS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
+if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$SSH_KDBX3_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$ICONS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
     exit 0
 fi
 
 # Some fixture is missing, so rebuild all of them: keepassxc-cli's db-create
 # refuses to overwrite an existing file, so a partial set can't be topped up.
-rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$PASSKEYS_DB" "$ICONS_DB"
+rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$SSH_KDBX3_DB" "$PASSKEYS_DB" "$ICONS_DB"
 rm -rf "$PASSKEY_KEYS_DIR"
 
 # Password-only db with one group and one entry. keepassxc-cli's interactive
@@ -191,6 +192,19 @@ kp.move_entry(entry, recycle_bin)
 
 kp.save()
 PYEOF
+
+# Two SSH keys on two entries of a KDBX3 database (keepassxc-cli's `db-create`
+# writes KDBX3, see above), which pools the attachments in the file's
+# metadata and has each entry point at one by number. A reader that loses
+# the numbers serves one key under every entry.
+printf 'testpass123\ntestpass123\n' | keepassxc-cli db-create -p -q "$SSH_KDBX3_DB"
+for title in EntryA EntryB; do
+    printf 'testpass123\nentrypass1\n' | keepassxc-cli add -q -p "$SSH_KDBX3_DB" "$title"
+done
+printf 'testpass123\n' |
+    keepassxc-cli attachment-import -q "$SSH_KDBX3_DB" EntryA id_ed25519 "$SSH_KEYS_DIR/ed25519"
+printf 'testpass123\n' |
+    keepassxc-cli attachment-import -q "$SSH_KDBX3_DB" EntryB id_ecdsa "$SSH_KEYS_DIR/ecdsa"
 
 # Passkey fixtures (`src/passkeys/`): entries as a KeePass client writes a
 # passkey, with throwaway PKCS#8 keys made here: an ES256, an EdDSA and an

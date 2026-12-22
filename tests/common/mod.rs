@@ -126,6 +126,13 @@ pub fn ssh_db() -> PathBuf {
     ensure_fixtures().join("fixture-ssh.kdbx")
 }
 
+/// A KDBX3 database for `ssh::keys` (`tests/fixture.sh`): entry `"EntryA"`
+/// holds an Ed25519 key as `id_ed25519` and `"EntryB"` an ECDSA key as
+/// `id_ecdsa`, both pooled in the file's metadata.
+pub fn ssh_kdbx3_db() -> PathBuf {
+    ensure_fixtures().join("fixture-ssh-kdbx3.kdbx")
+}
+
 /// A database for `kpa passkeys` (`tests/fixture.sh`): entries `"GitHub"`
 /// (ES256, on a login with a password and a TOTP seed), `"Git host"` (EdDSA),
 /// `"Mail"` (RS256, in an older client's attribute names, its key not marked

@@ -101,3 +101,33 @@ fn parse_private_key_reads_every_found_key_type() {
     }
     assert!(!parses("id_encrypted"));
 }
+
+/// A KDBX3 file pools its attachments in the metadata and has each entry
+/// name its own by number, so scanning serves each entry's key under that
+/// entry's title: `"EntryA"` its Ed25519 key and `"EntryB"` its ECDSA one.
+#[test]
+fn kdbx3_attachments_stay_with_their_own_entries() {
+    let databases = common::unlocked_fixture(&common::ssh_kdbx3_db());
+    let result = keys::scan(&databases.open("fixture").expect("unlocked"));
+
+    let mut found: Vec<(&str, &str, String)> = result
+        .found
+        .iter()
+        .map(|key| {
+            (
+                key.entry_title.as_deref().expect("entry title"),
+                key.attachment_name.as_str(),
+                key.public_key.algorithm().to_string(),
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            ("EntryA", "id_ed25519", "ssh-ed25519".to_string()),
+            ("EntryB", "id_ecdsa", "ecdsa-sha2-nistp256".to_string()),
+        ]
+    );
+    assert!(result.skipped.is_empty());
+}
