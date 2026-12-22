@@ -1,0 +1,8 @@
+# The state holds the agent's access key and SSH key, and .agent/ the files
+# it uses them from: neither leaves this machine.
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+terraform.tfvars
+.agent/
