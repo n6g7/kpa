@@ -225,17 +225,18 @@ jobs:
         run: nix build .#checks.x86_64-linux.browser-e2e -L --no-link
 
   # The one check the ruleset requires: it passes when every job above passed
-  # or was skipped, and fails when one failed or was cancelled. Requiring this
-  # instead of each job keeps renames and matrix changes from breaking the
-  # ruleset, and a skipped job from blocking a merge.
+  # or was skipped, and fails on any other result: failed, cancelled, or
+  # abandoned (a job that never got a runner). Requiring this instead of each
+  # job keeps renames and matrix changes from breaking the ruleset, and a
+  # skipped job from blocking a merge.
   ci:
     needs: [changes, core, icons, extension, browser-e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: no job failed or was cancelled
+      - name: every job passed or was skipped
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          echo "$RESULTS" | jq -e 'any(. == "failure" or . == "cancelled") | not' > /dev/null
+          echo "$RESULTS" | jq -e 'all(. == "success" or . == "skipped")' > /dev/null
