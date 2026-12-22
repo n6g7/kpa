@@ -497,7 +497,10 @@ on the box: its rules are for a machine with nothing of the user's on it.
 ## Phase 1: fan out
 
 Launch all nine workstreams **in one message**, as parallel
-`general-purpose` subagents. Give each this prompt, filled in:
+`general-purpose` subagents with `model: "opus"`. Every subagent of the
+audit (workstreams, verifiers, the judging subagent, a report writer) runs
+on Opus, which the user asked for: a default subagent model can be a
+smaller one. Give each this prompt, filled in:
 
 > You are workstream W<n> (<name>) of a security audit of the kpa repo at
 > <repo>, on Linux and macOS. Read `docs/threat-model.md` in full, then
@@ -1550,7 +1553,7 @@ The orchestrator launches the verifiers: a subagent can't launch its own.
 The judging (merging duplicates, writing the findings to verify, applying
 the verdicts, and phase 3) is the orchestrator's, unless it changed this
 skill, the threat model or the audited code in the same session. Then a
-fresh `general-purpose` subagent judges, from this file's Phase 2 and
+fresh `general-purpose` subagent on Opus judges, from this file's Phase 2 and
 Phase 3 and the paths: it writes the `<id>.finding.md` files and stops,
 the orchestrator launches a verifier for each, and once every verdict file
 exists the same subagent, resumed, does the rest. The orchestrator relays
@@ -1559,7 +1562,7 @@ paths and nothing else.
 First merge duplicates across workstreams (phase 3's rule) so that each
 root cause is verified once. Then, for every finding in the
 **Vulnerability** or **Model gap** bucket at Medium or above, launch a
-fresh `general-purpose` subagent, all in one message:
+fresh `general-purpose` subagent with `model: "opus"`, all in one message:
 
 > Try to refute one security-audit finding on the kpa repo at <repo>.
 > Read `docs/threat-model.md` in full, then the Hosts and Rules sections of
