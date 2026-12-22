@@ -671,8 +671,13 @@ for a channel and G-4 for anything persistent:
      sending a click (NG-8) and which offers no password in its place. A failed
      or dismissed check, a lock, the prompt's timeout and a requester that
      leaves all end without an approval. Where no check can be made (no reader,
-     the lid closed), an approval is whatever the `confirm_prompt` program takes
-     (NG-8), and with no program a signature that needs one is refused.
+     the lid closed, a reader locked out by too many wrong fingers), an
+     approval is whatever the `confirm_prompt` program takes (NG-8), and with
+     no program a signature that needs one is refused. So someone at an
+     unlocked Mac who fails the sensor until it locks out turns the approval
+     into whatever the program takes. kpa doesn't refuse on a lockout: that
+     would stop every approval until the user types their login password, and
+     a configured program is the user's own choice of another way to approve.
 - **G-14 Forwarded signatures are confined.**
   1. A connection whose first session-bind claims forwarding is forwarded,
      whether or not that bind verifies or its host key decodes, and no later
@@ -1804,8 +1809,9 @@ scope, or at most hardening.
   prompt programs' and the compositor's concern (ASM-3, ASM-4). On a Mac with a
   reader an approval is a fingerprint, which a program can't give by sending a
   click, so a look-alike there can mislead but never answer; where no check can
-  be made (no reader, the lid closed) an approval is whatever the confirm prompt
-  program takes, and the rest of this entry applies in full.
+  be made (no reader, the lid closed, a reader locked out by too many wrong
+  fingers) an approval is whatever the confirm prompt program takes, and the
+  rest of this entry applies in full.
 - **NG-9 Forwarding kpa cannot see.** kpa knows a connection is forwarded
   only because the user's `ssh` says so (ASM-8). Anything else that relays
   the agent socket — an OpenSSH older than 8.9, another SSH

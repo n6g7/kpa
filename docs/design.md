@@ -961,9 +961,13 @@ use Touch ID or to enter a password, and the sheet has no password field.
 - A fingerprint answers it where a click answers a dialog: an approval is
   something a program can't give by sending a click (threat model NG-8).
 
-**Where no check can be made**, on a Mac with no reader or with its lid
-closed, an approval goes to the `confirm_prompt` program, with the same lines
-as on Linux. With none configured an SSH signature's approval is refused, and
+**Where no check can be made**, on a Mac with no reader, with its lid
+closed or with a reader locked out by too many wrong fingers (`LAError`
+`biometryLockout`, mid-sheet or from `canEvaluatePolicy`), an approval goes
+to the `confirm_prompt` program, with the same lines as on Linux. A lockout
+doesn't refuse: that would stop every approval until the user types their
+login password, and a configured program is the user's own other way to
+approve. With none configured an SSH signature's approval is refused, and
 `kpa serve` says at start that SSH signatures rest on Touch ID alone.
 `passkeys.confirm_prompt` is required, as on Linux, since a choice needs it.
 `device_check/route.rs` decides who answers, from whether a check can be made
