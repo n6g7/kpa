@@ -2136,23 +2136,28 @@ everything it can do to the fields the extension reads and fills.
 ## 11. Code
 
 One front end, a second binary and the extension, and the reads they need
-from the core. [`module-structure.md`](./module-structure.md) has every
+from the core, among them the login matching of §§ 4.1 to 4.5, which sits
+below the front end. [`module-structure.md`](./module-structure.md) has every
 subsystem.
 
 | Subsystem | Is | Uses |
 | --- | --- | --- |
-| `frontends::browser` | the browser socket and its protocol, matching entries to an origin, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `config`, `paths` |
+| `frontends::browser` | the browser socket and its protocol, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `logins`, `web_origin`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `config`, `paths` |
 
 ```
 src/
   bin/kpa-browser-host.rs   hardening, then the host's relay
+  logins/               login matching, which no front end owns
+    urls.rs             an entry's URLs: which fields hold them, and what each says of a page
+    matching.rs         the rule: an entry's URLs against an origin, and which entries are offered
+    search.rs           which entries a typed query finds
+    order.rs            the order logins are shown in
+  web_origin.rs         the page's origin, and the scheme and host an entry URL has too
   frontends/browser/
     mod.rs              the socket's path; the Api, its gate and one arm per op
     proto.rs            requests, answers and errors; the protocol's version
-    origin.rs           the page's origin, and an entry URL's scheme, host and port
-    matching.rs         an entry's URLs against an origin, and which entries are offered
-    logins.rs           the listing and its order
-    search.rs           the search: its results and their order
+    logins.rs           the listing: the logins' wire form
+    search.rs           the search: the results' wire form
     icons.rs            the icons of logins and results, and the 256 KiB budget of the images
     fill.rs             the fill
     unlock.rs           the unlock from the popup and its message, and the unlock on screen a
@@ -2201,6 +2206,13 @@ nix/
   an entry has (`otp::has_seed`, with `otp::code` making the code).
   `Databases::unlock_in_progress` says whether an unlock holds a database's
   claim, so that a sign-in doesn't offer a database someone is unlocking.
+- **`logins`** is §§ 4.1 to 4.5 as a subsystem: it takes an `Origin` and
+  an entry a front end reads from an open database, and returns whether the
+  entry is offered, how closely it matches, what a fill could take from it,
+  what a typed query finds and the order they are shown in. It knows nothing
+  of the socket's wire types, which `frontends::browser` maps its answers
+  to. The reading of an origin is `web_origin`'s, below `logins` and the
+  passkey origin check alike.
 - **`config`** has `serve_logins`, `serve_passkeys` and `autofill_passkeys` on
   `[[database]]`, the `[passkeys]` table and `[[database.passkey]]` with
   `Confirm`, the word it and an SSH key's `confirm` share, which refuse unknown

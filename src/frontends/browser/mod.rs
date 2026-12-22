@@ -3,8 +3,8 @@
 //! own, bound and checked like the control socket's, and speaks only what the
 //! extension needs, with a protocol version of its own ([`proto`]).
 //!
-//! What matches a page is [`matching`]'s decision, over the page's
-//! [`origin`]; [`Api`] answers each request against the databases, and
+//! What matches a page is `logins`' decision, over the page's
+//! `web_origin`; [`Api`] answers each request against the databases, and
 //! `passkeys` signs a page in with a passkey. The native messaging host's relay
 //! is [`host`], and `kpa browser register` ([`cli`]) writes the host's
 //! manifests ([`register`]).
@@ -17,8 +17,6 @@ mod fill;
 mod icons;
 mod input_wait;
 mod logins;
-mod matching;
-mod origin;
 mod passkeys;
 mod register;
 mod search;
@@ -34,9 +32,10 @@ use std::sync::Arc;
 use self::proto::{Error, Request, Response, decode_request};
 use crate::authn::Requester;
 use crate::authz;
-use crate::databases::{Databases, Entry};
+use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::logins::unprotected;
 use crate::passkeys::HashCache;
 use crate::prompt::{MenuAsker, SecretAsker};
 use crate::transport::{Departure, Handler, PassedDescriptor};
@@ -154,16 +153,6 @@ impl Api {
             .iter()
             .any(|config| config.name == name && config.serve_logins)
     }
-}
-
-/// The value of the entry's field `key`, unless the user marked it protected
-/// in their KeePass client: what is shown or logged of an entry leaves a
-/// protected field out, as `list` does.
-fn unprotected<'a>(entry: &'a Entry<'_>, key: &str) -> Option<&'a str> {
-    entry
-        .fields()
-        .find(|field| field.key == key && !field.protected)
-        .and_then(|field| field.value.shareable())
 }
 
 /// A rejected request is logged at `warn`; an answered one is not: `logins`

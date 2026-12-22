@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
-use crate::frontends::browser::origin::Origin;
+use crate::web_origin::Origin;
 
 /// The client data of one sign-in, and the SHA-256 the signature covers.
 pub(super) struct ClientData {

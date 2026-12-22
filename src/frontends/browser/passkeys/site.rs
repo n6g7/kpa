@@ -2,7 +2,7 @@
 //! origin and the site the page named, before any database is read
 //! (`docs/browser.md` § 7.5).
 
-use crate::frontends::browser::origin::{Host, Origin, Scheme};
+use crate::web_origin::{Host, Origin, Scheme};
 
 /// Whether kpa serves a sign-in to `site` from a frame at `origin` of the tab
 /// at `top_origin`: only if all of these hold, and a request that fails one
@@ -23,10 +23,10 @@ use crate::frontends::browser::origin::{Host, Origin, Scheme};
 /// passkey a browser made has one, and one a database holds for it was made by
 /// whoever wrote the entry, whose signature gives nothing away.
 pub(super) fn serves(origin: &Origin, top_origin: &Origin, site: &str) -> bool {
-    let Host::Domain(host) = &origin.host else {
+    let Host::Domain(host) = origin.host() else {
         return false;
     };
-    let secure = origin.scheme == Scheme::Https
+    let secure = origin.scheme() == Scheme::Https
         || host.as_str() == "localhost"
         || host.ends_with(".localhost");
     let parent = host.as_str() == site

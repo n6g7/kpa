@@ -4,11 +4,11 @@
 
 use zeroize::Zeroizing;
 
-use super::matching::{fillable, offered};
 use super::proto::{Error, Field, FillRequest, Values};
 use super::{Api, unprotected};
 use crate::databases::{Entry, OpenError, fields};
 use crate::log;
+use crate::logins::{fillable, offered};
 use crate::otp;
 
 impl Api {
@@ -41,12 +41,15 @@ impl Api {
             let entry = open
                 .entry(request.uuid)
                 .ok_or_else(|| Error::NotFound { db: db() })?;
-            let has = if request.from_search {
+            let has: Vec<Field> = if request.from_search {
                 fillable(&entry)
             } else {
                 offered(&entry, &request.origin).map(|offered| offered.has)
             }
-            .ok_or_else(|| Error::NotFound { db: db() })?;
+            .ok_or_else(|| Error::NotFound { db: db() })?
+            .into_iter()
+            .map(Field::from)
+            .collect();
             let mut values: Vec<(Field, Zeroizing<String>)> = Vec::new();
             for &field in &request.fields {
                 if values.iter().any(|(asked, _)| *asked == field) {

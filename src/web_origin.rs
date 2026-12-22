@@ -1,6 +1,8 @@
-//! Where a page is, and where an entry's URL says its page is: the scheme and
-//! host both have, and the port of the page's origin (`docs/browser.md`
-//! § 4.1, § 4.2). Pure: text in, a parsed location or a refusal out.
+//! Where a page is: its origin, an `http` or `https` scheme, a host and a
+//! port (`docs/browser.md` § 4.1), read in the one form two origins are
+//! compared in. The login matching of `logins` and the passkey origin check
+//! of `passkeys` both read an origin; this is the reading and nothing of
+//! either one's rules. Pure: text in, a parsed origin or a refusal out.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -12,13 +14,14 @@ use crate::host_name;
 
 /// The schemes kpa serves: pages other than these never match anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Scheme {
+pub enum Scheme {
     Http,
     Https,
 }
 
 impl Scheme {
-    fn of(url: &Url) -> Option<Scheme> {
+    /// The scheme of `url`, `None` for any but `http` and `https`.
+    pub fn of(url: &Url) -> Option<Scheme> {
         match url.scheme() {
             "http" => Some(Scheme::Http),
             "https" => Some(Scheme::Https),
@@ -32,7 +35,7 @@ impl Scheme {
 /// or an IP address. A name is zeroized when it drops, since an entry's
 /// protected URL can be what it was read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Host {
+pub enum Host {
     Domain(Zeroizing<String>),
     Ip(IpAddr),
 }
@@ -42,7 +45,7 @@ impl Host {
     /// can't be a host's: once lower-cased and without a trailing dot, it is
     /// not a canonical host name (`host_name::is_canonical`), as a pattern such
     /// as `*.example.com` is not.
-    fn of(url: &Url) -> Option<Host> {
+    pub fn of(url: &Url) -> Option<Host> {
         match url.host()? {
             url::Host::Ipv4(ip) => Some(Host::Ip(IpAddr::V4(ip))),
             url::Host::Ipv6(ip) => Some(Host::Ip(IpAddr::V6(ip))),
@@ -73,9 +76,9 @@ impl fmt::Display for Host {
 /// after the port (a path, a query, user info) is ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
-    pub(super) scheme: Scheme,
-    pub(super) host: Host,
-    pub(super) port: u16,
+    scheme: Scheme,
+    host: Host,
+    port: u16,
 }
 
 /// What an [`Origin`] was asked to be made of: not an `http` or `https` URL
@@ -84,8 +87,20 @@ pub struct Origin {
 pub struct NotAnOrigin;
 
 impl Origin {
+    pub fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// The page's host, as a prompt names the site.
-    pub(super) fn site(&self) -> String {
+    pub fn site(&self) -> String {
         self.host.to_string()
     }
 
@@ -122,55 +137,6 @@ impl<'de> serde::Deserialize<'de> for Origin {
         let text = String::deserialize(deserializer)?;
         Origin::parse(&text).map_err(|NotAnOrigin| serde::de::Error::custom("not an origin"))
     }
-}
-
-/// What an entry's URL says about the pages it belongs to: a scheme, a host,
-/// and a port only where the URL names one (`https://host:443` names none,
-/// as `url` reads it).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct EntryUrl {
-    pub(super) scheme: Scheme,
-    pub(super) host: Host,
-    pub(super) port: Option<u16>,
-}
-
-impl EntryUrl {
-    /// `value` read as a URL (`docs/browser.md` § 4.2): one without a scheme
-    /// is an `https` URL, and one with any other scheme than `http` and
-    /// `https`, without a host, or with a host that is a pattern is `None`.
-    pub(super) fn parse(value: &str) -> Option<EntryUrl> {
-        let value = value.trim();
-        let url = if has_scheme(value) {
-            Url::parse(value)
-        } else {
-            // A copy of what may be a protected value.
-            Url::parse(&Zeroizing::new(format!("https://{value}")))
-        }
-        .ok()?;
-        Some(EntryUrl {
-            scheme: Scheme::of(&url)?,
-            host: Host::of(&url)?,
-            port: url.port(),
-        })
-    }
-}
-
-/// Whether `value` starts with a scheme: `<scheme>:` where what follows is
-/// not a port. `example.com:8443/login` is a host and a port, though a URL
-/// parser reads `example.com` as its scheme; `mailto:me@example.com` and
-/// `androidapp://com.example` have schemes.
-fn has_scheme(value: &str) -> bool {
-    let Some((scheme, rest)) = value.split_once(':') else {
-        return false;
-    };
-    let mut chars = scheme.chars();
-    let is_scheme = chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    let is_port = digits > 0 && rest[digits..].starts_with(['/', '?', '#']) || rest.len() == digits;
-    is_scheme && !is_port
 }
 
 #[cfg(test)]
@@ -279,16 +245,6 @@ mod tests {
     }
 
     #[test]
-    fn a_host_is_no_longer_than_a_name_may_be() {
-        let label = "a".repeat(63);
-        let longest = format!("{label}.{label}.{label}.{}", "b".repeat(61));
-        assert_eq!(longest.len(), 253);
-        assert!(Origin::parse(&format!("https://{longest}")).is_ok());
-        assert!(Origin::parse(&format!("https://{longest}b")).is_err());
-        assert!(EntryUrl::parse(&format!("{longest}b")).is_none());
-    }
-
-    #[test]
     fn only_http_and_https_with_a_host_are_origins() {
         for text in [
             "",
@@ -305,76 +261,5 @@ mod tests {
         ] {
             assert!(Origin::parse(text).is_err(), "{text:?}");
         }
-    }
-
-    #[test]
-    fn an_entry_url_without_a_scheme_is_https() {
-        assert_eq!(
-            EntryUrl::parse("example.com/login").unwrap(),
-            EntryUrl {
-                scheme: Scheme::Https,
-                host: domain("example.com"),
-                port: None
-            }
-        );
-        assert_eq!(
-            EntryUrl::parse("  example.com:8443/login ").unwrap(),
-            EntryUrl {
-                scheme: Scheme::Https,
-                host: domain("example.com"),
-                port: Some(8443)
-            }
-        );
-        assert_eq!(
-            EntryUrl::parse("example.com/go?to=http://other.example")
-                .unwrap()
-                .host,
-            domain("example.com")
-        );
-    }
-
-    #[test]
-    fn an_entry_url_names_a_port_only_when_it_isnt_the_schemes_default() {
-        assert_eq!(EntryUrl::parse("http://router.lan").unwrap().port, None);
-        assert_eq!(EntryUrl::parse("https://x.example:443").unwrap().port, None);
-        assert_eq!(
-            EntryUrl::parse("https://x.example:8443").unwrap().port,
-            Some(8443)
-        );
-    }
-
-    #[test]
-    fn an_entry_url_that_is_not_a_web_address_is_ignored() {
-        for value in [
-            "",
-            "androidapp://com.example.app",
-            "ssh://example.com",
-            "ftp://example.com",
-            "mailto:me@example.com",
-            "*.example.com",
-            "https://*.example.com",
-            "https://login.*.example.com/",
-            "https://exa*mple.com",
-            "{REF:A@I:0123}",
-            "not a url",
-            "https://",
-        ] {
-            assert_eq!(EntryUrl::parse(value), None, "{value:?}");
-        }
-    }
-
-    #[test]
-    fn an_entry_url_host_is_lowercase_ascii_without_a_trailing_dot() {
-        for value in ["EXAMPLE.com.", "https://Example.com./x", "example.com."] {
-            assert_eq!(
-                EntryUrl::parse(value).unwrap().host,
-                domain("example.com"),
-                "{value}"
-            );
-        }
-        assert_eq!(
-            EntryUrl::parse("bücher.example").unwrap().host,
-            domain("xn--bcher-kva.example")
-        );
     }
 }
