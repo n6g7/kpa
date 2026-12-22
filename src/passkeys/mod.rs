@@ -9,6 +9,13 @@
 //! what a passkey is, what is skipped and what is shown are in the module doc
 //! of `find.rs`.
 //!
+//! The decisions of a sign-in that no front end owns are here too: [`serves`]
+//! (a page's origin against a site's id), [`asks_about`] and [`candidates`]
+//! (which databases are asked, and which of an open database's passkeys can
+//! answer, a credential id once) and [`locked_on_offer`] (which locked
+//! databases to offer, from the cache of hashes and what its caller says of
+//! each). What a front end asks the user, and when, is the front end's.
+//!
 //! [`Assertion::sign`] signs in with one: the authenticator data and the
 //! signature a site checks (`assertion.rs`). It signs what it is asked to,
 //! and leaves whether it may to its caller.
@@ -30,10 +37,13 @@
 
 mod assertion;
 mod cache;
+mod candidates;
 mod decode;
 mod find;
 mod key;
+mod locked;
 mod reason;
+mod site;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -44,9 +54,12 @@ use zeroize::Zeroizing;
 
 pub use assertion::Assertion;
 pub use cache::HashCache;
+pub use candidates::{MAX_ACCOUNTS, add_candidates, asks_about, candidates};
 pub use find::{Found, Scan, Skipped, answering, scan};
 pub use key::Algorithm;
+pub use locked::{LockedDatabase, locked_on_offer};
 pub use reason::SkipReason;
+pub use site::serves;
 
 /// One passkey found in a database: what the entry's attributes say of it.
 /// Not the private key, nor what it signs with, which only the key says.

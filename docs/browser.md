@@ -2162,8 +2162,9 @@ src/
     fill.rs             the fill
     unlock.rs           the unlock from the popup and its message, and the unlock on screen a
                         passkey sign-in shares
-    passkeys/           the passkey sign-in: the site check, the client data, the candidates,
-                        the locked databases on offer, the prompts, the flow, and
+    passkeys/           the passkey sign-in: the client data, the candidates (found by
+                        `passkeys`, with `confirm` and the approvals added), the
+                        locked databases on offer, the prompts, the flow, and
                         `approvals.rs`, the `"once"` approvals, which a lock ends
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register/           the host manifests, and (`linux.rs`, `macos.rs`) the browsers' directories for them

@@ -1,22 +1,14 @@
 //! Which passkeys can answer a sign-in, and where they are: the databases that
-//! serve passkeys and are unlocked, each asked through
-//! [`passkeys::answering`](crate::passkeys::answering). For a page that waits
-//! for a passkey only the databases that have `autofill` on for the site are
-//! asked. Each candidate also carries the two facts that decide whether signing
+//! `passkeys` says are asked and that are unlocked, each read through
+//! [`passkeys::candidates`]. Each candidate also carries the two facts that decide whether signing
 //! in with it asks the user, read when its database is: what its site's
 //! `confirm` says, and whether the user approved it earlier in this unlock.
 
 use crate::cancel::CancelToken;
-use crate::config::{Confirm, DatabaseConfig};
+use crate::config::Confirm;
 use crate::databases::OpenError;
 use crate::frontends::browser::Api;
 use crate::passkeys::{self, Passkey};
-
-/// The most accounts the approval prompt lists. A longer list is no use to
-/// choose from, and every line goes to the prompt program before it answers.
-/// Twenty is a number chosen, as many as a search answers with, not one derived
-/// from a measurement.
-pub(super) const MAX_ACCOUNTS: usize = 20;
 
 /// A passkey that can answer a sign-in, and where it is.
 #[derive(Debug, Clone)]
@@ -49,19 +41,10 @@ impl Candidate {
     }
 }
 
-/// Whether the database of `config` is asked about a sign-in to `site`: it
-/// serves passkeys and, for a page that waits for a passkey, has `autofill` on
-/// for `site` (its `autofill_passkeys`, or its override's `autofill`). Decided
-/// from the config alone, so a database that isn't asked is neither read nor
-/// offered for unlock.
-fn counts(config: &DatabaseConfig, site: &str, waiting: bool) -> bool {
-    config.serve_passkeys && (!waiting || config.passkey_settings(site).autofill)
-}
-
 impl Api {
     /// The passkeys that can answer a sign-in to `site` with `allow` as the
     /// credential ids the site accepts: those of the unlocked databases that
-    /// are asked (see `counts`: with `waiting`, a page that waits for a passkey,
+    /// are asked (see [`passkeys::asks_about`]: with `waiting`, a page that waits for a passkey,
     /// only those with `autofill` for `site`), in config order, then entry
     /// order, as [`passkeys::answering`] finds them there, and at most
     /// [`MAX_ACCOUNTS`] of them. A credential id found in two databases, or
@@ -83,21 +66,16 @@ impl Api {
             .databases
             .configs()
             .iter()
-            .filter(|config| counts(config, site, waiting))
+            .filter(|config| passkeys::asks_about(config, site, waiting))
         {
             match self.candidates_in(&config.name, site, allow) {
                 Ok(found) => {
-                    for candidate in found {
-                        if !holds(&candidates, &candidate.passkey) {
-                            candidates.push(candidate);
-                        }
-                    }
+                    passkeys::add_candidates(&mut candidates, found, |candidate| &candidate.passkey)
                 }
                 Err(OpenError::Locked | OpenError::Stale) => locked.push(config.name.clone()),
                 Err(OpenError::UnknownDb) => {}
             }
         }
-        candidates.truncate(MAX_ACCOUNTS);
         (candidates, locked)
     }
 
@@ -123,29 +101,17 @@ impl Api {
             .confirm;
         let open = self.databases.open(db)?;
         let unlock = open.unlock_token();
-        let mut found: Vec<Candidate> = Vec::new();
-        for passkey in passkeys::answering(&open, site, allow) {
-            if !holds(&found, &passkey) {
-                found.push(Candidate {
-                    db: db.to_string(),
-                    unlock: unlock.clone(),
-                    approved_earlier: self.passkey_approvals.holds(&open, &passkey),
-                    passkey,
-                    confirm,
-                });
-            }
-        }
-        found.truncate(MAX_ACCOUNTS);
-        Ok(found)
+        Ok(passkeys::candidates(&open, site, allow)
+            .into_iter()
+            .map(|passkey| Candidate {
+                db: db.to_string(),
+                unlock: unlock.clone(),
+                approved_earlier: self.passkey_approvals.holds(&open, &passkey),
+                passkey,
+                confirm,
+            })
+            .collect())
     }
-}
-
-/// Whether one of `candidates` is the passkey `passkey`: they have one
-/// credential id.
-fn holds(candidates: &[Candidate], passkey: &Passkey) -> bool {
-    candidates
-        .iter()
-        .any(|held| held.passkey.credential_id == passkey.credential_id)
 }
 
 #[cfg(test)]
@@ -158,6 +124,7 @@ mod tests {
         passkey_fixture_overriding,
     };
     use crate::passkeys::Algorithm;
+    use crate::passkeys::{MAX_ACCOUNTS, asks_about as counts};
 
     /// What a site's override says when it sets `autofill` and nothing else.
     fn autofilling() -> PasskeySettings {

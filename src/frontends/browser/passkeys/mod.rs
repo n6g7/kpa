@@ -3,14 +3,12 @@
 //! unless the site's `confirm` says otherwise (`docs/browser.md` § 8). One file
 //! for each thing it decides or does:
 //!
-//! - `site`: whether kpa serves the request at all, from the page's origin and
-//!   the site it names;
 //! - `client_data`: the client data kpa writes and signs;
-//! - `candidates`: the passkeys that can answer, where they are, and what
-//!   decides whether signing in with each asks;
+//! - `candidates`: the passkeys `passkeys` finds as candidates, where they
+//!   are, and what decides whether signing in with each asks;
 //! - `approvals`: the passkeys the user approved under `confirm = "once"`, and
 //!   the observer that drops them when their database locks;
-//! - `locked`: which locked databases to offer, from the cache of hashes;
+//! - `locked`: which locked databases to offer, as `passkeys` decides it;
 //! - `prompts`: the questions the user answers and what each of their lines
 //!   means;
 //! - `sign_in`: the flow: the checks, the candidates, the approval (and the
@@ -25,7 +23,6 @@ mod client_data;
 mod locked;
 mod prompts;
 mod sign_in;
-mod site;
 #[cfg(test)]
 mod testing;
 

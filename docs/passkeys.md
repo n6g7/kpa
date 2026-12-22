@@ -945,6 +945,11 @@ src/
     key.rs                    the private key: PKCS#8 in, Algorithm, a signing key
     assertion.rs              Assertion::sign: authenticator data and signature
     cache.rs                  HashCache: the cache of hashes and its observer
+    site.rs                   serves: the page's origin against the site's id
+    candidates.rs             asks_about, candidates: which databases are asked and which of
+                              their passkeys can answer, a credential id once, at most 20
+    locked.rs                 locked_on_offer: which locked databases to offer, from the cache
+                              of hashes and what the caller says of each
     testing.rs                throwaway keys and entries (tests only)
   host_name.rs                a host name in the form a browser gives one
   cache_file.rs               the atomic, mode 0600 write both caches use
@@ -959,10 +964,9 @@ src/
     host.rs                   kpa-browser-host's relay; it watches stdin while it waits
     passkeys/
       mod.rs                  the module's doc and its files
-      site.rs                 whether kpa serves a request: the origin against the site's id
       client_data.rs          the client data kpa writes and signs
-      candidates.rs           the passkeys that can answer, and what decides whether each asks
-      locked.rs               which locked databases to offer, from the cache of hashes
+      candidates.rs           each database's candidates, and what decides whether each asks
+      locked.rs               which locked databases to offer, with what the Api knows of them
       approvals.rs            PasskeyApprovals: the "once" approvals, ended by a lock
       prompts.rs              the questions, what each line means, and whether anything is asked
       sign_in.rs              the flow, and the log lines
@@ -988,9 +992,13 @@ extension/
 - **`passkeys`** reads databases only through a guard a front end hands it
   (`databases` is the only subsystem it uses besides `config`, `host_name`
   and `paths`) and hears of an unlock as an observer. It is pure but for the
-  cache file. It takes a site's id, a hash and an allow list and returns an
-  assertion, and knows nothing of browsers, so a front end for an OS
-  credential service sits over it without changing it.
+  cache file. It decides the parts of a sign-in that aren't a front end's: the
+  origin against the site's id (`serves`, over `web_origin`'s `Origin`), which
+  databases are asked, the candidates of an open database it is handed, and
+  which locked databases to offer, from the cache of hashes and what the caller
+  says of each (`LockedDatabase`). It takes a site's id, a hash and an allow
+  list and returns an assertion, and knows nothing of browsers, so a front end
+  for an OS credential service sits over it without changing it.
 - **`frontends::browser::passkeys`** owns the sign-in: besides the rest of
   `frontends::browser` it uses `authn`, `cancel`, `config`, `databases`,
   `log`, `output`, `passkeys` and `prompt`, and nothing of another front end.
