@@ -58,7 +58,8 @@ applied at first boot; after that the box is configured in place. It has:
 - sshd for `audit` alone, no root login, no forwarding of any kind; the
   firewall opens no port.
 - Nix with flakes, the tracing tools (`strace`, `ltrace`, `gdb`, `bpftrace`),
-  Chromium and Firefox. The rest comes from the repository's dev shell.
+  `fzf` for `kpa pick`, Chromium and Firefox. The rest comes from the
+  repository's dev shell.
 
 ## Use
 
@@ -66,9 +67,14 @@ With your own AWS credentials, OpenTofu 1.8 or later, the AWS CLI v2 and the
 Session Manager plugin, in this directory:
 
 ```sh
+umask 077
 tofu init
 tofu apply
 ```
+
+OpenTofu creates `terraform.tfstate` and `terraform.tfstate.backup` with the
+shell's umask, and both hold the agent's keys: `umask 077` keeps them `0600`.
+Use it for every `tofu` command here, `destroy` included.
 
 Every variable has a default (us-east-2, x86_64, `c7i.4xlarge`).
 `terraform.tfvars.example` lists them: copy it to `terraform.tfvars` to change

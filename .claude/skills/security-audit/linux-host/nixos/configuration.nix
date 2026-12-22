@@ -115,6 +115,7 @@ in
     fd
     file
     firefox
+    fzf
     gdb
     git
     htop
