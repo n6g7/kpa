@@ -1,6 +1,7 @@
 variable "region" {
-  description = "AWS region for the box, e.g. eu-west-3."
+  description = "AWS region for the box. us-east-2 shares the lowest on-demand prices with us-east-1 and us-west-2."
   type        = string
+  default     = "us-east-2"
 }
 
 variable "name" {

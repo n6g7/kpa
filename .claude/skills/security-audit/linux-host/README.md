@@ -66,10 +66,13 @@ With your own AWS credentials, OpenTofu 1.8 or later, the AWS CLI v2 and the
 Session Manager plugin, in this directory:
 
 ```sh
-cp terraform.tfvars.example terraform.tfvars   # set the region
 tofu init
 tofu apply
 ```
+
+Every variable has a default (us-east-2, x86_64, `c7i.4xlarge`).
+`terraform.tfvars.example` lists them: copy it to `terraform.tfvars` to change
+one.
 
 The state holds the agent's keys, so it stays on this machine, next to
 `.agent/`. `tofu apply -replace=aws_instance.audit` starts the box afresh, and
