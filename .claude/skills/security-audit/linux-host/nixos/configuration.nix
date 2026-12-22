@@ -90,6 +90,10 @@ in
       swaylock
     ];
   };
+  # The first boot switches to this configuration on its way to the
+  # multi-user target, past the graphical one, so the desktop is wanted there
+  # too.
+  systemd.services.greetd.wantedBy = [ "multi-user.target" ];
   services.greetd = {
     enable = true;
     settings = {
