@@ -3,14 +3,13 @@
 
 use super::candidates::Candidate;
 use crate::frontends::browser::Api;
+use crate::passkeys::{self, LockedDatabase, Passkey};
 
 impl Api {
     /// The databases of `locked` to offer for a sign-in to `site` with `allow`
-    /// as the credential ids the site accepts, in `locked`'s order: those
-    /// whose unlock nobody is doing, and whose cache holds a passkey that
-    /// answers and that none of `candidates` is already. A database with no
-    /// cache, or none that can be read, is not offered: nothing is known of it
-    /// until its next unlock.
+    /// as the credential ids the site accepts, in `locked`'s order, as
+    /// [`passkeys::locked_on_offer`] decides, given which of them an unlock is
+    /// under way for and the passkeys of `candidates`.
     pub(super) fn locked_on_offer(
         &self,
         locked: Vec<String>,
@@ -18,18 +17,15 @@ impl Api {
         allow: &[Vec<u8>],
         candidates: &[Candidate],
     ) -> Vec<String> {
-        locked
-            .into_iter()
-            .filter(|name| {
-                !self.databases.unlock_in_progress(name)
-                    && self.passkey_cache.answers(
-                        name,
-                        site,
-                        allow,
-                        candidates.iter().map(|candidate| &candidate.passkey),
-                    )
-            })
-            .collect()
+        let locked = locked.into_iter().map(|name| LockedDatabase {
+            unlocking: self.databases.unlock_in_progress(&name),
+            name,
+        });
+        let served: Vec<&Passkey> = candidates
+            .iter()
+            .map(|candidate| &candidate.passkey)
+            .collect();
+        passkeys::locked_on_offer(&self.passkey_cache, locked, site, allow, &served)
     }
 }
 
