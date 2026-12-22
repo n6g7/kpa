@@ -58,9 +58,7 @@ pub(super) fn unlock(
 /// out of the database file.
 fn failure_label(failure: UnlockFailure) -> &'static str {
     match failure {
-        UnlockFailure::Vault(VaultError::NotFound(_) | VaultError::KeyfileNotFound(_)) => {
-            "not_found"
-        }
+        UnlockFailure::Vault(VaultError::NotFound(_)) => "not_found",
         UnlockFailure::Vault(VaultError::WrongCredentials) => "wrong_credentials",
         UnlockFailure::Vault(
             VaultError::Corrupt(_)
@@ -241,14 +239,13 @@ mod tests {
     fn every_failure_has_a_short_label_and_never_its_text() {
         use crate::databases::{KdfCeiling, VaultFile};
 
-        let path = || std::path::PathBuf::from("/secret/path");
         let cases: [(UnlockFailure, &str); 11] = [
             (
-                UnlockFailure::Vault(VaultError::NotFound(path())),
+                UnlockFailure::Vault(VaultError::NotFound(VaultFile::Database)),
                 "not_found",
             ),
             (
-                UnlockFailure::Vault(VaultError::KeyfileNotFound(path())),
+                UnlockFailure::Vault(VaultError::NotFound(VaultFile::Keyfile)),
                 "not_found",
             ),
             (

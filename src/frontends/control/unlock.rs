@@ -87,7 +87,7 @@ impl Api {
 fn unlock_error(name: &str, err: VaultError) -> UnlockError {
     let db = name.to_string();
     match err {
-        VaultError::NotFound(_) | VaultError::KeyfileNotFound(_) => UnlockError::NotFound { db },
+        VaultError::NotFound(_) => UnlockError::NotFound { db },
         VaultError::WrongCredentials => UnlockError::WrongCredentials { db },
         VaultError::Corrupt(_) => UnlockError::Corrupt { db, detail: None },
         // These say what is wrong in words kpa wrote: which file, which

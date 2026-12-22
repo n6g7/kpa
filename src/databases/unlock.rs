@@ -87,13 +87,17 @@ impl Unlocking<'_> {
         &self.token
     }
 
-    /// Reads the file with `password` and the configured keyfile, outside the
+    /// Reads the database with `password` and the configured keyfile, outside the
     /// core's lock, then installs it unless a lock came in meanwhile. The
     /// password is borrowed for the read; the core keeps no copy.
     pub fn finish(self, password: Option<&Zeroizing<String>>) -> Result<(), UnlockFailure> {
-        let config = &self.databases.configs[self.index];
-        let (db, stamp) = vault::open(&config.path, password, config.keyfile.as_deref())
-            .map_err(UnlockFailure::Vault)?;
+        let sources = &self.databases.sources[self.index];
+        let (db, stamp) = vault::open(
+            sources.database.as_ref(),
+            password,
+            sources.keyfile.as_deref(),
+        )
+        .map_err(UnlockFailure::Vault)?;
         self.install(db, stamp)
     }
 

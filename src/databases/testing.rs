@@ -203,7 +203,7 @@ impl Databases {
     /// Installs an in-memory database through the same path as `finish`.
     pub(crate) fn install_for_test(&self, name: &str, entries: Vec<TestEntry>) {
         let index = self.index(name).expect("a configured database");
-        let stamp = vault::Stamp::from_file(&self.configs[index].path)
+        let stamp = vault::Stamp::of(self.sources[index].database.as_ref())
             .expect("`for_test` made the placeholder file");
         let token = {
             let mut slots = self.slots();

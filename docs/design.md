@@ -528,9 +528,15 @@ Requests, responses, errors, the names `copy` takes and version skew are in
 A KeePass client and kpa can both have the file open at once. Clients write
 through a temp file and a rename, and there is no per-database lock file. So:
 
-1. **Never create a lock file. Never hold an fd.** Open without blocking,
-   refuse anything but a regular file of at most 128 MiB (a keyfile: 16 MiB),
-   read it whole, close, parse. A FIFO at the path is refused at once instead
+1. **Never create a lock file. Never hold an fd.** `databases` reads a
+   database, and its keyfile, through a `Source` (`src/databases/source.rs`):
+   the whole content under a ceiling, 128 MiB for a database and 16 MiB for a
+   keyfile, and the content's current metadata, a value two of which compare.
+   The trait names bytes and that value, never a path or a descriptor type;
+   the digest is the core's, made from the bytes a read returns. The file
+   source (`file.rs`) opens without blocking, refuses anything but a regular
+   file, reads it whole and closes it, and its metadata is the file's `stat`.
+   Then parse. A FIFO at the path is refused at once instead
    of holding the database's unlock until someone opens its other end. The
    key derivation a header asks for is checked first and refused above
    ceilings (threat model T-11): a thread stuck in a KDF can't be cancelled
@@ -538,16 +544,18 @@ through a temp file and a rename, and there is no per-database lock file. So:
    memory the machine can't give aborts the daemon with every database it
    holds.
 2. **Never write.** Guaranteed by the shape of `Op` and the agent's wire layer.
-3. **Freshness guard** (threat model T-12, G-8). The core records the file's
-   `(dev, ino, size, mtime, ctime)` and a SHA-256 of the bytes when it reads it.
-   Before each use of an unlocked database it `stat`s the path again and, if the
-   tuple matches, reads the file again and compares the digest (a store through
-   a shared writable mapping moves no timestamp): any difference locks the
-   database and answers `stale`. Another client saving, or a sync tool landing a
+3. **Freshness guard** (threat model T-12, G-8). The core records the source's
+   metadata (a file's `(dev, ino, size, mtime, ctime)`) and a SHA-256 of the
+   bytes when it reads it. Before each use of an unlocked database it asks the
+   source for its metadata again and, if it matches, reads the content again
+   and compares the digest (a store through a shared writable mapping moves no
+   timestamp). A source that reports no modification time is compared on its
+   size and the digest. Any difference locks the database and answers
+   `stale`. Another client saving, or a sync tool landing a
    new copy, both cause this, and serving stale entries silently is the worse
    failure. The check happens at the next request that reads the database
    (`status` included), not when the file changes. It runs without the core's
-   lock, on a thread per file, under a 2 s deadline, and a file that hasn't
+   lock, on a thread per source, under a 2 s deadline, and a source that hasn't
    answered counts as changed: a mount that stops answering must not hold up a
    lock. What the guard misses is T-12's and T-17's.
 4. **Concurrency.** `unlock` is the slow request, waiting on a human and the

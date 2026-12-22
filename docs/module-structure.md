@@ -155,8 +155,9 @@ test-support crate.
 - **No front-end test uses a mock of `Databases`.** A mock needs a trait in
   front of the core and a second implementation of its lock and token
   semantics, which can drift from the real one. The stand-in sits at the
-  lowest seam, the file: the real core holding an in-memory database, or reading
-  a real file the test wrote.
+  lowest seam, the database's `Source`: the real core holding an in-memory
+  database, or reading a real file the test wrote. The freshness guard's own
+  tests read through a fake `Source`.
   Likewise the prompts are `prompt::Scripted`, the clipboard is
   `clipboard::RecordingBackend`, and the display session is a writer the test
   sets.
