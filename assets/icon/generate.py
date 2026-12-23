@@ -48,14 +48,16 @@ class Grid:
     pitch: float
     top: float
     # The shackle: an arch of `radius` (to the middle of its stroke) and
-    # `width`. Its top is at `shackle_top` when unlocked and `lift` lower when
-    # locked, so the body stays put. The free leg of the unlocked shackle
-    # stops at least `gap` above the body.
+    # `width`. Its top is at `shackle_top` when unlocked and
+    # `lift` lower when locked. Its right leg ends just inside the body when
+    # locked, so unlocked it ends `lift + cheat` above that: the leg is a little
+    # shorter than a rigid one, to leave a clear gap under it. The
+    # icon is kept vertically centred in the canvas, so the body moves too
+    # (see `centred`).
     radius: float
     width: float
     shackle_top: float
     lift: float
-    gap: float
     # The badge: a disc of `badge_radius` centred `badge_centre` from the top
     # and from the left, with the body cut away `ring` around it. Below
     # `DIGITS_FROM`, a badge with no characters is a smaller dot of
@@ -65,12 +67,15 @@ class Grid:
     ring: float
     dot_radius: float | None = None
     dot_centre: float | None = None
+    # How much shorter than rigid the unlocked right leg is: its end rises
+    # `cheat` further than `lift` (see above).
+    cheat: float = 0
 
 
 # The master, for 48 px and up. Its arms slope at 20 degrees.
 MASTER = Grid(
     size=256, cap=76, drop=76 * math.tan(math.radians(20)), stroke=28, pitch=40, top=132,
-    radius=46, width=24, shackle_top=10, lift=24, gap=18,
+    radius=46, width=24, shackle_top=-2, lift=36,
     badge_radius=52, badge_centre=204, ring=9,
 )
 
@@ -81,22 +86,22 @@ MASTER = Grid(
 SMALL = {
     16: Grid(
         size=16, cap=5, drop=2, stroke=2, pitch=3, top=6,
-        radius=3, width=2, shackle_top=0, lift=1, gap=1,
+        radius=3, width=2, shackle_top=-1, lift=2, cheat=0.5,
         badge_radius=3.5, badge_centre=12.5, ring=1, dot_radius=2.5, dot_centre=13.5,
     ),
     22: Grid(
         size=22, cap=7, drop=3, stroke=2, pitch=3, top=11,
-        radius=4, width=2, shackle_top=2, lift=2, gap=2,
+        radius=4, width=2, shackle_top=0, lift=4, cheat=0.25,
         badge_radius=4.5, badge_centre=17.5, ring=1, dot_radius=3.5, dot_centre=18.5,
     ),
     32: Grid(
         size=32, cap=9, drop=3, stroke=4, pitch=6, top=14,
-        radius=5.5, width=3, shackle_top=0, lift=3, gap=3,
+        radius=5.5, width=3, shackle_top=0, lift=4, cheat=1,
         badge_radius=7, badge_centre=25, ring=1,
     ),
     44: Grid(
         size=44, cap=12.5, drop=5, stroke=5, pitch=7, top=21.5,
-        radius=8, width=4, shackle_top=2, lift=4, gap=4,
+        radius=8, width=4, shackle_top=-1, lift=7, cheat=1,
         badge_radius=9, badge_centre=35, ring=2,
     ),
 }
@@ -109,12 +114,12 @@ SMALL = {
 EXTENSION = {
     16: Grid(
         size=16, cap=6, drop=2, stroke=2, pitch=3, top=7,
-        radius=3, width=2, shackle_top=0, lift=0, gap=1,
+        radius=3, width=2, shackle_top=0, lift=0,
         badge_radius=3.5, badge_centre=12.5, ring=1, dot_radius=2.5, dot_centre=13.5,
     ),
     32: Grid(
         size=32, cap=12, drop=4, stroke=4, pitch=6, top=14,
-        radius=7, width=3, shackle_top=0, lift=0, gap=3,
+        radius=7, width=3, shackle_top=0, lift=0,
         badge_radius=7, badge_centre=25, ring=1,
     ),
 }
@@ -122,6 +127,12 @@ EXTENSION = {
 # The master cropped to the locked icon's box, for the extension's 48 px and
 # 128 px: the x and y of its corner, and its side.
 EXTENSION_CROP = (16, 32, 224)
+
+# The macOS tray's monochrome 32 px icons, and the animation's frames, have
+# this many pixels of empty canvas above and below the grid: the shackle's
+# overshoot at the spring's peak is taller than the grid, and would be cut off
+# at its edge.
+TRAY_HEADROOM = 2
 
 # Below this size the badge is a plain dot: a digit can't be read in it.
 DIGITS_FROM = 32
@@ -145,6 +156,38 @@ GLYPHS = {
 GLYPH_STROKE = 1.8
 # The space between two characters' strokes.
 GLYPH_GAP = 0.9
+
+
+# The unlock animation, for the macOS tray: a damped spring maps time t in 0..1
+# to how far up the shackle is, 0 closed and 1 raised; past 1 is an overshoot.
+# A lock plays the mirror, 1 - spring(t), so it overshoots below closed. There
+# are `FRAMES` frames, `FRAME_MS` milliseconds apart; frame i is sampled at
+# t = i / FRAMES, and the last is the static icon, so it has no file of its own.
+SPRING_DAMPING = 0.35
+# The spring's damped oscillation turns this many radians over the animation.
+SPRING_PHASE = 8.6
+FRAMES = 10
+FRAME_MS = 30
+# The grid the frames are drawn on.
+FRAME_SIZE = 32
+
+
+def spring(t):
+    """A damped spring released at 0 and settling on 1: it overshoots by about
+    31 % of the travel, rings back 9 % under it, and is within 4 % of 1 at
+    t = 1, where the last frame is set to 1."""
+    z = SPRING_DAMPING
+    root = math.sqrt(1 - z * z)
+    return 1 - math.exp(-z * SPRING_PHASE / root * t) * (
+        math.cos(SPRING_PHASE * t) + z / root * math.sin(SPRING_PHASE * t)
+    )
+
+
+def animation(unlocking):
+    """How far up the shackle is in each frame of an unlock or a lock, the
+    static icon's last."""
+    steps = [spring(i / FRAMES) for i in range(1, FRAMES)] + [1]
+    return steps if unlocking else [1 - q for q in steps]
 
 
 def num(v):
@@ -175,12 +218,47 @@ def text(g, chars, colour):
     )
 
 
-def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
+def centred(g, p):
+    """Where the body and the shackle sit, measured from their places in the
+    static locked icon, while the shackle is `p` of the way up (0 closed, 1
+    raised; past either end is an overshoot).
+
+    The box around body and shackle is `lift * p` taller than the locked one,
+    and is kept vertically centred in the canvas: the body moves down by half
+    of that growth and the shackle's top up by half of it, so the shackle rises
+    `lift * p` relative to the body. Returns the offsets of the body and of the
+    shackle, in grid units, down positive. The body's offset is snapped to
+    whole pixels at both ends, so the chevrons stay sharp at rest, and the
+    snap fades in linearly between.
+    """
+    bottom = g.top + 2 * g.pitch + g.drop + g.stroke / 2
+    height = bottom - (g.shackle_top + g.lift)
+    mid = g.size / 2
+
+    def exact(q):
+        return mid + (height + g.lift * q) / 2 - bottom
+
+    def snap(v):
+        # Halves round toward zero: the unlocked icon, which sits half a pixel
+        # off, stays where it is.
+        return math.copysign(math.ceil(abs(v) - 0.5), v)
+
+    b0, b1 = exact(0), exact(1)
+    w = min(max(p, 0), 1)
+    body = exact(p) + (snap(b0) - b0) * (1 - w) + (snap(b1) - b1) * w
+    return body, body - g.lift * p
+
+
+def draw(g, state, mono=False, count=None, ink=MONO, ids="", progress=None, placed=True):
     """One variant on grid `g`, as the (defs, shapes) of an SVG document.
 
     `count` adds the badge for that many logins; a monochrome error has a
     badge with a cut-out "!", as it has no red to tell it from locked. `ids`
     prefixes every id, for documents that hold more than one variant.
+    `progress` draws a frame of the unlock animation instead: the shackle that
+    far up, and body and shackle placed by `centred`, in `state`'s colours.
+    `placed` False draws the locked icon as the extension's grids have it,
+    without that placement.
     """
     centre = g.size / 2
     slope = g.drop / g.cap
@@ -188,29 +266,35 @@ def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
     upright = math.hypot(g.cap, g.drop) / g.cap
     defs, shapes = [], []
 
-    # The shackle, behind the body, its legs ending inside the top chevron.
-    # Unlocked, it rises by `lift` and its right leg comes out of the body.
-    unlocked = state == "unlocked"
-    arch = g.shackle_top + g.width / 2 + g.radius + (0 if unlocked else g.lift)
+    # The shackle, behind the body, its legs ending inside the top chevron. It
+    # rises by `lift * p`, and its right leg's end by `cheat * p` more, so the
+    # leg comes out of the body and is a little shorter when raised. The left
+    # leg stays in the body.
+    if placed:
+        p = (1 if state == "unlocked" else 0) if progress is None else progress
+        body_dy, shackle_dy = centred(g, p)
+    else:
+        p, body_dy, shackle_dy = 0, 0, 0
+    top = g.top + body_dy
+    arch = g.shackle_top + g.width / 2 + g.radius + g.lift + shackle_dy
     left, right = centre - g.radius, centre + g.radius
     sunk = g.top + (g.cap - g.radius) * slope
-    if unlocked:
-        outer = g.radius + g.width / 2
-        body_below = g.top + (g.cap - outer) * slope - g.stroke / 2 * upright
-        free = max(arch, math.floor(body_below - g.gap))
-        end = f" V{num(free)}" if free > arch else ""
-    else:
-        end = f" V{num(sunk)}"
+    # Locked, the right leg ends a quarter of a stroke below the top chevron's
+    # upper edge at the leg's inner side, hidden by the chevron.
+    inner = g.top + (g.cap - g.radius + g.width / 2) * slope - g.stroke / 2 * upright
+    buried = inner + g.stroke / 4 if placed else sunk
+    leg = buried - (g.lift + g.cheat) * p + body_dy
+    end = f" V{num(leg)}" if leg > arch else ""
     shackle = ink if mono else SHACKLE
     shapes.append(
-        f'<path d="M{num(left)} {num(sunk)} V{num(arch)} A{num(g.radius)} {num(g.radius)} 0 0 1 '
+        f'<path d="M{num(left)} {num(sunk + body_dy)} V{num(arch)} A{num(g.radius)} {num(g.radius)} 0 0 1 '
         f'{num(right)} {num(arch)}{end}" fill="none" stroke="{shackle}" stroke-width="{num(g.width)}"/>'
     )
 
     # The body, its right half drawn again a step darker.
     chevrons = " ".join(
         f"M{num(centre - g.cap)} {num(y)} L{num(centre)} {num(y + g.drop)} L{num(centre + g.cap)} {num(y)}"
-        for y in (g.top + i * g.pitch for i in range(3))
+        for y in (top + i * g.pitch for i in range(3))
     )
     lit, shaded = (ink, ink) if mono else BODY[state]
     style = f'fill="none" stroke-width="{num(g.stroke)}" stroke-linecap="round" stroke-linejoin="round"'
@@ -251,11 +335,17 @@ def draw(g, state, mono=False, count=None, ink=MONO, ids=""):
     return defs, shapes
 
 
-def document(g, defs, shapes, crop=None):
+def document(g, defs, shapes, crop=None, headroom=0):
     """The SVG of one variant; `crop`, the x, y and side of a square of the
-    grid, shows only that."""
+    grid, shows only that. `headroom` adds that many pixels of empty canvas
+    above and below the grid, so the icon keeps its place at the canvas's
+    centre."""
     x, y, side = crop or (0, 0, g.size)
-    head = f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="{x} {y} {side} {side}">'
+    height = side + 2 * headroom
+    head = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{height}" '
+        f'viewBox="{x} {y - headroom} {side} {height}">'
+    )
     body = ([f"<defs>{''.join(defs)}</defs>"] if defs else []) + shapes
     return "\n".join([head, *body, "</svg>", ""])
 
@@ -319,13 +409,14 @@ def main():
 
     def render(svg, png, size):
         png.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["resvg", "--width", str(size), "--height", str(size), svg, png], check=True)
+        subprocess.run(["resvg", "--width", str(size), svg, png], check=True)
 
     for kind, mono in (("colour", False), ("mono", True)):
         for state in STATES:
             write(icon / kind / f"{state}.svg", document(MASTER, *draw(MASTER, state, mono)))
             for size, g in SMALL.items():
-                write(icon / kind / f"{state}-{size}.svg", document(g, *draw(g, state, mono)))
+                headroom = TRAY_HEADROOM if mono and size == 32 else 0
+                write(icon / kind / f"{state}-{size}.svg", document(g, *draw(g, state, mono), headroom=headroom))
     write(icon / "overview.svg", overview())
 
     # The tray: one PNG per state at each size it offers its host.
@@ -334,10 +425,19 @@ def main():
             render(icon / "colour" / f"{state}-{size}.svg", root / "assets" / "tray" / f"{state}-{size}.png", size)
             render(icon / "mono" / f"{state}-{size}.svg", icon / "mono" / f"{state}-{size}.png", size)
 
+    # The macOS tray's animation: the monochrome frames between locked and
+    # unlocked, on the 32 px grid with the tray's headroom.
+    g = SMALL[FRAME_SIZE]
+    for name, unlocking in (("unlock", True), ("lock", False)):
+        for i, p in enumerate(animation(unlocking)[:-1], 1):
+            path = icon / "mono" / "frames" / f"{name}-{i:02d}-{FRAME_SIZE}"
+            write(path.with_suffix(".svg"), document(g, *draw(g, "locked", True, progress=p), headroom=TRAY_HEADROOM))
+            render(path.with_suffix(".svg"), path.with_suffix(".png"), FRAME_SIZE)
+
     # The extension: the locked icon on grids of its own, and the master cropped.
     for size, g in EXTENSION.items():
-        write(icon / "colour" / f"extension-{size}.svg", document(g, *draw(g, "locked")))
-    write(icon / "colour" / "extension.svg", document(MASTER, *draw(MASTER, "locked"), crop=EXTENSION_CROP))
+        write(icon / "colour" / f"extension-{size}.svg", document(g, *draw(g, "locked", placed=False)))
+    write(icon / "colour" / "extension.svg", document(MASTER, *draw(MASTER, "locked", placed=False), crop=EXTENSION_CROP))
     for size in (16, 32):
         render(icon / "colour" / f"extension-{size}.svg", root / "extension" / "icons" / f"kpa-{size}.png", size)
     for size in (48, 128):
