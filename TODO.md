@@ -36,7 +36,6 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider creating passkeys, which needs a way to write a database (`docs/passkeys.md` § 9)
 - [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
-- [ ] Quick unlock on macOS: keep the master password behind Touch ID, with a TTL, to make unlocking easier
 - [ ] Fail the read of a database or keyfile that iCloud Drive or another file provider has evicted, instead of downloading it, so an unlock never waits on the network
 - [ ] Notarize the macOS release binaries, so Gatekeeper accepts a browser-downloaded archive without clearing its quarantine flag
 - [ ] Release binaries and a CI runner for Intel Macs
@@ -107,3 +106,4 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [x] The menu bar icon on macOS
 - [x] SSH and Nix wiring on macOS: ssh_config, SSH_AUTH_SOCK for shells and apps, the hardened runtime
 - [x] Release binaries for macOS on Apple silicon
+- [x] Quick unlock on macOS: the master password sealed to a Secure Enclave key for a per-database TTL, opened with Touch ID

@@ -78,7 +78,7 @@ daemon, on screen or on the terminal the request passed.
 
 | Op | What it does | Counts as activity |
 |---|---|---|
-| `status` | every database's lock state and entry count, the daemon's build version, and whether a `copy` from this requester would land | no |
+| `status` | every database's lock state and entry count, and whether a fingerprint would unlock it, the daemon's build version, and whether a `copy` from this requester would land | no |
 | `unlock` | asks for the password and unlocks one database | the unlock does |
 | `lock` | locks one database, or every database | no |
 | `list` | the index of every unlocked database, or of one | yes, for each database read |
@@ -158,8 +158,9 @@ ordinary fields.
 
 ```json
 {"ok":true,"v":3,"databases":[{"name":"personal","locked":false,"entries":341},
-                              {"name":"work","locked":true}],"version":"1.2.3",
-                "can_copy":true}
+                              {"name":"work","locked":true,
+                               "quick_unlock":{"expires_in":27000}}],
+                "version":"1.2.3","can_copy":true}
 
 {"ok":true,"v":3,"entries":[{"db":"personal","uuid":"…","title":"GitHub",
                              "username":"alice","url":"https://github.com",
@@ -211,6 +212,14 @@ whose `name` is there when the daemon found one. `ssh_approve` answers
 `{"ok":true,"v":3}`. `ssh_grants` answers `{"ok":true,"v":3,"grants":[…]}`,
 each grant as `ssh-agent.md` § 6.8 shows it; like `ssh_pending` it has no
 failure, and nothing is logged for it.
+
+`status`'s `quick_unlock`, in a database's entry, is there only while a
+fingerprint would unlock that database now (macOS, a database that sets
+`quick_unlock_ttl`, [`design.md`](./design.md) § Unlocking): an object whose
+`expires_in` is the seconds the TTL has left. It is absent when there is no
+sealed password, the TTL has run out or the user has just cancelled the sheet,
+and a client that doesn't know it ignores it, as any optional field
+(§ Version). No request carries a password.
 
 `status`'s `can_copy` is `true` when a `copy` from the requester that asked
 would be offered on the clipboard, and `false` when it would fail with
@@ -394,7 +403,7 @@ subcommand with a text output (`kpa status`, `kpa ssh keys`, `kpa ssh
 pending`, `kpa passkeys`) renders the response for a person, with every string the vault or
 the requester supplied escaped (threat model T-13). `kpa status` colours its
 lines where stdout is a terminal that can show it (not with `NO_COLOR` set,
-nor `TERM=dumb`); the colour codes are the only escape sequences it prints.
+nor `TERM=dumb`); the colour codes are the only escape sequences it prints. A database with a quick unlock says so on its line, as `quick unlock until 14:32`, or with the weekday when the end is not today.
 `--json`, a flag every client subcommand takes,
 prints the daemon's response line instead, so a script keeps a stable shape
 whatever text a command grows. The subcommands without a text output yet
