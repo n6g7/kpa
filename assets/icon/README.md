@@ -15,7 +15,7 @@ numbers this page describes.
 | Unlocked | green | raised, its right leg out of the body | the tray once any database is unlocked |
 | Error | red | closed | the tray after an unlock started from its menu fails |
 | Badge | the unlocked icon with a magenta disc in its bottom-right corner | raised | nothing yet: it is drawn in the overview only |
-| Monochrome | black, one colour | as above | the macOS tray, in the lock state's variant, as a template image the menu bar colours itself |
+| Monochrome | black, one colour | as above | the macOS tray, in the lock state's variant, as a template image the menu bar colours itself; between locked and unlocked it plays the animation below |
 
 The badge would show how many logins kpa has for the page in the browser's
 current tab. It is on the unlocked icon only, since kpa can't count the logins
@@ -40,9 +40,20 @@ The background is transparent.
   arms slope at 20 degrees. The right half of each stroke is a step darker
   than the left, which gives the body its depth.
 - **Shackle.** An arch whose legs end inside the top chevron. Unlocked, it
-  rises and its right leg stops short of the body. The body sits at the same
-  place in every variant, so the locked icon leaves room above its shackle
-  for that rise.
+  rises by `lift` and its right leg comes out of the body, its end `lift +
+  cheat` above where it is hidden when locked: `cheat` is how much shorter
+  than rigid the leg is, so a clear gap stays under it (0.5, 0.25, 1 and 1
+  px at 16, 22, 32 and 44 px; none on the master). `lift` is 2, 4, 4 and 7
+  px on those grids and 36 on the master.
+- **Placement.** The box around body and shackle is kept vertically centred
+  in the canvas, and the shackle's rise makes it `lift` taller, so rising
+  moves the body down by half of that and the shackle's top up by half of
+  it. The body's offset is whole pixels when locked and unlocked, so the
+  chevrons stay sharp (a half pixel rounds toward zero), which leaves the
+  box at most half a pixel off centre. Locked and error are the shackle
+  closed, unlocked is it raised, each at that placement. The extension's
+  icons are the locked icon without it: they are cropped to the shackle and
+  have no room to rise.
 - **Badge.** A disc in the bottom-right corner, with the body cut away in a
   ring around it. It holds the count, 1 to 9, then "9+", in white
   characters drawn as round-capped strokes, so they need no font; the plus
@@ -69,8 +80,26 @@ The background is transparent.
   the master cropped to the icon's box. The icon is taller than it is wide, so
   the 16 px one fills the square's height and 14 px of its width.
 - `mono/<state>-22.png`, `-32` and `-44` are the monochrome set at the
-  tray's sizes. The macOS tray embeds the 32 px ones and shows them 16
-  points wide.
+  tray's sizes. The macOS tray embeds the 32 px ones, which are 32 by 36 px:
+  the grid with 2 px of empty canvas above and below, so the shackle's
+  overshoot in the animation has room, and the icon stays at the canvas's
+  centre. It shows them 16 by 18 points.
+
+## Animation
+
+The macOS tray moves the shackle between locked and unlocked: up when kpa
+unlocks, down when it locks. `mono/frames/unlock-01-32.png` to `-09` and
+`lock-01-32.png` to `-09` are the frames between the two static icons, on the
+same 32 by 36 canvas, so nothing shifts between a frame and a static icon.
+The last of ten steps is the static icon, which has no file of its own.
+
+The shackle's height follows a damped spring (damping 0.35), sampled at ten
+times 0.1 to 1 of the 300 ms the animation lasts, one frame every 30 ms. It
+overshoots the raised position by about 31 % and rings back about 9 % under
+it; the last frame is the static icon exactly. A lock plays the mirror, so it
+dips below closed first. `frontends/tray/animation.rs` holds how far up the
+shackle is in each frame, which lets a lock that arrives mid-unlock, or the
+reverse, carry on from the frame on screen.
 
 ## Changing it
 

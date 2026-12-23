@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::MainThreadMarker;
 
 /// How long a caller waits for the main thread to take its work. A main
@@ -49,4 +49,11 @@ pub fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Resu
 /// event loop starts, or never where there is none.
 pub fn run_later(work: impl FnOnce() + Send + 'static) {
     DispatchQueue::main().exec_async(work);
+}
+
+/// Queues `work` for the main thread to run after `delay`, and returns at once.
+/// It runs when the event loop gets to it, or never where there is none.
+pub fn run_after(delay: Duration, work: impl FnOnce() + Send + 'static) {
+    let when = DispatchTime::try_from(delay).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(when, work);
 }

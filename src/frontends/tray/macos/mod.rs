@@ -4,7 +4,8 @@
 //! loop (`daemon/macos.rs`); every other thread reaches it through
 //! [`main_thread`]. [`run`] builds it there, then waits on the databases'
 //! observer and has the main thread draw the state again each time it
-//! changes. What the item shows is `menu.rs` and the tray's `lock_shape`; the
+//! changes. The icon moves between locked and unlocked through the frames of
+//! `animation.rs`, one a timer's tick on the main thread. What the item shows is `menu.rs` and the tray's `lock_shape`; the
 //! AppKit objects are `item.rs`. [`Shared`] is what a click, the loop and a
 //! finished unlock have in common.
 //!
@@ -20,6 +21,7 @@ use dispatch2::MainThreadBound;
 use objc2::MainThreadMarker;
 
 use self::item::Item;
+use super::animation::FRAME_TIME;
 use super::menu::Action;
 use super::{Controls, LastError, refresh_when_told};
 use crate::log;
@@ -70,13 +72,34 @@ impl Shared {
         self.refresh();
     }
 
-    /// Draws the databases' state again. Main thread.
-    fn refresh(&self) {
+    /// Draws the databases' state again, and starts the icon's animation if
+    /// it has frames to play. Main thread.
+    fn refresh(self: &Arc<Self>) {
         let mtm = MainThreadMarker::new().expect("main_thread::run runs on the main thread");
         let Some(item) = self.item.get() else { return };
-        let last_error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
-        item.get(mtm)
-            .show(&self.controls.snapshot(), last_error.as_ref());
+        let animation = {
+            let last_error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
+            item.get(mtm)
+                .show(&self.controls.snapshot(), last_error.as_ref())
+        };
+        if let Some(generation) = animation {
+            self.tick_later(generation);
+        }
+    }
+
+    /// Has the main thread show the next frame of animation `generation`
+    /// after a frame's time.
+    fn tick_later(self: &Arc<Self>, generation: u64) {
+        let shared = Arc::clone(self);
+        main_thread::run_after(FRAME_TIME, move || {
+            let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+            let Some(item) = shared.item.get() else {
+                return;
+            };
+            if item.get(mtm).advance(generation) {
+                shared.tick_later(generation);
+            }
+        });
     }
 
     /// A click on a menu entry. Main thread.

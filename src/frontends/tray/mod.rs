@@ -22,6 +22,8 @@
 //! menu callback, and a menu "Lock" runs [`Databases::lock`], which tells the
 //! observer.
 
+#[cfg(any(target_os = "macos", test))]
+mod animation;
 mod menu;
 mod unlock;
 

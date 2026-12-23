@@ -467,7 +467,12 @@ asked). They are different protocols with different refusals.
   observer that only sends on a channel, since a menu "Lock" runs inside the
   service's lock. On a Mac the menu bar icon is a template image, so it
   follows the menu bar's colours, and the item and its menu are built and
-  redrawn on the main thread. macOS lets the user hide a program's status item
+  redrawn on the main thread. The padlock's shackle rises when kpa unlocks
+  and drops when it locks, over ten frames 30 ms apart, each a template
+  image shown by a timer on the main thread; a state that arrives mid-way
+  turns the shackle round from where it is, an error shows at once, and with
+  Reduce Motion on every change does. On Linux the host fetches the icon
+  over D-Bus, so it does not animate. macOS lets the user hide a program's status item
   (System Settings, Menu Bar), listed in the name of the process macOS holds
   responsible for the program: the terminal a `kpa serve` was started from,
   with the terminal's icon, and the entry stays listed after the program quits.
