@@ -26,6 +26,7 @@ pub mod output;
 pub mod passkeys;
 pub mod paths;
 mod prompt;
+pub mod quick_unlock;
 pub mod socket;
 mod spawn_gate;
 pub mod ssh;

@@ -28,7 +28,7 @@ pub const MAX_PROMPT_MESSAGE_LEN: usize = 320;
 /// share; that the CLI's terminal escaping sits under it is an
 /// implementation detail, not a sign that the message is meant for a
 /// terminal.
-pub(super) fn sanitize_message(text: &str) -> String {
+pub fn sanitize_message(text: &str) -> String {
     crate::output::escape_one_line(text, MAX_PROMPT_MESSAGE_LEN)
 }
 

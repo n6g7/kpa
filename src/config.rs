@@ -142,7 +142,18 @@ pub struct DatabaseConfig {
     /// (`Config::validate`).
     #[serde(rename = "passkey", default)]
     pub passkeys: Vec<PasskeyConfig>,
+
+    /// How long after a master-password unlock of this database a fingerprint
+    /// can unlock it again, with quick unlock (`docs/design.md` § Unlocking).
+    /// Unset means off. A setting of macOS only, and a config error elsewhere,
+    /// when zero, or above [`MAX_QUICK_UNLOCK_TTL`] (`Config::validate`).
+    #[serde(with = "humantime_serde", default)]
+    pub quick_unlock_ttl: Option<Duration>,
 }
+
+/// The longest `quick_unlock_ttl`: a fingerprint is no stand-in for the
+/// master password for longer than this.
+pub const MAX_QUICK_UNLOCK_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// `[ssh_agent]` (`docs/ssh-agent.md` § 7). An unknown key is an error, so
 /// a typo fails the load rather than leaving a setting at its default.
@@ -608,6 +619,8 @@ impl Config {
     /// (`docs/ssh-agent.md` § 7):
     ///
     /// - `device_check` is set only where the OS has a device check;
+    /// - `quick_unlock_ttl` is set only where the OS has a quick unlock, and
+    ///   is more than zero and at most [`MAX_QUICK_UNLOCK_TTL`];
     /// - `ssh_agent.confirm_prompt` is required once any database opts in
     ///   with `serve_ssh_keys`, unless the device check answers, and
     ///   `passkeys.confirm_prompt` once any does with `serve_passkeys`;
@@ -671,6 +684,20 @@ impl Config {
             });
         }
         for db in &self.databases {
+            if let Some(ttl) = db.quick_unlock_ttl {
+                if !crate::quick_unlock::SUPPORTED {
+                    return Err(ConfigError::QuickUnlockUnsupported {
+                        config: config.to_path_buf(),
+                        database: db.name.clone(),
+                    });
+                }
+                if ttl.is_zero() || ttl > MAX_QUICK_UNLOCK_TTL {
+                    return Err(ConfigError::QuickUnlockTtl {
+                        config: config.to_path_buf(),
+                        database: db.name.clone(),
+                    });
+                }
+            }
             if !db.serve_ssh_keys && !db.ssh_keys.is_empty() {
                 return Err(ConfigError::SshKeyOverrideWithoutAgent {
                     config: config.to_path_buf(),
@@ -764,6 +791,16 @@ pub enum ConfigError {
     SshAgentConfirmRequired { config: PathBuf },
     #[error("in {}: device_check is a setting of macOS only", config.display())]
     DeviceCheckUnsupported { config: PathBuf },
+    #[error(
+        "in {}: database {database:?} sets quick_unlock_ttl, a setting of macOS only",
+        config.display()
+    )]
+    QuickUnlockUnsupported { config: PathBuf, database: String },
+    #[error(
+        "in {}: database {database:?} has a quick_unlock_ttl of zero or longer than 30 days",
+        config.display()
+    )]
+    QuickUnlockTtl { config: PathBuf, database: String },
     #[error(
         "in {}: passkeys.confirm_prompt is required once a database has serve_passkeys = true",
         config.display()
@@ -1549,6 +1586,61 @@ socket = "/custom/sock"
             }
         }
         assert!(Config::parse("device_check = \"yes\"\n").is_err());
+    }
+
+    fn with_ttl(ttl: &str) -> Config {
+        Config::parse(&format!(
+            "[[database]]\nname = \"a\"\npath = \"/a.kdbx\"\nquick_unlock_ttl = \"{ttl}\"\n\
+             [[database]]\nname = \"b\"\npath = \"/b.kdbx\"\n"
+        ))
+        .expect("parses")
+    }
+
+    /// Quick unlock is a per-database setting, off unless set, and a setting
+    /// where the OS has one.
+    #[test]
+    fn quick_unlock_is_a_per_database_setting_where_the_os_has_one() {
+        let config = with_ttl("8h");
+        assert_eq!(
+            config.databases[0].quick_unlock_ttl,
+            Some(Duration::from_secs(8 * 3600))
+        );
+        assert_eq!(config.databases[1].quick_unlock_ttl, None);
+
+        let checked = config.validate(Path::new("config.toml"));
+        if crate::quick_unlock::SUPPORTED {
+            checked.expect("a setting here");
+        } else {
+            let err = checked.expect_err("not a setting here");
+            assert!(matches!(err, ConfigError::QuickUnlockUnsupported { .. }));
+            assert!(err.to_string().contains("config.toml"), "{err}");
+            assert!(err.to_string().contains("\"a\""), "{err}");
+        }
+        let unset = Config::parse("[[database]]\nname = \"a\"\npath = \"/a.kdbx\"\n").expect("ok");
+        unset.validate(Path::new("config.toml")).expect("off");
+        assert!(
+            Config::parse(
+                "[[database]]\nname = \"a\"\npath = \"/a\"\nquick_unlock_ttl = \"soon\"\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_quick_unlock_ttl_of_zero_or_over_thirty_days_is_an_error() {
+        for ttl in ["0s", "721h", "31d"] {
+            let err = with_ttl(ttl)
+                .validate(Path::new("config.toml"))
+                .expect_err(ttl);
+            assert!(matches!(err, ConfigError::QuickUnlockTtl { .. }), "{ttl}");
+        }
+        with_ttl("720h")
+            .validate(Path::new("config.toml"))
+            .expect("the longest");
+        with_ttl("1m")
+            .validate(Path::new("config.toml"))
+            .expect("a short one");
     }
 
     /// Where the device check answers, an SSH signature's confirm prompt is

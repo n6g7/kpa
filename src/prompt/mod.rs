@@ -54,7 +54,7 @@ pub use default_secret::default_password_prompt;
 pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
-pub use message::MAX_PROMPT_MESSAGE_LEN;
+pub use message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 pub use outcome::{Decision, Declined, PromptOutcome};
 pub use program::{ApprovalProgram, ChoiceProgram, SecretProgram};
 pub use queue::PromptQueue;

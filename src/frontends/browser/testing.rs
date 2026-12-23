@@ -85,6 +85,7 @@ fn config(name: &str, serve_logins: bool, serve_passkeys: bool) -> DatabaseConfi
         serve_ssh_keys: false,
         serve_passkeys,
         autofill_passkeys: false,
+        quick_unlock_ttl: None,
         serve_logins,
         ssh_keys: Vec::new(),
         passkeys: Vec::new(),

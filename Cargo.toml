@@ -46,14 +46,15 @@ ksni = { version = "0.3.7", default-features = false, features = ["async-io", "b
 png = "0.17"
 
 # What only macOS has: AppKit's event loop and notifications, the session
-# dictionary, the power messages and the device check's LocalAuthentication
-# (`docs/portability.md`). Each is used by the macOS file of one seam.
+# dictionary, the power messages, the device check's LocalAuthentication and
+# quick unlock's Secure Enclave keys (`docs/portability.md`). Each is used by the macOS file of one seam.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSDistributedNotificationCenter", "NSString", "NSObject", "NSError", "NSEnumerator", "NSData", "NSGeometry"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFRunLoop"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFError", "CFNumber", "CFString", "CFRunLoop"] }
+objc2-security = { version = "0.3", default-features = false, features = ["std", "objc2", "SecAccessControl", "SecBase", "SecItem", "SecKey"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGSession"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
 block2 = "0.6"

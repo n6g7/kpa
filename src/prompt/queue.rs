@@ -90,6 +90,21 @@ impl PromptQueue {
         Ok(Some(turn))
     }
 
+    /// Runs `show` in its turn on screen: waits for the turn, and gives it
+    /// back once `show` returns. `None` if `cancel` is cancelled before the
+    /// turn comes, with `show` never called. For a prompt of another
+    /// subsystem's own, such as the unlock sheet of `quick_unlock`.
+    pub fn in_turn<T>(
+        &self,
+        cancel: &CancelToken,
+        show: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        let Some(_turn) = self.enter(cancel)? else {
+            return Ok(None);
+        };
+        show().map(Some)
+    }
+
     /// Wakes the next waiter, or marks the queue idle once none are left.
     fn release(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,6 +165,27 @@ mod tests {
 
     use super::*;
     use crate::cancel::CancelSource;
+
+    /// `in_turn` runs its closure in the queue's turn, gives the turn back, and
+    /// never runs it for a token that is cancelled.
+    #[test]
+    fn in_turn_runs_in_the_turn_and_not_for_a_cancelled_token() {
+        let queue = PromptQueue::new();
+        let live = CancelSource::new();
+
+        let ran = queue.in_turn(&live.token(), || {
+            assert!(queue.state.lock().expect("state").busy, "the turn is held");
+            Ok(7)
+        });
+        assert_eq!(ran.expect("runs"), Some(7));
+        assert!(!queue.state.lock().expect("state").busy, "and given back");
+
+        let ended = CancelSource::new();
+        let token = ended.token();
+        drop(ended);
+        let ran = queue.in_turn(&token, || -> io::Result<()> { panic!("not run") });
+        assert!(ran.expect("answers").is_none());
+    }
 
     /// Waits until `n` prompts are queued behind the one on screen.
     fn wait_queued(queue: &PromptQueue, n: usize) {
