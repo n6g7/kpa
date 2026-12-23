@@ -321,7 +321,7 @@ mod tests {
 
         let corner = 0; // pixel (0, 0): transparent, outside the padlock.
         assert_eq!(locked_icon.data[corner], 0);
-        let body = (22 * 16 + 11) * 4; // pixel (11, 16): inside the body.
+        let body = (22 * 15 + 11) * 4; // pixel (11, 15): inside the body.
         assert_eq!(locked_icon.data[body], 0xff);
 
         let unlocked_icon = &fallback_icon(&[unlocked("personal", 1)], false)[0];

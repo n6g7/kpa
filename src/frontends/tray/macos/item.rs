@@ -15,7 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSData, NSObject, NSSize, NSString};
 
-use super::super::animation::{FRAMES, Pose, plan};
+use super::super::animation::{FRAMES, Pose, at_start, plan};
 use super::super::menu::{Action, Entry, Icon, menu};
 use super::Shared;
 use crate::databases::Snapshot;
@@ -123,7 +123,8 @@ pub(super) struct Item {
 /// What the button shows and what it still has to show on the way to the
 /// icon for the latest state.
 struct Playing {
-    shown: Pose,
+    /// None until the first draw: the button has no image before it.
+    shown: Option<Pose>,
     queue: VecDeque<Pose>,
     /// Counts the plans made: a timer that fires for an older one is stale.
     generation: u64,
@@ -148,7 +149,7 @@ impl Item {
             menu,
             target: Target::new(mtm, shared),
             playing: RefCell::new(Playing {
-                shown: Pose::Still(LockShape::Locked),
+                shown: None,
                 queue: VecDeque::new(),
                 generation: 0,
             }),
@@ -168,7 +169,11 @@ impl Item {
         let reduce_motion = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         let mut playing = self.playing.borrow_mut();
         playing.generation += 1;
-        playing.queue = plan(playing.shown, shape, reduce_motion).into();
+        playing.queue = match playing.shown {
+            Some(shown) => plan(shown, shape, reduce_motion),
+            None => at_start(shape),
+        }
+        .into();
         let more = self.step(&mut playing);
         if let Some(button) = self.status_item.button(self.mtm) {
             let tool_tip = NSString::from_str(&status_lines(databases, last_error).join("\n"));
@@ -194,7 +199,7 @@ impl Item {
             if let Some(button) = self.status_item.button(self.mtm) {
                 button.setImage(image(pose).as_deref());
             }
-            playing.shown = pose;
+            playing.shown = Some(pose);
         }
         !playing.queue.is_empty()
     }

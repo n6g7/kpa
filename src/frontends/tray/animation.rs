@@ -86,6 +86,12 @@ pub(super) fn plan(shown: Pose, target: LockShape, reduce_motion: bool) -> Vec<P
         .collect()
 }
 
+/// The poses to show when nothing is on screen yet: `target`'s static icon,
+/// at once, so the item always has an image.
+pub(super) fn at_start(target: LockShape) -> Vec<Pose> {
+    vec![Pose::Still(target)]
+}
+
 /// The first image for which `at` holds, or [`FRAMES`] for none.
 fn first(at: impl Fn(usize) -> bool) -> usize {
     (0..FRAMES).find(|&i| at(i)).unwrap_or(FRAMES)
@@ -102,6 +108,13 @@ mod tests {
 
     fn all(frame: fn(usize) -> Pose, to: LockShape) -> Vec<Pose> {
         (0..FRAMES).map(frame).chain([still(to)]).collect()
+    }
+
+    #[test]
+    fn the_first_draw_is_the_static_icon_whatever_the_shape() {
+        for shape in [Locked, Unlocked, Error] {
+            assert_eq!(at_start(shape), vec![still(shape)]);
+        }
     }
 
     #[test]
