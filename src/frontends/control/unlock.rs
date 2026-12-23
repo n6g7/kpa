@@ -18,6 +18,18 @@ impl Api {
         request: &UnlockRequest,
         requester: &Requester,
     ) -> Result<String, UnlockError> {
+        self.unlock_with(request, requester, true)
+    }
+
+    /// [`Api::unlock`], which offers a fingerprint first if `quick` is set
+    /// and one can be offered. A password a fingerprint recalled that the
+    /// database rejects is discarded, and the unlock runs again without it.
+    fn unlock_with(
+        &self,
+        request: &UnlockRequest,
+        requester: &Requester,
+        quick: bool,
+    ) -> Result<String, UnlockError> {
         let name = request.db.as_str();
         let db = || name.to_string();
 
@@ -35,9 +47,20 @@ impl Api {
         };
         log::debug(format_args!("prompting for {name:?}"));
         let question = Question::new(format!("Unlock {name}")).with("database", name);
-        let outcome = self
-            .unlock
-            .secret(&question, surfaces, unlocking.unlock_token());
+        let token = unlocking.unlock_token().clone();
+        // A fingerprint is offered only where the password prompt would be on
+        // screen.
+        let recalled = if quick && surfaces.on_screen() {
+            self.quick_unlock
+                .recall(name, &format!("unlock \"{name}\""), &token)
+        } else {
+            None
+        };
+        let was_recalled = recalled.is_some();
+        let outcome = match recalled {
+            Some(outcome) => Ok(outcome),
+            None => self.unlock.secret(&question, surfaces, &token),
+        };
         let password = match outcome {
             Ok(PromptOutcome::Answer(password)) => password,
             Ok(PromptOutcome::Cancelled) => return Err(UnlockError::PromptCancelled { db: db() }),
@@ -66,13 +89,22 @@ impl Api {
         // keyfile-only database from a prompt that always asks. A wrong one
         // fails with no backoff: any same-uid process can read the `.kdbx`
         // and guess offline.
-        unlocking
-            .finish(Some(&password).filter(|password| !password.is_empty()))
-            .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => unlock_error(name, err),
-                UnlockFailure::LockedMeanwhile => UnlockError::LockedDuringUnlock { db: db() },
-            })?;
-        Ok(db())
+        match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
+            Ok(()) => {
+                if !was_recalled {
+                    self.quick_unlock.remember(name, &password, &token);
+                }
+                Ok(db())
+            }
+            Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
+                self.quick_unlock.forget(name);
+                self.unlock_with(request, requester, false)
+            }
+            Err(UnlockFailure::Vault(err)) => Err(unlock_error(name, err)),
+            Err(UnlockFailure::LockedMeanwhile) => {
+                Err(UnlockError::LockedDuringUnlock { db: db() })
+            }
+        }
     }
 }
 

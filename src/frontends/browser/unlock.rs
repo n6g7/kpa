@@ -51,8 +51,9 @@ impl Api {
             "Unlock database {name} to find a login for {site}?"
         ))
         .with("database", name)
-        .with("site", site);
-        self.unlock_on_screen(name, requester, &question, &[])
+        .with("site", site.clone());
+        let reason = format!("unlock \"{name}\" to find a login for {site}");
+        self.unlock_on_screen(name, requester, &question, &reason, &[])
             .map_err(|not_unlocked| match not_unlocked {
                 NotUnlocked::Declined(declined) => {
                     if declined == Declined::TimedOut {
@@ -71,12 +72,31 @@ impl Api {
     /// unlocked. The prompt ends with a lock of `name`, and when any of
     /// `also_ends` is cancelled: the popup's has none, since it outlives the
     /// popup, and a sign-in's ends with its requester.
+    ///
+    /// A fingerprint is offered first where one can be, with `reason` as the
+    /// sheet's text after `"kpa" wants to`.
     pub(super) fn unlock_on_screen(
         &self,
         name: &str,
         requester: &Requester,
         question: &Question,
+        reason: &str,
         also_ends: &[CancelToken],
+    ) -> Result<(), NotUnlocked> {
+        self.unlock_on_screen_with(name, requester, question, reason, also_ends, true)
+    }
+
+    /// [`Api::unlock_on_screen`], which offers a fingerprint only if `quick` is
+    /// set. A password it recalled that the database rejects is discarded, and
+    /// the unlock runs again without it.
+    fn unlock_on_screen_with(
+        &self,
+        name: &str,
+        requester: &Requester,
+        question: &Question,
+        reason: &str,
+        also_ends: &[CancelToken],
+        quick: bool,
     ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
         let unlocking = match self.databases.begin_unlock(name) {
@@ -93,30 +113,50 @@ impl Api {
         self.gate(requester).map_err(NotUnlocked::Failed)?;
 
         log::debug(format_args!("prompting for {name:?}"));
-        let mut ends = vec![unlocking.unlock_token().clone()];
+        let token = unlocking.unlock_token().clone();
+        let mut ends = vec![token.clone()];
         ends.extend_from_slice(also_ends);
-        let password =
-            match self
+        let ends = CancelToken::any(&ends);
+        let recalled = if quick {
+            self.quick_unlock.recall(name, reason, &ends)
+        } else {
+            None
+        };
+        let was_recalled = recalled.is_some();
+        let outcome = match recalled {
+            Some(outcome) => Ok(outcome),
+            None => self
                 .screen_unlock
-                .secret(question, Surfaces::screen(), &CancelToken::any(&ends))
-            {
-                Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
-                Err(_) => {
-                    return Err(NotUnlocked::Failed(Error::UnlockFailed {
-                        db: db(),
-                        detail: Some("the prompt could not be shown".to_string()),
-                    }));
-                }
-            };
+                .secret(question, Surfaces::screen(), &ends),
+        };
+        let password = match outcome {
+            Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
+            Err(_) => {
+                return Err(NotUnlocked::Failed(Error::UnlockFailed {
+                    db: db(),
+                    detail: Some("the prompt could not be shown".to_string()),
+                }));
+            }
+        };
 
         // An empty answer means "no password", the only way to reach a
         // keyfile-only database from a prompt that always asks.
-        unlocking
-            .finish(Some(&password).filter(|password| !password.is_empty()))
-            .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
-                UnlockFailure::LockedMeanwhile => NotUnlocked::Declined(Declined::Interrupted),
-            })
+        match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
+            Ok(()) => {
+                if !was_recalled {
+                    self.quick_unlock.remember(name, &password, &token);
+                }
+                Ok(())
+            }
+            Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
+                self.quick_unlock.forget(name);
+                self.unlock_on_screen_with(name, requester, question, reason, also_ends, false)
+            }
+            Err(UnlockFailure::Vault(err)) => Err(NotUnlocked::Failed(unlock_failed(name, err))),
+            Err(UnlockFailure::LockedMeanwhile) => {
+                Err(NotUnlocked::Declined(Declined::Interrupted))
+            }
+        }
     }
 }
 

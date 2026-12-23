@@ -12,6 +12,7 @@ use crate::config::{Config, DatabaseConfig};
 use crate::databases::{BeginError, Databases, Snapshot};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::prompt::{PromptOutcome, PromptQueue, Scripted, SecretAsker, Step};
+use crate::quick_unlock::QuickUnlock;
 
 /// The display session the tests' display sessions name.
 pub(super) const SESSION: &str = "1";
@@ -54,6 +55,11 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn fixture(names: &[&str]) -> Fixture {
+    fixture_with_quick(names, QuickUnlock::off())
+}
+
+/// As [`fixture`], with `quick_unlock` as the sealed passwords.
+pub(super) fn fixture_with_quick(names: &[&str], quick_unlock: QuickUnlock) -> Fixture {
     let (sender, wake) = mpsc::channel();
     let mut core = Databases::for_test(configs(names), Duration::from_secs(3600));
     core.observe(Arc::new(Changed::new(sender)));
@@ -71,6 +77,7 @@ pub(super) fn fixture(names: &[&str]) -> Fixture {
             databases: Arc::clone(&databases),
             display: handle,
             unlock,
+            quick_unlock: Arc::new(quick_unlock),
         },
         databases,
         display: Arc::new(display),

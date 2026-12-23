@@ -206,6 +206,19 @@ pub(super) fn unlock(
     pieces.question(message)
 }
 
+/// What the quick unlock sheet says after `"kpa" wants to`, from the same
+/// pieces as [`unlock`]: `unlock "personal" to use key "github" to log in as git`.
+pub(super) fn unlock_reason(
+    served: &ServedKey,
+    purpose: &Purpose,
+    destination: Option<&NamedHost>,
+    forwarding: &[NamedHost],
+) -> String {
+    let pieces = Pieces::new(served, purpose, destination, forwarding);
+    let lead = format!("unlock \"{}\" to use {}", pieces.database, key(&pieces));
+    phrase(&lead, &pieces)
+}
+
 /// `key "github"`, the key's name quoted.
 fn key(pieces: &Pieces) -> String {
     format!("key \"{}\"", quoted(&pieces.key_name, MAX_KEY_NAME_LEN))

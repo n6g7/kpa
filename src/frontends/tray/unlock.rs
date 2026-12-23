@@ -6,6 +6,7 @@ use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::prompt::{PromptOutcome, Question, SecretAsker, Surfaces};
+use crate::quick_unlock::QuickUnlock;
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -19,7 +20,22 @@ pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
     prompt: &SecretAsker,
+    quick: &QuickUnlock,
     name: &str,
+) -> Result<(), &'static str> {
+    unlock_with(databases, display, prompt, quick, name, true)
+}
+
+/// [`unlock`], which offers a fingerprint first if `fingerprint` is set and
+/// one can be offered. A password it recalled that the database rejects is
+/// discarded, and the unlock runs again without it.
+fn unlock_with(
+    databases: &Databases,
+    display: &DisplayHandle,
+    prompt: &SecretAsker,
+    quick: &QuickUnlock,
+    name: &str,
+    fingerprint: bool,
 ) -> Result<(), &'static str> {
     let unlocking = match databases.begin_unlock(name) {
         Err(BeginError::UnknownDb) => return Err("unknown_db"),
@@ -32,7 +48,18 @@ pub(super) fn unlock(
     }
     log::debug(format_args!("prompting for {name:?}"));
     let question = Question::new(format!("Unlock {name}")).with("database", name);
-    let password = match prompt.secret(&question, Surfaces::screen(), unlocking.unlock_token()) {
+    let token = unlocking.unlock_token().clone();
+    let recalled = if fingerprint {
+        quick.recall(name, &format!("unlock \"{name}\""), &token)
+    } else {
+        None
+    };
+    let was_recalled = recalled.is_some();
+    let outcome = match recalled {
+        Some(outcome) => Ok(outcome),
+        None => prompt.secret(&question, Surfaces::screen(), &token),
+    };
+    let password = match outcome {
         Ok(PromptOutcome::Answer(password)) => password,
         Ok(PromptOutcome::Cancelled) => return Ok(()),
         Ok(PromptOutcome::TimedOut) => {
@@ -49,9 +76,19 @@ pub(super) fn unlock(
     };
     // An empty answer means "no password", the way to a keyfile-only
     // database from a prompt that always asks.
-    unlocking
-        .finish(Some(&password).filter(|password| !password.is_empty()))
-        .map_err(failure_label)
+    match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
+        Ok(()) => {
+            if !was_recalled {
+                quick.remember(name, &password, &token);
+            }
+            Ok(())
+        }
+        Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
+            quick.forget(name);
+            unlock_with(databases, display, prompt, quick, name, false)
+        }
+        Err(failure) => Err(failure_label(failure)),
+    }
 }
 
 /// A stable label for a failed unlock — never `Debug`, which can carry text

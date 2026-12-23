@@ -26,6 +26,7 @@ use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::paths::Paths;
 use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
+use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -175,6 +176,8 @@ pub(super) struct Options {
     pub(super) known_hosts: Vec<PathBuf>,
     /// Whether the public-key cache has a directory.
     pub(super) cache: bool,
+    /// The sealed passwords a fingerprint unlocks with; none by default.
+    pub(super) quick_unlock: Option<Arc<QuickUnlock>>,
 }
 
 impl Default for Options {
@@ -183,6 +186,7 @@ impl Default for Options {
             backoff: BACKOFF,
             known_hosts: Vec::new(),
             cache: true,
+            quick_unlock: None,
         }
     }
 }
@@ -234,6 +238,9 @@ impl Fixture {
                 Arc::new(unlocks.clone()),
                 Duration::from_secs(60),
             )),
+            options
+                .quick_unlock
+                .unwrap_or_else(|| Arc::new(QuickUnlock::off())),
             ApprovalAsker::new(
                 queue,
                 Some(Arc::new(confirms.clone())),

@@ -300,6 +300,7 @@ impl Api {
             db,
             requester,
             &unlock_question(db, site),
+            &format!("unlock \"{db}\" to sign in to {site}"),
             std::slice::from_ref(left),
         );
         if left.is_cancelled() {

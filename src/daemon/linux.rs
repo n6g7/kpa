@@ -16,6 +16,7 @@ use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
 use crate::prompt::SecretAsker;
+use crate::quick_unlock::QuickUnlock;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -38,17 +39,20 @@ pub(super) struct Wiring {
     tray: Mutex<Option<Tray>>,
 }
 
-/// Builds the tray, which asks for an unlock on screen through `unlock`.
+/// Builds the tray, which asks for an unlock on screen through `unlock`, after
+/// `quick_unlock` has offered a fingerprint.
 pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
     unlock: &Arc<SecretAsker>,
+    quick_unlock: &Arc<QuickUnlock>,
 ) -> Wiring {
     let tray = Tray::new(
         Arc::clone(databases),
         display.clone(),
         Arc::clone(unlock),
+        Arc::clone(quick_unlock),
         observed.wake,
     );
     Wiring {

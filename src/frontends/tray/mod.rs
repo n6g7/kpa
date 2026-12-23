@@ -29,6 +29,8 @@ mod unlock;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(test)]
+mod quick_unlock_tests;
 #[cfg(target_os = "linux")]
 mod sni;
 #[cfg(test)]
@@ -47,6 +49,7 @@ use crate::databases::{Databases, Observer, Snapshot, UnknownDb};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::prompt::SecretAsker;
+use crate::quick_unlock::QuickUnlock;
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -80,12 +83,14 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// `unlock` asks for passwords on screen; `wake` is the receiving end of
+    /// `unlock` asks for passwords on screen, after `quick_unlock` has offered a
+    /// fingerprint; `wake` is the receiving end of
     /// the [`Changed`] registered with `databases`.
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
         unlock: Arc<SecretAsker>,
+        quick_unlock: Arc<QuickUnlock>,
         wake: Receiver<()>,
     ) -> Tray {
         Tray {
@@ -93,6 +98,7 @@ impl Tray {
                 databases,
                 display,
                 unlock,
+                quick_unlock,
             },
             wake,
         }
@@ -139,6 +145,8 @@ struct Controls {
     display: DisplayHandle,
     /// How an unlock asks for the password.
     unlock: Arc<SecretAsker>,
+    /// The sealed passwords a fingerprint can unlock with; a lock discards them.
+    quick_unlock: Arc<QuickUnlock>,
 }
 
 impl Controls {
@@ -151,11 +159,15 @@ impl Controls {
     fn lock(&self, db: Option<&str>) {
         match db {
             Some(name) => match self.databases.lock(name) {
-                Ok(()) => log::info(format_args!("locked {name:?}")),
+                Ok(()) => {
+                    self.quick_unlock.forget(name);
+                    log::info(format_args!("locked {name:?}"));
+                }
                 Err(UnknownDb) => log::warn(format_args!("lock failed: no database {name:?}")),
             },
             None => {
                 self.databases.lock_all();
+                self.quick_unlock.forget_all();
                 log::info(format_args!("locked every database"));
             }
         }
@@ -182,7 +194,13 @@ impl Controls {
 
     /// Unlocks `name` and waits for the outcome: see [`unlock::unlock`].
     fn unlock(&self, name: &str) -> Result<(), &'static str> {
-        unlock::unlock(&self.databases, &self.display, &self.unlock, name)
+        unlock::unlock(
+            &self.databases,
+            &self.display,
+            &self.unlock,
+            &self.quick_unlock,
+            name,
+        )
     }
 }
 

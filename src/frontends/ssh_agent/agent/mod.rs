@@ -37,6 +37,7 @@ use self::sign::Refused;
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::prompt::{ApprovalAsker, SecretAsker};
+use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::Approvals;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
@@ -49,6 +50,9 @@ pub struct Agent {
     /// asks on. It waits its turn in the daemon's prompt queue, as the
     /// confirm prompt does, so only one prompt is on screen at a time.
     screen_unlock: Arc<SecretAsker>,
+    /// The sealed passwords a fingerprint can unlock with, offered before the
+    /// screen unlock prompt.
+    quick_unlock: Arc<QuickUnlock>,
     approval_prompt: ApprovalAsker,
     /// OpenSSH's known-hosts files, for naming the hosts of a request.
     known_hosts: Vec<PathBuf>,
@@ -60,12 +64,16 @@ pub struct Agent {
 impl Agent {
     /// `state` and `approvals` are the ones registered as observers of
     /// `databases`.
+    // What the daemon shares with this front end, one argument for each: a
+    // struct of them would only name the list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         databases: Arc<Databases>,
         state: Arc<SshState>,
         approvals: Arc<Approvals>,
         display: DisplayHandle,
         screen_unlock: Arc<SecretAsker>,
+        quick_unlock: Arc<QuickUnlock>,
         approval_prompt: ApprovalAsker,
         known_hosts: Vec<PathBuf>,
     ) -> Agent {
@@ -80,6 +88,7 @@ impl Agent {
             approvals,
             display,
             screen_unlock,
+            quick_unlock,
             approval_prompt,
             known_hosts,
             turns,

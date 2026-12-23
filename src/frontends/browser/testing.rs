@@ -19,6 +19,7 @@ use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::paths::Paths;
 use crate::prompt::{MenuAsker, PromptQueue, Scripted, SecretAsker};
+use crate::quick_unlock::QuickUnlock;
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.
@@ -77,7 +78,7 @@ pub(super) fn unlock_from_file(databases: &Databases, name: &str) {
 
 /// A database named `name` that serves what `serve_logins` and
 /// `serve_passkeys` say.
-fn config(name: &str, serve_logins: bool, serve_passkeys: bool) -> DatabaseConfig {
+pub(super) fn config(name: &str, serve_logins: bool, serve_passkeys: bool) -> DatabaseConfig {
     DatabaseConfig {
         name: name.to_string(),
         path: PathBuf::new(),
@@ -174,6 +175,19 @@ pub(super) fn passkey_fixture_overriding(
 }
 
 fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fixture {
+    fixture_with_quick(
+        configs,
+        with_a_cache_directory,
+        Arc::new(QuickUnlock::off()),
+    )
+}
+
+/// As [`fixture_of`], with `quick_unlock` as the sealed passwords.
+pub(super) fn fixture_with_quick(
+    configs: Vec<DatabaseConfig>,
+    with_a_cache_directory: bool,
+    quick_unlock: Arc<QuickUnlock>,
+) -> Fixture {
     let cache_dir = tempfile::tempdir().expect("a temp dir");
     let cache = Arc::new(HashCache::new(&Paths {
         cache_dir: with_a_cache_directory.then(|| cache_dir.path().to_path_buf()),
@@ -208,6 +222,7 @@ fn fixture_of(configs: Vec<DatabaseConfig>, with_a_cache_directory: bool) -> Fix
             Arc::clone(&databases),
             handle,
             screen_unlock,
+            quick_unlock,
             passkey_prompt,
             cache,
             approvals,
