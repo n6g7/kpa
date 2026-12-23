@@ -12,6 +12,7 @@ use super::hold::Hold;
 use super::sign::Refused;
 use crate::frontends::ssh_agent::wire::SignFlags;
 use crate::ssh::keys;
+use crate::ssh::wiped::WipedBox;
 
 /// Decodes a raw public-key blob off the wire (`SIGN_REQUEST`'s
 /// `key_blob`), refusing trailing bytes.
@@ -49,7 +50,7 @@ pub(super) fn sign(
     let (open, scanned) = hold.unlocked_mut().ok_or(Refused::Locked)?;
     let private_key = match scanned.private_keys.entry(fingerprint) {
         Entry::Occupied(cached) => cached.into_mut(),
-        Entry::Vacant(vacant) => vacant.insert(Box::new(
+        Entry::Vacant(vacant) => vacant.insert(WipedBox::new(
             keys::read_private_key(open, entry_uuid, fingerprint).ok_or(Refused::SigningFailed)?,
         )),
     };
@@ -219,7 +220,7 @@ mod tests {
             signature::Verifier::verify(key.public_key(), b"data", &signature).expect("verifies");
         }
         let (_, scanned) = hold.unlocked().expect("unlocked");
-        let kept: &HashMap<Fingerprint, Box<PrivateKey>> = &scanned.private_keys;
+        let kept: &HashMap<Fingerprint, WipedBox<PrivateKey>> = &scanned.private_keys;
         assert_eq!(kept.len(), keys.len());
         drop(hold);
 
