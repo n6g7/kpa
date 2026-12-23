@@ -257,6 +257,128 @@ fn a_password_of_an_unlock_a_lock_ended_is_not_sealed() {
     assert_eq!(quick.state("personal"), State::Off);
 }
 
+fn typed(text: &str) -> io::Result<PromptOutcome<Zeroizing<String>>> {
+    Ok(PromptOutcome::Answer(password(text)))
+}
+
+/// What `unlock` hands `finish` and what it answers, for a vault that accepts
+/// `opens` only.
+fn unlock(
+    quick: &QuickUnlock,
+    offer: bool,
+    prompt: Option<&str>,
+    opens: &str,
+) -> (Unlock<&'static str>, Vec<Option<String>>) {
+    let mut seen = Vec::new();
+    let answered = quick.unlock(
+        "personal",
+        "unlock",
+        &token(),
+        offer,
+        || match prompt {
+            Some(text) => typed(text),
+            None => panic!("the prompt was asked"),
+        },
+        |password| {
+            seen.push(password.map(|p| p.to_string()));
+            match password {
+                Some(p) if p.as_str() == opens => Ok(()),
+                _ => Err("wrong"),
+            }
+        },
+        |failure| *failure == "wrong",
+    );
+    (answered, seen)
+}
+
+#[test]
+fn unlock_offers_a_fingerprint_before_the_prompt_and_only_where_told() {
+    let (fake, quick) = setup();
+    quick.remember("personal", &password("sealed"), &token());
+
+    let (answered, seen) = unlock(&quick, true, None, "sealed");
+    assert!(matches!(answered, Unlock::Finished(Ok(()))));
+    assert_eq!(seen, [Some("sealed".to_string())]);
+
+    let (answered, seen) = unlock(&quick, false, Some("typed"), "typed");
+    assert!(matches!(answered, Unlock::Finished(Ok(()))));
+    assert_eq!(seen, [Some("typed".to_string())]);
+    assert_eq!(fake.reasons().len(), 1, "one sheet");
+}
+
+#[test]
+fn an_empty_answer_is_no_password() {
+    let (_fake, quick) = setup();
+
+    let (answered, seen) = unlock(&quick, false, Some(""), "x");
+
+    assert!(matches!(answered, Unlock::Finished(Err("wrong"))));
+    assert_eq!(seen, [None]);
+}
+
+#[test]
+fn a_typed_password_that_unlocked_is_sealed_and_a_recalled_one_is_not_sealed_again() {
+    let (fake, quick) = setup();
+    unlock(&quick, true, Some("typed"), "typed");
+    assert_eq!(fake.sealed(), ["typed"]);
+
+    unlock(&quick, true, None, "typed");
+
+    assert_eq!(
+        fake.sealed(),
+        ["typed"],
+        "nothing sealed by a recalled unlock"
+    );
+}
+
+#[test]
+fn a_rejected_recalled_password_is_discarded_and_asks_again() {
+    let (_fake, quick) = setup();
+    quick.remember("personal", &password("old"), &token());
+
+    let (answered, _) = unlock(&quick, true, None, "new");
+
+    assert!(matches!(answered, Unlock::TypeAgain));
+    assert_eq!(quick.state("personal"), State::Off);
+}
+
+#[test]
+fn a_rejected_typed_password_seals_nothing() {
+    let (_fake, quick) = setup();
+
+    let (answered, _) = unlock(&quick, true, Some("bad"), "new");
+
+    assert!(matches!(answered, Unlock::Finished(Err("wrong"))));
+    assert_eq!(quick.state("personal"), State::Off);
+}
+
+#[test]
+fn a_prompt_that_declines_or_fails_ends_the_unlock_before_finish() {
+    let (_fake, quick) = setup();
+
+    let declined = quick.unlock(
+        "personal",
+        "unlock",
+        &token(),
+        false,
+        || Ok(PromptOutcome::Cancelled),
+        |_| -> Result<(), &str> { panic!("finished") },
+        |_| false,
+    );
+    assert!(matches!(declined, Unlock::Declined(Declined::Cancelled)));
+
+    let failed = quick.unlock(
+        "personal",
+        "unlock",
+        &token(),
+        false,
+        || Err(io::Error::other("no prompt")),
+        |_| -> Result<(), &str> { panic!("finished") },
+        |_| false,
+    );
+    assert!(matches!(failed, Unlock::PromptFailed(_)));
+}
+
 #[test]
 fn a_password_typed_again_replaces_the_sealed_one_and_restarts_the_ttl() {
     let (fake, quick) = setup();

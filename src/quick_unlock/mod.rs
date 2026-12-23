@@ -43,7 +43,7 @@ use self::policy::{Record, Skip, Then, Verdict};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::log;
-use crate::prompt::{PromptOutcome, PromptQueue, sanitize_message};
+use crate::prompt::{Declined, PromptOutcome, PromptQueue, sanitize_message};
 
 /// Whether this OS has a quick unlock. `quick_unlock_ttl` is a setting only
 /// where it does.
@@ -106,6 +106,21 @@ struct Held {
     record: Record,
     /// `None` while a recall has it out.
     sealed: Option<Box<dyn Sealed>>,
+}
+
+/// How [`QuickUnlock::unlock`] ended.
+#[derive(Debug)]
+pub enum Unlock<F> {
+    /// A password was had and the front end's `finish` ran: its result.
+    Finished(Result<(), F>),
+    /// The prompt, or the sheet, ended without a password.
+    Declined(Declined),
+    /// The prompt could not be shown.
+    PromptFailed(io::Error),
+    /// The vault rejected a recalled password, which is discarded: the front
+    /// end runs the unlock again with no fingerprint offered, so the password
+    /// prompt asks.
+    TypeAgain,
 }
 
 /// The sealed passwords of the databases that set a TTL, and how a fingerprint
@@ -249,6 +264,57 @@ impl QuickUnlock {
             (Then::TimedOut, _) => Some(PromptOutcome::TimedOut),
             (Then::Prompt | Then::Unlock, _) => None,
         }
+    }
+
+    /// The steps the four front ends that unlock share, once each has its
+    /// claim on the database and has passed its gate: the password, from a
+    /// fingerprint where `offer` is set and one is offered
+    /// ([`QuickUnlock::recall`]), else from `prompt`, which asks the password
+    /// prompt; then `finish`, with that password, or none for an empty answer
+    /// (the way to a keyfile-only database); then what the result means for
+    /// the sealed password. A typed password that unlocked is sealed. A
+    /// recalled one that `is_wrong_password` says the vault rejected is
+    /// discarded, and [`Unlock::TypeAgain`] is the answer.
+    ///
+    /// Driving `databases` stays the front end's: `finish` is its closure,
+    /// which calls `Unlocking::finish`, and `F` its own failure. `offer` is its
+    /// gate: the request is asked on screen, and this is not the second try
+    /// after a rejected recalled password. `unlock` is the unlock's token. The
+    /// password lives inside this call alone.
+    // What a front end hands in, one argument each: a struct of them would only
+    // name the list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unlock<F>(
+        &self,
+        db: &str,
+        reason: &str,
+        unlock: &CancelToken,
+        offer: bool,
+        prompt: impl FnOnce() -> io::Result<PromptOutcome<Zeroizing<String>>>,
+        finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), F>,
+        is_wrong_password: impl FnOnce(&F) -> bool,
+    ) -> Unlock<F> {
+        let recalled = offer.then(|| self.recall(db, reason, unlock)).flatten();
+        let was_recalled = recalled.is_some();
+        let outcome = match recalled {
+            Some(outcome) => Ok(outcome),
+            None => prompt(),
+        };
+        let password = match outcome.map(PromptOutcome::answered) {
+            Ok(Ok(password)) => password,
+            Ok(Err(declined)) => return Unlock::Declined(declined),
+            Err(err) => return Unlock::PromptFailed(err),
+        };
+        let finished = finish(Some(&password).filter(|password| !password.is_empty()));
+        match &finished {
+            Ok(()) if !was_recalled => self.remember(db, &password, unlock),
+            Err(failure) if was_recalled && is_wrong_password(failure) => {
+                self.forget(db);
+                return Unlock::TypeAgain;
+            }
+            _ => {}
+        }
+        Unlock::Finished(finished)
     }
 
     /// Takes `db`'s sealed password out for a recall, if a fingerprint is

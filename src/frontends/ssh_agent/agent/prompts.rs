@@ -20,6 +20,7 @@ use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::prompt::{Declined, Surfaces};
+use crate::quick_unlock::Unlock;
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 
@@ -180,41 +181,31 @@ impl Agent {
             &request.forwarding_chain,
         );
         let token = unlocking.unlock_token().clone();
-        let recalled = if quick {
-            let reason = message::unlock_reason(
-                key,
-                &request.purpose,
-                request.destination.as_ref(),
-                &request.forwarding_chain,
-            );
-            self.quick_unlock.recall(&key.database, &reason, &token)
-        } else {
-            None
-        };
-        let was_recalled = recalled.is_some();
-        let outcome = match recalled {
-            Some(outcome) => outcome,
-            None => self
-                .screen_unlock
-                .secret(&question, Surfaces::screen(), &token)
-                .map_err(Refused::PromptFailed)?,
-        };
-        let password = outcome.answered().map_err(Refused::UnlockDeclined)?;
-        // An empty answer means "no password": the way to a keyfile-only
-        // database from a prompt that always asks.
-        match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
-            Ok(()) => {
-                if !was_recalled {
-                    self.quick_unlock.remember(&key.database, &password, &token);
-                }
-                Ok(())
-            }
-            Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
-                self.quick_unlock.forget(&key.database);
-                self.prompt_to_unlock_with(key, request, requester, false)
-            }
-            Err(UnlockFailure::Vault(err)) => Err(Refused::UnlockFailed(err)),
-            Err(UnlockFailure::LockedMeanwhile) => Err(Refused::Locked),
+        let reason = message::unlock_reason(
+            key,
+            &request.purpose,
+            request.destination.as_ref(),
+            &request.forwarding_chain,
+        );
+        let unlocked = self.quick_unlock.unlock(
+            &key.database,
+            &reason,
+            &token,
+            quick,
+            || {
+                self.screen_unlock
+                    .secret(&question, Surfaces::screen(), &token)
+            },
+            |password| unlocking.finish(password),
+            |failure| matches!(failure, UnlockFailure::Vault(VaultError::WrongCredentials)),
+        );
+        match unlocked {
+            Unlock::Finished(Ok(())) => Ok(()),
+            Unlock::Finished(Err(UnlockFailure::Vault(err))) => Err(Refused::UnlockFailed(err)),
+            Unlock::Finished(Err(UnlockFailure::LockedMeanwhile)) => Err(Refused::Locked),
+            Unlock::TypeAgain => self.prompt_to_unlock_with(key, request, requester, false),
+            Unlock::Declined(declined) => Err(Refused::UnlockDeclined(declined)),
+            Unlock::PromptFailed(err) => Err(Refused::PromptFailed(err)),
         }
     }
 

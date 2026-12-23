@@ -15,6 +15,7 @@ use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
 use crate::prompt::{Declined, Question, Surfaces};
+use crate::quick_unlock::Unlock;
 
 /// How an unlock that asked on screen ended without the database unlocked.
 #[derive(Debug, thiserror::Error)]
@@ -113,49 +114,37 @@ impl Api {
         self.gate(requester).map_err(NotUnlocked::Failed)?;
 
         log::debug(format_args!("prompting for {name:?}"));
-        let token = unlocking.unlock_token().clone();
-        let mut ends = vec![token.clone()];
+        let mut ends = vec![unlocking.unlock_token().clone()];
         ends.extend_from_slice(also_ends);
         let ends = CancelToken::any(&ends);
-        let recalled = if quick {
-            self.quick_unlock.recall(name, reason, &ends)
-        } else {
-            None
-        };
-        let was_recalled = recalled.is_some();
-        let outcome = match recalled {
-            Some(outcome) => Ok(outcome),
-            None => self
-                .screen_unlock
-                .secret(question, Surfaces::screen(), &ends),
-        };
-        let password = match outcome {
-            Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
-            Err(_) => {
-                return Err(NotUnlocked::Failed(Error::UnlockFailed {
-                    db: db(),
-                    detail: Some("the prompt could not be shown".to_string()),
-                }));
+        let unlocked = self.quick_unlock.unlock(
+            name,
+            reason,
+            &ends,
+            quick,
+            || {
+                self.screen_unlock
+                    .secret(question, Surfaces::screen(), &ends)
+            },
+            |password| unlocking.finish(password),
+            |failure| matches!(failure, UnlockFailure::Vault(VaultError::WrongCredentials)),
+        );
+        match unlocked {
+            Unlock::Finished(Ok(())) => Ok(()),
+            Unlock::Finished(Err(UnlockFailure::Vault(err))) => {
+                Err(NotUnlocked::Failed(unlock_failed(name, err)))
             }
-        };
-
-        // An empty answer means "no password", the only way to reach a
-        // keyfile-only database from a prompt that always asks.
-        match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
-            Ok(()) => {
-                if !was_recalled {
-                    self.quick_unlock.remember(name, &password, &token);
-                }
-                Ok(())
-            }
-            Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
-                self.quick_unlock.forget(name);
-                self.unlock_on_screen_with(name, requester, question, reason, also_ends, false)
-            }
-            Err(UnlockFailure::Vault(err)) => Err(NotUnlocked::Failed(unlock_failed(name, err))),
-            Err(UnlockFailure::LockedMeanwhile) => {
+            Unlock::Finished(Err(UnlockFailure::LockedMeanwhile)) => {
                 Err(NotUnlocked::Declined(Declined::Interrupted))
             }
+            Unlock::TypeAgain => {
+                self.unlock_on_screen_with(name, requester, question, reason, also_ends, false)
+            }
+            Unlock::Declined(declined) => Err(NotUnlocked::Declined(declined)),
+            Unlock::PromptFailed(_) => Err(NotUnlocked::Failed(Error::UnlockFailed {
+                db: db(),
+                detail: Some("the prompt could not be shown".to_string()),
+            })),
         }
     }
 }

@@ -5,8 +5,8 @@ use crate::authz::display_allows_prompt;
 use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
 use crate::display_session::DisplayHandle;
 use crate::log;
-use crate::prompt::{PromptOutcome, Question, SecretAsker, Surfaces};
-use crate::quick_unlock::QuickUnlock;
+use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
+use crate::quick_unlock::{QuickUnlock, Unlock};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -49,45 +49,31 @@ fn unlock_with(
     log::debug(format_args!("prompting for {name:?}"));
     let question = Question::new(format!("Unlock {name}")).with("database", name);
     let token = unlocking.unlock_token().clone();
-    let recalled = if fingerprint {
-        quick.recall(name, &format!("unlock \"{name}\""), &token)
-    } else {
-        None
-    };
-    let was_recalled = recalled.is_some();
-    let outcome = match recalled {
-        Some(outcome) => Ok(outcome),
-        None => prompt.secret(&question, Surfaces::screen(), &token),
-    };
-    let password = match outcome {
-        Ok(PromptOutcome::Answer(password)) => password,
-        Ok(PromptOutcome::Cancelled) => return Ok(()),
-        Ok(PromptOutcome::TimedOut) => {
+    let unlocked = quick.unlock(
+        name,
+        &format!("unlock \"{name}\""),
+        &token,
+        fingerprint,
+        || prompt.secret(&question, Surfaces::screen(), &token),
+        |password| unlocking.finish(password),
+        |failure| matches!(failure, UnlockFailure::Vault(VaultError::WrongCredentials)),
+    );
+    match unlocked {
+        Unlock::Finished(finished) => finished.map_err(failure_label),
+        Unlock::TypeAgain => unlock_with(databases, display, prompt, quick, name, false),
+        // A dismissed prompt is no failure.
+        Unlock::Declined(Declined::Cancelled | Declined::Denied) => Ok(()),
+        Unlock::Declined(Declined::TimedOut) => {
             log::info(format_args!("prompt for {name:?} unanswered"));
-            return Ok(());
-        }
-        // A lock ended the prompt.
-        Ok(PromptOutcome::Interrupted) => return Err("locked"),
-        Ok(PromptOutcome::Unavailable) => return Err("no_prompt"),
-        Err(err) => {
-            log::warn(format_args!("prompt for {name:?} failed: {err}"));
-            return Err("io");
-        }
-    };
-    // An empty answer means "no password", the way to a keyfile-only
-    // database from a prompt that always asks.
-    match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
-        Ok(()) => {
-            if !was_recalled {
-                quick.remember(name, &password, &token);
-            }
             Ok(())
         }
-        Err(UnlockFailure::Vault(VaultError::WrongCredentials)) if was_recalled => {
-            quick.forget(name);
-            unlock_with(databases, display, prompt, quick, name, false)
+        // A lock ended the prompt.
+        Unlock::Declined(Declined::Interrupted) => Err("locked"),
+        Unlock::Declined(Declined::Unavailable) => Err("no_prompt"),
+        Unlock::PromptFailed(err) => {
+            log::warn(format_args!("prompt for {name:?} failed: {err}"));
+            Err("io")
         }
-        Err(failure) => Err(failure_label(failure)),
     }
 }
 
@@ -120,7 +106,7 @@ mod tests {
     use super::*;
     use crate::databases::testing::{PASSWORD, TestEntry};
     use crate::display_session::DisplaySession;
-    use crate::prompt::Step;
+    use crate::prompt::{PromptOutcome, Step};
 
     #[test]
     fn an_unknown_database_and_an_unlocked_one_are_answered_before_any_prompt() {
