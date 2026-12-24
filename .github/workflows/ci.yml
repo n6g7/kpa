@@ -65,7 +65,7 @@ jobs:
               case "$f" in
                 extension/manifest*.json | README.md) core=true ;;
                 docs/* | assets/icon/* | extension/*) ;;
-                CHANGELOG.md | CLAUDE.md | ROADMAP.md | TODO.md) ;;
+                CHANGELOG.md | CLAUDE.md | REVIEW.md | ROADMAP.md | TODO.md) ;;
                 .github/workflows/ci.yml) core=true ;;
                 .github/*) ;;
                 *) core=true ;;
