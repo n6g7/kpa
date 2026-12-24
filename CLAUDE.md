@@ -68,9 +68,9 @@ doc.
 ## Review your change before the user does
 
 Every module's API says what it is for and how to use it through its names
-and types; a comment is for what those can't say. Use the
-[`self-review`](.claude/skills/self-review/SKILL.md) skill, which has fresh
-subagents check that and the rest of a change:
+and types; a comment is for what those can't say. The `self-review` skill has
+fresh subagents check that and the rest of a change, with what
+[`REVIEW.md`](REVIEW.md) says about kpa. Use it:
 
 - **before you write a new module or public type**, for its API;
 - **when a change is finished and its tests pass**, before you open its pull
@@ -80,3 +80,6 @@ subagents check that and the rest of a change:
 It needs no go-ahead. An audit (`security-audit`, `robustness-audit`)
 does. An agent that writes a change in its own worktree reviews that change
 itself, before it reports back.
+
+The skill is the user's own and isn't in this repo. Where it isn't installed,
+read your diff against `REVIEW.md` yourself, and say so in the pull request.
