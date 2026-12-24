@@ -14,8 +14,8 @@ use crate::authn::Requester;
 use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
+use crate::password_unlock::{self, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
-use crate::quick_unlock::Unlock;
 
 /// How an unlock that asked on screen ended without the database unlocked.
 #[derive(Debug, thiserror::Error)]
@@ -117,7 +117,8 @@ impl Api {
         let mut ends = vec![unlocking.unlock_token().clone()];
         ends.extend_from_slice(also_ends);
         let ends = CancelToken::any(&ends);
-        let unlocked = self.quick_unlock.unlock(
+        let unlocked = password_unlock::run(
+            &self.password_cache,
             name,
             reason,
             &ends,

@@ -4,14 +4,14 @@
 use std::time::Duration;
 
 use super::testing::*;
-use crate::quick_unlock::State;
-use crate::quick_unlock::testing::Fake;
+use crate::password_cache::State;
+use crate::password_cache::testing::Fake;
 
 fn fixture() -> (Fixture, Fake) {
     let fake = Fake::new();
     let fx = fixture_with_quick(
         &["personal"],
-        fake.quick_unlock(&[("personal", Duration::from_secs(3600))]),
+        fake.password_cache(&[("personal", Duration::from_secs(3600))]),
     );
     fx.databases.write_for_test("personal", vec![]);
     (fx, fake)
@@ -36,7 +36,7 @@ fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint() {
 fn a_rejected_fingerprint_password_falls_to_the_password_prompt() {
     let (fx, fake) = fixture();
     let source = crate::cancel::CancelSource::new();
-    fx.controls.quick_unlock.remember(
+    fx.controls.password_cache.remember(
         "personal",
         &zeroize::Zeroizing::new("old".to_string()),
         &source.token(),
@@ -55,13 +55,13 @@ fn a_lock_from_the_menu_discards_the_sealed_password() {
     fx.prompts.push(typed("hunter2"));
     assert_eq!(fx.unlock("personal"), Ok(()));
     assert!(matches!(
-        fx.controls.quick_unlock.state("personal"),
+        fx.controls.password_cache.state("personal"),
         State::Ready { .. }
     ));
 
     fx.controls.lock(Some("personal"));
 
-    assert_eq!(fx.controls.quick_unlock.state("personal"), State::Off);
+    assert_eq!(fx.controls.password_cache.state("personal"), State::Off);
 }
 
 #[test]
@@ -72,5 +72,5 @@ fn locking_all_from_the_menu_discards_them_all() {
 
     fx.controls.lock(None);
 
-    assert_eq!(fx.controls.quick_unlock.state("personal"), State::Off);
+    assert_eq!(fx.controls.password_cache.state("personal"), State::Off);
 }

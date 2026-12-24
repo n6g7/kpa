@@ -336,13 +336,16 @@ prompt still waiting its turn is cancelled the moment its database locks.
 
 On a Mac, a database that sets `quick_unlock_ttl` (off unless set, and a config
 error on Linux) can be unlocked with a fingerprint, for that long after the
-master password last unlocked it. The subsystem is `quick_unlock/`
-(`threat-model.md` G-18, T-30); `databases` knows nothing of it, and it uses
-`prompt` alone (the queue, the outcome, the cancel token), so a front end asks
-it and then drives the core as it does for a typed password.
+master password last unlocked it. The store is `password_cache/`
+(`threat-model.md` G-18, T-30), which seals, recalls and forgets a password
+per database and knows nothing of unlocking one. The steps a front end takes
+around it are `password_unlock::run`, below the front ends, which drives no
+database: the front end hands in its own `finish`. `databases` knows nothing of
+either, so a front end asks, then drives the core as it does for a typed
+password.
 
-- **What is kept.** After an unlock with a typed, non-empty password, the
-  front end hands the password to `QuickUnlock::remember`, which seals it to a
+- **What is kept.** After an unlock with a typed, non-empty password,
+  `password_unlock::run` hands it to `PasswordCache::remember`, which seals it to a
   new Secure Enclave key (`BiometryCurrentSet`, not permanent, never added to a
   keychain) and keeps the ciphertext, the key and the time of the unlock in
   memory. Never the keyfile, never a derived key: `keepass`'s `DatabaseKey`
@@ -351,8 +354,9 @@ it and then drives the core as it does for a typed password.
   keyfile is read from its path on every unlock already. Nothing is written
   anywhere and nothing seeds it at a start, so the first unlock of a database
   after a start asks the password.
-- **The recall.** The front end, after its gate and before it asks the
-  password prompt, calls `QuickUnlock::recall` when the request is asked on
+- **The recall.** The front end, after its gate, calls `password_unlock::run`,
+  which offers a fingerprint (`PasswordCache::recall`) before it asks the
+  password prompt, when the request is asked on
   screen: the same gate as the prompt (`may_prompt_on_screen`,
   `may_receive_secret` or `display_allows_prompt`), and not for a request that
   prefers the terminal. The sheet takes its turn in the prompt queue and ends
@@ -361,16 +365,19 @@ it and then drives the core as it does for a typed password.
   a signature or a page the same pieces as the password prompt's message
   (`unlock "personal" to use key "github" to log in as git`). It shows the
   fingerprint and Cancel only.
-- **What comes of it.** `recall` answers like a prompt: the password
-  (`Answer`), `Interrupted` or `TimedOut`, or `None`, where the front end asks
-  the password prompt instead. Nothing offered (no material, the TTL out, a
+- **What comes of it.** `recall` answers with the password, `Interrupted` or
+  `TimedOut` (which end the unlock as a prompt a lock ended, or nobody
+  answered, does), or `None`, where `run` asks the password prompt instead.
+  Nothing offered (no material, the TTL out, a
   cooldown), Cancel (which starts a 30 s cooldown), a reader that can't be
   used, a finger that doesn't match and a key that no longer opens all give
-  `None`. The password goes through `Unlocking::finish` as a typed one does.
-  If the vault rejects it, the front end discards it and runs the unlock again
-  without a recall: a new claim on the database, since `finish` takes the old
-  one.
-- **The policy** (`quick_unlock/policy.rs`, pure) is the TTL, absolute from the
+  `None`. The password goes through the front end's `Unlocking::finish` as a
+  typed one does, and an empty answer means no password. If the vault rejects
+  a recalled one, `run` forgets it and answers `TypeAgain`, and the front end
+  runs the unlock again without a fingerprint: a new claim on the database,
+  since `finish` takes the old one. The front end has one call and one match
+  on `run`'s answer.
+- **The policy** (`password_cache/policy.rs`, pure) is the TTL, absolute from the
   last typed unlock, which a recall does not move; the cooldown; and three
   fingerprints in a row that don't match, which discard. `macos.rs` maps
   LocalAuthentication's and the Secure Enclave's errors to its verdicts. A
@@ -404,7 +411,7 @@ module that made it:
 | the sleep inhibitor's hold (Linux) | `auto_lock::SleepHold` |
 | the tray's display of what is unlocked | `tray::Changed` |
 | an unlock's prompt and its answer | the unlock's token |
-| the sealed password of a quick unlock | `quick_unlock::QuickUnlock` |
+| the sealed password of a quick unlock | `password_cache::PasswordCache` |
 
 The first six are observers; the last two are not. What an unlock of a database that
 serves passkeys leaves for it to be known by while it is locked, the cache of
@@ -413,7 +420,7 @@ the database's unlock by, and the next unlock replaces it.
 
 **The sealed password is not an observer's.** A lock tells an `Observer` of
 no cause, and a screen lock, a sleep and an idle lock leave the password on
-purpose, so `QuickUnlock` is told by the callers that know why: the control
+purpose, so `PasswordCache` is told by the callers that know why: the control
 socket's `lock` and the tray's Lock discard it (after the lock has cancelled
 the unlocks in flight), and `auto_lock`'s hook for the user having left the
 display session, which `daemon` wires, discards every one. A typed unlock

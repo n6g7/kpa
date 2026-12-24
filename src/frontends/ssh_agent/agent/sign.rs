@@ -379,13 +379,13 @@ mod tests {
         key: &PrivateKey,
     ) -> (
         Fixture,
-        crate::quick_unlock::testing::Fake,
-        Arc<crate::quick_unlock::QuickUnlock>,
+        crate::password_cache::testing::Fake,
+        Arc<crate::password_cache::PasswordCache>,
     ) {
-        let fake = crate::quick_unlock::testing::Fake::new();
-        let quick = Arc::new(fake.quick_unlock(&[("personal", Duration::from_secs(3600))]));
+        let fake = crate::password_cache::testing::Fake::new();
+        let quick = Arc::new(fake.password_cache(&[("personal", Duration::from_secs(3600))]));
         let options = Options {
-            quick_unlock: Some(Arc::clone(&quick)),
+            password_cache: Some(Arc::clone(&quick)),
             ..Options::default()
         };
         (

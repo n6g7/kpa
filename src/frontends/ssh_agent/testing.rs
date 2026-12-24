@@ -24,9 +24,9 @@ use crate::authn::{Origin, Requester};
 use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
-use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -177,7 +177,7 @@ pub(super) struct Options {
     /// Whether the public-key cache has a directory.
     pub(super) cache: bool,
     /// The sealed passwords a fingerprint unlocks with; none by default.
-    pub(super) quick_unlock: Option<Arc<QuickUnlock>>,
+    pub(super) password_cache: Option<Arc<PasswordCache>>,
 }
 
 impl Default for Options {
@@ -186,7 +186,7 @@ impl Default for Options {
             backoff: BACKOFF,
             known_hosts: Vec::new(),
             cache: true,
-            quick_unlock: None,
+            password_cache: None,
         }
     }
 }
@@ -239,8 +239,8 @@ impl Fixture {
                 Duration::from_secs(60),
             )),
             options
-                .quick_unlock
-                .unwrap_or_else(|| Arc::new(QuickUnlock::off())),
+                .password_cache
+                .unwrap_or_else(|| Arc::new(PasswordCache::off())),
             ApprovalAsker::new(
                 queue,
                 Some(Arc::new(confirms.clone())),

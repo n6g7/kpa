@@ -13,9 +13,9 @@ use crate::config::Config;
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::HashCache;
+use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{PromptQueue, Scripted, SecretAsker};
-use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::Approvals;
 
 /// The display session the tests' display sessions name, and so the one a
@@ -27,7 +27,7 @@ pub(super) struct Fixture {
     pub databases: Arc<Databases>,
     pub display: Arc<DisplayWriter>,
     pub prompts: Scripted<Zeroizing<String>>,
-    pub quick_unlock: Arc<QuickUnlock>,
+    pub password_cache: Arc<PasswordCache>,
     /// What the clipboard backend was handed, and each offer it started.
     pub offered: Arc<Mutex<Vec<String>>>,
     pub offers: OfferHandles,
@@ -49,11 +49,11 @@ pub(super) fn fixture_with(names: &[&str], extra: &str) -> Fixture {
 /// The databases `config` configures, all locked, as [`fixture_with`] has
 /// them, for a test that sets what a database serves.
 pub(super) fn fixture_of(config: &str) -> Fixture {
-    fixture_with_quick(config, QuickUnlock::off())
+    fixture_with_quick(config, PasswordCache::off())
 }
 
-/// As [`fixture_of`], with `quick_unlock` as the sealed passwords.
-pub(super) fn fixture_with_quick(config: &str, quick_unlock: QuickUnlock) -> Fixture {
+/// As [`fixture_of`], with `password_cache` as the sealed passwords.
+pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) -> Fixture {
     let config = Config::parse(config).expect("valid config");
     let (backend, offered, offers) = RecordingBackend::new_tracking();
     let prompts = Scripted::new();
@@ -74,7 +74,7 @@ pub(super) fn fixture_with_quick(config: &str, quick_unlock: QuickUnlock) -> Fix
     core.observe(approvals.clone());
     core.observe(passkey_cache.clone());
     let databases = Arc::new(core);
-    let quick_unlock = Arc::new(quick_unlock);
+    let password_cache = Arc::new(password_cache);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         handle,
@@ -85,7 +85,7 @@ pub(super) fn fixture_with_quick(config: &str, quick_unlock: QuickUnlock) -> Fix
             Arc::new(prompts.clone()),
             config.password_prompt_timeout,
         )),
-        Arc::clone(&quick_unlock),
+        Arc::clone(&password_cache),
         passkey_cache,
         &config,
     ));
@@ -94,7 +94,7 @@ pub(super) fn fixture_with_quick(config: &str, quick_unlock: QuickUnlock) -> Fix
         databases,
         display: Arc::new(display),
         prompts,
-        quick_unlock,
+        password_cache,
         offered,
         offers,
         _cache_dir: cache_dir,

@@ -19,8 +19,8 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::password_unlock::{self, Unlock};
 use crate::prompt::{Declined, Surfaces};
-use crate::quick_unlock::Unlock;
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 
@@ -187,7 +187,8 @@ impl Agent {
             request.destination.as_ref(),
             &request.forwarding_chain,
         );
-        let unlocked = self.quick_unlock.unlock(
+        let unlocked = password_unlock::run(
+            &self.password_cache,
             &key.database,
             &reason,
             &token,

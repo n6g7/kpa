@@ -13,10 +13,10 @@ use super::testing::{Fixture, desktop, fixture_with_quick, outside};
 use crate::authn::Requester;
 use crate::cancel::CancelSource;
 use crate::databases::BeginError;
+use crate::password_cache::State;
+use crate::password_cache::testing::{Fake, Touch};
 use crate::prompt::testing::{pty, read_until};
 use crate::prompt::{PromptOn, PromptOutcome, Step, Terminal};
-use crate::quick_unlock::State;
-use crate::quick_unlock::testing::{Fake, Touch};
 
 const REASON: &str = "unlock \"personal\"";
 
@@ -26,7 +26,7 @@ fn fixture() -> (Fixture, Fake) {
     let fake = Fake::new();
     let fx = fixture_with_quick(
         "[[database]]\nname = \"personal\"\npath = \"personal.kdbx\"\n",
-        fake.quick_unlock(&[("personal", Duration::from_secs(3600))]),
+        fake.password_cache(&[("personal", Duration::from_secs(3600))]),
     );
     fx.databases.write_for_test("personal", vec![]);
     (fx, fake)
@@ -62,7 +62,7 @@ fn unlocked_once_and_locked(fx: &Fixture) {
 #[test]
 fn the_first_unlock_of_a_process_asks_the_password() {
     let (fx, fake) = fixture();
-    assert_eq!(fx.quick_unlock.state("personal"), State::Off);
+    assert_eq!(fx.password_cache.state("personal"), State::Off);
     fx.prompts.push(typed());
 
     assert_eq!(unlock(&fx, &desktop()), personal());
@@ -116,7 +116,7 @@ fn a_cancelled_sheet_falls_to_the_password_prompt_and_the_next_unlock_waits_out_
 fn a_recalled_password_the_database_rejects_is_discarded_and_the_prompt_asks() {
     let (fx, fake) = fixture();
     let source = CancelSource::new();
-    fx.quick_unlock.remember(
+    fx.password_cache.remember(
         "personal",
         &Zeroizing::new("an old password".to_string()),
         &source.token(),
@@ -207,5 +207,5 @@ fn locking_every_database_discards_them_all() {
 
     fx.api.lock(&LockRequest { db: None }).expect("locks");
 
-    assert_eq!(fx.quick_unlock.state("personal"), State::Off);
+    assert_eq!(fx.password_cache.state("personal"), State::Off);
 }

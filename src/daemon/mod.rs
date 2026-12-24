@@ -32,12 +32,12 @@ use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::passkeys::HashCache;
+use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{
     ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
     SecretAsker, SecretProgram,
 };
-use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
@@ -74,7 +74,7 @@ pub struct Daemon {
     browser: Arc<browser::Api>,
     /// The sealed passwords, which only a front end that unlocks or locks
     /// touches, and a user switch discards.
-    quick_unlock: Arc<QuickUnlock>,
+    password_cache: Arc<PasswordCache>,
     /// What only the OS side wires in (`linux.rs`: the tray).
     os: imp::Wiring,
 }
@@ -118,7 +118,7 @@ pub fn build(
     let prompts = Arc::new(PromptQueue::new());
     // The fingerprint sheet takes its turn in the same queue. Nothing is sealed
     // until a typed password has unlocked in this process.
-    let quick_unlock = Arc::new(QuickUnlock::new(
+    let password_cache = Arc::new(PasswordCache::new(
         config
             .databases
             .iter()
@@ -151,14 +151,14 @@ pub fn build(
         passkeys = passkeys.with_device_check();
     }
     let passkeys = Arc::new(passkeys);
-    let os = imp::wire(observed, &databases, &display, &unlock, &quick_unlock);
+    let os = imp::wire(observed, &databases, &display, &unlock, &password_cache);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
         Arc::clone(&approvals),
         copies,
         Arc::clone(&unlock),
-        Arc::clone(&quick_unlock),
+        Arc::clone(&password_cache),
         Arc::clone(&passkey_cache),
         &config,
     ));
@@ -166,7 +166,7 @@ pub fn build(
         Arc::clone(&databases),
         display.clone(),
         Arc::clone(&unlock),
-        Arc::clone(&quick_unlock),
+        Arc::clone(&password_cache),
         passkeys,
         passkey_cache,
         passkey_approvals,
@@ -177,7 +177,7 @@ pub fn build(
         approvals,
         display,
         unlock,
-        Arc::clone(&quick_unlock),
+        Arc::clone(&password_cache),
         ssh_approval,
         known_hosts,
     ));
@@ -186,7 +186,7 @@ pub fn build(
         api,
         agent,
         browser,
-        quick_unlock,
+        password_cache,
         os,
     }
 }
@@ -227,8 +227,8 @@ pub fn serve(
 
     // What outlives a plain lock goes when the user leaves: another user's
     // session on the Mac must not find a fingerprint that unlocks.
-    let quick_unlock = Arc::clone(&daemon.quick_unlock);
-    let auto_lock = auto_lock.on_session_left(move || quick_unlock.forget_all());
+    let password_cache = Arc::clone(&daemon.password_cache);
+    let auto_lock = auto_lock.on_session_left(move || password_cache.forget_all());
     let databases = Arc::clone(&daemon.databases);
     std::thread::Builder::new()
         .name("auto-lock".to_string())

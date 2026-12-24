@@ -7,16 +7,17 @@ use zeroize::Zeroizing;
 use super::proto::UnlockRequest;
 use super::testing::{Fixture, config, fixture_with_quick, origin, requester_in};
 use crate::databases::testing::PASSWORD;
+use crate::password_cache::testing::Fake;
 use crate::prompt::{PromptOutcome, Step};
-use crate::quick_unlock::testing::Fake;
 
 fn fixture() -> (
     Fixture,
     Fake,
-    std::sync::Arc<crate::quick_unlock::QuickUnlock>,
+    std::sync::Arc<crate::password_cache::PasswordCache>,
 ) {
     let fake = Fake::new();
-    let quick = std::sync::Arc::new(fake.quick_unlock(&[("personal", Duration::from_secs(3600))]));
+    let quick =
+        std::sync::Arc::new(fake.password_cache(&[("personal", Duration::from_secs(3600))]));
     let fx = fixture_with_quick(
         vec![config("personal", true, false)],
         true,

@@ -35,8 +35,8 @@ use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
+use crate::password_cache::{PasswordCache, State};
 use crate::prompt::SecretAsker;
-use crate::quick_unlock::{QuickUnlock, State};
 use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
 
@@ -51,7 +51,7 @@ pub struct Api {
     /// How the unlock prompt asks, on screen or on a terminal.
     unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with.
-    quick_unlock: Arc<QuickUnlock>,
+    password_cache: Arc<PasswordCache>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
     password_prompt_timeout: Duration,
@@ -69,7 +69,7 @@ impl Api {
         approvals: Arc<Approvals>,
         copies: Arc<CopyState>,
         unlock: Arc<SecretAsker>,
-        quick_unlock: Arc<QuickUnlock>,
+        password_cache: Arc<PasswordCache>,
         passkey_cache: Arc<HashCache>,
         config: &Config,
     ) -> Api {
@@ -79,7 +79,7 @@ impl Api {
             approvals,
             copies,
             unlock,
-            quick_unlock,
+            password_cache,
             passkey_cache,
             password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,
@@ -132,7 +132,7 @@ impl Api {
             .into_iter()
             .map(|snapshot| DatabaseStatus {
                 locked: snapshot.is_locked(),
-                quick_unlock: match self.quick_unlock.state(&snapshot.name) {
+                quick_unlock: match self.password_cache.state(&snapshot.name) {
                     State::Off => None,
                     State::Ready { expires_in } => Some(QuickUnlockStatus {
                         expires_in: expires_in.as_secs(),
@@ -155,12 +155,12 @@ impl Api {
                     .map_err(|UnknownDb| LockError::UnknownDb {
                         db: name.to_string(),
                     })?;
-                self.quick_unlock.forget(name);
+                self.password_cache.forget(name);
                 Ok(Some(name.to_string()))
             }
             None => {
                 self.databases.lock_all();
-                self.quick_unlock.forget_all();
+                self.password_cache.forget_all();
                 Ok(None)
             }
         }

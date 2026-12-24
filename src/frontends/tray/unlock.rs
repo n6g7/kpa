@@ -5,8 +5,9 @@ use crate::authz::display_allows_prompt;
 use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::password_cache::PasswordCache;
+use crate::password_unlock::{self, Unlock};
 use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
-use crate::quick_unlock::{QuickUnlock, Unlock};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -20,7 +21,7 @@ pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
     prompt: &SecretAsker,
-    quick: &QuickUnlock,
+    quick: &PasswordCache,
     name: &str,
 ) -> Result<(), &'static str> {
     unlock_with(databases, display, prompt, quick, name, true)
@@ -33,7 +34,7 @@ fn unlock_with(
     databases: &Databases,
     display: &DisplayHandle,
     prompt: &SecretAsker,
-    quick: &QuickUnlock,
+    quick: &PasswordCache,
     name: &str,
     fingerprint: bool,
 ) -> Result<(), &'static str> {
@@ -49,7 +50,8 @@ fn unlock_with(
     log::debug(format_args!("prompting for {name:?}"));
     let question = Question::new(format!("Unlock {name}")).with("database", name);
     let token = unlocking.unlock_token().clone();
-    let unlocked = quick.unlock(
+    let unlocked = password_unlock::run(
+        quick,
         name,
         &format!("unlock \"{name}\""),
         &token,

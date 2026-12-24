@@ -93,7 +93,7 @@ impl PromptQueue {
     /// Runs `show` in its turn on screen: waits for the turn, and gives it
     /// back once `show` returns. `None` if `cancel` is cancelled before the
     /// turn comes, with `show` never called. For a prompt of another
-    /// subsystem's own, such as the unlock sheet of `quick_unlock`.
+    /// subsystem's own, such as the unlock sheet of `password_cache`.
     pub fn in_turn<T>(
         &self,
         cancel: &CancelToken,

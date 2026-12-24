@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::policy::Verdict;
-use super::{Enclave, Opened, QuickUnlock, Sealed};
+use super::{Enclave, Opened, PasswordCache, Sealed};
 use crate::cancel::CancelToken;
 use crate::prompt::PromptQueue;
 
@@ -73,8 +73,8 @@ impl Fake {
     }
 
     /// A quick unlock over this enclave for the databases `ttls` names.
-    pub(crate) fn quick_unlock(&self, ttls: &[(&str, Duration)]) -> QuickUnlock {
-        QuickUnlock::with_enclave(
+    pub(crate) fn password_cache(&self, ttls: &[(&str, Duration)]) -> PasswordCache {
+        PasswordCache::with_enclave(
             Some(Box::new(self.clone())),
             ttls.iter().map(|(name, ttl)| (name.to_string(), *ttl)),
             Arc::new(PromptQueue::new()),

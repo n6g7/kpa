@@ -36,8 +36,8 @@ use self::hold::Hold;
 use self::sign::Refused;
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
+use crate::password_cache::PasswordCache;
 use crate::prompt::{ApprovalAsker, SecretAsker};
-use crate::quick_unlock::QuickUnlock;
 use crate::ssh::approvals::Approvals;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
@@ -52,7 +52,7 @@ pub struct Agent {
     screen_unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with, offered before the
     /// screen unlock prompt.
-    quick_unlock: Arc<QuickUnlock>,
+    password_cache: Arc<PasswordCache>,
     approval_prompt: ApprovalAsker,
     /// OpenSSH's known-hosts files, for naming the hosts of a request.
     known_hosts: Vec<PathBuf>,
@@ -73,7 +73,7 @@ impl Agent {
         approvals: Arc<Approvals>,
         display: DisplayHandle,
         screen_unlock: Arc<SecretAsker>,
-        quick_unlock: Arc<QuickUnlock>,
+        password_cache: Arc<PasswordCache>,
         approval_prompt: ApprovalAsker,
         known_hosts: Vec<PathBuf>,
     ) -> Agent {
@@ -88,7 +88,7 @@ impl Agent {
             approvals,
             display,
             screen_unlock,
-            quick_unlock,
+            password_cache,
             approval_prompt,
             known_hosts,
             turns,

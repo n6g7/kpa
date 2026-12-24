@@ -48,8 +48,8 @@ use crate::cancel::CancelToken;
 use crate::databases::{Databases, Observer, Snapshot, UnknownDb};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
-use crate::quick_unlock::QuickUnlock;
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -83,14 +83,14 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// `unlock` asks for passwords on screen, after `quick_unlock` has offered a
+    /// `unlock` asks for passwords on screen, after `password_cache` has offered a
     /// fingerprint; `wake` is the receiving end of
     /// the [`Changed`] registered with `databases`.
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
         unlock: Arc<SecretAsker>,
-        quick_unlock: Arc<QuickUnlock>,
+        password_cache: Arc<PasswordCache>,
         wake: Receiver<()>,
     ) -> Tray {
         Tray {
@@ -98,7 +98,7 @@ impl Tray {
                 databases,
                 display,
                 unlock,
-                quick_unlock,
+                password_cache,
             },
             wake,
         }
@@ -146,7 +146,7 @@ struct Controls {
     /// How an unlock asks for the password.
     unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with; a lock discards them.
-    quick_unlock: Arc<QuickUnlock>,
+    password_cache: Arc<PasswordCache>,
 }
 
 impl Controls {
@@ -160,14 +160,14 @@ impl Controls {
         match db {
             Some(name) => match self.databases.lock(name) {
                 Ok(()) => {
-                    self.quick_unlock.forget(name);
+                    self.password_cache.forget(name);
                     log::info(format_args!("locked {name:?}"));
                 }
                 Err(UnknownDb) => log::warn(format_args!("lock failed: no database {name:?}")),
             },
             None => {
                 self.databases.lock_all();
-                self.quick_unlock.forget_all();
+                self.password_cache.forget_all();
                 log::info(format_args!("locked every database"));
             }
         }
@@ -198,7 +198,7 @@ impl Controls {
             &self.databases,
             &self.display,
             &self.unlock,
-            &self.quick_unlock,
+            &self.password_cache,
             name,
         )
     }

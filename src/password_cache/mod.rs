@@ -1,26 +1,31 @@
-//! Quick unlock: after the master password has unlocked a database, a later
-//! unlock of it within a TTL can be answered with a fingerprint instead
-//! (`docs/design.md` § Unlocking, `docs/threat-model.md` G-18).
+//! The password cache: what lets a later unlock of a database be answered with
+//! a fingerprint, the OS's way of holding a password for a while
+//! (`docs/design.md` § Unlocking, `docs/threat-model.md` G-18). The feature is
+//! called quick unlock, after its `quick_unlock_ttl` setting.
 //!
-//! The daemon keeps the password beyond that unlock only as a ciphertext
-//! sealed to a key that opens for the user's fingerprint alone, one key for
-//! each database that sets `quick_unlock_ttl`. The key is the OS's, made
-//! for the purpose and never stored (`macos.rs`: a Secure Enclave key,
-//! opened through LocalAuthentication); nothing is written to disk, so
-//! nothing survives the process. Material comes from one place: a successful
-//! unlock with a typed master password, in this process ([`remember`]).
+//! The daemon keeps the master password beyond one unlock only as a
+//! ciphertext sealed to a key that opens for the user's fingerprint alone, one
+//! key for each database that sets the TTL. The key is the OS's, made for the
+//! purpose and never stored (`macos.rs`: a Secure Enclave key, opened through
+//! LocalAuthentication); nothing is written to disk, so nothing survives the
+//! process. Material comes from one place: a successful unlock with a typed
+//! master password, in this process ([`remember`]).
 //!
-//! - [`QuickUnlock`]: what the front ends that unlock call: [`recall`] before
-//!   they ask the password prompt, [`remember`] after a typed password
-//!   unlocked, [`forget`] on an explicit lock or a user switch.
+//! This subsystem seals, recalls and forgets a password per database, and
+//! knows nothing of prompts' answers or of unlocking a database: that is
+//! `password_unlock`'s and the front ends'.
+//!
+//! - [`PasswordCache`]: [`recall`] a password with a fingerprint,
+//!   [`remember`] one a typed password unlocked with, [`forget`] on an
+//!   explicit lock or a user switch.
 //! - `policy`: what is decided, as pure functions: the TTL, the cooldown
 //!   after a cancel, the strikes.
 //! - The OS's side is [`Enclave`] and [`Sealed`]: `macos.rs` has one, and
 //!   `linux.rs` has none, so the setting is refused there.
 //!
-//! [`recall`]: QuickUnlock::recall
-//! [`remember`]: QuickUnlock::remember
-//! [`forget`]: QuickUnlock::forget
+//! [`recall`]: PasswordCache::recall
+//! [`remember`]: PasswordCache::remember
+//! [`forget`]: PasswordCache::forget
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
@@ -43,7 +48,7 @@ use self::policy::{Record, Skip, Then, Verdict};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::log;
-use crate::prompt::{Declined, PromptOutcome, PromptQueue, sanitize_message};
+use crate::prompt::{PromptQueue, sanitize_message};
 
 /// Whether this OS has a quick unlock. `quick_unlock_ttl` is a setting only
 /// where it does.
@@ -96,7 +101,7 @@ pub enum State {
 struct Slot {
     ttl: Duration,
     /// Moves on every change of what is held, so that a recall that was out
-    /// when a [`QuickUnlock::forget`] or a [`QuickUnlock::remember`] came
+    /// when a [`PasswordCache::forget`] or a [`PasswordCache::remember`] came
     /// doesn't put its material back.
     generation: u64,
     held: Option<Held>,
@@ -108,24 +113,21 @@ struct Held {
     sealed: Option<Box<dyn Sealed>>,
 }
 
-/// How [`QuickUnlock::unlock`] ended.
+/// What a fingerprint brought, when a recall was offered.
 #[derive(Debug)]
-pub enum Unlock<F> {
-    /// A password was had and the front end's `finish` ran: its result.
-    Finished(Result<(), F>),
-    /// The prompt, or the sheet, ended without a password.
-    Declined(Declined),
-    /// The prompt could not be shown.
-    PromptFailed(io::Error),
-    /// The vault rejected a recalled password, which is discarded: the front
-    /// end runs the unlock again with no fingerprint offered, so the password
-    /// prompt asks.
-    TypeAgain,
+pub enum Recalled {
+    /// The fingerprint matched: the password.
+    Password(Zeroizing<String>),
+    /// The unlock's token was cancelled: a lock ended the sheet, or ended
+    /// the wait for its turn.
+    Interrupted,
+    /// The sheet was left unanswered until its deadline.
+    TimedOut,
 }
 
 /// The sealed passwords of the databases that set a TTL, and how a fingerprint
 /// opens them.
-pub struct QuickUnlock {
+pub struct PasswordCache {
     /// `None` where there is no way to seal.
     enclave: Option<Box<dyn Enclave>>,
     queue: Arc<PromptQueue>,
@@ -134,7 +136,7 @@ pub struct QuickUnlock {
     slots: Mutex<HashMap<String, Slot>>,
 }
 
-impl QuickUnlock {
+impl PasswordCache {
     /// The quick unlock of the databases that have a TTL (`ttls`: a database's
     /// name and its TTL), whose sheet takes its turn in `queue` and stays up
     /// for `timeout` at most. With no TTL, or on an OS with no quick unlock,
@@ -143,8 +145,8 @@ impl QuickUnlock {
         ttls: impl IntoIterator<Item = (String, Duration)>,
         queue: Arc<PromptQueue>,
         timeout: Duration,
-    ) -> QuickUnlock {
-        QuickUnlock::with_enclave(imp::system(), ttls, queue, timeout)
+    ) -> PasswordCache {
+        PasswordCache::with_enclave(imp::system(), ttls, queue, timeout)
     }
 
     fn with_enclave(
@@ -152,7 +154,7 @@ impl QuickUnlock {
         ttls: impl IntoIterator<Item = (String, Duration)>,
         queue: Arc<PromptQueue>,
         timeout: Duration,
-    ) -> QuickUnlock {
+    ) -> PasswordCache {
         let slots = if enclave.is_some() {
             ttls.into_iter()
                 .map(|(name, ttl)| {
@@ -167,7 +169,7 @@ impl QuickUnlock {
         } else {
             HashMap::new()
         };
-        QuickUnlock {
+        PasswordCache {
             enclave,
             queue,
             timeout,
@@ -221,21 +223,16 @@ impl QuickUnlock {
     /// on the desktop, the display session is unlocked and it doesn't prefer
     /// a terminal). `reason` is what the sheet says after `"kpa" wants to`.
     ///
-    /// - `Some(Answer(password))`: the fingerprint matched, and the caller
-    ///   unlocks with `password`. It tells [`QuickUnlock::forget`] if the
-    ///   database rejects it.
+    /// - `Some(Password)`: the fingerprint matched, and the caller unlocks
+    ///   with it. It tells [`PasswordCache::forget`] if the database rejects
+    ///   it.
     /// - `Some(Interrupted)` and `Some(TimedOut)`: `cancel` was cancelled or
-    ///   the sheet was left unanswered, as for any prompt.
+    ///   the sheet was left unanswered.
     /// - `None`: nothing was offered, or the user cancelled or failed it:
     ///   the caller asks the password prompt.
     ///
     /// `cancel` is the unlock's token, so that a lock of `db` ends the sheet.
-    pub fn recall(
-        &self,
-        db: &str,
-        reason: &str,
-        cancel: &CancelToken,
-    ) -> Option<PromptOutcome<Zeroizing<String>>> {
+    pub fn recall(&self, db: &str, reason: &str, cancel: &CancelToken) -> Option<Recalled> {
         let (mut sealed, mut record, generation) = self.check_out(db)?;
         let reason = sanitize_message(reason);
         let shown = self.queue.in_turn(cancel, || {
@@ -247,7 +244,7 @@ impl QuickUnlock {
             // A lock came before the sheet's turn: it was never shown.
             Ok(None) => {
                 self.check_in(db, generation, record, Some(sealed));
-                return Some(PromptOutcome::Interrupted);
+                return Some(Recalled::Interrupted);
             }
             Err(err) => {
                 log::warn(format_args!("quick unlock of {db:?} failed: {err}"));
@@ -259,62 +256,11 @@ impl QuickUnlock {
         let keep = ruling.keep && opened.usable;
         self.check_in(db, generation, record, keep.then_some(sealed));
         match (ruling.then, opened.password) {
-            (Then::Unlock, Some(password)) => Some(PromptOutcome::Answer(password)),
-            (Then::Interrupted, _) => Some(PromptOutcome::Interrupted),
-            (Then::TimedOut, _) => Some(PromptOutcome::TimedOut),
+            (Then::Unlock, Some(password)) => Some(Recalled::Password(password)),
+            (Then::Interrupted, _) => Some(Recalled::Interrupted),
+            (Then::TimedOut, _) => Some(Recalled::TimedOut),
             (Then::Prompt | Then::Unlock, _) => None,
         }
-    }
-
-    /// The steps the four front ends that unlock share, once each has its
-    /// claim on the database and has passed its gate: the password, from a
-    /// fingerprint where `offer` is set and one is offered
-    /// ([`QuickUnlock::recall`]), else from `prompt`, which asks the password
-    /// prompt; then `finish`, with that password, or none for an empty answer
-    /// (the way to a keyfile-only database); then what the result means for
-    /// the sealed password. A typed password that unlocked is sealed. A
-    /// recalled one that `is_wrong_password` says the vault rejected is
-    /// discarded, and [`Unlock::TypeAgain`] is the answer.
-    ///
-    /// Driving `databases` stays the front end's: `finish` is its closure,
-    /// which calls `Unlocking::finish`, and `F` its own failure. `offer` is its
-    /// gate: the request is asked on screen, and this is not the second try
-    /// after a rejected recalled password. `unlock` is the unlock's token. The
-    /// password lives inside this call alone.
-    // What a front end hands in, one argument each: a struct of them would only
-    // name the list.
-    #[allow(clippy::too_many_arguments)]
-    pub fn unlock<F>(
-        &self,
-        db: &str,
-        reason: &str,
-        unlock: &CancelToken,
-        offer: bool,
-        prompt: impl FnOnce() -> io::Result<PromptOutcome<Zeroizing<String>>>,
-        finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), F>,
-        is_wrong_password: impl FnOnce(&F) -> bool,
-    ) -> Unlock<F> {
-        let recalled = offer.then(|| self.recall(db, reason, unlock)).flatten();
-        let was_recalled = recalled.is_some();
-        let outcome = match recalled {
-            Some(outcome) => Ok(outcome),
-            None => prompt(),
-        };
-        let password = match outcome.map(PromptOutcome::answered) {
-            Ok(Ok(password)) => password,
-            Ok(Err(declined)) => return Unlock::Declined(declined),
-            Err(err) => return Unlock::PromptFailed(err),
-        };
-        let finished = finish(Some(&password).filter(|password| !password.is_empty()));
-        match &finished {
-            Ok(()) if !was_recalled => self.remember(db, &password, unlock),
-            Err(failure) if was_recalled && is_wrong_password(failure) => {
-                self.forget(db);
-                return Unlock::TypeAgain;
-            }
-            _ => {}
-        }
-        Unlock::Finished(finished)
     }
 
     /// Takes `db`'s sealed password out for a recall, if a fingerprint is
@@ -403,10 +349,10 @@ impl QuickUnlock {
 }
 
 #[cfg(test)]
-impl QuickUnlock {
+impl PasswordCache {
     /// A quick unlock that offers nothing.
-    pub(crate) fn off() -> QuickUnlock {
-        QuickUnlock::with_enclave(
+    pub(crate) fn off() -> PasswordCache {
+        PasswordCache::with_enclave(
             None,
             [],
             Arc::new(PromptQueue::new()),

@@ -6,8 +6,8 @@ use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
+use crate::password_unlock::{self, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
-use crate::quick_unlock::Unlock;
 
 impl Api {
     /// The unlock `kpa unlock` runs for `requester`. The token comes before
@@ -52,7 +52,8 @@ impl Api {
         // A fingerprint is offered only where the password prompt would be on
         // screen. A wrong password fails with no backoff: any same-uid process
         // can read the `.kdbx` and guess offline.
-        let unlocked = self.quick_unlock.unlock(
+        let unlocked = password_unlock::run(
+            &self.password_cache,
             name,
             &format!("unlock \"{name}\""),
             &token,

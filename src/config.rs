@@ -685,7 +685,7 @@ impl Config {
         }
         for db in &self.databases {
             if let Some(ttl) = db.quick_unlock_ttl {
-                if !crate::quick_unlock::SUPPORTED {
+                if !crate::password_cache::SUPPORTED {
                     return Err(ConfigError::QuickUnlockUnsupported {
                         config: config.to_path_buf(),
                         database: db.name.clone(),
@@ -1608,7 +1608,7 @@ socket = "/custom/sock"
         assert_eq!(config.databases[1].quick_unlock_ttl, None);
 
         let checked = config.validate(Path::new("config.toml"));
-        if crate::quick_unlock::SUPPORTED {
+        if crate::password_cache::SUPPORTED {
             checked.expect("a setting here");
         } else {
             let err = checked.expect_err("not a setting here");
