@@ -64,3 +64,19 @@ doc.
 - An alternative kpa turned down may stay, as the reason for what it does.
 - Where a doc describes a design that isn't built yet, it says so plainly
   at that spot.
+
+## Review your change before the user does
+
+Every module's API says what it is for and how to use it through its names
+and types; a comment is for what those can't say. Use the
+[`self-review`](.claude/skills/self-review/SKILL.md) skill, which has fresh
+subagents check that and the rest of a change:
+
+- **before you write a new module or public type**, for its API;
+- **when a change is finished and its tests pass**, before you open its pull
+  request, and again before you push a substantial rework of an open one. A
+  change to docs alone, a dependency bump and a one-line fix don't need it.
+
+It needs no go-ahead. An audit (`security-audit`, `robustness-audit`)
+does. An agent that writes a change in its own worktree reviews that change
+itself, before it reports back.
