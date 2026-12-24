@@ -64,7 +64,7 @@ jobs:
             while IFS= read -r f; do
               case "$f" in
                 extension/manifest*.json | README.md) core=true ;;
-                docs/* | assets/icon/* | extension/* | .claude/*) ;;
+                docs/* | assets/icon/* | extension/*) ;;
                 CHANGELOG.md | CLAUDE.md | REVIEW.md | ROADMAP.md | TODO.md) ;;
                 .github/workflows/ci.yml) core=true ;;
                 .github/*) ;;
@@ -77,10 +77,9 @@ jobs:
   # Linux, and macOS with no display session: the OS sides of the seams
   # (`docs/portability.md`) build and pass their tests on both, in the same
   # dev shell. Skipped when the pull request changes only files the build and
-  # its tests don't read (docs, agents' skills, the icon's generator, the
-  # extension but for its manifests, the other workflows); a skipped matrix
-  # job reports under its unexpanded name, which is why the ruleset requires
-  # `ci`.
+  # its tests don't read (docs, the icon's generator, the extension but for
+  # its manifests, the other workflows); a skipped matrix job reports under
+  # its unexpanded name, which is why the ruleset requires `ci`.
   core:
     needs: changes
     if: needs.changes.outputs.core == 'true'
