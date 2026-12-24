@@ -22,13 +22,13 @@ are the dependency graph; there is no arrow between two front ends.
 | Subsystem | Is | Uses |
 |---|---|---|
 | `paths` | the per-user base directories (runtime, cache, config, home), read once | nothing |
-| `config` | the config file's types and parser | `paths`, `host_name`, `prompt` (the built-in password prompt) |
+| `config` | the config file's types and parser | `paths`, `host_name`, `prompt` (the built-in password prompt), `password_cache` (whether this OS has one, for `quick_unlock_ttl`) |
 | `hardening` | what every process does about its own memory first: no core dumps, and on a Mac no debugger's attach | nothing |
 | `host_name` | what a host name is, in the one form two of them are compared in | nothing |
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the programs that answer a question, where a secret is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
 | `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by a fingerprint: `PasswordCache` (`remember`, `recall`, `forget`), the TTL, cooldown and strike policy (`policy`, pure), and the OS's side inside (`macos.rs`: a Secure Enclave key; `linux.rs` has none). It seals, recalls and forgets, and knows nothing of unlocking a database | `prompt` (the queue, display sanitizing), `clock` |
-| `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: the fingerprint or the prompt, the front end's own `finish`, and what the result means for the cache (`run`, `Unlock`). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
+| `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: the fingerprint or the prompt, the front end's own `finish`, and what the result means for the cache (`retrying`, `run`, `Unlock`). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
 | `authn` | `Requester`: who is on the other end of a socket, where it runs (`Origin`, opaque) and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn`, `paths` (the socket path's length), `spawn_gate` (the lock a received descriptor takes on macOS) |

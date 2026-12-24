@@ -35,7 +35,7 @@ use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
-use crate::password_cache::{PasswordCache, State};
+use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
 use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
@@ -132,12 +132,11 @@ impl Api {
             .into_iter()
             .map(|snapshot| DatabaseStatus {
                 locked: snapshot.is_locked(),
-                quick_unlock: match self.password_cache.state(&snapshot.name) {
-                    State::Off => None,
-                    State::Ready { expires_in } => Some(QuickUnlockStatus {
-                        expires_in: expires_in.as_secs(),
-                    }),
-                },
+                quick_unlock: self.password_cache.expires_in(&snapshot.name).map(|left| {
+                    QuickUnlockStatus {
+                        expires_in: left.as_secs(),
+                    }
+                }),
                 name: snapshot.name,
                 entries: snapshot.entries,
             })

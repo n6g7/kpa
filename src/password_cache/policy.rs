@@ -118,8 +118,10 @@ pub(super) fn rule(record: &mut Record, verdict: Verdict, now: Moment) -> Ruling
             record.cooldown_until = Some(now + COOLDOWN);
             (true, Then::Prompt)
         }
-        Verdict::Interrupted => (true, Then::Interrupted),
-        Verdict::TimedOut => (true, Then::TimedOut),
+        // Ending the sheet from outside ends its key, so there is nothing left
+        // to keep.
+        Verdict::Interrupted => (false, Then::Interrupted),
+        Verdict::TimedOut => (false, Then::TimedOut),
         Verdict::Unavailable => (true, Then::Prompt),
         Verdict::NoMatch => {
             record.strikes = record.strikes.saturating_add(1);
@@ -285,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupt_and_a_timeout_end_the_request_with_no_strike_or_cooldown() {
+    fn an_interrupt_and_a_timeout_end_the_request_and_the_key_with_no_strike_or_cooldown() {
         for (verdict, then) in [
             (Verdict::Interrupted, Then::Interrupted),
             (Verdict::TimedOut, Then::TimedOut),
@@ -293,7 +295,7 @@ mod tests {
             let now = Moment::now();
             let mut record = Record::new(now);
 
-            assert_eq!(rule(&mut record, verdict, now), kept(then));
+            assert_eq!(rule(&mut record, verdict, now), discarded(then));
             assert_eq!(record, Record::new(now));
         }
     }

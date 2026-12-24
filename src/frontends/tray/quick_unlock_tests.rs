@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use super::testing::*;
-use crate::password_cache::State;
 use crate::password_cache::testing::Fake;
 
 fn fixture() -> (Fixture, Fake) {
@@ -54,14 +53,11 @@ fn a_lock_from_the_menu_discards_the_sealed_password() {
     let (fx, _fake) = fixture();
     fx.prompts.push(typed("hunter2"));
     assert_eq!(fx.unlock("personal"), Ok(()));
-    assert!(matches!(
-        fx.controls.password_cache.state("personal"),
-        State::Ready { .. }
-    ));
+    assert!(fx.controls.password_cache.expires_in("personal").is_some());
 
     fx.controls.lock(Some("personal"));
 
-    assert_eq!(fx.controls.password_cache.state("personal"), State::Off);
+    assert_eq!(fx.controls.password_cache.expires_in("personal"), None);
 }
 
 #[test]
@@ -72,5 +68,5 @@ fn locking_all_from_the_menu_discards_them_all() {
 
     fx.controls.lock(None);
 
-    assert_eq!(fx.controls.password_cache.state("personal"), State::Off);
+    assert_eq!(fx.controls.password_cache.expires_in("personal"), None);
 }

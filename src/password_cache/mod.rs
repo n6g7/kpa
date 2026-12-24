@@ -87,16 +87,6 @@ struct Opened {
     usable: bool,
 }
 
-/// What a database's quick unlock is now, for `status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    /// No fingerprint is offered: the database has no TTL, nothing sealed,
-    /// the TTL has run out, or the user just cancelled the sheet.
-    Off,
-    /// A fingerprint is offered for another `expires_in`.
-    Ready { expires_in: Duration },
-}
-
 /// One database that sets a TTL.
 struct Slot {
     ttl: Duration,
@@ -107,26 +97,41 @@ struct Slot {
     held: Option<Held>,
 }
 
+impl Slot {
+    /// Drops what is held, and moves [`Slot::generation`] so that a recall that
+    /// is out can't put it back.
+    fn discard(&mut self) {
+        self.held = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
 struct Held {
     record: Record,
     /// `None` while a recall has it out.
     sealed: Option<Box<dyn Sealed>>,
 }
 
-/// What a fingerprint brought, when a recall was offered.
-#[derive(Debug)]
+/// What a fingerprint brought, when a recall was offered. It has no `Debug`:
+/// it can hold the password.
 pub enum Recalled {
-    /// The fingerprint matched: the password.
+    /// The fingerprint matched: the password. The caller unlocks with it, and
+    /// tells [`PasswordCache::forget`] if the database rejects it.
     Password(Zeroizing<String>),
+    /// No password came, and the caller asks the user to type it: nothing is
+    /// sealed for the database, or its TTL has run out, or a cancel has it
+    /// cooling for a while, or the fingerprint didn't match or can't be read.
+    AskPassword,
     /// The unlock's token was cancelled: a lock ended the sheet, or ended
     /// the wait for its turn.
     Interrupted,
-    /// The sheet was left unanswered until its deadline.
+    /// The sheet was left unanswered until its deadline: the unlock ends, as a
+    /// prompt nobody answered does, and the password prompt is not asked.
     TimedOut,
 }
 
-/// The sealed passwords of the databases that set a TTL, and how a fingerprint
-/// opens them.
+/// The master passwords of the databases that set a TTL, kept in memory only,
+/// sealed to a key the OS opens for a fingerprint alone.
 pub struct PasswordCache {
     /// `None` where there is no way to seal.
     enclave: Option<Box<dyn Enclave>>,
@@ -184,11 +189,11 @@ impl PasswordCache {
     /// Seals `password`, which has just unlocked `db`, for `db`'s TTL, in
     /// place of what was sealed before. It does nothing for a database with
     /// no TTL, for an empty password (a keyfile-only database), and when
-    /// `unlock` is cancelled: a lock that came after the unlock has forgotten
-    /// already, and mustn't be undone.
+    /// `unlock_token` is cancelled: a lock that came after the unlock has
+    /// forgotten already, and mustn't be undone.
     ///
-    /// `unlock` is the token of the unlock `password` finished.
-    pub fn remember(&self, db: &str, password: &Zeroizing<String>, unlock: &CancelToken) {
+    /// `unlock_token` is the token of the unlock `password` finished.
+    pub fn remember(&self, db: &str, password: &Zeroizing<String>, unlock_token: &CancelToken) {
         let Some(enclave) = &self.enclave else { return };
         if password.is_empty() || !self.slots().contains_key(db) {
             return;
@@ -207,7 +212,7 @@ impl PasswordCache {
         // Read under the lock `forget` takes: a lock cancels the token before
         // it forgets, so either this sees the cancel, or the forget comes
         // after the install.
-        if unlock.is_cancelled() {
+        if unlock_token.is_cancelled() {
             return;
         }
         slot.generation = slot.generation.wrapping_add(1);
@@ -221,59 +226,65 @@ impl PasswordCache {
     /// one is offered: `db` has material within its TTL and no cooldown from
     /// a cancel. The caller decides the sheet may be shown (the request is
     /// on the desktop, the display session is unlocked and it doesn't prefer
-    /// a terminal). `reason` is what the sheet says after `"kpa" wants to`.
+    /// a terminal). `reason` is what the sheet says after `"kpa" wants to`; it
+    /// is sanitized here, and needs no escaping by the caller.
     ///
-    /// - `Some(Password)`: the fingerprint matched, and the caller unlocks
-    ///   with it. It tells [`PasswordCache::forget`] if the database rejects
-    ///   it.
-    /// - `Some(Interrupted)` and `Some(TimedOut)`: `cancel` was cancelled or
-    ///   the sheet was left unanswered.
-    /// - `None`: nothing was offered, or the user cancelled or failed it:
-    ///   the caller asks the password prompt.
-    ///
-    /// `cancel` is the unlock's token, so that a lock of `db` ends the sheet.
-    pub fn recall(&self, db: &str, reason: &str, cancel: &CancelToken) -> Option<Recalled> {
-        let (mut sealed, mut record, generation) = self.check_out(db)?;
+    /// `unlock_token` is the unlock's, so that a lock of `db` ends the sheet.
+    /// What comes of it is [`Recalled`]: the password, `AskPassword` for
+    /// everything that leaves the user to type it (nothing offered, the user
+    /// cancelled or failed the sheet), and the two ends of a request that a
+    /// lock or a timeout caused.
+    pub fn recall(&self, db: &str, reason: &str, unlock_token: &CancelToken) -> Recalled {
+        let Some((mut sealed, mut record, generation, ttl)) = self.check_out(db) else {
+            return Recalled::AskPassword;
+        };
         let reason = sanitize_message(reason);
-        let shown = self.queue.in_turn(cancel, || {
+        let shown = self.queue.in_turn(unlock_token, || {
             let until = Instant::now().checked_add(self.timeout);
-            sealed.open(&reason, until, cancel)
+            sealed.open(&reason, until, unlock_token)
         });
         let opened = match shown {
             Ok(Some(opened)) => opened,
             // A lock came before the sheet's turn: it was never shown.
             Ok(None) => {
                 self.check_in(db, generation, record, Some(sealed));
-                return Some(Recalled::Interrupted);
+                return Recalled::Interrupted;
             }
             Err(err) => {
                 log::warn(format_args!("quick unlock of {db:?} failed: {err}"));
                 self.check_in(db, generation, record, None);
-                return None;
+                return Recalled::AskPassword;
             }
         };
+        // The sheet may have waited in the queue, or been up, past the TTL: a
+        // match then is not used. An end from outside stays the unlock's end.
+        if opened.password.is_some()
+            && policy::offer(Some(&record), Moment::now(), ttl) == Err(Skip::Expired)
+        {
+            self.check_in(db, generation, record, None);
+            return Recalled::AskPassword;
+        }
         let ruling = policy::rule(&mut record, opened.verdict, Moment::now());
         let keep = ruling.keep && opened.usable;
         self.check_in(db, generation, record, keep.then_some(sealed));
         match (ruling.then, opened.password) {
-            (Then::Unlock, Some(password)) => Some(Recalled::Password(password)),
-            (Then::Interrupted, _) => Some(Recalled::Interrupted),
-            (Then::TimedOut, _) => Some(Recalled::TimedOut),
-            (Then::Prompt | Then::Unlock, _) => None,
+            (Then::Unlock, Some(password)) => Recalled::Password(password),
+            (Then::Interrupted, _) => Recalled::Interrupted,
+            (Then::TimedOut, _) => Recalled::TimedOut,
+            (Then::Prompt | Then::Unlock, _) => Recalled::AskPassword,
         }
     }
 
     /// Takes `db`'s sealed password out for a recall, if a fingerprint is
     /// offered for it.
-    fn check_out(&self, db: &str) -> Option<(Box<dyn Sealed>, Record, u64)> {
+    fn check_out(&self, db: &str) -> Option<(Box<dyn Sealed>, Record, u64, Duration)> {
         let mut slots = self.slots();
         let slot = slots.get_mut(db)?;
         let held = slot.held.as_ref().map(|held| &held.record);
         match policy::offer(held, Moment::now(), slot.ttl) {
             Ok(()) => {}
             Err(Skip::Expired) => {
-                slot.held = None;
-                slot.generation = slot.generation.wrapping_add(1);
+                slot.discard();
                 return None;
             }
             Err(Skip::NoMaterial | Skip::Cooling) => return None,
@@ -281,7 +292,7 @@ impl PasswordCache {
         let held = slot.held.as_mut()?;
         // Another recall has it out already.
         let sealed = held.sealed.take()?;
-        Some((sealed, held.record, slot.generation))
+        Some((sealed, held.record, slot.generation, slot.ttl))
     }
 
     /// Puts a recall's material back as it left (`kept`), or drops it
@@ -301,10 +312,7 @@ impl PasswordCache {
                     sealed: Some(sealed),
                 });
             }
-            None => {
-                slot.held = None;
-                slot.generation = slot.generation.wrapping_add(1);
-            }
+            None => slot.discard(),
         }
     }
 
@@ -313,38 +321,28 @@ impl PasswordCache {
     /// out.
     pub fn forget(&self, db: &str) {
         if let Some(slot) = self.slots().get_mut(db) {
-            slot.held = None;
-            slot.generation = slot.generation.wrapping_add(1);
+            slot.discard();
         }
     }
 
     /// Discards every sealed password.
     pub fn forget_all(&self) {
         for slot in self.slots().values_mut() {
-            slot.held = None;
-            slot.generation = slot.generation.wrapping_add(1);
+            slot.discard();
         }
     }
 
-    /// Whether a fingerprint would be offered for `db` now, and until when.
-    pub fn state(&self, db: &str) -> State {
-        let mut slots = self.slots();
-        let Some(slot) = slots.get_mut(db) else {
-            return State::Off;
-        };
+    /// How long a fingerprint would still be offered for `db`, if one would be
+    /// now: `None` for a database with no TTL, nothing sealed, a TTL that has
+    /// run out, or a sheet the user just cancelled.
+    pub fn expires_in(&self, db: &str) -> Option<Duration> {
+        let slots = self.slots();
+        let slot = slots.get(db)?;
         let now = Moment::now();
-        let held = slot.held.as_ref().map(|held| &held.record);
-        match (policy::offer(held, now, slot.ttl), held) {
-            (Ok(()), Some(record)) => State::Ready {
-                expires_in: record.remaining(now, slot.ttl),
-            },
-            (Err(Skip::Expired), _) => {
-                slot.held = None;
-                slot.generation = slot.generation.wrapping_add(1);
-                State::Off
-            }
-            _ => State::Off,
-        }
+        let held = slot.held.as_ref().map(|held| &held.record)?;
+        policy::offer(Some(held), now, slot.ttl)
+            .ok()
+            .map(|()| held.remaining(now, slot.ttl))
     }
 }
 

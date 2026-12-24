@@ -112,8 +112,8 @@ pub struct AutoLock {
 }
 
 impl AutoLock {
-    /// This loop, calling `left` each time the display session is left, once
-    /// everything is locked: it runs after the lock, so that a recall that the
+    /// This loop, calling `left` each time the user leaves the display session
+    /// (on a Mac, a switch to another account), once everything is locked: it runs after the lock, so that a recall that the
     /// lock ended can not install what `left` discards.
     pub fn on_session_left(mut self, left: impl Fn() + Send + 'static) -> AutoLock {
         self.on_session_left = Some(Box::new(left));

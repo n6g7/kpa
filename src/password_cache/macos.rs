@@ -44,7 +44,7 @@ use objc2_security::{
     kSecUseAuthenticationContext,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::policy::Verdict;
 use super::{Enclave, Opened, Sealed};
@@ -69,7 +69,7 @@ struct SecureEnclave;
 impl Enclave for SecureEnclave {
     fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
         let material = Material::seal(password.as_bytes()).map_err(|failure| failure.io())?;
-        Ok(Box::new(Held {
+        Ok(Box::new(SealedPassword {
             material: Arc::new(material),
         }))
     }
@@ -117,8 +117,10 @@ struct Material {
 }
 
 // SAFETY: a `SecKey` and a `CFData` are immutable and may be used from any
-// thread, and an `LAContext` is thread-safe: any thread may set its text and
-// invalidate it.
+// thread. Of the `LAContext` only two uses are made from another thread than
+// the one that made it: `invalidate`, which Apple allows from any thread, and
+// the decrypt on the worker, which runs under the key bound to it. Its text is
+// set before the worker starts.
 unsafe impl Send for Material {}
 // SAFETY: as above.
 unsafe impl Sync for Material {}
@@ -231,9 +233,9 @@ impl Material {
         }
         .ok_or_else(|| Failure::of(error))?;
         // SAFETY: the data isn't changed while it is copied.
-        Ok(Zeroizing::new(
-            unsafe { plain.as_bytes_unchecked() }.to_vec(),
-        ))
+        let bytes = Zeroizing::new(unsafe { plain.as_bytes_unchecked() }.to_vec());
+        wipe(&plain);
+        Ok(bytes)
     }
 
     fn invalidate(&self) {
@@ -242,11 +244,11 @@ impl Material {
     }
 }
 
-struct Held {
+struct SealedPassword {
     material: Arc<Material>,
 }
 
-impl Sealed for Held {
+impl Sealed for SealedPassword {
     fn open(
         &mut self,
         reason: &str,
@@ -308,7 +310,7 @@ impl Sealed for Held {
     }
 }
 
-impl Held {
+impl SealedPassword {
     /// What a finished decrypt comes to. After a match the context is
     /// invalidated and the password sealed again.
     fn opened(&mut self, decrypted: Result<Zeroizing<Vec<u8>>, Failure>) -> Opened {
@@ -355,6 +357,19 @@ impl Held {
             usable,
         }
     }
+}
+
+/// Overwrites the bytes of `data`, the plaintext password `decrypted_data`
+/// returned.
+fn wipe(data: &CFData) {
+    let (length, bytes) = (data.len(), data.byte_ptr().cast_mut());
+    if length == 0 || bytes.is_null() {
+        return;
+    }
+    // SAFETY: `data` came from the decrypt that allocated it for the plaintext
+    // and is dropped by its one caller right after, so nothing else reads or
+    // writes the buffer meanwhile.
+    unsafe { std::slice::from_raw_parts_mut(bytes, length) }.zeroize();
 }
 
 /// What the wait for a decrypt ended with.
@@ -510,6 +525,16 @@ mod tests {
         let sealed = Material::seal(b"hunter2").expect("seals");
 
         assert!(sealed.ciphertext.len() > "hunter2".len());
+    }
+
+    #[test]
+    fn a_wiped_data_holds_zeros() {
+        let data = CFData::from_bytes(b"hunter2");
+
+        wipe(&data);
+
+        // SAFETY: nothing else changes the data.
+        assert_eq!(unsafe { data.as_bytes_unchecked() }, [0u8; 7]);
     }
 
     fn pair() -> (UnixStream, UnixStream) {

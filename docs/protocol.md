@@ -214,7 +214,7 @@ each grant as `ssh-agent.md` § 6.8 shows it; like `ssh_pending` it has no
 failure, and nothing is logged for it.
 
 `status`'s `quick_unlock`, in a database's entry, is there only while a
-fingerprint would unlock that database now (macOS, a database that sets
+fingerprint would open the sealed password of that database now, locked or not (macOS, a database that sets
 `quick_unlock_ttl`, [`design.md`](./design.md) § Unlocking): an object whose
 `expires_in` is the seconds the TTL has left. It is absent when there is no
 sealed password, the TTL has run out or the user has just cancelled the sheet,

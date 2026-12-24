@@ -339,7 +339,7 @@ error on Linux) can be unlocked with a fingerprint, for that long after the
 master password last unlocked it. The store is `password_cache/`
 (`threat-model.md` G-18, T-30), which seals, recalls and forgets a password
 per database and knows nothing of unlocking one. The steps a front end takes
-around it are `password_unlock::run`, below the front ends, which drives no
+around it are `password_unlock::retrying` and `run`, below the front ends, which drives no
 database: the front end hands in its own `finish`. `databases` knows nothing of
 either, so a front end asks, then drives the core as it does for a typed
 password.
@@ -367,16 +367,16 @@ password.
   fingerprint and Cancel only.
 - **What comes of it.** `recall` answers with the password, `Interrupted` or
   `TimedOut` (which end the unlock as a prompt a lock ended, or nobody
-  answered, does), or `None`, where `run` asks the password prompt instead.
-  Nothing offered (no material, the TTL out, a
+  answered, does), or `AskPassword`, where `run` asks the password prompt
+  instead. Nothing offered (no material, the TTL out, a
   cooldown), Cancel (which starts a 30 s cooldown), a reader that can't be
   used, a finger that doesn't match and a key that no longer opens all give
-  `None`. The password goes through the front end's `Unlocking::finish` as a
+  `AskPassword`. The password goes through the front end's `Unlocking::finish` as a
   typed one does, and an empty answer means no password. If the vault rejects
-  a recalled one, `run` forgets it and answers `TypeAgain`, and the front end
-  runs the unlock again without a fingerprint: a new claim on the database,
-  since `finish` takes the old one. The front end has one call and one match
-  on `run`'s answer.
+  a recalled one, `run` forgets it and answers `TypeAgain`, and `retrying`
+  runs the front end's attempt again without a fingerprint: a new claim on the
+  database, since `finish` takes the old one. A front end calls `retrying` once
+  with its attempt (its claim and gate, then `run`) and matches on its answer.
 - **The policy** (`password_cache/policy.rs`, pure) is the TTL, absolute from the
   last typed unlock, which a recall does not move; the cooldown; and three
   fingerprints in a row that don't match, which discard. `macos.rs` maps
@@ -429,7 +429,7 @@ discard came during puts nothing back, so a lock beats an unlock here too.
 
 | Event | Sealed password |
 |---|---|
-| TTL | discarded |
+| TTL | no longer offered, dropped at the next recall or unlock of that database |
 | enrolled fingers change | discarded: the key no longer opens |
 | restart, reboot | gone, never persisted |
 | screen lock, sleep, idle timeout | kept |
@@ -439,7 +439,7 @@ discard came during puts nothing back, so a lock beats an unlock here too.
 | Cancel | kept, a 30 s cooldown |
 | three fingerprints in a row that don't match | discarded |
 | reader locked out or unavailable | kept |
-| the sheet ended by a lock of its database or the prompt timeout | discarded |
+| the sheet ended by a lock of its database, the prompt timeout or a requester that leaves | discarded |
 
 ```rust
 pub trait Observer: Send + Sync {

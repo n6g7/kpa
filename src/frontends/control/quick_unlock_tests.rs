@@ -13,7 +13,6 @@ use super::testing::{Fixture, desktop, fixture_with_quick, outside};
 use crate::authn::Requester;
 use crate::cancel::CancelSource;
 use crate::databases::BeginError;
-use crate::password_cache::State;
 use crate::password_cache::testing::{Fake, Touch};
 use crate::prompt::testing::{pty, read_until};
 use crate::prompt::{PromptOn, PromptOutcome, Step, Terminal};
@@ -62,7 +61,7 @@ fn unlocked_once_and_locked(fx: &Fixture) {
 #[test]
 fn the_first_unlock_of_a_process_asks_the_password() {
     let (fx, fake) = fixture();
-    assert_eq!(fx.password_cache.state("personal"), State::Off);
+    assert_eq!(fx.password_cache.expires_in("personal"), None);
     fx.prompts.push(typed());
 
     assert_eq!(unlock(&fx, &desktop()), personal());
@@ -207,5 +206,5 @@ fn locking_every_database_discards_them_all() {
 
     fx.api.lock(&LockRequest { db: None }).expect("locks");
 
-    assert_eq!(fx.password_cache.state("personal"), State::Off);
+    assert_eq!(fx.password_cache.expires_in("personal"), None);
 }

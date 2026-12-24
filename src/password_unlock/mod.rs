@@ -1,7 +1,8 @@
 //! Unlocking a database with a password: the steps the four front ends that
-//! unlock share (`docs/design.md` § Unlocking). Each front end has taken its
-//! claim on the database and passed its own gate; what is left, from the
-//! password to what its use means for the [`PasswordCache`], is [`run`].
+//! unlock share (`docs/design.md` § Unlocking). A front end takes its claim on
+//! the database and passes its own gate, and [`retrying`] runs what is left:
+//! the password, from a fingerprint or the prompt, then what its use means for
+//! the [`PasswordCache`].
 //!
 //! It is below the front ends and drives no database: the front end hands in
 //! its step that does, as a closure around `Unlocking::finish`, with its own
@@ -18,68 +19,117 @@ use crate::cancel::CancelToken;
 use crate::password_cache::{PasswordCache, Recalled};
 use crate::prompt::{Declined, PromptOutcome};
 
-/// How [`run`] ended.
+/// What an unlock came to, where `E` is the front end's own failure.
 #[derive(Debug)]
-pub enum Unlock<F> {
+pub enum Unlock<E> {
     /// A password was had and the front end's `finish` ran: its result.
-    Finished(Result<(), F>),
-    /// The prompt, or the sheet, ended without a password.
+    Finished(Result<(), E>),
+    /// The prompt, or the fingerprint's sheet, ended without a password.
     Declined(Declined),
     /// The prompt could not be shown.
     PromptFailed(io::Error),
-    /// The vault rejected a recalled password, which is discarded: the front
-    /// end runs the unlock again with no fingerprint offered, so the password
-    /// prompt asks.
+}
+
+/// How one attempt of [`retrying`] ended.
+#[derive(Debug)]
+pub enum Attempt<E> {
+    /// The unlock is over.
+    Done(Unlock<E>),
+    /// The vault rejected a password the fingerprint brought, which is
+    /// forgotten: [`retrying`] runs the attempt again, with no fingerprint to offer.
     TypeAgain,
 }
 
-/// Gets the password, unlocks with it and settles what that means for
-/// `cache`, for the database `db`.
+impl<E> Attempt<E> {
+    /// The unlock failed before there was a password to try: the database is
+    /// unknown, its unlock is under way, or the request may not be asked.
+    pub fn failed(failure: E) -> Attempt<E> {
+        Attempt::Done(Unlock::Finished(Err(failure)))
+    }
+
+    /// There was nothing to do: the database is unlocked already.
+    pub fn already_unlocked() -> Attempt<E> {
+        Attempt::Done(Unlock::Finished(Ok(())))
+    }
+}
+
+/// Runs `attempt`, with `true` for whether it may offer a fingerprint, and,
+/// if that ends in [`Attempt::TypeAgain`], once more with `false`. That is at
+/// most two attempts: a password the user typed is never recalled, so the
+/// second can't ask again. Each attempt takes its own claim on the database,
+/// since `finish` takes the old one.
+pub fn retrying<E>(mut attempt: impl FnMut(bool) -> Attempt<E>) -> Unlock<E> {
+    match attempt(true) {
+        Attempt::Done(unlock) => unlock,
+        Attempt::TypeAgain => match attempt(false) {
+            Attempt::Done(unlock) => unlock,
+            // Cannot happen: a password the user typed was never recalled.
+            Attempt::TypeAgain => {
+                debug_assert!(false, "a typed password was recalled");
+                Unlock::Declined(Declined::Cancelled)
+            }
+        },
+    }
+}
+
+/// The database an attempt unlocks, and what the cache needs to know of it.
+pub struct Target<'a> {
+    pub cache: &'a PasswordCache,
+    pub db: &'a str,
+    /// What the fingerprint's sheet says after `"kpa" wants to`.
+    pub reason: &'a str,
+    /// The token of the unlock the front end holds (`Unlocking::unlock_token`):
+    /// a lock of `db` cancels it, which ends the sheet and keeps the password
+    /// from being remembered.
+    pub unlock_token: &'a CancelToken,
+}
+
+/// One attempt, once the front end holds its claim and has passed its gate:
+/// the password, from a fingerprint where `offer_fingerprint` is set (what
+/// [`retrying`] says of this attempt, and the front end's own gate, that the
+/// request is asked on screen) and the cache has one, else from `prompt`, which asks the
+/// password prompt; then `finish` with it, or with none for an empty answer
+/// (the way to a keyfile-only database); then what the result means for the cache. A typed password that
+/// unlocked is remembered. A recalled one that `is_wrong_password` says the
+/// vault rejected is forgotten, and the answer is [`Attempt::TypeAgain`].
 ///
-/// The password comes from a fingerprint where `offer` is set and the cache
-/// has one ([`PasswordCache::recall`], with `reason` as the sheet's text),
-/// else from `prompt`, which asks the password prompt. `finish` then gets it,
-/// or none for an empty answer (the way to a keyfile-only database). A typed
-/// password that unlocked is remembered. A recalled one that
-/// `is_wrong_password` says the vault rejected is forgotten, and
-/// [`Unlock::TypeAgain`] is the answer.
-///
-/// `offer` is the front end's gate: the request is asked on screen, and this
-/// is not the second try after a rejected recalled password. `unlock` is the
-/// unlock's token, which ends the sheet and keeps a lock's forget from being
-/// undone. The password lives inside this call alone.
-// What a front end hands in, one argument each: a struct of them would only
-// name the list.
-#[allow(clippy::too_many_arguments)]
-pub fn run<F>(
-    cache: &PasswordCache,
-    db: &str,
-    reason: &str,
-    unlock: &CancelToken,
-    offer: bool,
+/// The password lives inside this call alone.
+pub fn run<E>(
+    target: Target<'_>,
+    offer_fingerprint: bool,
     prompt: impl FnOnce() -> io::Result<PromptOutcome<Zeroizing<String>>>,
-    finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), F>,
-    is_wrong_password: impl FnOnce(&F) -> bool,
-) -> Unlock<F> {
-    let recalled = offer.then(|| cache.recall(db, reason, unlock)).flatten();
+    finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), E>,
+    is_wrong_password: impl FnOnce(&E) -> bool,
+) -> Attempt<E> {
+    let Target {
+        cache,
+        db,
+        reason,
+        unlock_token,
+    } = target;
+    let recalled = if offer_fingerprint {
+        cache.recall(db, reason, unlock_token)
+    } else {
+        Recalled::AskPassword
+    };
     let (password, was_recalled) = match recalled {
-        Some(Recalled::Password(password)) => (password, true),
-        Some(Recalled::Interrupted) => return Unlock::Declined(Declined::Interrupted),
-        Some(Recalled::TimedOut) => return Unlock::Declined(Declined::TimedOut),
-        None => match prompt().map(PromptOutcome::answered) {
+        Recalled::Password(password) => (password, true),
+        Recalled::Interrupted => return Attempt::Done(Unlock::Declined(Declined::Interrupted)),
+        Recalled::TimedOut => return Attempt::Done(Unlock::Declined(Declined::TimedOut)),
+        Recalled::AskPassword => match prompt().map(PromptOutcome::answered) {
             Ok(Ok(password)) => (password, false),
-            Ok(Err(declined)) => return Unlock::Declined(declined),
-            Err(err) => return Unlock::PromptFailed(err),
+            Ok(Err(declined)) => return Attempt::Done(Unlock::Declined(declined)),
+            Err(err) => return Attempt::Done(Unlock::PromptFailed(err)),
         },
     };
     let finished = finish(Some(&password).filter(|password| !password.is_empty()));
     match &finished {
-        Ok(()) if !was_recalled => cache.remember(db, &password, unlock),
+        Ok(()) if !was_recalled => cache.remember(db, &password, unlock_token),
         Err(failure) if was_recalled && is_wrong_password(failure) => {
             cache.forget(db);
-            return Unlock::TypeAgain;
+            return Attempt::TypeAgain;
         }
         _ => {}
     }
-    Unlock::Finished(finished)
+    Attempt::Done(Unlock::Finished(finished))
 }

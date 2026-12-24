@@ -14,7 +14,7 @@ use crate::authn::Requester;
 use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::password_unlock::{self, Unlock};
+use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
 
 /// How an unlock that asked on screen ended without the database unlocked.
@@ -84,63 +84,54 @@ impl Api {
         reason: &str,
         also_ends: &[CancelToken],
     ) -> Result<(), NotUnlocked> {
-        self.unlock_on_screen_with(name, requester, question, reason, also_ends, true)
-    }
-
-    /// [`Api::unlock_on_screen`], which offers a fingerprint only if `quick` is
-    /// set. A password it recalled that the database rejects is discarded, and
-    /// the unlock runs again without it.
-    fn unlock_on_screen_with(
-        &self,
-        name: &str,
-        requester: &Requester,
-        question: &Question,
-        reason: &str,
-        also_ends: &[CancelToken],
-        quick: bool,
-    ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
-        let unlocking = match self.databases.begin_unlock(name) {
-            Err(BeginError::UnknownDb) => {
-                return Err(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
-            }
-            Err(BeginError::InProgress) => {
-                return Err(NotUnlocked::Failed(Error::UnlockInProgress { db: db() }));
-            }
-            Ok(Begin::AlreadyUnlocked) => return Ok(()),
-            Ok(Begin::Started(unlocking)) => unlocking,
-        };
+        let unlocked = password_unlock::retrying(|fingerprint| {
+            let unlocking = match self.databases.begin_unlock(name) {
+                Err(BeginError::UnknownDb) => {
+                    return Attempt::failed(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
+                }
+                Err(BeginError::InProgress) => {
+                    return Attempt::failed(NotUnlocked::Failed(Error::UnlockInProgress {
+                        db: db(),
+                    }));
+                }
+                Ok(Begin::AlreadyUnlocked) => return Attempt::already_unlocked(),
+                Ok(Begin::Started(unlocking)) => unlocking,
+            };
 
-        self.gate(requester).map_err(NotUnlocked::Failed)?;
+            if let Err(refused) = self.gate(requester) {
+                return Attempt::failed(NotUnlocked::Failed(refused));
+            }
 
-        log::debug(format_args!("prompting for {name:?}"));
-        let mut ends = vec![unlocking.unlock_token().clone()];
-        ends.extend_from_slice(also_ends);
-        let ends = CancelToken::any(&ends);
-        let unlocked = password_unlock::run(
-            &self.password_cache,
-            name,
-            reason,
-            &ends,
-            quick,
-            || {
-                self.screen_unlock
-                    .secret(question, Surfaces::screen(), &ends)
-            },
-            |password| unlocking.finish(password),
-            |failure| matches!(failure, UnlockFailure::Vault(VaultError::WrongCredentials)),
-        );
+            log::debug(format_args!("prompting for {name:?}"));
+            let mut ends = vec![unlocking.unlock_token().clone()];
+            ends.extend_from_slice(also_ends);
+            let ends = CancelToken::any(&ends);
+            password_unlock::run(
+                Target {
+                    cache: &self.password_cache,
+                    db: name,
+                    reason,
+                    unlock_token: &ends,
+                },
+                fingerprint,
+                || {
+                    self.screen_unlock
+                        .secret(question, Surfaces::screen(), &ends)
+                },
+                |password| {
+                    unlocking.finish(password).map_err(|failure| match failure {
+                        UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
+                        UnlockFailure::LockedMeanwhile => {
+                            NotUnlocked::Declined(Declined::Interrupted)
+                        }
+                    })
+                },
+                |failure| matches!(failure, NotUnlocked::Failed(Error::WrongCredentials { .. })),
+            )
+        });
         match unlocked {
-            Unlock::Finished(Ok(())) => Ok(()),
-            Unlock::Finished(Err(UnlockFailure::Vault(err))) => {
-                Err(NotUnlocked::Failed(unlock_failed(name, err)))
-            }
-            Unlock::Finished(Err(UnlockFailure::LockedMeanwhile)) => {
-                Err(NotUnlocked::Declined(Declined::Interrupted))
-            }
-            Unlock::TypeAgain => {
-                self.unlock_on_screen_with(name, requester, question, reason, also_ends, false)
-            }
+            Unlock::Finished(result) => result,
             Unlock::Declined(declined) => Err(NotUnlocked::Declined(declined)),
             Unlock::PromptFailed(_) => Err(NotUnlocked::Failed(Error::UnlockFailed {
                 db: db(),

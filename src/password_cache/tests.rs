@@ -33,7 +33,7 @@ fn setup() -> (Fake, PasswordCache) {
 
 fn recalled(quick: &PasswordCache) -> Option<String> {
     match quick.recall("personal", "unlock \"personal\"", &token()) {
-        Some(Recalled::Password(password)) => Some(password.to_string()),
+        Recalled::Password(password) => Some(password.to_string()),
         _ => None,
     }
 }
@@ -44,9 +44,12 @@ fn recalled(quick: &PasswordCache) -> Option<String> {
 fn a_fresh_process_has_nothing_to_recall() {
     let (fake, quick) = setup();
 
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 
-    assert_eq!(quick.state("personal"), State::Off);
+    assert_eq!(quick.expires_in("personal"), None);
     assert!(fake.reasons().is_empty(), "no sheet was shown");
     assert!(fake.sealed().is_empty());
 }
@@ -58,7 +61,7 @@ fn a_typed_password_is_sealed_and_a_fingerprint_recalls_it() {
     quick.remember("personal", &password("hunter2"), &token());
 
     assert_eq!(fake.sealed(), ["hunter2"]);
-    assert!(matches!(quick.state("personal"), State::Ready { .. }));
+    assert!(quick.expires_in("personal").is_some());
     assert_eq!(recalled(&quick).as_deref(), Some("hunter2"));
     assert_eq!(recalled(&quick).as_deref(), Some("hunter2"), "again");
 }
@@ -81,9 +84,12 @@ fn a_database_without_a_ttl_and_an_empty_password_are_never_sealed() {
     quick.remember("personal", &password(""), &token());
 
     assert!(fake.sealed().is_empty());
-    assert_eq!(quick.state("work"), State::Off);
-    assert_eq!(quick.state("personal"), State::Off);
-    assert!(quick.recall("work", "unlock", &token()).is_none());
+    assert_eq!(quick.expires_in("work"), None);
+    assert_eq!(quick.expires_in("personal"), None);
+    assert!(matches!(
+        quick.recall("work", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 }
 
 #[test]
@@ -92,22 +98,25 @@ fn nothing_is_sealed_where_there_is_no_enclave() {
 
     quick.remember("personal", &password("pw"), &token());
 
-    assert_eq!(quick.state("personal"), State::Off);
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert_eq!(quick.expires_in("personal"), None);
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 }
 
 #[test]
 fn a_recall_does_not_extend_the_ttl() {
     let (_fake, quick) = setup();
     quick.remember("personal", &password("pw"), &token());
-    let State::Ready { expires_in: before } = quick.state("personal") else {
+    let Some(before) = quick.expires_in("personal") else {
         panic!("sealed");
     };
     thread::sleep(Duration::from_millis(20));
 
     recalled(&quick);
 
-    let State::Ready { expires_in: after } = quick.state("personal") else {
+    let Some(after) = quick.expires_in("personal") else {
         panic!("sealed again");
     };
     assert!(after < before, "{after:?} {before:?}");
@@ -120,10 +129,27 @@ fn a_password_past_its_ttl_is_discarded() {
     quick.remember("personal", &password("pw"), &token());
     thread::sleep(Duration::from_millis(60));
 
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 
-    assert_eq!(quick.state("personal"), State::Off);
+    assert_eq!(quick.expires_in("personal"), None);
     assert!(fake.reasons().is_empty(), "no sheet was shown");
+}
+
+/// A sheet that was up when the TTL ran out doesn't bring the password.
+#[test]
+fn a_match_after_the_ttl_ran_out_during_the_sheet_is_not_used() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", Duration::from_millis(40))]);
+    quick.remember("personal", &password("pw"), &token());
+    fake.while_up(|| thread::sleep(Duration::from_millis(100)));
+
+    let outcome = quick.recall("personal", "unlock", &token());
+
+    assert!(matches!(outcome, Recalled::AskPassword));
+    assert_eq!(quick.expires_in("personal"), None);
 }
 
 #[test]
@@ -132,10 +158,16 @@ fn a_cancel_keeps_the_password_and_the_next_unlock_waits_out_a_cooldown() {
     quick.remember("personal", &password("pw"), &token());
     fake.push(Touch::Cancel);
 
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 
-    assert_eq!(quick.state("personal"), State::Off, "cooling");
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert_eq!(quick.expires_in("personal"), None, "cooling");
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
     assert_eq!(fake.reasons().len(), 1, "no second sheet");
 }
 
@@ -148,11 +180,17 @@ fn three_misses_in_a_row_discard_the_password() {
     }
 
     for _ in 0..3 {
-        assert!(quick.recall("personal", "unlock", &token()).is_none());
+        assert!(matches!(
+            quick.recall("personal", "unlock", &token()),
+            Recalled::AskPassword
+        ));
     }
 
-    assert_eq!(quick.state("personal"), State::Off);
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert_eq!(quick.expires_in("personal"), None);
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
     assert_eq!(fake.reasons().len(), 3);
 }
 
@@ -174,7 +212,7 @@ fn a_match_clears_the_misses() {
         quick.recall("personal", "unlock", &token());
     }
 
-    assert!(matches!(quick.state("personal"), State::Ready { .. }));
+    assert!(quick.expires_in("personal").is_some());
 }
 
 #[test]
@@ -183,9 +221,12 @@ fn a_key_that_cannot_open_it_discards_it() {
     quick.remember("personal", &password("pw"), &token());
     fake.push(Touch::Broken);
 
-    assert!(quick.recall("personal", "unlock", &token()).is_none());
+    assert!(matches!(
+        quick.recall("personal", "unlock", &token()),
+        Recalled::AskPassword
+    ));
 
-    assert_eq!(quick.state("personal"), State::Off);
+    assert_eq!(quick.expires_in("personal"), None);
 }
 
 /// A sheet ended from outside ends its key too.
@@ -197,8 +238,8 @@ fn a_sheet_ended_from_outside_ends_the_request_and_the_key() {
 
     let outcome = quick.recall("personal", "unlock", &token());
 
-    assert!(matches!(outcome, Some(Recalled::Interrupted)));
-    assert_eq!(quick.state("personal"), State::Off);
+    assert!(matches!(outcome, Recalled::Interrupted));
+    assert_eq!(quick.expires_in("personal"), None);
 }
 
 #[test]
@@ -208,9 +249,9 @@ fn a_lock_before_the_sheets_turn_shows_nothing_and_keeps_the_password() {
 
     let outcome = quick.recall("personal", "unlock", &cancelled());
 
-    assert!(matches!(outcome, Some(Recalled::Interrupted)));
+    assert!(matches!(outcome, Recalled::Interrupted));
     assert!(fake.reasons().is_empty());
-    assert!(matches!(quick.state("personal"), State::Ready { .. }));
+    assert!(quick.expires_in("personal").is_some());
 }
 
 #[test]
@@ -221,13 +262,13 @@ fn forget_discards_one_database_and_forget_all_every_one() {
     quick.remember("work", &password("b"), &token());
 
     quick.forget("personal");
-    assert_eq!(quick.state("personal"), State::Off);
-    assert!(matches!(quick.state("work"), State::Ready { .. }));
+    assert_eq!(quick.expires_in("personal"), None);
+    assert!(quick.expires_in("work").is_some());
 
     quick.remember("personal", &password("a"), &token());
     quick.forget_all();
-    assert_eq!(quick.state("personal"), State::Off);
-    assert_eq!(quick.state("work"), State::Off);
+    assert_eq!(quick.expires_in("personal"), None);
+    assert_eq!(quick.expires_in("work"), None);
 }
 
 /// A lock that comes while the sheet is up wins: the recall puts nothing
@@ -242,8 +283,8 @@ fn a_forget_during_a_recall_is_not_undone_by_it() {
 
     let outcome = quick.recall("personal", "unlock", &token());
 
-    assert!(matches!(outcome, Some(Recalled::Password(_))));
-    assert_eq!(quick.state("personal"), State::Off);
+    assert!(matches!(outcome, Recalled::Password(_)));
+    assert_eq!(quick.expires_in("personal"), None);
 }
 
 /// An unlock that a lock ended doesn't seal its password after the lock
@@ -254,7 +295,7 @@ fn a_password_of_an_unlock_a_lock_ended_is_not_sealed() {
 
     quick.remember("personal", &password("pw"), &cancelled());
 
-    assert_eq!(quick.state("personal"), State::Off);
+    assert_eq!(quick.expires_in("personal"), None);
 }
 
 #[test]

@@ -26,9 +26,7 @@ impl Surfaces<'_> {
             preferred: None,
         }
     }
-}
 
-impl Surfaces<'_> {
     /// Whether a secret is asked for on screen.
     pub fn on_screen(&self) -> bool {
         pick(self.screen, self.terminal.is_some(), self.preferred) == Some(Surface::Screen)

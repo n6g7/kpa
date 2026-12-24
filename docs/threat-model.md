@@ -581,7 +581,7 @@ for a channel and G-4 for anything persistent:
 
      | Event | Sealed password |
      | --- | --- |
-     | The TTL runs out | discarded |
+     | The TTL runs out | no longer offered, and dropped at the next recall or unlock of that database |
      | The enrolled fingers change | discarded: the key no longer opens |
      | A restart of the daemon, a reboot | gone: never persisted |
      | A screen lock, a sleep, the idle timeout | kept |
@@ -591,7 +591,7 @@ for a channel and G-4 for anything persistent:
      | The user cancels the sheet | kept; no sheet for 30 seconds |
      | Three fingerprints in a row that don't match | discarded |
      | The reader is locked out, absent or unready, or the system closes the sheet | kept; if the system's close ended the key, the next recall finds it invalid and discards |
-     | The sheet is ended from outside, by a lock of its database or the prompt timeout | discarded: ending the sheet ends its key |
+     | The sheet is ended from outside, by a lock of its database, the prompt timeout or a requester that leaves | discarded: ending the sheet ends its key |
 
      A lock that races a recall or a typed unlock wins: a password sealed by
      an unlock a lock has ended is not kept.
