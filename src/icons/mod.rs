@@ -69,11 +69,12 @@ pub fn of<'a>(entry: &Entry<'a>) -> Option<Icon<'a>> {
 }
 
 /// Whether the fields, as (key, protected) pairs, include a protected title
-/// or URL.
+/// or a protected URL: `URL` or any extra URL (`KP2A_URL*`) that matching
+/// reads as one of the entry's URLs.
 fn hides_its_site<'a>(fields: impl IntoIterator<Item = (&'a str, bool)>) -> bool {
     fields
         .into_iter()
-        .any(|(key, protected)| protected && (key == fields::TITLE || key == fields::URL))
+        .any(|(key, protected)| protected && (key == fields::TITLE || fields::is_url(key)))
 }
 
 /// The number as a standard icon the front end draws: 1 to 68.
@@ -99,6 +100,10 @@ mod tests {
         assert!(!hides_its_site([]));
         // Keys are exact: `url` is a field of its own.
         assert!(!hides_its_site([("url", true), ("title", true)]));
+        // Nor is a field that only ends like an extra URL.
+        assert!(!hides_its_site([("NotKP2A_URL", true)]));
+        assert!(hides_its_site([("URL", false), ("KP2A_URL", true)]));
+        assert!(hides_its_site([("URL", false), ("KP2A_URL_2", true)]));
     }
 
     #[test]
@@ -163,6 +168,27 @@ mod tests {
                     .custom_icon(png()),
                 TestEntry::new("shown")
                     .protected_field("Password", "pw")
+                    .standard_icon(6),
+            ]),
+            [(None, None), (None, None), (Some(6), None)]
+        );
+    }
+
+    #[test]
+    fn an_entry_with_a_protected_extra_url_shows_no_icon() {
+        assert_eq!(
+            shown(vec![
+                TestEntry::new("kp2a")
+                    .field("URL", "https://example.com")
+                    .protected_field("KP2A_URL", "https://hidden.test")
+                    .custom_icon(png()),
+                TestEntry::new("kp2a 2")
+                    .field("URL", "https://example.com")
+                    .protected_field("KP2A_URL_2", "https://hidden.test")
+                    .standard_icon(5),
+                TestEntry::new("plain")
+                    .field("URL", "https://example.com")
+                    .field("KP2A_URL", "https://other.test")
                     .standard_icon(6),
             ]),
             [(None, None), (None, None), (Some(6), None)]

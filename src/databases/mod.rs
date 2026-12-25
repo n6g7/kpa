@@ -54,6 +54,16 @@ pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 pub mod fields {
     pub use keepass::db::fields::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
 
+    /// The prefix of the custom fields in which Android KeePass clients keep
+    /// an entry's extra URLs (`KP2A_URL`, `KP2A_URL_1`, …).
+    const EXTRA_URL_PREFIX: &str = "KP2A_URL";
+
+    /// Whether a field of this key holds one of the entry's URLs: `URL` or
+    /// an extra one (`KP2A_URL*`).
+    pub fn is_url(key: &str) -> bool {
+        key == URL || key.starts_with(EXTRA_URL_PREFIX)
+    }
+
     /// The seed of KeePass 2.x's built-in TOTP, as the text's own bytes.
     pub const TIME_OTP_SECRET: &str = "TimeOtp-Secret";
     /// The seed of KeePass 2.x's built-in TOTP, in hex.
