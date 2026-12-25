@@ -16,6 +16,16 @@ use crate::display_session::DisplaySession;
 /// notification macOS never sent is caught within this.
 const TICK: Duration = Duration::from_secs(1);
 
+/// Whether a session is sent when it equals the last one sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    /// Not if the loop has it already: a read that shows nothing new.
+    OnChange,
+    /// Even if it equals the last one sent: a notification, which says
+    /// something happened that the read may not show yet.
+    Always,
+}
+
 pub(super) struct Watch {
     events: Sender<Event>,
     /// Reads the display session now.
@@ -41,23 +51,26 @@ impl Watch {
     /// one sent. Called at start, on every tick, on every wake and when
     /// the screen unlocks or the session comes back to the console.
     pub(super) fn refresh(&self) {
-        self.publish((self.read)(), false);
+        self.publish((self.read)(), Sending::OnChange);
     }
 
     /// The screen locked, as the notification says. Sent whether or not the
     /// last read already showed it: a notification always locks, and the
     /// read behind it may not have caught up.
     pub(super) fn screen_locked(&self) {
-        self.publish((self.read)().with_locked(true), true);
+        self.publish((self.read)().with_locked(true), Sending::Always);
     }
 
-    /// The user switched to another account: the session is locked and off the
-    /// console, whatever the last read showed (the dictionary may not have
-    /// changed yet), then everything locked.
+    /// The user switched to another account, as the notification says. The
+    /// dictionary may not show it yet, so the session is sent as locked and
+    /// inactive whatever the read shows, and sent again even if it was
+    /// already: that event is what has `auto_lock` call its session-left
+    /// hook, which discards what outlives a plain lock, without waiting for
+    /// the next tick. Then everything is locked.
     pub(super) fn session_resigned(&self) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        let session = (self.read)().with_locked(true).with_active(false);
-        self.send(&mut last, session, true);
+        let session = (self.read)().locked_and_inactive();
+        self.send(&mut last, session, Sending::Always);
         let _ = self.events.send(Event::LockRequested);
     }
 
@@ -72,18 +85,19 @@ impl Watch {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.events.send(Event::Resumed);
         let session = (self.read)();
-        self.send(&mut last, session, false);
+        self.send(&mut last, session, Sending::OnChange);
     }
 
-    fn publish(&self, session: DisplaySession, always: bool) {
+    fn publish(&self, session: DisplaySession, sending: Sending) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        self.send(&mut last, session, always);
+        self.send(&mut last, session, sending);
     }
 
     /// Sends `session` as the display session, or as a lost watch if there
-    /// is none, unless it is the last one sent and `always` isn't set.
-    fn send(&self, last: &mut Option<DisplaySession>, session: DisplaySession, always: bool) {
-        if !always && last.as_ref() == Some(&session) {
+    /// is none, unless it is the last one sent and `sending` says to send only
+    /// what changed.
+    fn send(&self, last: &mut Option<DisplaySession>, session: DisplaySession, sending: Sending) {
+        if sending == Sending::OnChange && last.as_ref() == Some(&session) {
             return;
         }
         *last = Some(session.clone());
