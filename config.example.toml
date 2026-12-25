@@ -154,6 +154,18 @@ password_prompt_timeout = "60s"
 # with no override included, and a site's `autofill = false` turns one off; it
 # needs `serve_passkeys = true`.
 
+# macOS only, and off unless a database sets it: `quick_unlock_ttl` lets a
+# fingerprint unlock the database, for that long after the master password
+# last unlocked it (docs/design.md § Unlocking). The daemon keeps the password
+# in memory, sealed to a Secure Enclave key that only an enrolled finger
+# opens, and nothing is written to disk: the first unlock after the daemon
+# starts asks for the password, and so does one after the TTL, a changed
+# finger, `kpa lock`, the tray's Lock or a switch to another user. A screen
+# lock, a sleep and the idle timeout keep it. It is a config error on Linux, and
+# when it is zero or more than 30 days.
+#
+#     quick_unlock_ttl = "8h"        # on a [[database]] below
+
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
 # `list` tagging each entry with the database it came from, and `lock`
@@ -165,6 +177,7 @@ path = "tests/fixtures/fixture.kdbx"
 [[database]]
 name = "work"
 path = "tests/fixtures/fixture.kdbx"
+# quick_unlock_ttl = "8h"
 # serve_logins = false
 # serve_passkeys = true
 # autofill_passkeys = true

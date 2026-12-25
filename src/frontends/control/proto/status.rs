@@ -34,6 +34,18 @@ pub struct DatabaseStatus {
     /// database is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<usize>,
+    /// Present while a fingerprint would unlock the database now
+    /// (`quick_unlock_ttl`, `docs/protocol.md` § Responses). A daemon that
+    /// predates it sends none, which reads as no quick unlock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_unlock: Option<QuickUnlockStatus>,
+}
+
+/// How long a fingerprint can still unlock a database.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickUnlockStatus {
+    /// Seconds from now.
+    pub expires_in: u64,
 }
 
 #[cfg(test)]
@@ -52,6 +64,7 @@ mod tests {
             name: "personal".to_string(),
             locked: false,
             entries: Some(0),
+            quick_unlock: None,
         };
         assert_eq!(
             serde_json::to_value(&unlocked_but_empty).expect("should serialize"),
@@ -62,10 +75,34 @@ mod tests {
             name: "personal".to_string(),
             locked: true,
             entries: None,
+            quick_unlock: None,
         };
         assert_eq!(
             serde_json::to_value(&locked).expect("should serialize"),
             json!({"name": "personal", "locked": true})
         );
+    }
+
+    /// `quick_unlock` is additive: absent when there is none, an object when
+    /// there is, and an older daemon's answer reads as none.
+    #[test]
+    fn quick_unlock_is_an_optional_field() {
+        let ready = DatabaseStatus {
+            name: "personal".to_string(),
+            locked: true,
+            entries: None,
+            quick_unlock: Some(QuickUnlockStatus { expires_in: 3600 }),
+        };
+        assert_eq!(
+            serde_json::to_value(&ready).expect("should serialize"),
+            json!({"name": "personal", "locked": true, "quick_unlock": {"expires_in": 3600}})
+        );
+        for older in [
+            json!({"name": "a", "locked": true}),
+            json!({"name": "a", "locked": true, "quick_unlock": null}),
+        ] {
+            let read: DatabaseStatus = serde_json::from_value(older).expect("reads");
+            assert_eq!(read.quick_unlock, None);
+        }
     }
 }

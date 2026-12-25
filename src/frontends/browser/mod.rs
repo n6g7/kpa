@@ -20,6 +20,8 @@ mod logins;
 mod matching;
 mod origin;
 mod passkeys;
+#[cfg(test)]
+mod quick_unlock_tests;
 mod register;
 mod search;
 #[cfg(test)]
@@ -38,6 +40,7 @@ use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
+use crate::password_cache::PasswordCache;
 use crate::prompt::{MenuAsker, SecretAsker};
 use crate::transport::{Departure, Handler, PassedDescriptor};
 
@@ -53,6 +56,8 @@ pub struct Api {
     display: DisplayHandle,
     /// How the unlock prompt asks on screen.
     screen_unlock: Arc<SecretAsker>,
+    /// The sealed passwords a fingerprint can unlock with.
+    password_cache: Arc<PasswordCache>,
     /// How a passkey sign-in is approved on screen: the answer is the index of
     /// the line the user picked.
     passkey_prompt: Arc<MenuAsker>,
@@ -68,6 +73,7 @@ impl Api {
         databases: Arc<Databases>,
         display: DisplayHandle,
         screen_unlock: Arc<SecretAsker>,
+        password_cache: Arc<PasswordCache>,
         passkey_prompt: Arc<MenuAsker>,
         passkey_cache: Arc<HashCache>,
         passkey_approvals: Arc<PasskeyApprovals>,
@@ -76,6 +82,7 @@ impl Api {
             databases,
             display,
             screen_unlock,
+            password_cache,
             passkey_prompt,
             passkey_cache,
             passkey_approvals,

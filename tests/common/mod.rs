@@ -167,6 +167,7 @@ pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {
             serve_ssh_keys: true,
             serve_passkeys: false,
             autofill_passkeys: false,
+            quick_unlock_ttl: None,
             serve_logins: true,
             ssh_keys: Vec::new(),
             passkeys: Vec::new(),

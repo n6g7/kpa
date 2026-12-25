@@ -373,6 +373,74 @@ mod tests {
         Step::new(PromptOutcome::Answer(Zeroizing::new(PASSWORD.to_string())))
     }
 
+    /// A fixture whose `personal` has a fingerprint unlock with a TTL of an
+    /// hour.
+    fn with_fingerprint(
+        key: &PrivateKey,
+    ) -> (
+        Fixture,
+        crate::password_cache::testing::Fake,
+        Arc<crate::password_cache::PasswordCache>,
+    ) {
+        let fake = crate::password_cache::testing::Fake::new();
+        let quick = Arc::new(fake.password_cache(&[("personal", Duration::from_secs(3600))]));
+        let options = Options {
+            password_cache: Some(Arc::clone(&quick)),
+            ..Options::default()
+        };
+        (
+            Fixture::locked_with(key, Confirm::Never, options),
+            fake,
+            quick,
+        )
+    }
+
+    /// Nothing is sealed at a start, so the first on-demand unlock asks the
+    /// password; the next one, after a lock, is a fingerprint, whose sheet
+    /// says what the key is for.
+    #[test]
+    fn an_on_demand_unlock_asks_the_password_once_and_then_a_fingerprint() {
+        let key = test_key(1);
+        let (fx, fake, _quick) = with_fingerprint(&key);
+        fx.unlocks.push(typed());
+
+        assert!(outcome(&fx, &key).is_ok());
+
+        assert_eq!(fx.unlocks.shown().len(), 1);
+        assert!(fake.reasons().is_empty(), "no sheet at the first unlock");
+        fx.databases.lock("personal").expect("configured");
+
+        assert!(outcome(&fx, &key).is_ok());
+
+        assert_eq!(fx.unlocks.shown().len(), 1, "no second password prompt");
+        assert_eq!(fake.reasons().len(), 1);
+        assert!(
+            fake.reasons()[0].starts_with("unlock \"personal\" to use key \""),
+            "{:?}",
+            fake.reasons()
+        );
+    }
+
+    /// A recalled password the database rejects is discarded and the same
+    /// signature asks for the password.
+    #[test]
+    fn a_rejected_fingerprint_password_falls_to_the_password_prompt() {
+        let key = test_key(1);
+        let (fx, fake, quick) = with_fingerprint(&key);
+        let source = crate::cancel::CancelSource::new();
+        quick.remember(
+            "personal",
+            &Zeroizing::new("old".to_string()),
+            &source.token(),
+        );
+        fx.unlocks.push(typed());
+
+        assert!(outcome(&fx, &key).is_ok());
+
+        assert_eq!(fake.sealed(), ["old", PASSWORD]);
+        assert_eq!(fx.unlocks.shown().len(), 1);
+    }
+
     fn request_with(key: &PrivateKey, flags: u32) -> SignRequest {
         SignRequest {
             key_blob: key.public_key().to_bytes().expect("key encodes"),

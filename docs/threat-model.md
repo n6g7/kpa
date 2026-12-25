@@ -65,6 +65,14 @@ sign-in). A prompt
 program is handed the question as a line of text, and the pieces it is made
 of as data.
 
+On a Mac, a database that sets `quick_unlock_ttl` can be unlocked with a
+fingerprint, for that long after the master password last unlocked it. The
+daemon keeps the password beyond that unlock only as a ciphertext sealed to
+a Secure Enclave key that opens for a fingerprint alone, and an unlock asks
+for the fingerprint, on the system's sheet, where it would otherwise run the
+password prompt (G-18). Nothing is sealed until a typed password has
+unlocked a database in the running process.
+
 No operation on the control socket or the agent socket returns a secret to
 the caller (a signature is not the key), and none on any socket writes a
 database. `fill` on the browser socket returns the username, password or
@@ -278,6 +286,12 @@ kpa (see §9).
   of their watch, on a sheet macOS draws; no program can answer one by sending
   a click; and macOS refuses a check while the screen is locked and outside a
   login session. kpa trusts it as it trusts the compositor (ASM-4).
+- **ASM-12** — On a Mac, the Secure Enclave and LocalAuthentication enforce
+  a key's `BiometryCurrentSet` access control. A key made with it opens only
+  after the user's fingerprint, on a sheet macOS draws, and is invalidated
+  once the enrolled fingers change; the key never leaves the Secure Enclave,
+  and a process cannot open it by any other means. kpa trusts it as it trusts
+  ASM-11. It needs no entitlement and no keychain item.
 
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
@@ -297,7 +311,7 @@ for a channel and G-4 for anything persistent:
 
 | Asset | May reach |
 | --- | --- |
-| A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path |
+| A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path. For a database that sets `quick_unlock_ttl`, the password also stays in the daemon's memory for the TTL, sealed to a Secure Enclave key (G-18) |
 | A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3). A passkey's credential id and user handle also reach the extension, in the assertion of a sign-in (G-3.8), and from it the page that asked (G-16.5) |
 | A-2 TOTP seeds, attachments, SSH private keys, passkey private keys, old versions of entries | Nothing outside the process |
 | A-3 | The answers to `list`, `icons`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
@@ -326,7 +340,10 @@ for a channel and G-4 for anything persistent:
      itself reads from. It is never in a request, never in a response, and
      never passes through a client: `kpa unlock` passes its terminal and
      sees no more than the answer. The daemon holds A-1 in a zeroizing
-     buffer for that one unlock.
+     buffer for that one unlock. For a database that sets
+     `quick_unlock_ttl` it holds the password beyond it only as ciphertext
+     sealed to a Secure Enclave key, which opens for a fingerprint alone
+     (G-18).
   2. A-2 is never in a response on the control socket or the agent
      socket, or on the browser socket except a `fill`'s (clause 7) and a
      passkey sign-in's (clause 8), and never in stdout, stderr, a log, an
@@ -491,6 +508,12 @@ for a channel and G-4 for anything persistent:
      and while passkeys are, the browser keeps the registration of the
      scripts in the profile; it names the extension's own files and the
      pages they run on, none of A-1–A-3.
+  7. The password a quick unlock keeps (G-18) is never written: the Secure
+     Enclave key that seals it is not permanent and is never added to a
+     keychain, and the ciphertext is kept in memory only. Nothing of it
+     survives a restart of the daemon or a reboot, and nothing seeds it at
+     a start: the first unlock of a database after a start asks for the
+     password.
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
@@ -512,7 +535,8 @@ for a channel and G-4 for anything persistent:
   3. Locked means kpa has dropped that database and serves nothing from it
      but its public keys, which the agent lists from the key cache, and
      whether it holds a passkey for a site, which the browser socket reads
-     from the passkey cache to offer its unlock.
+     from the passkey cache to offer its unlock. A sealed password may stay
+     for the TTL (clause 12).
   4. A lock that races an unlock wins.
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
@@ -551,6 +575,26 @@ for a channel and G-4 for anything persistent:
      message only after every database is locked, so the pasteboard is cleared
      and the agent's keys are gone before the Mac sleeps. macOS holds the sleep
      for up to 30 seconds meanwhile, and kpa never keeps a Mac awake.
+  12. The password a quick unlock keeps (G-18) lasts `quick_unlock_ttl`
+     from the last unlock with the master password, which a fingerprint does
+     not extend. It is discarded when:
+
+     | Event | Sealed password |
+     | --- | --- |
+     | The TTL runs out | no longer offered, and dropped at the next recall or unlock of that database |
+     | The enrolled fingers change | discarded: the key no longer opens |
+     | A restart of the daemon, a reboot | gone: never persisted |
+     | A screen lock, a sleep, the idle timeout | kept |
+     | `kpa lock`, a tray "Lock" or "Lock all" | discarded |
+     | A switch to another user | discarded |
+     | The database file changes | kept; discarded if the password no longer opens it |
+     | The user cancels the sheet | kept; no sheet for 30 seconds |
+     | Three fingerprints in a row that don't match | discarded |
+     | The reader is locked out, absent or unready, or the system closes the sheet | kept; if the system's close ended the key, the next recall finds it invalid and discards |
+     | The sheet is ended from outside, by a lock of its database, the prompt timeout or a requester that leaves | discarded: ending the sheet ends its key |
+
+     A lock that races a recall or a typed unlock wins: a password sealed by
+     an unlock a lock has ended is not kept.
 - **G-6 Lock clears what kpa owns.** On lock, every copy of A-2 that kpa
   itself made or controls is zeroized, the agent's private keys and the
   host's buffer for an answer included, and
@@ -563,7 +607,11 @@ for a channel and G-4 for anything persistent:
   carries is request content, not a copy kpa made, even where it equals a
   vault value: a passkey request's allow list holds the credential ids the
   site sent, and kpa does not wipe a request's buffers. (Copies inside
-  dependencies: NG-4.) On a Mac it also clears the pasteboard, if kpa's copy is
+  dependencies: NG-4.) The exception is a quick unlock's sealed password
+  (G-18), which a lock leaves for the TTL and an explicit lock, a user switch,
+  the TTL, a changed finger and the other events of G-5.12 discard. It is
+  ciphertext, and its plaintext exists only inside a recall, in a zeroizing
+  buffer, until the vault has been opened with it. On a Mac it also clears the pasteboard, if kpa's copy is
   still on it (G-5.7).
 - **G-7 Clipboard hygiene.** Every copy carries the
   `x-kde-passwordManagerHint: secret` tag (on a Mac the concealed and transient
@@ -646,7 +694,8 @@ for a channel and G-4 for anything persistent:
      requester in the login session, the daemon's own audit session, while the
      screen isn't locked and the session is on the console. A session off the
      console counts as locked. macOS itself refuses a device check behind the
-     lock screen and outside a login session.
+     lock screen and outside a login session. A quick unlock's fingerprint
+     sheet (G-18) starts only where a prompt program or a device check does.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
   prompt the user answers. Vault content cannot change a key's policy.
@@ -832,6 +881,40 @@ for a channel and G-4 for anything persistent:
      database's, under the same approval rule as clause 3: the page's choice
      of how it asks doesn't weaken it. For a site without `autofill`, kpa
      answers `not_found`.
+- **G-18 A quick unlock never skips a fingerprint, and what it unlocks is
+  what a password unlocks.** On a Mac, a database that sets
+  `quick_unlock_ttl` can be unlocked with a fingerprint instead of the master
+  password, for that long after the password last unlocked it.
+  1. It is off unless a database sets it, and a config error elsewhere, or
+     when the TTL is zero or longer than 30 days. What
+     is kept is the master password, never the keyfile and never a derived
+     key, sealed to a Secure Enclave key that opens only for a fingerprint
+     of the fingers enrolled when it was made (ASM-12). A recall opens the
+     vault as the typed password would, with the keyfile read from its
+     configured path, and so unlocks what the password unlocks and nothing
+     more. It is never in a request or a response (G-3.1).
+  2. Material comes only from a successful unlock with a typed master
+     password in the running process, and none survives a restart or a
+     reboot (G-4.7). The first unlock of a database after a start asks for
+     the password.
+  3. The sheet is offered only where a screen prompt for the unlock would be
+     (G-12): for a requester on the desktop, while the display session is
+     active and unlocked, and not when the request asks for the terminal. It
+     is read once the unlock has its token, takes its turn in the prompt
+     queue, and ends with the unlock's token, with `password_prompt_timeout`
+     and with a lock of its database. It shows only the fingerprint, with
+     Cancel as the one other way out: no password is typed into it.
+  4. Cancel, a lockout, an absent reader, a finger that doesn't match and a
+     key that no longer opens all fall to the password prompt of the same
+     request, so a quick unlock never makes an unlock impossible. A cancel
+     starts a 30 second cooldown with no sheet, and three fingerprints in a row
+     that don't match discard the password.
+  5. A password a recall brings out that the vault rejects is discarded and
+     the password prompt asks.
+  6. The TTL is absolute, from the last unlock with the password; a recall
+     seals the password to a new key and doesn't move it. Each fingerprint
+     opens one recall, since the system's authentication of a key's context is
+     reused once given. G-5.12 lists what discards the password.
 
 ## 7. Threats
 
@@ -995,7 +1078,9 @@ before the sleep (within logind's inhibitor delay) is not locked by that
 suspend, and the inhibitor is not taken again until
 `PrepareForSleep(false)`: such a database stays unlocked through the
 sleep, until its idle timer or the next trigger, as one unlocked on a
-terminal while the screen is locked does. In scope: a missed or dropped signal
+terminal while the screen is locked does. A quick unlock's sealed password
+outlives a screen lock, a sleep and an idle lock on purpose, and goes with an
+explicit lock and a user switch (T-30). In scope: a missed or dropped signal
 subscription (including after a D-Bus reconnect), and a database unlocked
 while there is none that the screen lock still misses once there is one;
 subscribing to a session other than the user's graphical one; suspending
@@ -1745,6 +1830,34 @@ a sign-in, and it hides the other database's unlock from the prompt. The
 assertion is made with the planted key, which the site rejects, so its author
 can make a sign-in fail, and nothing more (T-13).
 
+**T-30 · Quick unlock within the TTL** (E, I) — ACT-7 · TB-5, TB-7 · A-1, A-2, A-6 → G-18, G-4, G-5, G-6  
+Someone with the user's Mac in their hands, for the TTL after the user last
+typed the master password, can unlock a database that opted in with a finger:
+a coerced one, or one lifted from a sleeping or lost-and-found user, which
+the idle lock, the screen lock and a sleep don't prevent, since they leave the
+sealed password on purpose. Response: it is opt-in for each database and
+bounded by `quick_unlock_ttl`; the password is sealed to a Secure Enclave key
+that opens only for an enrolled finger, and is invalidated when the enrolled
+fingers change (ASM-12); the sheet is raised only where a screen prompt would
+be (G-12.8) and shows no password field; an explicit lock, the tray's lock and
+a switch to another user discard it; a cancel starts a cooldown and three
+fingerprints in a row that don't match discard it; nothing is written to disk
+or a keychain, so it does not survive a restart or a reboot, and nothing
+seeds it at a start (G-4.7). Residual: within the TTL the finger is the only
+barrier to the databases that opted in, and the Secure Enclave and
+LocalAuthentication decide whose finger is enough (ASM-12); the master
+password that opens the vault exists in the daemon's memory as plaintext for
+the length of a recall, as it does for a typed unlock. The sheet's text names
+the database and what for (T-25), from the same pieces as the password
+prompt's question, escaped and cut as it is. What a lock means with a sealed
+password still held is stated in G-5.3 and G-5.12 (T-8). In scope: a sealed
+password that survives an explicit lock, a user switch, its TTL or a changed
+finger; one written anywhere; a sheet raised for a requester G-12 turns away;
+a recall that doesn't ask for a fingerprint; a sealed password a lock raced
+into being; and the TTL moving with a recall. Same-uid code that asks for
+unlocks repeatedly is T-23's and NG-1's: one unlock per database, one sheet at
+a time, the prompt timeout and the cooldown bound it.
+
 ## 8. Non-goals
 
 Explicitly not defended. A finding that reduces to one of these is out of
@@ -1811,7 +1924,9 @@ scope, or at most hardening.
   click, so a look-alike there can mislead but never answer; where no check can
   be made (no reader, the lid closed, a reader locked out by too many wrong
   fingers) an approval is whatever the confirm prompt program takes, and the
-  rest of this entry applies in full.
+  rest of this entry applies in full. A quick unlock's sheet (G-18) is the
+  system's too: a look-alike can mislead, and no program can answer the real
+  one.
 - **NG-9 Forwarding kpa cannot see.** kpa knows a connection is forwarded
   only because the user's `ssh` says so (ASM-8). Anything else that relays
   the agent socket — an OpenSSH older than 8.9, another SSH

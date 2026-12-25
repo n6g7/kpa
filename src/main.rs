@@ -229,7 +229,9 @@ fn dispatch(cli: Cli) -> ExitCode {
             &socket_path,
             Op::Status,
             format,
-            |status: StatusResponse, paint| status_report::render(&status, paint),
+            |status: StatusResponse, paint| {
+                status_report::render(&status, paint, chrono::Local::now())
+            },
         ),
         Command::Unlock { db, tty } => client::run_unlock(&socket_path, db, tty, format),
         Command::Lock { db } => client::run_styled(

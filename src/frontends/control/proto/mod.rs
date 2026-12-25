@@ -40,7 +40,7 @@ pub use ssh_approve::{SshApproveError, SshApproveRequest};
 pub use ssh_grants::WireGrant;
 pub use ssh_keys::{SshKeysReport, SshKeysRequest, WireSkippedKey, WireSshKey};
 pub use ssh_pending::{WireHost, WirePending, WireRequestDetails, WireScope};
-pub use status::{DatabaseStatus, StatusResponse};
+pub use status::{DatabaseStatus, QuickUnlockStatus, StatusResponse};
 pub use unlock::{UnlockError, UnlockRequest};
 
 /// Where a prompt asks, which a request may name (`Request::preferred_prompt`).
@@ -211,11 +211,13 @@ mod tests {
                     name: "personal".to_string(),
                     locked: false,
                     entries: Some(341),
+                    quick_unlock: None,
                 },
                 DatabaseStatus {
                     name: "work".to_string(),
                     locked: true,
                     entries: None,
+                    quick_unlock: None,
                 },
             ],
             version: "1.2.3".to_string(),
@@ -492,6 +494,7 @@ mod tests {
                 name: "personal".to_string(),
                 locked: false,
                 entries: Some(1),
+                quick_unlock: None,
             }],
             version: "1.2.3".to_string(),
             can_copy: false,

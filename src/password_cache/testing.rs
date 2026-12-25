@@ -1,0 +1,133 @@
+//! A fake of the OS's enclave, for the tests of this subsystem and of the
+//! front ends that unlock with it. What a sealed password does when the
+//! user is asked is scripted.
+
+use std::collections::VecDeque;
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use zeroize::Zeroizing;
+
+use super::policy::Verdict;
+use super::{Enclave, Opened, PasswordCache, Sealed};
+use crate::cancel::CancelToken;
+use crate::prompt::PromptQueue;
+
+/// What the user does at the sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Touch {
+    Match,
+    Cancel,
+    Miss,
+    /// The key is gone, as when the enrolled fingers changed.
+    Broken,
+    /// The sheet is ended from outside, as a lock or the timeout does.
+    Ended,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// The password of each seal, in order.
+    sealed: Vec<String>,
+    /// What each sheet was asked to say.
+    reasons: Vec<String>,
+    script: VecDeque<Touch>,
+    /// Run while a sheet is up.
+    while_up: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// The fake enclave and what it saw. Cloning it shares both.
+#[derive(Clone, Default)]
+pub(crate) struct Fake {
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl Fake {
+    pub(crate) fn new() -> Fake {
+        Fake::default()
+    }
+
+    /// The next sheet ends with `touch`; a sheet with nothing scripted matches.
+    pub(crate) fn push(&self, touch: Touch) {
+        self.lock().script.push_back(touch);
+    }
+
+    /// Runs `act` while the next sheets are up, as a lock that comes then.
+    pub(crate) fn while_up(&self, act: impl Fn() + Send + Sync + 'static) {
+        self.lock().while_up = Some(Arc::new(act));
+    }
+
+    /// The passwords sealed so far.
+    pub(crate) fn sealed(&self) -> Vec<String> {
+        self.lock().sealed.clone()
+    }
+
+    /// The reason of each sheet shown so far.
+    pub(crate) fn reasons(&self) -> Vec<String> {
+        self.lock().reasons.clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A quick unlock over this enclave for the databases `ttls` names.
+    pub(crate) fn password_cache(&self, ttls: &[(&str, Duration)]) -> PasswordCache {
+        PasswordCache::with_enclave(
+            Some(Box::new(self.clone())),
+            ttls.iter().map(|(name, ttl)| (name.to_string(), *ttl)),
+            Arc::new(PromptQueue::new()),
+            Duration::from_secs(60),
+        )
+    }
+}
+
+impl Enclave for Fake {
+    fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
+        self.lock().sealed.push(password.to_string());
+        Ok(Box::new(FakeSealed {
+            fake: self.clone(),
+            password: password.clone(),
+        }))
+    }
+}
+
+struct FakeSealed {
+    fake: Fake,
+    password: Zeroizing<String>,
+}
+
+impl Sealed for FakeSealed {
+    fn open(
+        &mut self,
+        reason: &str,
+        _until: Option<Instant>,
+        _cancel: &CancelToken,
+    ) -> io::Result<Opened> {
+        let (touch, while_up) = {
+            let mut shared = self.fake.lock();
+            shared.reasons.push(reason.to_string());
+            (
+                shared.script.pop_front().unwrap_or(Touch::Match),
+                shared.while_up.clone(),
+            )
+        };
+        if let Some(act) = while_up {
+            act();
+        }
+        let (verdict, usable) = match touch {
+            Touch::Match => (Verdict::Opened, true),
+            Touch::Cancel => (Verdict::Cancelled, true),
+            Touch::Miss => (Verdict::NoMatch, true),
+            Touch::Broken => (Verdict::Unusable, false),
+            Touch::Ended => (Verdict::Interrupted, false),
+        };
+        let password = (verdict == Verdict::Opened).then(|| self.password.clone());
+        Ok(Opened {
+            verdict,
+            password,
+            usable,
+        })
+    }
+}

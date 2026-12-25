@@ -5,7 +5,9 @@ use crate::authz::display_allows_prompt;
 use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
 use crate::display_session::DisplayHandle;
 use crate::log;
-use crate::prompt::{PromptOutcome, Question, SecretAsker, Surfaces};
+use crate::password_cache::PasswordCache;
+use crate::password_unlock::{self, Attempt, Target, Unlock};
+use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -19,40 +21,56 @@ pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
     prompt: &SecretAsker,
+    cache: &PasswordCache,
     name: &str,
 ) -> Result<(), &'static str> {
-    let unlocking = match databases.begin_unlock(name) {
-        Err(BeginError::UnknownDb) => return Err("unknown_db"),
-        Err(BeginError::InProgress) => return Err("unlock_in_progress"),
-        Ok(Begin::AlreadyUnlocked) => return Ok(()),
-        Ok(Begin::Started(unlocking)) => unlocking,
-    };
-    if !display_allows_prompt(&display.get()) {
-        return Err("no_prompt");
-    }
-    log::debug(format_args!("prompting for {name:?}"));
-    let question = Question::new(format!("Unlock {name}")).with("database", name);
-    let password = match prompt.secret(&question, Surfaces::screen(), unlocking.unlock_token()) {
-        Ok(PromptOutcome::Answer(password)) => password,
-        Ok(PromptOutcome::Cancelled) => return Ok(()),
-        Ok(PromptOutcome::TimedOut) => {
+    let unlocked = password_unlock::retrying(|fingerprint| {
+        let unlocking = match databases.begin_unlock(name) {
+            Err(BeginError::UnknownDb) => return Attempt::failed("unknown_db"),
+            Err(BeginError::InProgress) => return Attempt::failed("unlock_in_progress"),
+            Ok(Begin::AlreadyUnlocked) => return Attempt::already_unlocked(),
+            Ok(Begin::Started(unlocking)) => unlocking,
+        };
+        if !display_allows_prompt(&display.get()) {
+            return Attempt::failed("no_prompt");
+        }
+        log::debug(format_args!("prompting for {name:?}"));
+        let question = Question::new(format!("Unlock {name}")).with("database", name);
+        let claim = unlocking.unlock_token().clone();
+        password_unlock::run(
+            Target {
+                cache,
+                db: name,
+                reason: &format!("unlock \"{name}\""),
+                unlock_token: &claim,
+            },
+            fingerprint,
+            || prompt.secret(&question, Surfaces::screen(), &claim),
+            |password| unlocking.finish(password).map_err(failure_label),
+            |label| *label == WRONG_CREDENTIALS,
+        )
+    });
+    match unlocked {
+        Unlock::Finished(result) => result,
+        // A dismissed prompt is no failure.
+        Unlock::Declined(Declined::Cancelled | Declined::Denied) => Ok(()),
+        Unlock::Declined(Declined::TimedOut) => {
             log::info(format_args!("prompt for {name:?} unanswered"));
-            return Ok(());
+            Ok(())
         }
         // A lock ended the prompt.
-        Ok(PromptOutcome::Interrupted) => return Err("locked"),
-        Ok(PromptOutcome::Unavailable) => return Err("no_prompt"),
-        Err(err) => {
+        Unlock::Declined(Declined::Interrupted) => Err("locked"),
+        Unlock::Declined(Declined::Unavailable) => Err("no_prompt"),
+        Unlock::PromptFailed(err) => {
             log::warn(format_args!("prompt for {name:?} failed: {err}"));
-            return Err("io");
+            Err("io")
         }
-    };
-    // An empty answer means "no password", the way to a keyfile-only
-    // database from a prompt that always asks.
-    unlocking
-        .finish(Some(&password).filter(|password| !password.is_empty()))
-        .map_err(failure_label)
+    }
 }
+
+/// The label of a password the vault rejected, which `unlock` also tells a
+/// recalled one by.
+const WRONG_CREDENTIALS: &str = "wrong_credentials";
 
 /// A stable label for a failed unlock — never `Debug`, which can carry text
 /// out of the database file.
@@ -61,7 +79,7 @@ fn failure_label(failure: UnlockFailure) -> &'static str {
         UnlockFailure::Vault(VaultError::NotFound(_) | VaultError::KeyfileNotFound(_)) => {
             "not_found"
         }
-        UnlockFailure::Vault(VaultError::WrongCredentials) => "wrong_credentials",
+        UnlockFailure::Vault(VaultError::WrongCredentials) => WRONG_CREDENTIALS,
         UnlockFailure::Vault(
             VaultError::Corrupt(_)
             | VaultError::UnsupportedFormat
@@ -83,7 +101,7 @@ mod tests {
     use super::*;
     use crate::databases::testing::{PASSWORD, TestEntry};
     use crate::display_session::DisplaySession;
-    use crate::prompt::Step;
+    use crate::prompt::{PromptOutcome, Step};
 
     #[test]
     fn an_unknown_database_and_an_unlocked_one_are_answered_before_any_prompt() {

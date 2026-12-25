@@ -12,6 +12,8 @@ mod handler;
 mod icons;
 mod offer;
 mod passkeys;
+#[cfg(test)]
+mod quick_unlock_tests;
 mod read;
 #[cfg(test)]
 mod testing;
@@ -21,10 +23,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use self::proto::{
-    DatabaseStatus, ListRequest, ListResponse, LockError, LockRequest, Op, ReadError, Request,
-    Response, SshApproveError, SshApproveRequest, SshKeysReport, SshKeysRequest, StatusResponse,
-    WireEntry, WireGrant, WireHost, WirePending, WireRequestDetails, WireScope, WireSkippedKey,
-    WireSshKey,
+    DatabaseStatus, ListRequest, ListResponse, LockError, LockRequest, Op, QuickUnlockStatus,
+    ReadError, Request, Response, SshApproveError, SshApproveRequest, SshKeysReport,
+    SshKeysRequest, StatusResponse, WireEntry, WireGrant, WireHost, WirePending,
+    WireRequestDetails, WireScope, WireSkippedKey, WireSshKey,
 };
 use crate::authn::Requester;
 use crate::clock::Moment;
@@ -33,6 +35,7 @@ use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::passkeys::HashCache;
+use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
 use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
@@ -47,6 +50,8 @@ pub struct Api {
     copies: Arc<CopyState>,
     /// How the unlock prompt asks, on screen or on a terminal.
     unlock: Arc<SecretAsker>,
+    /// The sealed passwords a fingerprint can unlock with.
+    password_cache: Arc<PasswordCache>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
     password_prompt_timeout: Duration,
@@ -64,6 +69,7 @@ impl Api {
         approvals: Arc<Approvals>,
         copies: Arc<CopyState>,
         unlock: Arc<SecretAsker>,
+        password_cache: Arc<PasswordCache>,
         passkey_cache: Arc<HashCache>,
         config: &Config,
     ) -> Api {
@@ -73,6 +79,7 @@ impl Api {
             approvals,
             copies,
             unlock,
+            password_cache,
             passkey_cache,
             password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,
@@ -125,13 +132,20 @@ impl Api {
             .into_iter()
             .map(|snapshot| DatabaseStatus {
                 locked: snapshot.is_locked(),
+                quick_unlock: self.password_cache.expires_in(&snapshot.name).map(|left| {
+                    QuickUnlockStatus {
+                        expires_in: left.as_secs(),
+                    }
+                }),
                 name: snapshot.name,
                 entries: snapshot.entries,
             })
             .collect()
     }
 
-    /// `Ok` echoes what was locked: `None` means every database.
+    /// `Ok` echoes what was locked: `None` means every database. An explicit
+    /// lock also discards the sealed password quick unlock holds, after the
+    /// lock has ended any unlock in progress.
     fn lock(&self, request: &LockRequest) -> Result<Option<String>, LockError> {
         match request.db.as_deref() {
             Some(name) => {
@@ -140,10 +154,12 @@ impl Api {
                     .map_err(|UnknownDb| LockError::UnknownDb {
                         db: name.to_string(),
                     })?;
+                self.password_cache.forget(name);
                 Ok(Some(name.to_string()))
             }
             None => {
                 self.databases.lock_all();
+                self.password_cache.forget_all();
                 Ok(None)
             }
         }

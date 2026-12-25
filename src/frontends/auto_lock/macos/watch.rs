@@ -51,12 +51,13 @@ impl Watch {
         self.publish((self.read)().with_locked(true), true);
     }
 
-    /// The user switched to another account: the screen's lock, then
-    /// everything locked.
+    /// The user switched to another account: the session is locked and off the
+    /// console, whatever the last read showed (the dictionary may not have
+    /// changed yet), then everything locked.
     pub(super) fn session_resigned(&self) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        let session = (self.read)();
-        self.send(&mut last, session, false);
+        let session = (self.read)().with_locked(true).with_active(false);
+        self.send(&mut last, session, true);
         let _ = self.events.send(Event::LockRequested);
     }
 
@@ -211,6 +212,27 @@ mod tests {
         assert_eq!(
             sent.try_iter().collect::<Vec<_>>(),
             [
+                Event::DisplayChanged(DisplaySession::new("1", true, false)),
+                Event::LockRequested
+            ]
+        );
+    }
+
+    /// The notification is believed over a read that still shows the session on
+    /// the console, and says the same again when the read had shown it left.
+    #[test]
+    fn a_user_switch_marks_the_session_left_whatever_the_read_shows() {
+        let (watch, shown, sent) = watch();
+        *shown.lock().unwrap() = unlocked();
+        watch.refresh();
+        watch.session_resigned();
+        watch.session_resigned();
+        assert_eq!(
+            sent.try_iter().collect::<Vec<_>>(),
+            [
+                Event::DisplayChanged(unlocked()),
+                Event::DisplayChanged(DisplaySession::new("1", true, false)),
+                Event::LockRequested,
                 Event::DisplayChanged(DisplaySession::new("1", true, false)),
                 Event::LockRequested
             ]

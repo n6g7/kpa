@@ -26,6 +26,11 @@ impl Surfaces<'_> {
             preferred: None,
         }
     }
+
+    /// Whether a secret is asked for on screen.
+    pub fn on_screen(&self) -> bool {
+        pick(self.screen, self.terminal.is_some(), self.preferred) == Some(Surface::Screen)
+    }
 }
 
 /// Where a secret is asked for, once a [`Surfaces`] is decided on.
@@ -56,6 +61,31 @@ pub(super) fn pick(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A secret is asked on screen exactly where `pick` says so.
+    #[test]
+    fn on_screen_follows_the_pick() {
+        use PromptOn::{Screen, Terminal};
+        for (screen, preferred, expected) in [
+            (true, None, true),
+            (false, None, false),
+            (true, Some(Screen), true),
+            (false, Some(Screen), false),
+            (true, Some(Terminal), false),
+            (false, Some(Terminal), false),
+        ] {
+            let surfaces = Surfaces {
+                screen,
+                terminal: None,
+                preferred,
+            };
+            assert_eq!(
+                surfaces.on_screen(),
+                expected,
+                "screen {screen}, {preferred:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_prompt_is_asked_on_screen_where_one_may_appear_and_otherwise_on_the_terminal() {

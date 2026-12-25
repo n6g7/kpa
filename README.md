@@ -31,7 +31,8 @@ trigger a lock, silently.
 On a Mac, `kpa serve` is a launch agent in your login session: it locks with
 the screen, when you switch to another user and before the Mac sleeps, and an
 SSH signature or a passkey sign-in is approved with Touch ID where the Mac
-has it. Safari and the password fields of native apps aren't served, and an
+has it, and a database that sets `quick_unlock_ttl` unlocks with Touch ID, for
+that long after you last typed its password. Safari and the password fields of native apps aren't served, and an
 SSH login to the Mac has no desktop, so kpa asks there on the terminal
 ([`docs/design.md`](./docs/design.md) § Where kpa runs).
 

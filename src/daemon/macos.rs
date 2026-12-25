@@ -26,6 +26,7 @@ use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{self, AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
 use crate::log;
+use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
@@ -49,17 +50,20 @@ pub(super) struct Wiring {
     tray: Mutex<Option<Tray>>,
 }
 
-/// Builds the tray, which asks for an unlock on screen through `unlock`.
+/// Builds the tray, which asks for an unlock on screen through `unlock`, after
+/// `password_cache` has offered a fingerprint.
 pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
     unlock: &Arc<SecretAsker>,
+    password_cache: &Arc<PasswordCache>,
 ) -> Wiring {
     let tray = Tray::new(
         Arc::clone(databases),
         display.clone(),
         Arc::clone(unlock),
+        Arc::clone(password_cache),
         observed.wake,
     );
     Wiring {

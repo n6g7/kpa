@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::HashCache;
+use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{PromptQueue, Scripted, SecretAsker};
 use crate::ssh::approvals::Approvals;
@@ -26,6 +27,7 @@ pub(super) struct Fixture {
     pub databases: Arc<Databases>,
     pub display: Arc<DisplayWriter>,
     pub prompts: Scripted<Zeroizing<String>>,
+    pub password_cache: Arc<PasswordCache>,
     /// What the clipboard backend was handed, and each offer it started.
     pub offered: Arc<Mutex<Vec<String>>>,
     pub offers: OfferHandles,
@@ -47,6 +49,11 @@ pub(super) fn fixture_with(names: &[&str], extra: &str) -> Fixture {
 /// The databases `config` configures, all locked, as [`fixture_with`] has
 /// them, for a test that sets what a database serves.
 pub(super) fn fixture_of(config: &str) -> Fixture {
+    fixture_with_quick(config, PasswordCache::off())
+}
+
+/// As [`fixture_of`], with `password_cache` as the sealed passwords.
+pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) -> Fixture {
     let config = Config::parse(config).expect("valid config");
     let (backend, offered, offers) = RecordingBackend::new_tracking();
     let prompts = Scripted::new();
@@ -67,6 +74,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
     core.observe(approvals.clone());
     core.observe(passkey_cache.clone());
     let databases = Arc::new(core);
+    let password_cache = Arc::new(password_cache);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         handle,
@@ -77,6 +85,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
             Arc::new(prompts.clone()),
             config.password_prompt_timeout,
         )),
+        Arc::clone(&password_cache),
         passkey_cache,
         &config,
     ));
@@ -85,6 +94,7 @@ pub(super) fn fixture_of(config: &str) -> Fixture {
         databases,
         display: Arc::new(display),
         prompts,
+        password_cache,
         offered,
         offers,
         _cache_dir: cache_dir,

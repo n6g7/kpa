@@ -156,6 +156,7 @@ pub(crate) fn database(name: &str, ssh_keys: Vec<SshKeyConfig>) -> DatabaseConfi
         serve_ssh_keys: true,
         serve_passkeys: false,
         autofill_passkeys: false,
+        quick_unlock_ttl: None,
         serve_logins: true,
         ssh_keys,
         passkeys: Vec::new(),

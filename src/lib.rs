@@ -24,6 +24,8 @@ pub mod main_thread;
 pub mod otp;
 pub mod output;
 pub mod passkeys;
+pub mod password_cache;
+pub mod password_unlock;
 pub mod paths;
 mod prompt;
 pub mod socket;

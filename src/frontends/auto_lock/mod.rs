@@ -76,6 +76,7 @@ pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
             events,
             display,
             hold: None,
+            on_session_left: None,
             sleep: SleepState::default(),
         },
     )
@@ -103,10 +104,22 @@ pub struct AutoLock {
     /// Told after each event ([`AfterEvent`]), where there is an OS side to
     /// hold the delay of a sleep and to let one go ahead.
     hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
+    /// Called once everything is locked after the user left the display
+    /// session (macOS: a switch to another user), so that what outlives a
+    /// plain lock goes too.
+    on_session_left: Option<Box<dyn Fn() + Send>>,
     sleep: SleepState,
 }
 
 impl AutoLock {
+    /// This loop, calling `left` each time the user leaves the display session
+    /// (on a Mac, a switch to another account), once everything is locked: it runs after the lock, so that a recall that the
+    /// lock ended can not install what `left` discards.
+    pub fn on_session_left(mut self, left: impl Fn() + Send + 'static) -> AutoLock {
+        self.on_session_left = Some(Box::new(left));
+        self
+    }
+
     /// Spawns the idle tick, then blocks reacting to events for as long as
     /// the watcher lives. Each event is reacted to first and the inhibitor
     /// decided second, so a suspend's release comes after everything is
@@ -118,7 +131,11 @@ impl AutoLock {
         for event in self.incoming {
             let held = self.sleep.hold_after(&event);
             let was_sleep = event == Event::Sleeping;
+            let left = session_left(&event);
             react(&databases, &self.display, event);
+            if left && let Some(left) = &self.on_session_left {
+                left();
+            }
             if let Some(hold) = &self.hold {
                 hold(AfterEvent {
                     hold_sleep: held,
@@ -183,6 +200,15 @@ impl Observer for SleepHold {
     }
 }
 
+/// Whether `event` says the user left the display session: it is locked and no
+/// longer in front, as a switch to another account leaves it on macOS.
+fn session_left(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::DisplayChanged(DisplaySession::Locked { active: false, .. })
+    )
+}
+
 /// What one trigger means. A locked display session is written before
 /// anything is locked; a lock request alone doesn't mark it; a lost watch
 /// forgets it, since its state is unknown until the watch is back. On
@@ -227,6 +253,8 @@ fn watch_idle(databases: &Databases, idle_timeout: Duration) {
 }
 
 #[cfg(test)]
+mod session_left_tests;
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
     use std::time::Instant;
@@ -245,6 +273,7 @@ mod tests {
             serve_ssh_keys: false,
             serve_passkeys: false,
             autofill_passkeys: false,
+            quick_unlock_ttl: None,
             serve_logins: true,
             ssh_keys: Vec::new(),
             passkeys: Vec::new(),

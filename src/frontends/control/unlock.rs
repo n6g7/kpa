@@ -6,13 +6,15 @@ use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
-use crate::prompt::{PromptOutcome, Question, Surfaces};
+use crate::password_unlock::{self, Attempt, Target, Unlock};
+use crate::prompt::{Declined, Question, Surfaces};
 
 impl Api {
     /// The unlock `kpa unlock` runs for `requester`. The token comes before
     /// the display session is read: a screen lock either shows in that read
     /// and refuses, or cancels the token and ends the prompt, so no prompt
-    /// is raised behind a locker.
+    /// is raised behind a locker. A fingerprint is offered first where the
+    /// password prompt would be on screen.
     pub(super) fn unlock(
         &self,
         request: &UnlockRequest,
@@ -21,58 +23,71 @@ impl Api {
         let name = request.db.as_str();
         let db = || name.to_string();
 
-        let unlocking = match self.databases.begin_unlock(name) {
-            Err(BeginError::UnknownDb) => return Err(UnlockError::UnknownDb { db: db() }),
-            Err(BeginError::InProgress) => return Err(UnlockError::InProgress { db: db() }),
-            Ok(Begin::AlreadyUnlocked) => return Ok(db()),
-            Ok(Begin::Started(unlocking)) => unlocking,
-        };
+        let unlocked = password_unlock::retrying(|fingerprint| {
+            let unlocking = match self.databases.begin_unlock(name) {
+                Err(BeginError::UnknownDb) => {
+                    return Attempt::failed(UnlockError::UnknownDb { db: db() });
+                }
+                Err(BeginError::InProgress) => {
+                    return Attempt::failed(UnlockError::InProgress { db: db() });
+                }
+                Ok(Begin::AlreadyUnlocked) => return Attempt::already_unlocked(),
+                Ok(Begin::Started(unlocking)) => unlocking,
+            };
 
-        let surfaces = Surfaces {
-            screen: may_prompt_on_screen(requester, &self.display.get()),
-            terminal: requester.terminal.as_ref(),
-            preferred: requester.preferred,
-        };
-        log::debug(format_args!("prompting for {name:?}"));
-        let question = Question::new(format!("Unlock {name}")).with("database", name);
-        let outcome = self
-            .unlock
-            .secret(&question, surfaces, unlocking.unlock_token());
-        let password = match outcome {
-            Ok(PromptOutcome::Answer(password)) => password,
-            Ok(PromptOutcome::Cancelled) => return Err(UnlockError::PromptCancelled { db: db() }),
-            Ok(PromptOutcome::TimedOut) => {
+            let surfaces = Surfaces {
+                screen: may_prompt_on_screen(requester, &self.display.get()),
+                terminal: requester.terminal.as_ref(),
+                preferred: requester.preferred,
+            };
+            log::debug(format_args!("prompting for {name:?}"));
+            let question = Question::new(format!("Unlock {name}")).with("database", name);
+            let claim = unlocking.unlock_token().clone();
+            // A wrong password fails with no backoff: any same-uid process
+            // can read the `.kdbx` and guess offline.
+            password_unlock::run(
+                Target {
+                    cache: &self.password_cache,
+                    db: name,
+                    reason: &format!("unlock \"{name}\""),
+                    unlock_token: &claim,
+                },
+                fingerprint && surfaces.on_screen(),
+                || self.unlock.secret(&question, surfaces, &claim),
+                |password| {
+                    unlocking.finish(password).map_err(|failure| match failure {
+                        UnlockFailure::Vault(err) => unlock_error(name, err),
+                        UnlockFailure::LockedMeanwhile => {
+                            UnlockError::LockedDuringUnlock { db: db() }
+                        }
+                    })
+                },
+                |failure| matches!(failure, UnlockError::WrongCredentials { .. }),
+            )
+        });
+        match unlocked {
+            Unlock::Finished(result) => result.map(|()| db()),
+            Unlock::Declined(Declined::TimedOut) => {
                 log::info(format_args!(
                     "prompt for {name:?} unanswered after {:?}",
                     self.password_prompt_timeout
                 ));
-                return Err(UnlockError::PromptCancelled { db: db() });
+                Err(UnlockError::PromptCancelled { db: db() })
+            }
+            Unlock::Declined(Declined::Cancelled | Declined::Denied) => {
+                Err(UnlockError::PromptCancelled { db: db() })
             }
             // A lock ended the prompt, and has told its own client already.
-            Ok(PromptOutcome::Interrupted) => {
-                return Err(UnlockError::LockedDuringUnlock { db: db() });
+            Unlock::Declined(Declined::Interrupted) => {
+                Err(UnlockError::LockedDuringUnlock { db: db() })
             }
             // Nowhere to ask, since nobody could answer.
-            Ok(PromptOutcome::Unavailable) => return Err(UnlockError::NoPrompt),
-            Err(err) => {
-                return Err(UnlockError::PromptFailed {
-                    db: db(),
-                    detail: err.to_string(),
-                });
-            }
-        };
-
-        // An empty answer means "no password", the only way to reach a
-        // keyfile-only database from a prompt that always asks. A wrong one
-        // fails with no backoff: any same-uid process can read the `.kdbx`
-        // and guess offline.
-        unlocking
-            .finish(Some(&password).filter(|password| !password.is_empty()))
-            .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => unlock_error(name, err),
-                UnlockFailure::LockedMeanwhile => UnlockError::LockedDuringUnlock { db: db() },
-            })?;
-        Ok(db())
+            Unlock::Declined(Declined::Unavailable) => Err(UnlockError::NoPrompt),
+            Unlock::PromptFailed(err) => Err(UnlockError::PromptFailed {
+                db: db(),
+                detail: err.to_string(),
+            }),
+        }
     }
 }
 
@@ -122,7 +137,7 @@ mod tests {
         Fixture, SESSION, desktop, fixture, outside, requester_in,
     };
     use crate::prompt::testing::{echoing, pty, read_until, shows_anything};
-    use crate::prompt::{PromptOn, Scripted, Step, Terminal};
+    use crate::prompt::{PromptOn, PromptOutcome, Scripted, Step, Terminal};
 
     fn prompt_fixture() -> (Fixture, Scripted<Zeroizing<String>>) {
         let fx = fixture();

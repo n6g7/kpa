@@ -83,8 +83,12 @@ lock ends everything. What differs is what the OS gives kpa to build them on.
   kpa has neither the app nor the index. Firefox and the Chromium-based
   browsers are served by the extension, and so is an app that signs in
   through a browser window with them.
-- **Unlocking with Touch ID.** Every unlock is the master password. Touch ID
-  approves (§ Configuration and logging); it doesn't unlock.
+- **Unlocking with Touch ID, except by quick unlock.** The master password is
+  what unlocks a database for the first time in a process. Touch ID approves (§ Configuration and
+  logging), and, for a database that sets `quick_unlock_ttl`, unlocks within
+  that TTL of the last unlock with the password (§ Unlocking, Quick unlock). It
+  never unlocks a database the password hasn't unlocked in the running
+  process.
 - **Intel Macs.** kpa is built and tested on Apple silicon.
 
 ## Settled decisions
@@ -306,6 +310,11 @@ The four front ends that unlock run the same four steps with their own gate:
 How a requester is classified as on or outside the desktop, and how a terminal
 is asked, are [`headless.md`](./headless.md) §§ 2–4.
 
+Each of the four, where its gate allows a prompt on screen and the request
+doesn't prefer the terminal, offers a fingerprint before the password prompt
+if the database has a quick unlock (§ Quick unlock, below), and seals the
+password it gets from the prompt after the unlock it opened.
+
 **Why this order.** A screen lock is "mark the display session locked, then
 lock every database". An unlock that takes its token and then reads the
 display session meets that in one of three ways: the lock came before the
@@ -323,6 +332,69 @@ the claim is taken before authorization. A prompt is ended by `password_prompt_t
 (default 60 s) or by a lock of its database, and prompts share one queue, so a
 prompt still waiting its turn is cancelled the moment its database locks.
 
+### Quick unlock
+
+On a Mac, a database that sets `quick_unlock_ttl` (off unless set, and a config
+error on Linux) can be unlocked with a fingerprint, for that long after the
+master password last unlocked it. The store is `password_cache/`
+(`threat-model.md` G-18, T-30), which seals, recalls and forgets a password
+per database and knows nothing of unlocking one. The steps a front end takes
+around it are `password_unlock::retrying` and `run`, below the front ends, which drives no
+database: the front end hands in its own `finish`. `databases` knows nothing of
+either, so a front end asks, then drives the core as it does for a typed
+password.
+
+- **What is kept.** After an unlock with a typed, non-empty password,
+  `password_unlock::run` hands it to `PasswordCache::remember`, which seals it to a
+  new Secure Enclave key (`BiometryCurrentSet`, not permanent, never added to a
+  keychain) and keeps the ciphertext, the key and the time of the unlock in
+  memory. Never the keyfile, never a derived key: `keepass`'s `DatabaseKey`
+  takes a password and a keyfile and nothing precomputed, and a key derived
+  with the file's KDF seed would go stale when a client saved the file. The
+  keyfile is read from its path on every unlock already. Nothing is written
+  anywhere and nothing seeds it at a start, so the first unlock of a database
+  after a start asks the password.
+- **The recall.** The front end, after its gate, calls `password_unlock::run`,
+  which offers a fingerprint (`PasswordCache::recall`) before it asks the
+  password prompt, when the request is asked on
+  screen: the same gate as the prompt (`may_prompt_on_screen`,
+  `may_receive_secret` or `display_allows_prompt`), and not for a request that
+  prefers the terminal. The sheet takes its turn in the prompt queue and ends
+  with the unlock's token, `password_prompt_timeout` and a lock of the database.
+  It reads `"kpa" wants to unlock "personal"`, and for an on-demand unlock for
+  a signature or a page the same pieces as the password prompt's message
+  (`unlock "personal" to use key "github" to log in as git`). It shows the
+  fingerprint and Cancel only.
+- **What comes of it.** `recall` answers with the password, `Interrupted` or
+  `TimedOut` (which end the unlock as a prompt a lock ended, or nobody
+  answered, does), or `AskPassword`, where `run` asks the password prompt
+  instead. Nothing offered (no material, the TTL out, a
+  cooldown), Cancel (which starts a 30 s cooldown), a reader that can't be
+  used, a finger that doesn't match and a key that no longer opens all give
+  `AskPassword`. The password goes through the front end's `Unlocking::finish` as a
+  typed one does, and an empty answer means no password. If the vault rejects
+  a recalled one, `run` forgets it and answers `TypeAgain`, and `retrying`
+  runs the front end's attempt again without a fingerprint: a new claim on the
+  database, since `finish` takes the old one. A front end calls `retrying` once
+  with its attempt (its claim and gate, then `run`) and matches on its answer.
+- **The policy** (`password_cache/policy.rs`, pure) is the TTL, absolute from the
+  last typed unlock, which a recall does not move; the cooldown; and three
+  fingerprints in a row that don't match, which discard. `macos.rs` maps
+  LocalAuthentication's and the Secure Enclave's errors to its verdicts. A
+  sheet the system closes itself (`LAErrorSystemCancel`, -4) counts as a reader
+  that can't be used: the password is kept and the password prompt asks. If
+  that ended the key, the next recall fails with an invalid context (-10), which
+  discards. Any error not named is a discard too. The TTL is at most 30 days,
+  and `kpa serve` refuses a config that sets zero or more.
+- **One fingerprint, one recall.** A context reuses an authentication it has,
+  so a touched context shows no second sheet. After a match the context is
+  invalidated and the password sealed again to a new key and a new context,
+  which keeps the time of the unlock. A decrypt runs on a worker thread, never
+  AppKit's, since it blocks until the user touches or cancels. A sheet ended
+  from outside (a lock, the prompt timeout) is closed by invalidating its
+  context, which ends its key too, so the password is gone and the next unlock
+  asks for it.
+
 ## Locking
 
 A lock drops the `Database`, cancels any unlock still in flight for it (which
@@ -339,11 +411,35 @@ module that made it:
 | the sleep inhibitor's hold (Linux) | `auto_lock::SleepHold` |
 | the tray's display of what is unlocked | `tray::Changed` |
 | an unlock's prompt and its answer | the unlock's token |
+| the sealed password of a quick unlock | `password_cache::PasswordCache` |
 
-The first six are observers; the last is not. What an unlock of a database that
+The first six are observers; the last two are not. What an unlock of a database that
 serves passkeys leaves for it to be known by while it is locked, the cache of
 hashes (§ Front ends), is not dropped by a lock: it is what the browser offers
 the database's unlock by, and the next unlock replaces it.
+
+**The sealed password is not an observer's.** A lock tells an `Observer` of
+no cause, and a screen lock, a sleep and an idle lock leave the password on
+purpose, so `PasswordCache` is told by the callers that know why: the control
+socket's `lock` and the tray's Lock discard it (after the lock has cancelled
+the unlocks in flight), and `auto_lock`'s hook for the user having left the
+display session, which `daemon` wires, discards every one. A typed unlock
+seals its password only if its token isn't cancelled yet, and a recall that a
+discard came during puts nothing back, so a lock beats an unlock here too.
+
+| Event | Sealed password |
+|---|---|
+| TTL | no longer offered, dropped at the next recall or unlock of that database |
+| enrolled fingers change | discarded: the key no longer opens |
+| restart, reboot | gone, never persisted |
+| screen lock, sleep, idle timeout | kept |
+| `kpa lock`, the tray's Lock and Lock all | discarded |
+| switch to another user | discarded |
+| the file changes | kept; discarded if the password no longer opens it |
+| Cancel | kept, a 30 s cooldown |
+| three fingerprints in a row that don't match | discarded |
+| reader locked out or unavailable | kept |
+| the sheet ended by a lock of its database, the prompt timeout or a requester that leaves | discarded |
 
 ```rust
 pub trait Observer: Send + Sync {
@@ -685,7 +781,11 @@ or log keystrokes, so checking which program asks stops nothing that targets
 the user. Held while unlocked:
 the decrypted database, the real exposure, same as any KeePass client. Not held:
 the master password and the keyfile's contents, whose copies kpa makes are
-zeroized after key derivation. The password arrives from the prompt command or a
+zeroized after key derivation. The one exception is on a Mac, for a database
+that sets `quick_unlock_ttl`: the daemon keeps the password, as ciphertext
+sealed to a Secure Enclave key that opens for a fingerprint, for the TTL and
+across locks that aren't explicit (§ Unlocking, Quick unlock). Its plaintext
+exists only inside the call that recalls it, in a zeroizing buffer. The password arrives from the prompt command or a
 terminal the daemon reads, into a fixed-size `Zeroizing` buffer that never grows,
 and the CLI never holds it.
 
@@ -922,8 +1022,10 @@ who answers an approval.
 | An approval of one thing: an SSH signature (`Allow`, `Deny`), a passkey sign-in with one account (`Allow`, `Use another authenticator`, `Deny`, or no middle line for a page that waits, [`browser.md`](./browser.md) § 7.5) | The device check. Where the Mac can't make one, or `device_check = false`, the `confirm_prompt` of `[ssh_agent]` or `[passkeys]` |
 | A choice: the passkey prompt that lists accounts and locked databases ([`browser.md`](./browser.md) § 7.5) | `passkeys.confirm_prompt` |
 
-`device_check` is the one setting that is macOS's alone: it is `true` unless
-the config turns it off, and a config error on Linux. Three settings have
+`device_check` and a database's `quick_unlock_ttl` are the settings that are
+macOS's alone: `device_check` is `true` unless the config turns it off,
+`quick_unlock_ttl` is off unless a database sets it (§ Unlocking, Quick
+unlock), and each is a config error on Linux. Three settings have
 another default there: `password_prompt` is the built-in `osascript` dialog,
 where Linux has none, `ssh_agent.confirm_prompt` is optional, where Linux
 requires it once a database opts in, and `ssh_agent.socket` is

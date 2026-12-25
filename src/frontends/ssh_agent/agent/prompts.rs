@@ -18,7 +18,8 @@ use super::sign::{Asked, Lacking, Refused};
 use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
-use crate::databases::{Begin, BeginError, UnlockFailure};
+use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Surfaces};
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
@@ -148,38 +149,59 @@ impl Agent {
         request: &Request<'_>,
         requester: &Requester,
     ) -> Result<(), Refused> {
-        let unlocking = match self.databases.begin_unlock(&key.database) {
-            Err(BeginError::UnknownDb) => return Err(Refused::NotServed),
-            Err(BeginError::InProgress) => return Err(Refused::UnlockInProgress),
-            Ok(Begin::AlreadyUnlocked) => return Ok(()),
-            Ok(Begin::Started(unlocking)) => unlocking,
-        };
-        // The display session is read only now that the unlock has its
-        // token: a screen lock either shows here and refuses, or cancels the
-        // token and ends the prompt, so none is raised behind a locker.
-        if !may_prompt_on_screen(requester, &self.display.get()) {
-            return Err(Refused::Locked);
+        let unlocked = password_unlock::retrying(|fingerprint| {
+            let unlocking = match self.databases.begin_unlock(&key.database) {
+                Err(BeginError::UnknownDb) => return Attempt::failed(Refused::NotServed),
+                Err(BeginError::InProgress) => return Attempt::failed(Refused::UnlockInProgress),
+                Ok(Begin::AlreadyUnlocked) => return Attempt::already_unlocked(),
+                Ok(Begin::Started(unlocking)) => unlocking,
+            };
+            // The display session is read only now that the unlock has its
+            // token: a screen lock either shows here and refuses, or cancels
+            // the token and ends the prompt, so none is raised behind a
+            // locker.
+            if !may_prompt_on_screen(requester, &self.display.get()) {
+                return Attempt::failed(Refused::Locked);
+            }
+            let question = message::unlock(
+                key,
+                &request.purpose,
+                request.destination.as_ref(),
+                &request.forwarding_chain,
+            );
+            let reason = message::unlock_reason(
+                key,
+                &request.purpose,
+                request.destination.as_ref(),
+                &request.forwarding_chain,
+            );
+            let claim = unlocking.unlock_token().clone();
+            password_unlock::run(
+                Target {
+                    cache: &self.password_cache,
+                    db: &key.database,
+                    reason: &reason,
+                    unlock_token: &claim,
+                },
+                fingerprint,
+                || {
+                    self.screen_unlock
+                        .secret(&question, Surfaces::screen(), &claim)
+                },
+                |password| {
+                    unlocking.finish(password).map_err(|failure| match failure {
+                        UnlockFailure::Vault(err) => Refused::UnlockFailed(err),
+                        UnlockFailure::LockedMeanwhile => Refused::Locked,
+                    })
+                },
+                |failure| matches!(failure, Refused::UnlockFailed(VaultError::WrongCredentials)),
+            )
+        });
+        match unlocked {
+            Unlock::Finished(result) => result,
+            Unlock::Declined(declined) => Err(Refused::UnlockDeclined(declined)),
+            Unlock::PromptFailed(err) => Err(Refused::PromptFailed(err)),
         }
-        let question = message::unlock(
-            key,
-            &request.purpose,
-            request.destination.as_ref(),
-            &request.forwarding_chain,
-        );
-        let password = self
-            .screen_unlock
-            .secret(&question, Surfaces::screen(), unlocking.unlock_token())
-            .map_err(Refused::PromptFailed)?
-            .answered()
-            .map_err(Refused::UnlockDeclined)?;
-        // An empty answer means "no password": the way to a keyfile-only
-        // database from a prompt that always asks.
-        unlocking
-            .finish(Some(&password).filter(|password| !password.is_empty()))
-            .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => Refused::UnlockFailed(err),
-                UnlockFailure::LockedMeanwhile => Refused::Locked,
-            })
     }
 
     /// Holds `db`'s prompts back, as a prompt the user cancelled or left

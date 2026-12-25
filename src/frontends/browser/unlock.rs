@@ -14,6 +14,7 @@ use crate::authn::Requester;
 use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
+use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
 
 /// How an unlock that asked on screen ended without the database unlocked.
@@ -51,8 +52,9 @@ impl Api {
             "Unlock database {name} to find a login for {site}?"
         ))
         .with("database", name)
-        .with("site", site);
-        self.unlock_on_screen(name, requester, &question, &[])
+        .with("site", site.clone());
+        let reason = format!("unlock \"{name}\" to find a login for {site}");
+        self.unlock_on_screen(name, requester, &question, &reason, &[])
             .map_err(|not_unlocked| match not_unlocked {
                 NotUnlocked::Declined(declined) => {
                     if declined == Declined::TimedOut {
@@ -71,52 +73,71 @@ impl Api {
     /// unlocked. The prompt ends with a lock of `name`, and when any of
     /// `also_ends` is cancelled: the popup's has none, since it outlives the
     /// popup, and a sign-in's ends with its requester.
+    ///
+    /// A fingerprint is offered first where one can be, with `reason` as the
+    /// sheet's text after `"kpa" wants to`.
     pub(super) fn unlock_on_screen(
         &self,
         name: &str,
         requester: &Requester,
         question: &Question,
+        reason: &str,
         also_ends: &[CancelToken],
     ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
-        let unlocking = match self.databases.begin_unlock(name) {
-            Err(BeginError::UnknownDb) => {
-                return Err(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
-            }
-            Err(BeginError::InProgress) => {
-                return Err(NotUnlocked::Failed(Error::UnlockInProgress { db: db() }));
-            }
-            Ok(Begin::AlreadyUnlocked) => return Ok(()),
-            Ok(Begin::Started(unlocking)) => unlocking,
-        };
-
-        self.gate(requester).map_err(NotUnlocked::Failed)?;
-
-        log::debug(format_args!("prompting for {name:?}"));
-        let mut ends = vec![unlocking.unlock_token().clone()];
-        ends.extend_from_slice(also_ends);
-        let password =
-            match self
-                .screen_unlock
-                .secret(question, Surfaces::screen(), &CancelToken::any(&ends))
-            {
-                Ok(outcome) => outcome.answered().map_err(NotUnlocked::Declined)?,
-                Err(_) => {
-                    return Err(NotUnlocked::Failed(Error::UnlockFailed {
+        let unlocked = password_unlock::retrying(|fingerprint| {
+            let unlocking = match self.databases.begin_unlock(name) {
+                Err(BeginError::UnknownDb) => {
+                    return Attempt::failed(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
+                }
+                Err(BeginError::InProgress) => {
+                    return Attempt::failed(NotUnlocked::Failed(Error::UnlockInProgress {
                         db: db(),
-                        detail: Some("the prompt could not be shown".to_string()),
                     }));
                 }
+                Ok(Begin::AlreadyUnlocked) => return Attempt::already_unlocked(),
+                Ok(Begin::Started(unlocking)) => unlocking,
             };
 
-        // An empty answer means "no password", the only way to reach a
-        // keyfile-only database from a prompt that always asks.
-        unlocking
-            .finish(Some(&password).filter(|password| !password.is_empty()))
-            .map_err(|failure| match failure {
-                UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
-                UnlockFailure::LockedMeanwhile => NotUnlocked::Declined(Declined::Interrupted),
-            })
+            if let Err(refused) = self.gate(requester) {
+                return Attempt::failed(NotUnlocked::Failed(refused));
+            }
+
+            log::debug(format_args!("prompting for {name:?}"));
+            let mut ends = vec![unlocking.unlock_token().clone()];
+            ends.extend_from_slice(also_ends);
+            let ends = CancelToken::any(&ends);
+            password_unlock::run(
+                Target {
+                    cache: &self.password_cache,
+                    db: name,
+                    reason,
+                    unlock_token: &ends,
+                },
+                fingerprint,
+                || {
+                    self.screen_unlock
+                        .secret(question, Surfaces::screen(), &ends)
+                },
+                |password| {
+                    unlocking.finish(password).map_err(|failure| match failure {
+                        UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
+                        UnlockFailure::LockedMeanwhile => {
+                            NotUnlocked::Declined(Declined::Interrupted)
+                        }
+                    })
+                },
+                |failure| matches!(failure, NotUnlocked::Failed(Error::WrongCredentials { .. })),
+            )
+        });
+        match unlocked {
+            Unlock::Finished(result) => result,
+            Unlock::Declined(declined) => Err(NotUnlocked::Declined(declined)),
+            Unlock::PromptFailed(_) => Err(NotUnlocked::Failed(Error::UnlockFailed {
+                db: db(),
+                detail: Some("the prompt could not be shown".to_string()),
+            })),
+        }
     }
 }
 
