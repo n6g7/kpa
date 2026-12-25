@@ -9,9 +9,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::Api;
-use super::proto::{IconsReport, IconsRequest, ReadError, WireIcon, WireImage};
+use super::proto::{IconRef, IconsReport, IconsRequest, ReadError, WireIcon, WireImage};
 use crate::databases::Entry;
-use crate::icons::{self, Icon};
+use crate::icons::{self, Budget, Icon};
 
 /// The `icon` `list` gives `entry`.
 pub(super) fn wire_icon(entry: &Entry<'_>) -> Option<WireIcon> {
@@ -21,24 +21,41 @@ pub(super) fn wire_icon(entry: &Entry<'_>) -> Option<WireIcon> {
     }
 }
 
+/// The most base64 icon data one `icons` answer carries. A vault file holds
+/// icons compressed, so what an answer holds is not bounded by the file's
+/// size; this bounds it, and the icons that don't fit are left out and named
+/// in `left_out`.
+pub(super) const BUDGET: usize = 4 * 1024 * 1024;
+
 impl Api {
     /// Each custom icon the entries `list` would give name, once per
-    /// database, in the order the entries come. Like `list` it counts as
+    /// database, in the order the entries come, within [`BUDGET`] in all: an icon that
+    /// doesn't fit is named in `left_out` instead. Like `list` it counts as
     /// activity for each database it reads.
     pub(super) fn icons(&self, request: &IconsRequest) -> Result<IconsReport, ReadError> {
         let mut report = IconsReport::default();
+        let mut budget = Budget::new(BUDGET);
         self.read_covered(request.db.as_deref(), |name, open| {
             let mut seen = HashSet::new();
             for entry in open.entries() {
                 let Some(Icon::Custom(custom)) = icons::of(&entry) else {
                     continue;
                 };
-                if seen.insert(custom.id()) {
+                if !seen.insert(custom.id()) {
+                    continue;
+                }
+                let id = custom.id();
+                if budget.admit((name.to_string(), id), custom.bytes().len().div_ceil(3) * 4) {
                     report.icons.push(WireImage {
                         db: name.to_string(),
-                        id: custom.id(),
+                        id,
                         mime: custom.mime().to_string(),
                         data: BASE64.encode(custom.bytes()),
+                    });
+                } else {
+                    report.left_out.push(IconRef {
+                        db: name.to_string(),
+                        id,
                     });
                 }
             }
@@ -155,6 +172,53 @@ mod tests {
             })
             .collect();
         assert_eq!(named, [all.icons[0].id, all.icons[1].id]);
+    }
+
+    /// A PNG header of `side` by `side` pixels, then `tag` bytes up to 64 KiB.
+    fn big_png(tag: u32) -> Vec<u8> {
+        let mut bytes = png(16);
+        bytes.extend_from_slice(&tag.to_be_bytes());
+        bytes.resize(64 * 1024, 0);
+        bytes
+    }
+
+    #[test]
+    fn icons_stays_within_its_budget_and_names_what_it_left_out() {
+        let fx = fixture();
+        // Far more than the budget holds, of icons that differ only in a tag.
+        let count = BUDGET / (64 * 1024 / 3 * 4) * 2;
+        let entries = (0..count)
+            .map(|i| {
+                TestEntry::new(&format!("e{i}")).custom_icon(big_png(u32::try_from(i).unwrap()))
+            })
+            .collect();
+        fx.databases.install_for_test("personal", entries);
+
+        let report = fx.api.icons(&request(None)).expect("icons");
+
+        let sent: usize = report.icons.iter().map(|image| image.data.len()).sum();
+        assert!(sent <= BUDGET, "{sent}");
+        assert!(!report.icons.is_empty());
+        assert!(!report.left_out.is_empty());
+        assert_eq!(report.icons.len() + report.left_out.len(), count);
+        // `list` names each icon, and each is served or left out, never lost.
+        let mut served: Vec<_> = report
+            .icons
+            .iter()
+            .map(|image| image.id)
+            .chain(report.left_out.iter().map(|icon| icon.id))
+            .collect();
+        let mut named: Vec<_> = listed(&fx, "personal")
+            .into_iter()
+            .flatten()
+            .filter_map(|icon| match icon {
+                WireIcon::Custom(id) => Some(id),
+                WireIcon::Standard(_) => None,
+            })
+            .collect();
+        served.sort();
+        named.sort();
+        assert_eq!(served, named);
     }
 
     #[test]

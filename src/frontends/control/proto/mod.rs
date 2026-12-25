@@ -30,7 +30,7 @@ mod unlock;
 
 pub use copy::{CopyError, CopyOutcome, CopyRequest, TOTP};
 pub use error::ErrorCode;
-pub use icons::{IconsReport, IconsRequest, WireImage};
+pub use icons::{IconRef, IconsReport, IconsRequest, WireImage};
 pub use list::{ListRequest, ListResponse, WireEntry, WireIcon};
 pub use lock::{LockError, LockRequest};
 pub use passkeys::{PasskeysReport, PasskeysRequest, WirePasskey, WireSkippedPasskey};
@@ -293,6 +293,7 @@ mod tests {
                 mime: "image/png".to_string(),
                 data: "iVBORw0KGgo=".to_string(),
             }],
+            left_out: Vec::new(),
         }));
         assert_eq!(
             serde_json::to_value(&icons).expect("icons should serialize"),

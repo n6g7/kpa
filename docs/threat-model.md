@@ -371,7 +371,11 @@ for a channel and G-4 for anything persistent:
      and sent only if it is a PNG, JPEG or GIF by its magic bytes, at most
      64 KiB and 256 by 256 pixels (`src/icons/`): SVG, which is markup, and
      anything else never reaches a client. The checks read headers and bound
-     their own walk, and nothing is decoded. The browser socket's `logins`
+     their own walk, and nothing is decoded. An `icons` answer holds at most
+     4 MiB of base64 in all (a shared icon costs it once per database), so a
+     vault of many distinct 64 KiB icons, which its file stores compressed,
+     can't make the answer many times the file's size; an icon past the
+     budget is named in `left_out` instead. The browser socket's `logins`
      and `search` go through the same decision, and the extension's popup
      draws a custom image only from a `data:` URI of one of those three
      types and a strict base64 text, as an `<img>` and never as markup;
