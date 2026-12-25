@@ -631,6 +631,61 @@ asked). They are different protocols with different refusals.
   locked database held. It reads the core and never locks it
   ([`browser.md`](./browser.md) § 7.6).
 
+## Notifications
+
+Each time kpa uses a secret on someone's behalf, it tells the user with a
+desktop notification, so a use they didn't make gets noticed (threat model
+T-16). Four places use one: an SSH signature (`ssh_agent`), a passkey sign-in
+and a `fill` (`browser`), and a `copy` (`control`, which `kpa copy` and
+`kpa pick` send). Each front end hands the `notify` subsystem a finished
+`Notice` in its own words, beside its log line, once it has let go of the
+database. `notify` decides whether it is shown and posts it, and knows
+nothing of keys, passkeys or entries.
+
+- **What is shown.** `[notifications] kinds` lists the kinds that notify, from
+  `ssh`, `passkey`, `fill` and `copy`: all four by default, `[]` turns them
+  off, and any other name is a config error. A use the user was just asked
+  about, on screen or with Touch ID, doesn't notify under `when = "unasked"`,
+  the default, and does under `when = "always"`. Only a signature and a
+  sign-in are ever asked about; a fill and a copy never are.
+- **What it says.** A headline with no vault fact (`kpa: SSH key used`,
+  `kpa: SSH key used on a forwarded connection`, `kpa: passkey used`,
+  `kpa: login filled`, `kpa: secret copied`), and under it the facts. An
+  SSH signature's are the confirm prompt's own words about what was done
+  (`Signed with key "github" to log in to git@github.com`) and the
+  requesting program's command name. A passkey's are the site and the
+  database, and how it was approved, and never the account. A fill's and a
+  copy's are the field names, the entry's title and the database; a copy's
+  also the requesting program. Every piece from outside is escaped as the
+  prompts' are, and `notify` escapes the text once more, to one line, with a
+  cap. On Linux, if the server advertises `body-markup` (asked at each post), `&`, `<` and `>` are escaped too; a server that doesn't gets plain
+  text, so "AT&T" reads as written.
+- **The locked screen.** While the display session is locked at the moment
+  of use, or kpa can't tell that it isn't, only the headline is posted. When the screen locks (the lock
+  `auto_lock` reacts to, which also locks every database), kpa takes down the
+  notifications it posted that are still shown.
+- **One per use, with a cap.** Every use is posted on its own, up to about six
+  a minute. Past that a use isn't posted, and one warning a minute goes to the
+  log. A worker thread owns the OS side, so a notification server that hangs,
+  or a Mac asking for its permission, delays no request.
+- **Nowhere to post.** With no notification server on the bus, no session bus,
+  no app bundle on a Mac, or the permission refused, kpa keeps serving, warns
+  once in the log, and says no more of it.
+- **Linux.** A `Notify` call to `org.freedesktop.Notifications` on the
+  session bus: app name `kpa`, no actions, the `transient` hint, a ten
+  second timeout, and the `desktop-entry` hint `fr.gnab.kpa`, which is
+  `assets/fr.gnab.kpa.desktop` (`NoDisplay=true`). The Nix package installs
+  that file and kpa's padlock icon (`assets/icon/colour/locked.svg`, as the
+  icon `fr.gnab.kpa`), and the home-manager module links both into the user's
+  data directory, so GNOME and KDE list kpa among the apps whose
+  notifications can be set. A withdrawal is a `CloseNotification`.
+- **macOS.** `UNUserNotificationCenter`, posting as kpa itself. It works only
+  for a process in an app bundle with a bundle identifier, and raises for a
+  bare binary, so kpa checks the main bundle's identifier first and without
+  one posts nothing. The permission (alerts) is asked for at the first post,
+  not at start, and belongs to the bundle identifier. A withdrawal is
+  `removeAllDeliveredNotifications` (the center keeps one until dismissed, and the remembered identifiers are only the latest, so every one of kpa's goes).
+
 ## Protocol
 
 kpa's own socket speaks line-delimited JSON, **exactly one request and one
@@ -867,6 +922,10 @@ process's task port, where on Linux it is the dumpable flag:
 
 macOS encrypts swap, and kpa locks no memory, as on Linux (threat model G-4.5).
 
+**What a notification may contain** is nothing from a vault that the log line
+of the same use lacks, but an SSH key's name as the confirm prompt shows it
+and the requester's command name (threat model G-4.8).
+
 **What a log line may contain.** The operation, the database name, the error
 kind, and for a copy or a fill the field names and the entry's title (so the
 log says which secret left; never the site a fill was for, whose host is in the
@@ -966,6 +1025,10 @@ keyfile = "~/.keys/personal.key"   # optional
 [[database]]
 name = "work"
 path = "~/vault/work.kdbx"
+
+[notifications]
+kinds = ["ssh", "passkey", "fill", "copy"]   # the default; [] turns them off
+when  = "unasked"                            # or "always"
 ```
 
 `password_prompt` runs exactly as configured; what the unlock is about reaches

@@ -187,6 +187,20 @@ pub(super) fn approval(
     Approval::new(pieces.question(message), reason)
 }
 
+/// What a notification says of a signature that was made: "Signed with key
+/// "github" on build-box to log in to git@github.com", made from the same
+/// pieces and with the same escaping and budgets as the confirm prompt's
+/// question.
+pub(super) fn used(
+    served: &ServedKey,
+    purpose: &Purpose,
+    destination: Option<&NamedHost>,
+    forwarding: &[NamedHost],
+) -> String {
+    let pieces = Pieces::new(served, purpose, destination, forwarding);
+    phrase(&format!("Signed with {}", key(&pieces)), &pieces)
+}
+
 /// The unlock prompt's question, about unlocking, which says what for:
 /// "Unlock database personal to use key "github" to log in as git?". It
 /// doesn't ask to approve the key; the confirm prompt does.

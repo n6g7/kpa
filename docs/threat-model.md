@@ -31,6 +31,12 @@ files decrypted in memory. It has five front ends:
 | Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
 | Lock triggers | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock notification and session state, a switch to another user and the power messages; an idle timer per database; and a vault file that changed on disk |
 
+kpa also tells the user of each secret it uses on someone's behalf, with a
+desktop notification (`docs/design.md` § Notifications): on the session bus's
+notification server on Linux, and through the user notification center on a
+Mac. It is on for every kind of use unless the config turns it off, and it is
+not a front end: nothing reaches kpa through it.
+
 The CLI's subcommands send a request and print the answer. `kpa pick` is
 the one that also runs a program: it hands the index to the user's `fzf`,
 found on `PATH`, through a pipe, and sends a `copy` for the entry and field
@@ -100,7 +106,7 @@ graph LR
     hosts["known_hosts"] -->|"host names"| serve
     serve <-->|"TB-5 message and data in,<br/>answer out"| prompt["prompt programs"]
     serve -->|"TB-4 data-control, or the pasteboard"| clip["clipboard"]
-    serve <-->|"TB-6 D-Bus, or the OS's notifications"| bus["tray host, logind,<br/>service manager"]
+    serve <-->|"TB-6 D-Bus, or the OS's notifications"| bus["tray host, logind,<br/>service manager,<br/>notification server"]
     serve -.->|"TB-7 must not cross"| disk["disk: swap, cores, logs"]
     serve -->|"public keys only"| cache["key cache"]
     serve -->|"two hashes of each passkey"| pcache["passkey cache"]
@@ -165,7 +171,7 @@ Prompts, listings and the log name them.
 | TB-3 | Decrypted entry content flowing out: to control clients and what they print, from `kpa pick` to `fzf`, to agent clients as identity comments, to the browser extension's popup as the title and username of a login, into prompt messages and their data, into the log | Entry content (ACT-4) |
 | TB-4 | The clipboard: on Linux Wayland's data-control, visible to every client of the compositor; on a Mac the general pasteboard, which every program of the session reads and which the pasteboard server answers a paste from without asking kpa | Readers (ACT-5) |
 | TB-5 | The prompt subprocesses: each is handed a message and the data behind it, in its environment; the unlock prompt's stdout carries the password, the confirm prompt's an `Allow` or a `Deny`, and a passkey approval prompt's the line chosen of those kpa wrote | The user's view of a prompt: anything that can draw on screen (ACT-6) can imitate it (NG-8). The programs themselves are trusted (ASM-3). On a Mac an approval can be the system's own Touch ID sheet instead, which runs no program and returns no string (ASM-11) |
-| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1). On a Mac there is no bus: the lock and session notifications are distributed notifications, which any process of the user can post (T-10) |
+| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor, the notification server that shows a notification and takes it down), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1). On a Mac there is no bus: the lock and session notifications are distributed notifications, which any process of the user can post (T-10). A notification on a Mac goes to the user notification center, as kpa itself, and the server or center is trusted with A-3 (ASM-13, T-31) |
 | TB-7 | Process memory → anything persistent: files, logs (including kpa's own operation log, which a supervisor may persist), stderr, swap, core dumps, child argv/env | Everything persistent (ACT-5, ACT-7) |
 | TB-8 | The agent socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. Same-uid clients reach it directly; remote hosts reach it through a forwarding channel the user opened | Request bytes, session-bind contents (a host key or host certificate, a session identifier, a signature), and the data to be signed (ACT-5, ACT-6, ACT-10, ACT-11; inside a session-bind, ACT-12) |
 | TB-9 | The browser socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. The native messaging host a browser starts reaches it, and so does any other process of the user. A `fill` answer on it carries a secret out, and a `passkey_sign_in` answer a signature | Request bytes (ACT-1 and ACT-6 must not reach it; any process of the user can: NG-1, T-18); for the host, whoever answers at the path (ACT-1 must not) |
@@ -293,6 +299,15 @@ kpa (see §9).
   and a process cannot open it by any other means. kpa trusts it as it trusts
   ASM-11. It needs no entitlement and no keychain item.
 
+- **ASM-13** — The notification server is the user's. On Linux it is whatever
+  owns `org.freedesktop.Notifications` on the session bus, and on a Mac the
+  user notification center. kpa hands it A-3 (§ 6, G-4.8) unless the config
+  turns the kinds off, as it trusts the compositor with the clipboard (ASM-4):
+  it, its history and what it shows on a lock screen see every notification.
+  A same-uid process that owns the name first, which the bus allows to anyone
+  of the user's (ACT-6, NG-1), reads them. On the default setting this trust
+  is given without the user having asked for it.
+
 Not assumed: the sandbox of the systemd unit the home-manager module
 installs (no network address families, no new privileges, a read-only
 system, no core file). No goal rests on it: every claim is about
@@ -314,7 +329,7 @@ for a channel and G-4 for anything persistent:
 | A-1 | The daemon and nothing else, for one unlock: the password from the user's own typing, the keyfile from its configured path. For a database that sets `quick_unlock_ttl`, the password also stays in the daemon's memory for the TTL, sealed to a Secure Enclave key (G-18) |
 | A-2 field values other than a TOTP seed, and TOTP codes | The clipboard offer, after a `copy` naming that entry and field. A username, a password or a current TOTP code also reaches the browser extension, in the answer to a `fill` naming that entry and field (G-3.7), and from it the fields of the page the user picked it on (G-16.3). A passkey's credential id and user handle also reach the extension, in the assertion of a sign-in (G-3.8), and from it the page that asked (G-16.5) |
 | A-2 TOTP seeds, attachments, SSH private keys, passkey private keys, old versions of entries | Nothing outside the process |
-| A-3 | The answers to `list`, `icons`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says |
+| A-3 | The answers to `list`, `icons`, `ssh_keys`, `passkeys`, `ssh_pending` and `ssh_grants`, and what the CLI prints of them (`passkeys` answers titles, site ids and account names); the answers to `logins` and `search`, and what the extension's popup shows of them; the lists `kpa pick` pipes to its `fzf`s, and the line it prints of the entry it copied from; an SSH key's name, in identity comments and in a prompt's message and data; a passkey's site id and account name, in a prompt's message and data, a sign-in's site id even if it is protected (A-3); a copied or filled entry's title, in the log, and the site id of a passkey sign-in, as G-4.1 says; in a notification, what G-4.8 says |
 | A-6 | Signatures on the agent socket, under G-13 and G-14, and passkey assertions on the browser socket, under G-17 |
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
@@ -348,7 +363,7 @@ for a channel and G-4 for anything persistent:
      socket, or on the browser socket except a `fill`'s (clause 7) and a
      passkey sign-in's (clause 8), and never in stdout, stderr, a log, an
      error string, an identity comment, a prompt's message or data, the
-     tray, a child's argv or environment — only in the clipboard offer,
+     tray, a notification, a child's argv or environment — only in the clipboard offer,
      after a `copy` naming that exact field, in the answer to a `fill`
      (clause 7), and, for a passkey's credential id and user handle, in the
      assertion of a sign-in (clause 8).
@@ -514,6 +529,16 @@ for a channel and G-4 for anything persistent:
      survives a restart of the daemon or a reboot, and nothing seeds it at
      a start: the first unlock of a database after a start asks for the
      password.
+  8. A notification carries no vault fact that the log line of the same use
+     lacks, but the key's name as the confirm prompt shows it, and the
+     requester's command name: an SSH signature's key, what it was for and
+     the hosts it went to (the prompt's words), a passkey's site id and
+     database and never the account, a fill's or a copy's field names, the
+     entry's title and the database. Every piece is escaped to one line, and
+     on Linux, for a server that reads markup, for markup too. While the display session is
+     locked, or kpa can't tell that it isn't, a notification is its headline alone: no key, host, title or
+     site. When the screen locks, kpa takes down every notification it posted
+     that is still shown. A notification is never A-1 or A-2.
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
@@ -659,6 +684,9 @@ for a channel and G-4 for anything persistent:
   agent socket. The native messaging host is bounded the same way: a frame over
   the socket's cap, a frame cut short, no daemon to ask and an answer over what
   a browser takes end in an answer or a clean exit, never a crash or a hang.
+  A flood of uses posts at most six notifications a minute, with one warning
+  a minute in the log for the rest, and a notification server that hangs or
+  an absent one delays no request: posting runs on a thread of its own.
 - **G-12 No prompt where nobody can see it.**
   1. A request from outside the desktop, or one that arrives while the
      screen is known to be locked, never raises a prompt on screen.
@@ -990,7 +1018,7 @@ wasn't asked for, a `logins` or `search` answer with a protected title or
 username, a `passkeys` answer with a credential id, a user handle or a key),
 identity comment, error message,
 `Debug`/`Display` output, panic message, log line, prompt message or
-data, tray tooltip, line `kpa pick` hands `fzf`, or a child process's
+data, tray tooltip, notification, line `kpa pick` hands `fzf`, or a child process's
 argv/env; the prompt's stdout, stderr, or exit status reaching a response,
 an error string, or kpa's own stdout/stderr/log; the master password
 echoed to the terminal it is typed on, or reaching a client in any form; a
@@ -1217,7 +1245,7 @@ field of its own and cannot stand in for the real field or intercept a
 `copy` meant for it; `totp` is reserved for the code, `Title`, `otp` and
 the `TimeOtp-Secret*` seeds are never offered. A
 title that names an SSH key is escaped the same way wherever it is shown
-(an identity comment, a prompt's message and data, a listing), with tab
+(an identity comment, a prompt's message and data, a notification, a listing), with tab
 and newline escaped too and a length cap of its own (T-25). An attachment
 is entry content too: one that starts like an OpenSSH private key is
 parsed, by `ssh-key`, when a database that serves SSH keys unlocks and on
@@ -1241,7 +1269,10 @@ prompt are distinct, so none can equal `Deny`, and the answer is matched
 against the lines kpa wrote, never parsed. Each passkey's key is parsed when its
 database unlocks, and a crafted one is skipped (G-9). In scope:
 terminal escape or control sequences reaching the CLI's terminal output,
-an identity comment or a prompt unescaped; a field breaking framing; a
+an identity comment, a prompt or a notification unescaped, or a title or key
+name reaching a notification as markup (`<a href=…>` shown as a link: kpa
+escapes `&`, `<` and `>` where the server advertises `body-markup`, and sends
+plain text to one that doesn't); a field breaking framing; a
 title or UUID collision across databases that makes a `copy` resolve to a
 different entry than the one listed; a field's key reaching another
 field's `copy` target, or a name `list` shows copying another field; entry
@@ -1310,13 +1341,23 @@ prompt (only while a display session exists and isn't known to be locked,
 G-12). It reads no entry content. On a Mac the tray is in the daemon's own
 process, with no bus to reach it by.
 
-**T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-6 → —  
-Unaddressed: a `copy`, a `fill`, or a signature that an earlier approval
-covers or that a passkey's `confirm` doesn't ask for, produces no user-visible
-notification, so an unexpected one goes unnoticed. The operation log records
-each after the fact, and `kpa ssh grants` says how often each approval was used
-and when last: trails, not notifications. Not a goal; read notifications are in
-`TODO.md`. Findings here are hardening.
+**T-16 · No trace of reads** (R) — ACT-10 · TB-1, TB-6, TB-8, TB-9 · A-2, A-6 → G-4.8  
+Response: each use of a secret on someone's behalf (an SSH signature, a
+passkey sign-in, a `fill`, a `copy`) posts a desktop notification, on by
+default for all four kinds, so a read the user didn't make is noticed.
+A use the user was just asked about, on screen or with Touch ID, doesn't
+notify unless `[notifications] when = "always"`: they have noticed it. The
+operation log records each after the fact too, and `kpa ssh grants` says how
+often each approval was used and when last. Residual: a kind the user turned
+off; a use they were asked about, under `when = "unasked"`; a paste of what
+`copy` put on the clipboard, which neither the compositor nor the pasteboard
+reports to kpa (T-6); a notification the server doesn't show, drops or shows
+on a lock screen; and a notification that goes unread, which ACT-10 can't
+prevent and can use: the cap of six a minute (T-31) means a burst of uses past
+it posts nothing. Without a notification server, a bundle on a Mac or a
+permission, kpa posts nothing, logs one warning and keeps serving. In scope: a
+use of the four kinds that posts nothing though its kind is on and the
+cap isn't reached, a notification that names more than G-4.8 allows.
 
 **T-17 · Substituted or rolled-back file** (S, T) — ACT-3 · TB-2 · A-2, A-3, A-6 → —  
 Unaddressed: whoever can write the path can replace it, while it is
@@ -1347,8 +1388,8 @@ and ask for a passkey sign-in for any origin it claims, which gets what the site
 `confirm` allows: a prompt the user sees by default, and a silent
 signature for a `"never"` passkey and for a `"once"` one already approved
 (T-29); per-caller authorization is ruled
-out for the reasons in NG-1, and kpa doesn't notify the user of a read
-(T-16). It can also sign with any key already approved and any passkey whose
+out for the reasons in NG-1, and a read is a notification only for what T-16
+says. It can also sign with any key already approved and any passkey whose
 site's `confirm` asks for nothing, and get its
 own local requests approved: on screen its request looks like the user's
 own, and from outside the desktop it can send `ssh_approve` itself. That
@@ -1861,6 +1902,27 @@ a recall that doesn't ask for a fingerprint; a sealed password a lock raced
 into being; and the TTL moving with a recall. Same-uid code that asks for
 unlocks repeatedly is T-23's and NG-1's: one unlock per database, one sheet at
 a time, the prompt timeout and the cooldown bound it.
+
+**T-31 · The notification channel is flooded or read** (D, I) — ACT-6, ACT-10 · TB-6 · A-3 → G-4.8, G-11  
+Response: at most six notifications a minute, whatever the uses are; a
+notification is plain text, escaped to one line and for markup, with no
+action and no image, so it can't carry a link or a button; posting runs on a
+thread of its own, so a server that hangs delays no request, and a queue of
+sixteen posts bounds what waits for one; on a locked screen only the headline
+is posted, and a screen lock takes down what is shown. Residual: a same-uid
+process that owns `org.freedesktop.Notifications` before the real server
+reads every notification (ASM-13, NG-1), as it can watch the clipboard
+(T-6); a notification posted just before a lock shows its detail until the
+take-down reaches the server; what a server keeps in its history is its own,
+though kpa marks each notification `transient` so servers that honour it keep
+none. On a Mac the notification center keeps a delivered notification until
+the user dismisses it or kpa takes it down at a screen lock, which removes every
+notification of kpa's, those of an earlier run too. A take-down waits behind a
+post that the server or center is slow to answer, so a notification shows
+until that post returns. In scope: a
+notification that reaches the screen past the cap, one that posts the detail
+on a locked screen, one that survives the lock that should have taken it
+down, a request that waits for a notification to be posted.
 
 ## 8. Non-goals
 

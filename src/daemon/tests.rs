@@ -48,6 +48,7 @@ fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandl
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
         clipboard: Some(Box::new(backend)),
+        notifier: Arc::new(Notifier::off()),
         unlock: Arc::new(unlock_prompt),
     };
     (backends, offers)

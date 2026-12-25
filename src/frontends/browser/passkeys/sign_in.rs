@@ -29,6 +29,8 @@ use crate::frontends::browser::Api;
 use crate::frontends::browser::proto::{Error, SignInRequest, SignedIn};
 use crate::frontends::browser::unlock::NotUnlocked;
 use crate::log;
+use crate::notify::{Approval, Kind, Notice};
+use crate::output::{quoted, shown_host};
 use crate::passkeys::Assertion;
 use crate::prompt::Declined;
 
@@ -188,6 +190,9 @@ impl Api {
             };
         let outcome = self.signed(&approved, ClientData::new(challenge, origin));
         log_signed(site, &approved, &outcome);
+        if outcome.is_ok() {
+            self.notifier.notice(signed_notice(site, &approved));
+        }
         outcome.map_err(Error::from)
     }
 
@@ -452,6 +457,31 @@ fn log_signed(site: &str, approved: &Approved, outcome: &Result<SignedIn, NotSig
         Err(not_signed) => log_not_signed(site, db, not_signed),
     }
 }
+
+/// The notification for a sign-in to `site` with the passkey `approved` names.
+/// Never the account, the entry's title or the credential id: the notification
+/// says what the log does, the site and the database.
+fn signed_notice(site: &str, approved: &Approved) -> Notice {
+    Notice {
+        kind: Kind::Passkey,
+        headline: "kpa: passkey used".to_string(),
+        detail: format!(
+            "Signed in to {} with a passkey in \"{}\", {}",
+            shown_host(site, MAX_NOTIFIED_SITE_LEN),
+            quoted(&approved.candidate.db, MAX_NOTIFIED_DATABASE_LEN),
+            approved.words()
+        ),
+        approval: if approved.on_screen {
+            Approval::Asked
+        } else {
+            Approval::NotAsked
+        },
+    }
+}
+
+/// The longest site and database name the notification shows.
+const MAX_NOTIFIED_SITE_LEN: usize = 64;
+const MAX_NOTIFIED_DATABASE_LEN: usize = 48;
 
 /// `databases` as the log names them: each quoted, comma-separated.
 fn named(databases: &[String]) -> String {
@@ -3229,5 +3259,42 @@ mod tests {
             .passkey_sign_in(&waiting(), &requester_in(true), || left);
 
         assert_eq!(outcome.err(), Some(Error::Refused));
+    }
+
+    #[test]
+    fn a_sign_in_nobody_was_asked_about_notifies_without_the_account() {
+        let fx = confirming(Confirm::Never, vec![github("alice-the-account", "the-id")]);
+
+        sign_in(&fx, &request()).expect("signed");
+
+        let notified = fx.notified();
+        assert_eq!(notified.len(), 1);
+        assert_eq!(notified[0].headline, "kpa: passkey used");
+        assert_eq!(
+            notified[0].detail,
+            "Signed in to github.com with a passkey in \"personal\", not asked (confirm = \"never\")"
+        );
+        assert!(!format!("{notified:?}").contains("alice"));
+    }
+
+    #[test]
+    fn a_sign_in_the_user_approved_on_screen_does_not_notify() {
+        let fx = confirming(Confirm::Always, vec![github("alice", "id")]);
+        fx.passkey_prompts.push(picked(0));
+
+        sign_in(&fx, &request()).expect("signed");
+
+        assert!(fx.notified().is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_that_is_refused_does_not_notify() {
+        let fx = confirming(Confirm::Always, vec![github("alice", "id")]);
+        fx.passkey_prompts
+            .push(Step::new(PromptOutcome::Answer(99)));
+
+        assert!(sign_in(&fx, &request()).is_err());
+
+        assert!(fx.notified().is_empty());
     }
 }

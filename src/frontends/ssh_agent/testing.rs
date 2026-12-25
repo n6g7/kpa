@@ -24,6 +24,7 @@ use crate::authn::{Origin, Requester};
 use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
@@ -178,6 +179,8 @@ pub(super) struct Options {
     pub(super) cache: bool,
     /// The sealed passwords a fingerprint unlocks with; none by default.
     pub(super) password_cache: Option<Arc<PasswordCache>>,
+    /// What the notifier is set to.
+    pub(super) notifications: Settings,
 }
 
 impl Default for Options {
@@ -187,6 +190,7 @@ impl Default for Options {
             known_hosts: Vec::new(),
             cache: true,
             password_cache: None,
+            notifications: Settings::default(),
         }
     }
 }
@@ -199,6 +203,9 @@ pub(super) struct Fixture {
     pub(super) state: Arc<SshState>,
     pub(super) approvals: Arc<Approvals>,
     pub(super) agent: Arc<Agent>,
+    /// The notifications the agent asked for.
+    pub(super) notifier: Arc<Notifier>,
+    pub(super) shown: ShownHandle,
     /// The script the unlock prompt follows.
     pub(super) unlocks: Scripted<Zeroizing<String>>,
     /// The script the confirm prompts follow.
@@ -208,6 +215,13 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
+    /// What the notifier has posted so far, once it has posted everything
+    /// the agent handed it.
+    pub(super) fn notified(&self) -> Vec<Shown> {
+        self.notifier.settle();
+        self.shown.lock().unwrap().clone()
+    }
+
     /// Every database in `configs`, locked.
     pub(super) fn new(configs: Vec<DatabaseConfig>, options: Options) -> Fixture {
         let cache_dir = options.cache.then(|| tempfile::tempdir().expect("tempdir"));
@@ -228,6 +242,12 @@ impl Fixture {
         let queue = Arc::new(PromptQueue::new());
         let unlocks = Scripted::new();
         let confirms = Scripted::new();
+        let (notifications, shown) = Recorder::new();
+        let notifier = Arc::new(Notifier::new(
+            options.notifications.clone(),
+            Box::new(notifications),
+            display.clone(),
+        ));
         let agent = Agent::new(
             Arc::clone(&databases),
             Arc::clone(&state),
@@ -247,12 +267,15 @@ impl Fixture {
                 Duration::from_secs(60),
             ),
             options.known_hosts,
+            Arc::clone(&notifier),
         );
         Fixture {
             databases,
             state,
             approvals,
             agent: Arc::new(agent),
+            notifier,
+            shown,
             unlocks,
             confirms,
             display: Arc::new(writer),

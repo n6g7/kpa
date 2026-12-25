@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::databases::Databases;
 use crate::databases::testing::LockCauses;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::notify::{Notifier, Recorder, Shown, ShownHandle};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
@@ -34,9 +35,21 @@ pub(super) struct Fixture {
     /// What the clipboard backend was handed, and each offer it started.
     pub offered: Arc<Mutex<Vec<String>>>,
     pub offers: OfferHandles,
+    /// The notifications the front end asked for.
+    pub notifier: Arc<Notifier>,
+    pub shown: ShownHandle,
     /// The directory the cache of hashes is under, which the databases that
     /// serve passkeys write at each unlock.
     _cache_dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    /// What the notifier has posted so far, once it has posted everything
+    /// the front end handed it.
+    pub(super) fn notified(&self) -> Vec<Shown> {
+        self.notifier.settle();
+        self.shown.lock().unwrap().clone()
+    }
 }
 
 /// `names` configured, all locked, behind an active, unlocked display
@@ -65,6 +78,12 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         id: SESSION.into(),
         active: true,
     });
+    let (notifications, shown) = Recorder::new();
+    let notifier = Arc::new(Notifier::new(
+        config.notifications.clone(),
+        Box::new(notifications),
+        handle.clone(),
+    ));
     let copies = Arc::new(CopyState::new(Some(Box::new(backend))));
     let approvals = Arc::new(Approvals::new());
     let cache_dir = tempfile::tempdir().expect("temp dir");
@@ -92,6 +111,7 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         )),
         Arc::clone(&password_cache),
         passkey_cache,
+        Arc::clone(&notifier),
         &config,
     ));
     Fixture {
@@ -103,6 +123,8 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         causes,
         offered,
         offers,
+        notifier,
+        shown,
         _cache_dir: cache_dir,
     }
 }

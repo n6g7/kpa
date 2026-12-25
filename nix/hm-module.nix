@@ -272,6 +272,15 @@ in
 
       xdg.configFile."kpa/config.toml".source = settingsFormat.generate "kpa-config.toml" cfg.settings;
 
+      # kpa's desktop entry and icon, where the desktop looks for them: the
+      # notifications it posts name the entry (`desktop-entry`), which
+      # GNOME and KDE list for per-app settings. The entry is hidden from
+      # launchers.
+      xdg.dataFile = lib.optionalAttrs (!isDarwin) {
+        "applications/fr.gnab.kpa.desktop".source = "${cfg.package}/share/applications/fr.gnab.kpa.desktop";
+        "icons/hicolor/scalable/apps/fr.gnab.kpa.svg".source = "${cfg.package}/share/icons/hicolor/scalable/apps/fr.gnab.kpa.svg";
+      };
+
     })
 
     # The service manager, one per OS: a systemd user unit on Linux, a

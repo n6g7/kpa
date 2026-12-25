@@ -37,6 +37,7 @@ use crate::databases::{Databases, Observer};
 use crate::display_session::{DisplaySession, DisplayWriter};
 use crate::lock_cause::LockCause;
 use crate::log;
+use crate::notify::Notifier;
 
 /// What `auto_lock` reacts to, on one channel with one reader. The OS side
 /// sends all but [`Event::Unlocked`], which [`SleepHold`] sends.
@@ -63,9 +64,10 @@ pub enum Event {
 
 /// Returns the observer that reports what is unlocked, to register after the
 /// observers that hold secrets, and the loop that reacts to everything. The
-/// loop watches nothing of the OS until `AutoLock::watching` (the OS file's) says where; the
+/// loop takes down `notifier`'s notifications each time it locks every
+/// database, and watches nothing of the OS until `AutoLock::watching` (the OS file's) says where; the
 /// idle timer runs without it.
-pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
+pub fn start(display: DisplayWriter, notifier: Arc<Notifier>) -> (SleepHold, AutoLock) {
     let (events, incoming) = mpsc::channel();
     (
         SleepHold {
@@ -78,6 +80,7 @@ pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
             display,
             hold: None,
             sleep: SleepState::default(),
+            notifier,
         },
     )
 }
@@ -105,6 +108,9 @@ pub struct AutoLock {
     /// hold the delay of a sleep and to let one go ahead.
     hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
     sleep: SleepState,
+    /// Takes down what kpa has notified, wherever the loop locks every
+    /// database.
+    notifier: Arc<Notifier>,
 }
 
 impl AutoLock {
@@ -119,7 +125,7 @@ impl AutoLock {
         for event in self.incoming {
             let held = self.sleep.hold_after(&event);
             let was_sleep = event == Event::Sleeping;
-            react(&databases, &self.display, event);
+            react(&databases, &self.display, &self.notifier, event);
             if let Some(hold) = &self.hold {
                 hold(AfterEvent {
                     hold_sleep: held,
@@ -209,7 +215,7 @@ fn lock_cause(event: &Event) -> Option<LockCause> {
 /// forgets it, since its state is unknown until the watch is back. Every lock
 /// is for the cause [`lock_cause`] gives, so that a user switch discards a
 /// quick unlock's password at once, as a screen lock doesn't.
-fn react(databases: &Databases, display: &DisplayWriter, event: Event) {
+fn react(databases: &Databases, display: &DisplayWriter, notifier: &Notifier, event: Event) {
     match &event {
         Event::DisplayChanged(session) => display.set(session.clone()),
         Event::WatchLost => display.set(DisplaySession::None),
@@ -218,7 +224,7 @@ fn react(databases: &Databases, display: &DisplayWriter, event: Event) {
     let Some(cause) = lock_cause(&event) else {
         return;
     };
-    databases.lock_all(cause);
+    lock_everything(databases, notifier, cause);
     match cause {
         LockCause::ScreenLock => log::info(format_args!("locked all databases (screen lock)")),
         LockCause::UserSwitch => log::info(format_args!("locked all databases (user switch)")),
@@ -228,6 +234,14 @@ fn react(databases: &Databases, display: &DisplayWriter, event: Event) {
         )),
         LockCause::UserRequest | LockCause::Idle | LockCause::FileChanged => {}
     }
+}
+
+/// Locks every database, and takes down what kpa has notified: a lock of the
+/// screen, a suspend and a lost watch all end here, so none leaves a
+/// notification on a screen nobody may read.
+fn lock_everything(databases: &Databases, notifier: &Notifier, cause: LockCause) {
+    notifier.withdraw_shown();
+    databases.lock_all(cause);
 }
 
 /// Checks the idle timer on a fixed tick for as long as the daemon runs.
@@ -292,8 +306,40 @@ mod tests {
         let databases = databases(HOUR);
         unlocked(&databases);
         let (writer, display) = channel();
-        react(&databases, &writer, event);
+        react(&databases, &writer, &Notifier::off(), event);
         (databases, display)
+    }
+
+    /// Wherever the loop locks everything, what kpa notified is taken down
+    /// with it, and a screen that unlocks leaves it alone.
+    #[test]
+    fn every_lock_of_everything_takes_down_what_was_notified() {
+        use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+        for (event, withdrawn) in [
+            (Event::LockRequested, true),
+            (Event::DisplayChanged(session(true)), true),
+            (Event::Sleeping, true),
+            (Event::WatchLost, true),
+            (Event::DisplayChanged(session(false)), false),
+            (Event::Resumed, false),
+        ] {
+            let databases = databases(HOUR);
+            let (writer, display) = channel();
+            let (recorder, shown) = Recorder::new();
+            let notifier = Notifier::new(Settings::default(), Box::new(recorder), display);
+            notifier.notice(Notice {
+                kind: Kind::Copy,
+                headline: "kpa: secret copied".to_string(),
+                detail: String::new(),
+                approval: Approval::NotAsked,
+            });
+            notifier.settle();
+
+            react(&databases, &writer, &notifier, event.clone());
+            notifier.settle();
+
+            assert_eq!(shown.lock().unwrap()[0].withdrawn, withdrawn, "{event:?}");
+        }
     }
 
     #[test]
@@ -322,7 +368,7 @@ mod tests {
         unlocked(&databases);
         let (writer, display) = channel();
         writer.set(session(false));
-        react(&databases, &writer, Event::LockRequested);
+        react(&databases, &writer, &Notifier::off(), Event::LockRequested);
         assert_eq!(display.get(), session(false));
     }
 
@@ -331,7 +377,7 @@ mod tests {
         let databases = databases(HOUR);
         let (writer, display) = channel();
         writer.set(session(false));
-        react(&databases, &writer, Event::WatchLost);
+        react(&databases, &writer, &Notifier::off(), Event::WatchLost);
         assert_eq!(display.get(), DisplaySession::None);
     }
 
@@ -357,7 +403,12 @@ mod tests {
         let mut databases = databases(HOUR);
         databases.observe(seen.clone());
         unlocked(&databases);
-        react(&databases, &writer, Event::DisplayChanged(session(true)));
+        react(
+            &databases,
+            &writer,
+            &Notifier::off(),
+            Event::DisplayChanged(session(true)),
+        );
         assert_eq!(*seen.seen.lock().unwrap(), [session(true), session(true)]);
     }
 
@@ -487,7 +538,7 @@ mod tests {
         unlocked(&databases);
         let (writer, _) = channel();
         assert_eq!(answers(&told), [true, true]);
-        react(&databases, &writer, Event::Sleeping);
+        react(&databases, &writer, &Notifier::off(), Event::Sleeping);
         assert!(!databases.any_unlocked());
         // Nothing released it while something was still unlocked: every
         // answer it got after the lock says nothing is unlocked.

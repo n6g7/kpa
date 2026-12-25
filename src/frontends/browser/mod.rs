@@ -39,6 +39,7 @@ use crate::authz;
 use crate::databases::{Databases, Entry};
 use crate::display_session::DisplayHandle;
 use crate::log;
+use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::prompt::{MenuAsker, SecretAsker};
@@ -66,9 +67,14 @@ pub struct Api {
     /// The passkeys the user approved under `confirm = "once"`, which `daemon`
     /// registers to hear of every lock.
     passkey_approvals: Arc<PasskeyApprovals>,
+    /// Tells the user of a fill and of a passkey sign-in.
+    notifier: Arc<Notifier>,
 }
 
 impl Api {
+    // What the daemon shares with this front end, one argument for each: a
+    // struct of them would only name the list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
@@ -77,6 +83,7 @@ impl Api {
         passkey_prompt: Arc<MenuAsker>,
         passkey_cache: Arc<HashCache>,
         passkey_approvals: Arc<PasskeyApprovals>,
+        notifier: Arc<Notifier>,
     ) -> Api {
         Api {
             databases,
@@ -86,6 +93,7 @@ impl Api {
             passkey_prompt,
             passkey_cache,
             passkey_approvals,
+            notifier,
         }
     }
 

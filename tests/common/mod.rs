@@ -326,7 +326,10 @@ impl InProcessDaemon {
     #[cfg(target_os = "linux")]
     pub fn on_bus(config: kpa::config::Config, address: &str) -> InProcessDaemon {
         let (writer, display) = kpa::display_session::channel();
-        let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(writer);
+        let (sleep_hold, auto_lock) = kpa::frontends::auto_lock::start(
+            writer,
+            std::sync::Arc::new(kpa::notify::Notifier::off()),
+        );
         let auto_lock = auto_lock.watching(kpa::frontends::auto_lock::Source::at(address));
         InProcessDaemon::build(
             config,
@@ -355,7 +358,9 @@ impl InProcessDaemon {
         let known_hosts = dir.path().join("known_hosts");
         config.ssh_agent.known_hosts = vec![known_hosts.clone()];
         let idle_timeout = config.idle_timeout;
-        let backends = kpa::daemon::Backends::real(&config);
+        // A test never posts a real notification.
+        let backends =
+            kpa::daemon::Backends::real(&config, std::sync::Arc::new(kpa::notify::Notifier::off()));
         // No tray is run: there is no session bus to show one on.
         let daemon = kpa::daemon::build(config, paths.clone(), backends, display, sleep_hold);
         let daemon = Arc::new(daemon);

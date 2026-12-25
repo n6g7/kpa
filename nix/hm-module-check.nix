@@ -200,6 +200,12 @@ let
   };
   withoutKpa = evaluate { browsers = [ "firefox" ]; };
 
+  # What the module links for the desktop on Linux: kpa's entry and icon.
+  desktop = [
+    "applications/fr.gnab.kpa.desktop"
+    "icons/hicolor/scalable/apps/fr.gnab.kpa.svg"
+  ];
+
   expect =
     what: got: expected:
     lib.assertMsg (got == expected) "${what}: got ${builtins.toJSON got}, expected ${builtins.toJSON expected}";
@@ -210,8 +216,17 @@ assert expect "firefox and chromium" (linked both) {
     "chromium/NativeMessagingHosts/kpa.json"
     "kpa/config.toml"
   ];
-  data = [ "kpa/browser-extension" ];
+  data = desktop ++ [ "kpa/browser-extension" ];
 };
+assert expect "the desktop entry and icon come from the package"
+  [
+    (sourceOf both.xdg.dataFile."applications/fr.gnab.kpa.desktop")
+    (sourceOf both.xdg.dataFile."icons/hicolor/scalable/apps/fr.gnab.kpa.svg")
+  ]
+  [
+    "${kpa}/share/applications/fr.gnab.kpa.desktop"
+    "${kpa}/share/icons/hicolor/scalable/apps/fr.gnab.kpa.svg"
+  ];
 assert expect "the sources of firefox and chromium"
   [
     (sourceOf both.home.file.".mozilla/native-messaging-hosts/kpa.json")
@@ -226,12 +241,12 @@ assert expect "the sources of firefox and chromium"
 assert expect "no browsers" (linked none) {
   home = [ ];
   config = [ "kpa/config.toml" ];
-  data = [ ];
+  data = desktop;
 };
 assert expect "firefox alone" (linked firefoxOnly) {
   home = [ ".mozilla/native-messaging-hosts/kpa.json" ];
   config = [ "kpa/config.toml" ];
-  data = [ ];
+  data = desktop;
 };
 assert expect "the other Chromium-based browsers" (linked others) {
   home = [ ];
@@ -241,7 +256,7 @@ assert expect "the other Chromium-based browsers" (linked others) {
     "kpa/config.toml"
     "vivaldi/NativeMessagingHosts/kpa.json"
   ];
-  data = [ "kpa/browser-extension" ];
+  data = desktop ++ [ "kpa/browser-extension" ];
 };
 # The unit's file system is read-only but for what it names, and an unlock
 # writes kpa's cache under `$XDG_CACHE_HOME/kpa`: both are defaults a caller
@@ -391,6 +406,16 @@ runCommand "kpa-hm-module-browsers"
       chrome-extension://????????????????????????????????/) ;;
       *) echo "not an extension origin: $id" >&2; exit 1 ;;
     esac
+
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      # The desktop entry notifications name, hidden from launchers, with
+      # the host's path and kpa's icon.
+      entry=${kpa}/share/applications/fr.gnab.kpa.desktop
+      grep -qx 'NoDisplay=true' $entry
+      grep -qx 'Icon=fr.gnab.kpa' $entry
+      grep -qx 'Exec=${kpa}/bin/kpa serve' $entry
+      test -f ${kpa}/share/icons/hicolor/scalable/apps/fr.gnab.kpa.svg
+    ''}
 
     touch $out
   ''

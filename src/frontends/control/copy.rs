@@ -15,6 +15,8 @@ use crate::clipboard::{Backend, Offer};
 use crate::databases::{Databases, Observer, OpenError, fields};
 use crate::display_session::DisplaySession;
 use crate::log;
+use crate::notify::{Approval, Kind, Notice};
+use crate::output::quoted;
 
 /// The clipboard, and every offer a `copy` has made that may still be live,
 /// each with the database and unlock it came from. An observer that ends the
@@ -184,10 +186,38 @@ impl Api {
             "copied {:?} of {entry:?} from {name:?}",
             request.field
         ));
+        self.notifier
+            .notice(copy_notice(&request.field, &entry, name, requester));
         Ok(CopyOutcome {
             copied: request.field.clone(),
             expires_in: self.clipboard_timeout.as_secs(),
         })
+    }
+}
+
+/// The longest field name, entry title, database name and program name the
+/// notification quotes.
+const MAX_NOTIFIED_LEN: usize = 48;
+
+/// The notification for `field` of the entry titled `title` in `database`,
+/// copied for `requester`. Every piece is quoted and cut, so none can end its
+/// quotation or carry on the sentence. The headline says nothing of the vault.
+fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) -> Notice {
+    let by = requester
+        .command
+        .as_deref()
+        .map(|command| format!(", asked by \"{}\"", quoted(command, MAX_NOTIFIED_LEN)))
+        .unwrap_or_default();
+    Notice {
+        kind: Kind::Copy,
+        headline: "kpa: secret copied".to_string(),
+        detail: format!(
+            "Copied \"{}\" of \"{}\" from \"{}\"{by}",
+            quoted(field, MAX_NOTIFIED_LEN),
+            quoted(title, MAX_NOTIFIED_LEN),
+            quoted(database, MAX_NOTIFIED_LEN),
+        ),
+        approval: Approval::NotAsked,
     }
 }
 
@@ -954,5 +984,54 @@ mod tests {
         fx.databases
             .expire_idle(before + timeout - Duration::from_millis(10));
         assert!(fx.databases.any_unlocked(), "the copy reset the timer");
+    }
+
+    #[test]
+    fn a_copy_notifies_with_the_field_the_entry_the_database_and_the_program() {
+        let fx = fixture();
+        let uuid = unlock_with_entry(&fx, "personal");
+        let requester = Requester {
+            command: Some("kpa".to_string()),
+            ..desktop()
+        };
+
+        fx.api
+            .copy(
+                &CopyRequest {
+                    db: "personal".to_string(),
+                    uuid,
+                    field: "Password".to_string(),
+                },
+                &requester,
+            )
+            .expect("copied");
+
+        let notified = fx.notified();
+        assert_eq!(notified.len(), 1);
+        assert_eq!(notified[0].headline, "kpa: secret copied");
+        assert_eq!(
+            notified[0].detail,
+            "Copied \"Password\" of \"site\" from \"personal\", asked by \"kpa\""
+        );
+        assert!(!format!("{notified:?}").contains("entrypass1"));
+    }
+
+    #[test]
+    fn a_copy_that_fails_does_not_notify() {
+        let fx = fixture();
+        let uuid = unlock_with_entry(&fx, "personal");
+
+        assert!(copy(&fx, "personal", uuid, "Nope").is_err());
+        assert!(fx.notified().is_empty());
+    }
+
+    #[test]
+    fn notifications_can_be_turned_off_for_a_kind() {
+        let fx = fixture_with(&["personal"], "[notifications]\nkinds = [\"ssh\"]");
+        let uuid = unlock_with_entry(&fx, "personal");
+
+        copy(&fx, "personal", uuid, "Password").expect("copied");
+
+        assert!(fx.notified().is_empty());
     }
 }

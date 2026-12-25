@@ -16,6 +16,7 @@ use crate::databases::testing::{PASSWORD, TestEntry};
 use crate::databases::{Begin, Databases};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::lock_cause::LockCause;
+use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
@@ -35,12 +36,22 @@ pub(super) struct Fixture {
     /// The passkey approval prompt: the same, and its answer is the index of
     /// the line it picked.
     pub passkey_prompts: Scripted<usize>,
+    /// The notifications the front end asked for.
+    pub notifier: Arc<Notifier>,
+    pub shown: ShownHandle,
     /// The directory the cache of hashes is under, which the fixture's
     /// databases write at each unlock of one that serves passkeys.
     pub cache_dir: tempfile::TempDir,
 }
 
 impl Fixture {
+    /// What the notifier has posted so far, once it has posted everything
+    /// the front end handed it.
+    pub(super) fn notified(&self) -> Vec<Shown> {
+        self.notifier.settle();
+        self.shown.lock().unwrap().clone()
+    }
+
     /// The database `name` as one that was unlocked once and is locked now:
     /// its file is a real database that [`PASSWORD`](crate::databases::testing::PASSWORD)
     /// opens, holding `entries`, and its cache of hashes says so, as the unlock
@@ -220,6 +231,12 @@ pub(super) fn fixture_with_quick(
         Some(Arc::new(passkey_prompts.clone())),
         Duration::from_secs(60),
     ));
+    let (notifications, shown) = Recorder::new();
+    let notifier = Arc::new(Notifier::new(
+        Settings::default(),
+        Box::new(notifications),
+        handle.clone(),
+    ));
     Fixture {
         api: Api::new(
             Arc::clone(&databases),
@@ -229,11 +246,14 @@ pub(super) fn fixture_with_quick(
             passkey_prompt,
             cache,
             approvals,
+            Arc::clone(&notifier),
         ),
         databases,
         display: Arc::new(display),
         prompts,
         passkey_prompts,
+        notifier,
+        shown,
         cache_dir,
     }
 }

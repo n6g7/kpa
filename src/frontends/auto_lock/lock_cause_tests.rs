@@ -85,7 +85,12 @@ fn react_locks_every_database_for_the_cause_of_the_event() {
         databases.observe(causes.clone());
         let (writer, _display) = channel();
 
-        react(&databases, &writer, event.clone());
+        react(
+            &databases,
+            &writer,
+            &crate::notify::Notifier::off(),
+            event.clone(),
+        );
 
         let expected: Vec<(String, LockCause)> = lock_cause(&event)
             .into_iter()

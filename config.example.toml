@@ -166,6 +166,28 @@ password_prompt_timeout = "60s"
 #
 #     quick_unlock_ttl = "8h"        # on a [[database]] below
 
+# A desktop notification whenever kpa uses a secret on someone's behalf: an SSH
+# signature, a passkey sign-in, a `fill` of a login in the browser, a `copy` to
+# the clipboard. It is on for all four kinds, so this table is only needed to
+# change that:
+#
+#   kinds  which uses notify: any of "ssh", "passkey", "fill" and "copy". `[]`
+#          turns notifications off; any other name is a config error.
+#   when   "unasked" (the default): a signature or sign-in you were just asked
+#          about, on screen or with Touch ID, doesn't notify. "always": it does.
+#
+# Each use posts one notification, up to about six a minute. A notification
+# names the entry, key or site and the program that asked, and only its
+# headline while the screen is locked (or kpa cannot tell); a screen lock takes
+# down what is shown.
+# On Linux the notification server must own `org.freedesktop.Notifications` on
+# the session bus. On a Mac they are posted once kpa runs from an app bundle,
+# and the first one asks for permission.
+#
+# [notifications]
+# kinds = ["ssh", "passkey", "fill", "copy"]
+# when = "unasked"
+
 # Both entries deliberately point at the same fixture: two names is what
 # makes the multi-database behaviour testable — `status` listing two rows,
 # `list` tagging each entry with the database it came from, and `lock`

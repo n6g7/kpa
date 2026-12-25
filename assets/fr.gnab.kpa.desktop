@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=kpa
+Comment=A small read-only KeePass agent
+Exec=kpa serve
+Icon=fr.gnab.kpa
+Terminal=false
+NoDisplay=true
+Categories=Utility;Security;

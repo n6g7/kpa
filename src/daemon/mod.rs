@@ -32,6 +32,7 @@ use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::lock_cause::LockCause;
+use crate::notify::{self, Notifier};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
@@ -43,19 +44,24 @@ use crate::ssh::approvals::Approvals;
 use crate::ssh::keys;
 use crate::transport;
 
-/// What tests replace: the clipboard, and the program that asks for the
-/// master password.
+/// What tests replace: the clipboard, the notifications, and the program that
+/// asks for the master password.
 pub struct Backends {
     /// `None` where the OS has no clipboard kpa serves.
     pub clipboard: Option<Box<dyn clipboard::Backend>>,
+    /// Posts the notifications the front ends ask for, and is what
+    /// `auto_lock` takes down at a lock, so it is made before either
+    /// ([`Backends::real`]'s caller).
+    pub notifier: Arc<Notifier>,
     pub unlock: Arc<dyn Program<Question>>,
 }
 
 impl Backends {
-    /// The OS's clipboard and the configured prompt programs.
-    pub fn real(config: &Config) -> Backends {
+    /// The OS's clipboard and the configured prompt programs, and `notifier`.
+    pub fn real(config: &Config, notifier: Arc<Notifier>) -> Backends {
         Backends {
             clipboard: clipboard::system_backend(),
+            notifier,
             unlock: Arc::new(SecretProgram::new(config.password_prompt.clone())),
         }
     }
@@ -139,6 +145,7 @@ fn build_with(
     prompts: Arc<PromptQueue>,
     password_cache: Arc<PasswordCache>,
 ) -> Daemon {
+    let notifier = backends.notifier;
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
     let approvals = Arc::new(Approvals::new());
@@ -193,6 +200,7 @@ fn build_with(
         Arc::clone(&unlock),
         Arc::clone(&password_cache),
         Arc::clone(&passkey_cache),
+        Arc::clone(&notifier),
         &config,
     ));
     let browser = Arc::new(browser::Api::new(
@@ -203,6 +211,7 @@ fn build_with(
         passkeys,
         passkey_cache,
         passkey_approvals,
+        Arc::clone(&notifier),
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
@@ -213,6 +222,7 @@ fn build_with(
         Arc::clone(&password_cache),
         ssh_approval,
         known_hosts,
+        Arc::clone(&notifier),
     ));
     Daemon {
         databases,
@@ -251,10 +261,15 @@ pub fn serve(
     browser: Option<UnixListener>,
 ) {
     let (writer, display) = display_session::channel();
-    let (sleep_hold, auto_lock) = auto_lock::start(writer);
+    let notifier = Arc::new(Notifier::new(
+        config.notifications.clone(),
+        notify::system_backend(),
+        display.clone(),
+    ));
+    let (sleep_hold, auto_lock) = auto_lock::start(writer, Arc::clone(&notifier));
     let auto_lock = imp::watch(auto_lock);
     let idle_timeout = config.idle_timeout;
-    let backends = Backends::real(&config);
+    let backends = Backends::real(&config, notifier);
     let daemon = build(config, paths, backends, display, Arc::new(sleep_hold));
 
     let databases = Arc::clone(&daemon.databases);

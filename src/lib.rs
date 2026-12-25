@@ -22,6 +22,7 @@ pub mod lock_cause;
 pub mod log;
 #[cfg(target_os = "macos")]
 pub mod main_thread;
+pub mod notify;
 pub mod otp;
 pub mod output;
 pub mod passkeys;

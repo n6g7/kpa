@@ -71,6 +71,15 @@ rustPlatform.buildRustPackage {
 
     mkdir -p $out/share/kpa
     cp -r --no-preserve=mode,ownership ${extensionChromium} $out/share/kpa/browser-extension
+  ''
+  # The desktop entry that the notifications on Linux name (`desktop-entry`
+  # hint), hidden from launchers, and kpa's padlock as its icon.
+  + lib.optionalString stdenv.hostPlatform.isLinux ''
+    install -Dm644 assets/fr.gnab.kpa.desktop $out/share/applications/fr.gnab.kpa.desktop
+    substituteInPlace $out/share/applications/fr.gnab.kpa.desktop \
+      --replace-fail 'Exec=kpa serve' "Exec=$out/bin/kpa serve"
+    install -Dm644 assets/icon/colour/locked.svg \
+      $out/share/icons/hicolor/scalable/apps/fr.gnab.kpa.svg
   '';
 
   # On macOS `kpa` is an app bundle, `lib/kpa/kpa.app`, which `bin/kpa`

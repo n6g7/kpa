@@ -158,10 +158,10 @@ pub(super) fn log_sign(
     db: &str,
     name: Option<String>,
     request: &Request<'_>,
-    outcome: &Result<Vec<u8>, Refused>,
+    outcome: Result<(), &Refused>,
 ) {
     let log = match outcome {
-        Ok(_) => log::info,
+        Ok(()) => log::info,
         Err(_) => log::warn,
     };
     let line = sign_line(db, name.as_deref(), request, outcome);
@@ -178,10 +178,10 @@ pub(super) fn sign_line(
     db: &str,
     name: Option<&str>,
     request: &Request<'_>,
-    outcome: &Result<Vec<u8>, Refused>,
+    outcome: Result<(), &Refused>,
 ) -> String {
     let outcome: &dyn std::fmt::Display = match outcome {
-        Ok(_) => &"signed",
+        Ok(()) => &"signed",
         Err(refused) => refused,
     };
     let name = name

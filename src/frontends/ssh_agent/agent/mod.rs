@@ -10,8 +10,9 @@
 //! - `identities`: which keys a connection sees, and which key a request
 //!   names.
 //! - `sign`: the sign flow, with `request` for one `SIGN_REQUEST`, `prompts`
-//!   for the unlock and confirm prompts, `message` for what they say and
-//!   `signer` for the signature itself.
+//!   for the unlock and confirm prompts, `message` for what they say,
+//!   `notice` for what the notification of a signature says and `signer` for
+//!   the signature itself.
 //!
 //! It reads the databases through the core's guard, and the approvals
 //! through `ssh::approvals`; nothing here names another front end.
@@ -19,6 +20,7 @@
 mod hold;
 mod identities;
 mod message;
+mod notice;
 mod prompts;
 mod request;
 mod sign;
@@ -36,6 +38,7 @@ use self::hold::Hold;
 use self::sign::Refused;
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
+use crate::notify::Notifier;
 use crate::password_cache::PasswordCache;
 use crate::prompt::{ApprovalAsker, SecretAsker};
 use crate::ssh::approvals::Approvals;
@@ -56,6 +59,8 @@ pub struct Agent {
     approval_prompt: ApprovalAsker,
     /// OpenSSH's known-hosts files, for naming the hosts of a request.
     known_hosts: Vec<PathBuf>,
+    /// Tells the user of each signature.
+    notifier: Arc<Notifier>,
     /// One per database, held by the one signature that is asking about it
     /// (`prompts`). The others wait on it, then look again.
     turns: HashMap<String, Mutex<()>>,
@@ -76,6 +81,7 @@ impl Agent {
         password_cache: Arc<PasswordCache>,
         approval_prompt: ApprovalAsker,
         known_hosts: Vec<PathBuf>,
+        notifier: Arc<Notifier>,
     ) -> Agent {
         let turns = databases
             .configs()
@@ -91,6 +97,7 @@ impl Agent {
             password_cache,
             approval_prompt,
             known_hosts,
+            notifier,
             turns,
         }
     }

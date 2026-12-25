@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::host_name;
 use crate::log::Level;
+use crate::notify;
 use crate::paths::Paths;
 
 /// Top-level config, `$XDG_CONFIG_HOME/kpa/config.toml`. An unknown key is an
@@ -88,6 +89,11 @@ pub struct Config {
     /// passkeys.
     #[serde(default)]
     pub passkeys: PasskeysConfig,
+
+    /// `[notifications]` — which uses of a secret notify the user
+    /// (`docs/design.md` § Notifications). On for every kind unless set.
+    #[serde(default)]
+    pub notifications: notify::Settings,
 }
 
 /// One `[[database]]` entry. An unknown key is an error: a misspelt
@@ -2289,5 +2295,42 @@ socket = "/custom/sock"
                 autofill: true
             }
         );
+    }
+
+    /// Notifications are on for every kind unless the config says otherwise.
+    #[test]
+    fn notifications_are_on_for_every_kind_by_default() {
+        let config = Config::parse("").expect("valid config");
+        assert_eq!(
+            config.notifications.kinds,
+            [
+                notify::Kind::Ssh,
+                notify::Kind::Passkey,
+                notify::Kind::Fill,
+                notify::Kind::Copy
+            ]
+        );
+        assert_eq!(config.notifications.when, notify::When::Unasked);
+    }
+
+    #[test]
+    fn the_notifications_table_sets_the_kinds_and_when() {
+        let config = Config::parse("[notifications]\nkinds = [\"copy\"]\nwhen = \"always\"\n")
+            .expect("valid config");
+        assert_eq!(config.notifications.kinds, [notify::Kind::Copy]);
+        assert_eq!(config.notifications.when, notify::When::Always);
+        let off = Config::parse("[notifications]\nkinds = []\n").expect("valid config");
+        assert!(off.notifications.kinds.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_notification_kind_or_key_is_an_error_naming_it() {
+        for (text, named) in [
+            ("[notifications]\nkinds = [\"paste\"]\n", "paste"),
+            ("[notifications]\nwindow = \"30s\"\n", "window"),
+        ] {
+            let err = Config::parse(text).expect_err("should fail");
+            assert!(err.to_string().contains(named), "{err}");
+        }
     }
 }
