@@ -79,7 +79,7 @@ jobs:
             fi
           }
           common='^(flake\.nix|flake\.lock|\.github/workflows/release\.yml)$'
-          flag binaries "^(src/|build\.rs$|build_support/|assets/tray/|extension/manifest[^/]*\.json$|config\.example\.toml$|LICENSE$|README\.md$|Cargo\.)|$common"
+          flag binaries "^(src/|build\.rs$|build_support/|assets/tray/|assets/icon/kpa\.icns$|extension/manifest[^/]*\.json$|config\.example\.toml$|LICENSE$|README\.md$|Cargo\.)|$common"
           flag extension "^(extension/|nix/extension\.nix$|Cargo\.toml$)|$common"
 
   # kpa and kpa-browser-host for each platform, as one archive per platform:
@@ -87,7 +87,9 @@ jobs:
   # (x86_64-unknown-linux-musl). Each platform builds natively on its own
   # runner, so a platform is a line in the matrix and its target's standard
   # library in the flake's `binaries` shell. The macOS archive is for Apple
-  # silicon only; its binaries are signed ad hoc and not notarized (README).
+  # silicon only; it carries kpa as an app bundle, `kpa.app`, with `kpa` a
+  # link to the binary inside it. The bundle and `kpa-browser-host` are signed
+  # ad hoc and not notarized (README).
   binaries:
     needs: changes
     if: needs.changes.outputs.binaries == 'true'
@@ -124,10 +126,12 @@ jobs:
 
       # The dev shell's linker points the binaries at its own libiconv, which
       # the hardened runtime refuses to load (another signer) and which a Mac
-      # without Nix lacks: they are pointed at the system's copy, then signed
-      # ad hoc with the hardened runtime, as the Nix package's are. Anything
-      # left that isn't a system library fails the build.
-      - name: Link the system libraries and sign (macOS)
+      # without Nix lacks: they are pointed at the system's copy. Then kpa is
+      # put in its app bundle (build_support/make-bundle.sh), and the bundle
+      # and `kpa-browser-host` are signed ad hoc with the hardened runtime, as
+      # the Nix package's are. Anything left that isn't a system library fails
+      # the build.
+      - name: Make the app bundle, link the system libraries and sign (macOS)
         if: runner.os == 'macOS'
         env:
           DIR: target/${{ matrix.target }}/release
@@ -137,10 +141,14 @@ jobs:
               install_name_tool -change "$lib" "/usr/lib/$(basename "$lib")" "$binary"
             done
           done
-          sh build_support/codesign-adhoc.sh "$DIR/kpa" "$DIR/kpa-browser-host"
-          for binary in "$DIR/kpa" "$DIR/kpa-browser-host"; do
-            codesign --verify --strict "$binary"
-            codesign -dv "$binary" 2>&1 | grep -E 'flags=.*runtime'
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          sh build_support/make-bundle.sh "$DIR/kpa.app" "$DIR/kpa" assets/icon/kpa.icns "$version"
+          sh build_support/codesign-adhoc.sh "$DIR/kpa.app" "$DIR/kpa-browser-host"
+          for signed in "$DIR/kpa.app" "$DIR/kpa-browser-host"; do
+            codesign --verify --strict "$signed"
+            codesign -dv "$signed" 2>&1 | grep -E 'flags=.*runtime'
+          done
+          for binary in "$DIR/kpa.app/Contents/MacOS/kpa" "$DIR/kpa-browser-host"; do
             if otool -L "$binary" | tail -n +2 | grep -Ev '^\s/(usr/lib|System)/'; then
               echo "::error::$binary links a library outside /usr/lib and /System"
               exit 1
@@ -155,7 +163,7 @@ jobs:
       - name: The binary runs and carries the release's version
         id: version
         env:
-          BIN: target/${{ matrix.target }}/release/kpa
+          BIN: ${{ runner.os == 'macOS' && format('target/{0}/release/kpa.app/Contents/MacOS/kpa', matrix.target) || format('target/{0}/release/kpa', matrix.target) }}
         run: |
           client=$(env -i "$BIN" version | sed -n 's/^client: //p')
           version=${client%%+*}
@@ -176,15 +184,28 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           mkdir -p "dist/$NAME"
-          cp "target/$TARGET/release/kpa" "target/$TARGET/release/kpa-browser-host" \
-            LICENSE README.md "dist/$NAME/"
           if [ "$RUNNER_OS" = macOS ]; then
+            # `kpa` is a link to the binary in the bundle, as in the Nix
+            # package, so the CLI is `kpa` as everywhere else.
+            cp -R "target/$TARGET/release/kpa.app" "dist/$NAME/"
+            ln -s kpa.app/Contents/MacOS/kpa "dist/$NAME/kpa"
+            cp "target/$TARGET/release/kpa-browser-host" LICENSE README.md "dist/$NAME/"
             # bsdtar: no extended attributes, and root's ids.
             COPYFILE_DISABLE=1 tar -C dist --uid 0 --gid 0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
           else
+            cp "target/$TARGET/release/kpa" "target/$TARGET/release/kpa-browser-host" \
+              LICENSE README.md "dist/$NAME/"
             tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$NAME.tar.gz" "$NAME"
           fi
           tar -tvzf "dist/$NAME.tar.gz"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # What a user unpacks still verifies, and runs through the link.
+            unpacked=$(mktemp -d)
+            tar -C "$unpacked" -xzf "dist/$NAME.tar.gz"
+            codesign --verify --strict "$unpacked/$NAME/kpa.app"
+            codesign --verify --strict "$unpacked/$NAME/kpa-browser-host"
+            env -i "$unpacked/$NAME/kpa" version
+          fi
           echo "archive=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT"
 
       # A pull request's or manual run's archives are kept for a few days, to

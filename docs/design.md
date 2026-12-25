@@ -188,6 +188,26 @@ launchd's: `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin` and no shell profile is
 read, so a prompt program in the config is named by its full path, or found on
 the `PATH` the module sets (`services.kpa.promptPath`).
 
+**The app bundle.** On a Mac `kpa` is the executable of an app bundle,
+`kpa.app`, with the bundle identifier `fr.gnab.kpa`, the name "kpa", the
+padlock for an icon (`assets/icon/kpa.icns`) and `LSUIElement` set, so it has
+no Dock icon. macOS gives some of its services (the notification centre) only
+to a program in a bundle, and keys the user's allowance of notifications by
+the bundle identifier, so it survives a rebuild and a new path. The answer to
+a protected folder's question (§ Files and sockets) is tied to the build's
+signature, which an ad hoc one makes the build's own hash.
+`build_support/make-bundle.sh` makes the bundle for the Nix package and for the
+release archive. Nothing opens it as an app: the launch agent runs
+`Contents/MacOS/kpa` by its path, and the CLI is `bin/kpa`, a link to that
+file, so every `kpa` subcommand is as on Linux. A process started through the
+link isn't the bundle's, since macOS finds a bundle from the path a process
+was started by: `Bundle.main` has no identifier there, and so it has none under
+`nix run`. Only the daemon needs to be the bundle's, so the launch agent names
+the real path. `kpa-browser-host` stays a bare binary at a path of its own,
+which the browsers' manifests name. The bundle isn't linked into
+`~/Applications`, which Spotlight and Launch Services index, and Launch
+Services never opens it (that fails, with error -10810).
+
 **The first thread.** On Linux the first thread serves kpa's own socket. On a
 Mac it belongs to AppKit, the framework for anything on screen: it hands a
 program its events (a click on the menu bar icon, a lock notification)
@@ -570,11 +590,11 @@ asked). They are different protocols with different refusals.
   Reduce Motion on every change does. On Linux the host fetches the icon
   over D-Bus, so it does not animate. macOS lets the user hide a program's status item
   (System Settings, Menu Bar), listed in the name of the process macOS holds
-  responsible for the program: the terminal a `kpa serve` was started from,
-  with the terminal's icon, and the entry stays listed after the program quits.
-  A bare binary needs no app bundle for its item to show and its menu to work,
-  and a hidden icon changes nothing else: locking and unlocking stay with the
-  CLI.
+  responsible for the program: for the launch agent, `kpa` with the padlock
+  (the app bundle); for a `kpa serve` started from a terminal, the terminal and
+  its icon. The entry stays listed after the program quits. The item shows and
+  its menu works with or without a bundle, and a hidden icon changes nothing
+  else: locking and unlocking stay with the CLI.
 - **`auto_lock`** is the OS side of the lock triggers: `logind.rs` on Linux
   watches the display session, a lock request, suspend and the watch itself,
   and holds the sleep inhibitor; `macos/` reads the session dictionary, hears
@@ -827,9 +847,11 @@ process's task port, where on Linux it is the dumpable flag:
   process without the hardened runtime, once the user has authorised developer
   tools.
 - **The Nix package and the release binaries** are signed ad hoc with the
-  hardened runtime flag, which macOS honours on an ad hoc signature. No
-  debugger attaches to them while System Integrity Protection is on, and
-  `DYLD_*` variables don't load code into them. A plain `cargo build` has no
+  hardened runtime flag, which macOS honours on an ad hoc signature: `kpa.app`
+  as a bundle, whose signature seals its `Info.plist` and icon, and
+  `kpa-browser-host` as a file. No debugger attaches to them while System
+  Integrity Protection is on, and `DYLD_*` variables don't load code into
+  them. A plain `cargo build` has no
   such flag.
 
 macOS encrypts swap, and kpa locks no memory, as on Linux (threat model G-4.5).
@@ -900,7 +922,8 @@ in shell scrollback — and that is the whole claim.
 **Folders macOS protects.** macOS asks the user before a program first reads
 `~/Documents`, `~/Desktop`, `~/Downloads`, iCloud Drive, a cloud provider's
 folder or an external volume. A database kept there raises that question, in
-the name of the program that reads it: the launch agent's `kpa`, and a
+the name of the program that reads it: the launch agent's `kpa` (the app
+bundle, `fr.gnab.kpa`), and a
 `kpa serve` started from a terminal borrows the terminal's answer and asks
 nothing of its own. The read waits for the answer, and nothing bounds the wait,
 not the prompt timeout either: an unlock of such a database stays pending until

@@ -11,8 +11,10 @@ this script describes the design; the numbers are here.
 """
 
 import math
+import struct
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -399,6 +401,35 @@ def overview():
     return "\n".join(out)
 
 
+# The app icon's entries, by their `.icns` type code: the pixel size each
+# holds, and the SVG it is rendered from. Sizes with a grid of their own use
+# it, the rest the master. Each entry is a PNG.
+ICNS = (
+    ("icp4", 16, "locked-16"),
+    ("ic11", 32, "locked-32"),
+    ("ic12", 64, "locked"),
+    ("ic07", 128, "locked"),
+    ("ic13", 256, "locked"),
+    ("ic08", 256, "locked"),
+    ("ic14", 512, "locked"),
+    ("ic09", 512, "locked"),
+    ("ic10", 1024, "locked"),
+)
+
+
+def icns(render, source):
+    """The app icon as an `.icns` file: the colour locked padlock at each size
+    of `ICNS`, rendered by `render(svg, png, size)` from `source`'s SVGs."""
+    with tempfile.TemporaryDirectory() as scratch:
+        entries = b""
+        for code, size, name in ICNS:
+            png = Path(scratch) / f"{code}.png"
+            render(source / f"{name}.svg", png, size)
+            data = png.read_bytes()
+            entries += code.encode() + struct.pack(">I", 8 + len(data)) + data
+    return b"icns" + struct.pack(">I", 8 + len(entries)) + entries
+
+
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
     icon = root / "assets" / "icon"
@@ -433,6 +464,9 @@ def main():
             path = icon / "mono" / "frames" / f"{name}-{i:02d}-{FRAME_SIZE}"
             write(path.with_suffix(".svg"), document(g, *draw(g, "locked", True, progress=p), headroom=TRAY_HEADROOM))
             render(path.with_suffix(".svg"), path.with_suffix(".png"), FRAME_SIZE)
+
+    # The macOS app bundle's icon.
+    (icon / "kpa.icns").write_bytes(icns(render, icon / "colour"))
 
     # The extension: the locked icon on grids of its own, and the master cropped.
     for size, g in EXTENSION.items():

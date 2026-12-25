@@ -255,7 +255,7 @@ assert expect "the launch agent" (builtins.attrNames mac.launchd.agents) [ "kpa"
 assert expect "the launch agent's job" mac.launchd.agents.kpa.config {
   Label = "kpa";
   ProgramArguments = [
-    "${kpa}/bin/kpa"
+    "${kpa}/${kpa.bundleExecutable}"
     "serve"
   ];
   EnvironmentVariables.PATH = "/home/user/.nix-profile/bin:/run/current-system/sw/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
@@ -352,6 +352,7 @@ assert expect "a configured socket on a Mac"
     "/home/user/agent sock"
   ];
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
+  true
   false
   true
   true

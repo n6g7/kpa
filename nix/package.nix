@@ -19,6 +19,10 @@
 }:
 
 let
+  # The app bundle's place in the package, on macOS, and the program in it.
+  bundle = "lib/kpa/kpa.app";
+  bundleExecutable = "${bundle}/Contents/MacOS/kpa";
+
   # sigtool 0.2 is the first to take `-o runtime`; nixpkgs' before it
   # doesn't. Drop the override once the flake's nixpkgs carries 0.2.
   sigtool = darwin.sigtool.overrideAttrs (old: rec {
@@ -69,9 +73,14 @@ rustPlatform.buildRustPackage {
     cp -r --no-preserve=mode,ownership ${extensionChromium} $out/share/kpa/browser-extension
   '';
 
-  # docs/design.md § Secrets, Hardening: on macOS the binaries carry an ad hoc signature
-  # with the hardened runtime flag. It runs in `postFixup`, after the
-  # stdenv's own ad hoc signing, which would otherwise drop the flag.
+  # On macOS `kpa` is an app bundle, `lib/kpa/kpa.app`, which `bin/kpa`
+  # links to: the notification API works only from a bundle. It is out of
+  # `Applications/`, so home-manager doesn't link it into `~/Applications`.
+  #
+  # docs/design.md § Secrets, Hardening: the binaries carry an ad hoc
+  # signature with the hardened runtime flag, the bundle's sealing its
+  # `Info.plist` and icon. It runs in `postFixup`, after the stdenv's own ad
+  # hoc signing, which would otherwise drop the flag.
   #
   # The hardened runtime validates the libraries a process loads: one
   # signed by another party, a Nix store library included, doesn't load.
@@ -83,8 +92,16 @@ rustPlatform.buildRustPackage {
         install_name_tool -change "$lib" "/usr/lib/$(basename "$lib")" "$binary"
       done
     done
-    sh ${../build_support/codesign-adhoc.sh} $out/bin/*
+    mkdir -p $out/lib/kpa
+    sh ${../build_support/make-bundle.sh} $out/${bundle} $out/bin/kpa \
+      ${../assets/icon/kpa.icns} ${lib.escapeShellArg (lib.importTOML ../Cargo.toml).package.version}
+    ln -sf ../${bundleExecutable} $out/bin/kpa
+    sh ${../build_support/codesign-adhoc.sh} $out/${bundle} $out/bin/kpa-browser-host
   '';
+
+  # Where the program is, relative to the package: what the home-manager
+  # module's launch agent runs. Only a macOS package has it.
+  passthru = lib.optionalAttrs stdenv.hostPlatform.isDarwin { inherit bundleExecutable; };
 
   env = lib.optionalAttrs (rev != null) {
     KPA_BUILD_REV = rev;
