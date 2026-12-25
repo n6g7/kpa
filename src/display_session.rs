@@ -97,6 +97,13 @@ impl DisplaySession {
         }
     }
 
+    /// The same session, locked and not the one in front: both at once, which
+    /// is what a user's switch to another account leaves. A no-op on
+    /// [`DisplaySession::None`].
+    pub fn locked_and_inactive(&self) -> DisplaySession {
+        self.with_locked(true).with_active(false)
+    }
+
     pub fn is_locked(&self) -> bool {
         matches!(self, DisplaySession::Locked { .. })
     }
@@ -166,6 +173,21 @@ mod tests {
             id: "31".into(),
             active: true,
         }
+    }
+
+    #[test]
+    fn locked_and_inactive_makes_any_session_locked_and_not_in_front() {
+        let away = DisplaySession::Locked {
+            id: "31".into(),
+            active: false,
+        };
+
+        assert_eq!(locked_display_session().locked_and_inactive(), away);
+        assert_eq!(unlocked_display_session().locked_and_inactive(), away);
+        assert_eq!(
+            DisplaySession::None.locked_and_inactive(),
+            DisplaySession::None
+        );
     }
 
     #[test]
