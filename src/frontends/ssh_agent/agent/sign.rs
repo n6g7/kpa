@@ -337,6 +337,7 @@ fn sign_and_touch(hold: &mut Hold<'_>, request: &Request<'_>) -> Result<Vec<u8>,
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
@@ -408,7 +409,9 @@ mod tests {
 
         assert_eq!(fx.unlocks.shown().len(), 1);
         assert!(fake.reasons().is_empty(), "no sheet at the first unlock");
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
 
         assert!(outcome(&fx, &key).is_ok());
 
@@ -489,7 +492,11 @@ mod tests {
     /// A step that locks `personal`.
     fn locking(fx: &Fixture) -> impl FnOnce() + Send + 'static {
         let databases = Arc::clone(&fx.databases);
-        move || databases.lock("personal").expect("configured")
+        move || {
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured")
+        }
     }
 
     #[test]
@@ -713,7 +720,9 @@ mod tests {
         fx.confirms.push(Step::new(PromptOutcome::Cancelled));
         assert!(outcome(&fx, &key).is_err());
 
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
 
         assert!(matches!(outcome(&fx, &key), Err(Refused::BackingOff)));
         assert!(fx.unlocks.shown().is_empty());
@@ -1143,7 +1152,9 @@ mod tests {
         let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
         assert!(approve_from_terminal(&fx, &key));
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         fx.unlock(&key);
 
         assert!(fx.pending().is_empty());
@@ -1259,7 +1270,9 @@ mod tests {
         let fx = Fixture::unlocked(&key, Confirm::Once);
         let (databases, entries) = (Arc::clone(&fx.databases), vec![key_entry("github", &key)]);
         fx.confirms.push(Step::allow().then(move || {
-            databases.lock("personal").expect("configured");
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured");
             databases.install_for_test("personal", entries);
         }));
 
@@ -2017,7 +2030,9 @@ mod tests {
         let key = test_key(1);
         let fx = Fixture::unlocked(&key, Confirm::Once);
         fx.grant(scope(&key));
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
 
         for needed in [None, Some(asked(&key, true))] {
             assert!(matches!(

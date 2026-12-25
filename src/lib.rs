@@ -18,6 +18,7 @@ pub mod frontends;
 pub mod hardening;
 pub mod host_name;
 pub mod icons;
+pub mod lock_cause;
 pub mod log;
 #[cfg(target_os = "macos")]
 pub mod main_thread;

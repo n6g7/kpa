@@ -193,6 +193,7 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::mpsc;
 
     use super::*;
@@ -595,10 +596,12 @@ mod tests {
         copy(&fx, "personal", uuid, "Password").expect("copied");
         assert!(live(&fx, 0), "sanity: nothing has ended it yet");
 
-        fx.databases.lock("work").unwrap();
+        fx.databases.lock("work", LockCause::UserRequest).unwrap();
         assert!(live(&fx, 0), "a lock of another database leaves it");
 
-        fx.databases.lock("personal").unwrap();
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .unwrap();
         assert!(!live(&fx, 0));
     }
 
@@ -609,7 +612,7 @@ mod tests {
             let uuid = unlock_with_entry(&fx, "personal");
             copy(&fx, "personal", uuid, "Password").expect("copied");
             match kind {
-                "lock_all" => fx.databases.lock_all(),
+                "lock_all" => fx.databases.lock_all(LockCause::UserRequest),
                 "idle" => fx
                     .databases
                     .expire_idle(Moment::now() + Duration::from_secs(7200)),
@@ -668,7 +671,9 @@ mod tests {
         let fx = fixture();
         unlock_with_entry(&fx, "personal");
         let token = fx.databases.open("personal").ok().unwrap().unlock_token();
-        fx.databases.lock("personal").unwrap();
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .unwrap();
 
         let result = fx.api.copies.offer(
             Zeroizing::new("secret".to_string()),
@@ -858,7 +863,7 @@ mod tests {
         let rig = rig();
         let token = rig.token("a");
         let databases = Arc::clone(&rig.databases);
-        rig.after_taken(move || databases.lock("a").unwrap());
+        rig.after_taken(move || databases.lock("a", LockCause::UserRequest).unwrap());
 
         let result = rig.offer("secret", "a", &token);
 
@@ -901,8 +906,8 @@ mod tests {
             "sanity: the second is live"
         );
 
-        rig.databases.lock("b").unwrap();
-        rig.databases.lock("a").unwrap();
+        rig.databases.lock("b", LockCause::UserRequest).unwrap();
+        rig.databases.lock("a", LockCause::UserRequest).unwrap();
 
         assert_eq!(rig.live_offers(), [false, false]);
     }
@@ -913,7 +918,9 @@ mod tests {
         let fx = fixture();
         let uuid = unlock_with_entry(&fx, "personal");
         let old = fx.databases.open("personal").ok().unwrap().unlock_token();
-        fx.databases.lock("personal").unwrap();
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .unwrap();
         let uuid = {
             let _ = uuid;
             unlock_with_entry(&fx, "personal")

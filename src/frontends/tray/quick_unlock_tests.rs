@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::testing::*;
+use crate::lock_cause::LockCause;
 use crate::password_cache::testing::Fake;
 
 fn fixture() -> (Fixture, Fake) {
@@ -23,7 +24,7 @@ fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint() {
 
     assert_eq!(fx.unlock("personal"), Ok(()));
     assert!(fake.reasons().is_empty(), "no sheet at the first unlock");
-    fx.databases.lock_all();
+    fx.databases.lock_all(LockCause::ScreenLock);
 
     assert_eq!(fx.unlock("personal"), Ok(()));
 
@@ -48,25 +49,22 @@ fn a_rejected_fingerprint_password_falls_to_the_password_prompt() {
     assert_eq!(fx.prompts.shown().len(), 1);
 }
 
+/// Lock and Lock all name `UserRequest`, which the password cache discards
+/// for (`password_cache::policy`).
 #[test]
-fn a_lock_from_the_menu_discards_the_sealed_password() {
+fn a_lock_from_the_menu_is_a_user_request_for_one_database_and_for_all() {
     let (fx, _fake) = fixture();
-    fx.prompts.push(typed("hunter2"));
-    assert_eq!(fx.unlock("personal"), Ok(()));
-    assert!(fx.controls.password_cache.expires_in("personal").is_some());
+    fx.causes.take();
 
     fx.controls.lock(Some("personal"));
-
-    assert_eq!(fx.controls.password_cache.expires_in("personal"), None);
-}
-
-#[test]
-fn locking_all_from_the_menu_discards_them_all() {
-    let (fx, _fake) = fixture();
-    fx.prompts.push(typed("hunter2"));
-    assert_eq!(fx.unlock("personal"), Ok(()));
+    assert_eq!(
+        fx.causes.take(),
+        [("personal".to_string(), LockCause::UserRequest)]
+    );
 
     fx.controls.lock(None);
-
-    assert_eq!(fx.controls.password_cache.expires_in("personal"), None);
+    assert_eq!(
+        fx.causes.take(),
+        [("personal".to_string(), LockCause::UserRequest)]
+    );
 }

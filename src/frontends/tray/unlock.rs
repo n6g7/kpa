@@ -95,6 +95,7 @@ fn failure_label(failure: UnlockFailure) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::Arc;
 
     use super::super::testing::*;
@@ -231,7 +232,7 @@ mod tests {
         let (databases, display) = (Arc::clone(&fx.databases), Arc::clone(&fx.display));
         fx.prompts.push(typed(PASSWORD).while_up(move || {
             display.set(display_session(true));
-            databases.lock_all();
+            databases.lock_all(LockCause::UserRequest);
         }));
 
         assert_eq!(fx.unlock("personal"), Err("locked"));
@@ -245,10 +246,16 @@ mod tests {
         fx.prompts
             .push(Step::new(PromptOutcome::Cancelled).while_up({
                 let databases = Arc::clone(&databases);
-                move || databases.lock("work").expect("configured")
+                move || {
+                    databases
+                        .lock("work", LockCause::UserRequest)
+                        .expect("configured")
+                }
             }));
         fx.prompts.push(typed(PASSWORD).while_up(move || {
-            databases.lock("personal").expect("configured");
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured");
         }));
 
         assert_eq!(fx.unlock("personal"), Ok(()), "work's lock left it alone");

@@ -15,6 +15,7 @@ use crate::databases::fields;
 use crate::databases::testing::{PASSWORD, TestEntry};
 use crate::databases::{Begin, Databases};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
+use crate::lock_cause::LockCause;
 use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
@@ -47,7 +48,9 @@ impl Fixture {
     pub(super) fn lock_holding(&self, name: &str, entries: Vec<TestEntry>) {
         self.databases.write_for_test(name, entries.clone());
         self.databases.install_for_test(name, entries);
-        self.databases.lock(name).expect("a configured database");
+        self.databases
+            .lock(name, LockCause::UserRequest)
+            .expect("a configured database");
     }
 
     /// The database `name` unlocked from its file, which is a real database

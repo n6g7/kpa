@@ -3,6 +3,7 @@ use std::thread;
 use super::testing::{Fake, Touch};
 use super::*;
 use crate::cancel::CancelSource;
+use crate::lock_cause::LockCause;
 
 const TTL: Duration = Duration::from_secs(3600);
 
@@ -255,7 +256,7 @@ fn a_lock_before_the_sheets_turn_shows_nothing_and_keeps_the_password() {
 }
 
 #[test]
-fn forget_discards_one_database_and_forget_all_every_one() {
+fn forget_discards_one_database_and_on_lock_only_for_a_cause_that_discards() {
     let fake = Fake::new();
     let quick = fake.password_cache(&[("personal", TTL), ("work", TTL)]);
     quick.remember("personal", &password("a"), &token());
@@ -266,7 +267,18 @@ fn forget_discards_one_database_and_forget_all_every_one() {
     assert!(quick.expires_in("work").is_some());
 
     quick.remember("personal", &password("a"), &token());
-    quick.forget_all();
+    for cause in [
+        LockCause::ScreenLock,
+        LockCause::Sleep,
+        LockCause::Idle,
+        LockCause::WatchLost,
+        LockCause::FileChanged,
+    ] {
+        quick.on_lock("personal", cause);
+        assert!(quick.expires_in("personal").is_some(), "{cause:?}");
+    }
+    quick.on_lock("personal", LockCause::UserRequest);
+    quick.on_lock("work", LockCause::UserSwitch);
     assert_eq!(quick.expires_in("personal"), None);
     assert_eq!(quick.expires_in("work"), None);
 }

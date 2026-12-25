@@ -119,6 +119,7 @@ impl<'a> Hold<'a> {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -187,7 +188,7 @@ mod tests {
         let (databases, state) = fixture();
         databases.install_for_test("personal", vec![key_entry("github", &test_key(1))]);
         let old = databases.open("personal").unwrap().unlock_token();
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
         // The old unlock's state is back in the map, as if its notice were late.
         let stale = Scanned {
             unlock: old,

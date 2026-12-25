@@ -17,6 +17,7 @@ use kpa::databases::{
     Begin, Databases, Entry, KdfCeiling, Open, OpenError, UnlockFailure, Unlocking, VaultError,
     VaultFile,
 };
+use kpa::lock_cause::LockCause;
 use zeroize::Zeroizing;
 
 /// The one database, `work`, at `path`, locked.
@@ -127,7 +128,7 @@ fn a_lock_during_the_key_derivation_cannot_be_undone() {
     let databases = databases();
     let unlocking = begin(&databases);
     let token = unlocking.unlock_token().clone();
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     let password = Zeroizing::new(common::PASSWORD.to_string());
     let result = unlocking.finish(Some(&password));
     assert!(matches!(result, Err(UnlockFailure::LockedMeanwhile)));

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use common::{BrowserSocket, InProcessDaemon, LoginEntry, ask_line, start_browser};
 use kpa::display_session::DisplaySession;
+use kpa::lock_cause::LockCause;
 use serde_json::{Value, json};
 
 const SEED: &str = "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP";
@@ -150,7 +151,11 @@ fn logins_for_a_site_with_no_login_lists_only_the_locked_databases() {
 fn a_database_that_opts_out_is_in_neither_logins_nor_locked() {
     let setup = setup();
     // Locked, and still no `Unlock private` line.
-    setup.daemon.databases.lock("private").expect("a database");
+    setup
+        .daemon
+        .databases
+        .lock("private", LockCause::UserRequest)
+        .expect("a database");
 
     let answer = logins(&setup.socket.path, "https://github.com");
 
@@ -827,6 +832,7 @@ mod passkeys {
 
     use kpa::config::{Confirm, PasskeySettings};
     use kpa::display_session::DisplaySession;
+    use kpa::lock_cause::LockCause;
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
 
@@ -1448,7 +1454,7 @@ mod passkeys {
             setup
                 .daemon
                 .databases
-                .lock("personal")
+                .lock("personal", LockCause::UserRequest)
                 .expect("a configured database");
             asking.join().expect("the request thread")
         });
@@ -1473,7 +1479,7 @@ mod passkeys {
                 id: "test".into(),
                 active: true,
             });
-            setup.daemon.databases.lock_all();
+            setup.daemon.databases.lock_all(LockCause::UserRequest);
             asking.join().expect("the request thread")
         });
 

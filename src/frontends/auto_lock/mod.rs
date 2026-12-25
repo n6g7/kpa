@@ -35,6 +35,7 @@ use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{DisplaySession, DisplayWriter};
+use crate::lock_cause::LockCause;
 use crate::log;
 
 /// What `auto_lock` reacts to, on one channel with one reader. The OS side
@@ -76,7 +77,6 @@ pub fn start(display: DisplayWriter) -> (SleepHold, AutoLock) {
             events,
             display,
             hold: None,
-            on_session_left: None,
             sleep: SleepState::default(),
         },
     )
@@ -104,22 +104,10 @@ pub struct AutoLock {
     /// Told after each event ([`AfterEvent`]), where there is an OS side to
     /// hold the delay of a sleep and to let one go ahead.
     hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
-    /// Called once everything is locked after the user left the display
-    /// session (macOS: a switch to another user), so that what outlives a
-    /// plain lock goes too.
-    on_session_left: Option<Box<dyn Fn() + Send>>,
     sleep: SleepState,
 }
 
 impl AutoLock {
-    /// This loop, calling `left` each time the user leaves the display session
-    /// (on a Mac, a switch to another account), once everything is locked: it runs after the lock, so that a recall that the
-    /// lock ended can not install what `left` discards.
-    pub fn on_session_left(mut self, left: impl Fn() + Send + 'static) -> AutoLock {
-        self.on_session_left = Some(Box::new(left));
-        self
-    }
-
     /// Spawns the idle tick, then blocks reacting to events for as long as
     /// the watcher lives. Each event is reacted to first and the inhibitor
     /// decided second, so a suspend's release comes after everything is
@@ -131,11 +119,7 @@ impl AutoLock {
         for event in self.incoming {
             let held = self.sleep.hold_after(&event);
             let was_sleep = event == Event::Sleeping;
-            let left = session_left(&event);
             react(&databases, &self.display, event);
-            if left && let Some(left) = &self.on_session_left {
-                left();
-            }
             if let Some(hold) = &self.hold {
                 hold(AfterEvent {
                     hold_sleep: held,
@@ -200,45 +184,49 @@ impl Observer for SleepHold {
     }
 }
 
-/// Whether `event` says the user left the display session: it is locked and no
-/// longer in front, as a switch to another account leaves it on macOS.
-fn session_left(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::DisplayChanged(DisplaySession::Locked { active: false, .. })
-    )
+/// Why `event` locks everything, if it does: a locked display session that
+/// is no longer in front is the user leaving it for another account's (on a
+/// Mac, a switch of user; on Linux, a locked session on another VT), any other
+/// locked one is a screen lock. Pure.
+fn lock_cause(event: &Event) -> Option<LockCause> {
+    match event {
+        Event::DisplayChanged(DisplaySession::Locked { active: false, .. }) => {
+            Some(LockCause::UserSwitch)
+        }
+        Event::DisplayChanged(DisplaySession::Locked { .. }) | Event::LockRequested => {
+            Some(LockCause::ScreenLock)
+        }
+        Event::Sleeping => Some(LockCause::Sleep),
+        Event::WatchLost => Some(LockCause::WatchLost),
+        Event::DisplayChanged(DisplaySession::None | DisplaySession::Unlocked { .. })
+        | Event::Resumed
+        | Event::Unlocked(_) => None,
+    }
 }
 
 /// What one trigger means. A locked display session is written before
 /// anything is locked; a lock request alone doesn't mark it; a lost watch
-/// forgets it, since its state is unknown until the watch is back. On
-/// suspend everything is locked.
+/// forgets it, since its state is unknown until the watch is back. Every lock
+/// is for the cause [`lock_cause`] gives, so that a user switch discards a
+/// quick unlock's password at once, as a screen lock doesn't.
 fn react(databases: &Databases, display: &DisplayWriter, event: Event) {
-    match event {
-        Event::DisplayChanged(session) => {
-            let locked = session.is_locked();
-            display.set(session);
-            if locked {
-                databases.lock_all();
-                log::info(format_args!("locked all databases (screen lock)"));
-            }
-        }
-        Event::LockRequested => {
-            databases.lock_all();
-            log::info(format_args!("locked all databases (screen lock)"));
-        }
-        Event::Sleeping => {
-            databases.lock_all();
-            log::info(format_args!("locked all databases (suspending)"));
-        }
-        Event::Resumed | Event::Unlocked(_) => {}
-        Event::WatchLost => {
-            display.set(DisplaySession::None);
-            databases.lock_all();
-            log::warn(format_args!(
-                "locked all databases (logind subscription lost)"
-            ));
-        }
+    match &event {
+        Event::DisplayChanged(session) => display.set(session.clone()),
+        Event::WatchLost => display.set(DisplaySession::None),
+        Event::LockRequested | Event::Sleeping | Event::Resumed | Event::Unlocked(_) => {}
+    }
+    let Some(cause) = lock_cause(&event) else {
+        return;
+    };
+    databases.lock_all(cause);
+    match cause {
+        LockCause::ScreenLock => log::info(format_args!("locked all databases (screen lock)")),
+        LockCause::UserSwitch => log::info(format_args!("locked all databases (user switch)")),
+        LockCause::Sleep => log::info(format_args!("locked all databases (suspending)")),
+        LockCause::WatchLost => log::warn(format_args!(
+            "locked all databases (logind subscription lost)"
+        )),
+        LockCause::UserRequest | LockCause::Idle | LockCause::FileChanged => {}
     }
 }
 
@@ -253,7 +241,7 @@ fn watch_idle(databases: &Databases, idle_timeout: Duration) {
 }
 
 #[cfg(test)]
-mod session_left_tests;
+mod lock_cause_tests;
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -414,8 +402,8 @@ mod tests {
         let (databases, told) = held();
         databases.install_for_test("personal", Vec::new());
         databases.install_for_test("work", Vec::new());
-        databases.lock("personal").unwrap();
-        databases.lock("work").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
+        databases.lock("work", LockCause::UserRequest).unwrap();
         assert_eq!(answers(&told), [true, true, true, false]);
     }
 
@@ -518,7 +506,7 @@ mod tests {
                 thread::spawn(move || {
                     for _ in 0..50 {
                         databases.install_for_test(name, Vec::new());
-                        databases.lock(name).unwrap();
+                        databases.lock(name, LockCause::UserRequest).unwrap();
                     }
                 })
             })

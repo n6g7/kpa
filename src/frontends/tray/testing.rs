@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 
 use super::{Changed, Controls};
 use crate::config::{Config, DatabaseConfig};
+use crate::databases::testing::LockCauses;
 use crate::databases::{BeginError, Databases, Snapshot};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::password_cache::PasswordCache;
@@ -52,6 +53,8 @@ pub(super) struct Fixture {
     pub prompts: Scripted<Zeroizing<String>>,
     /// What [`Changed`] sends on.
     pub wake: Receiver<()>,
+    /// The cause of each lock the databases were told of.
+    pub causes: Arc<LockCauses>,
 }
 
 pub(super) fn fixture(names: &[&str]) -> Fixture {
@@ -61,7 +64,10 @@ pub(super) fn fixture(names: &[&str]) -> Fixture {
 /// As [`fixture`], with `password_cache` as the sealed passwords.
 pub(super) fn fixture_with_quick(names: &[&str], password_cache: PasswordCache) -> Fixture {
     let (sender, wake) = mpsc::channel();
+    let password_cache = Arc::new(password_cache);
     let mut core = Databases::for_test(configs(names), Duration::from_secs(3600));
+    let causes = Arc::new(LockCauses::default());
+    core.observe(causes.clone());
     core.observe(Arc::new(Changed::new(sender)));
     let databases = Arc::new(core);
     let (display, handle) = display_session::channel();
@@ -77,12 +83,13 @@ pub(super) fn fixture_with_quick(names: &[&str], password_cache: PasswordCache) 
             databases: Arc::clone(&databases),
             display: handle,
             unlock,
-            password_cache: Arc::new(password_cache),
+            password_cache,
         },
         databases,
         display: Arc::new(display),
         prompts,
         wake,
+        causes,
     }
 }
 

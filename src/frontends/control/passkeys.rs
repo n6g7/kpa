@@ -67,6 +67,7 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -206,7 +207,7 @@ mod tests {
         fx.databases
             .install_for_test("spare", vec![one("d.example")]);
         fx.databases.install_for_test("open", vec![]);
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         fx.databases
             .install_for_test("open", vec![one("e.example")]);
 
@@ -240,7 +241,7 @@ mod tests {
             "[[database]]\nname = \"personal\"\npath = \"a.kdbx\"\nserve_passkeys = true\n",
         );
         fx.databases.install_for_test("personal", vec![]);
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
 
         let report = passkeys_of(&fx, None).expect("scanned");
 

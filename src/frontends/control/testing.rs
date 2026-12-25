@@ -11,6 +11,7 @@ use crate::authn::{Origin, Requester};
 use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::config::Config;
 use crate::databases::Databases;
+use crate::databases::testing::LockCauses;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
@@ -28,6 +29,8 @@ pub(super) struct Fixture {
     pub display: Arc<DisplayWriter>,
     pub prompts: Scripted<Zeroizing<String>>,
     pub password_cache: Arc<PasswordCache>,
+    /// The cause of each lock the databases were told of.
+    pub causes: Arc<LockCauses>,
     /// What the clipboard backend was handed, and each offer it started.
     pub offered: Arc<Mutex<Vec<String>>>,
     pub offers: OfferHandles,
@@ -69,12 +72,14 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         cache_dir: Some(cache_dir.path().to_path_buf()),
         ..Paths::default()
     }));
+    let password_cache = Arc::new(password_cache);
     let mut core = Databases::for_test(config.databases.clone(), config.idle_timeout);
+    let causes = Arc::new(LockCauses::default());
+    core.observe(causes.clone());
     core.observe(copies.clone());
     core.observe(approvals.clone());
     core.observe(passkey_cache.clone());
     let databases = Arc::new(core);
-    let password_cache = Arc::new(password_cache);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         handle,
@@ -95,6 +100,7 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         display: Arc::new(display),
         prompts,
         password_cache,
+        causes,
         offered,
         offers,
         _cache_dir: cache_dir,

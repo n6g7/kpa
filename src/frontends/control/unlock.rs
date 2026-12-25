@@ -121,6 +121,7 @@ fn unlock_error(name: &str, err: VaultError) -> UnlockError {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::fs::File;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -314,7 +315,7 @@ mod tests {
             id: SESSION.into(),
             active: true,
         });
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
 
         assert_eq!(unlock(&fx, "personal"), Err(UnlockError::NoPrompt));
         assert!(prompts.shown().is_empty());
@@ -333,7 +334,7 @@ mod tests {
             id: SESSION.into(),
             active: true,
         });
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         assert!(unlocking.unlock_token().is_cancelled());
         drop(unlocking);
 
@@ -351,7 +352,7 @@ mod tests {
                 id: SESSION.into(),
                 active: true,
             });
-            locker.lock_all();
+            locker.lock_all(LockCause::UserRequest);
         }));
 
         assert_eq!(unlock(&fx, "personal"), locked_during());
@@ -516,7 +517,7 @@ mod tests {
         let outcome = thread::scope(|scope| {
             let unlocking = scope.spawn(|| unlock_from(&fx, "personal", &requester));
             read_until(&mut master, "Unlock personal: ");
-            fx.databases.lock_all();
+            fx.databases.lock_all(LockCause::UserRequest);
             unlocking.join().expect("unlock thread")
         });
 
@@ -585,7 +586,7 @@ mod tests {
     fn lock_all_ends_a_prompt_in_flight() {
         let (fx, prompts) = prompt_fixture();
         let locker = Arc::clone(&fx.databases);
-        prompts.push(typed().while_up(move || locker.lock_all()));
+        prompts.push(typed().while_up(move || locker.lock_all(LockCause::UserRequest)));
 
         assert_eq!(unlock(&fx, "personal"), locked_during());
         assert!(!claimed(&fx));
@@ -596,7 +597,7 @@ mod tests {
         let (fx, prompts) = prompt_fixture();
         let locker = Arc::clone(&fx.databases);
         prompts.push(typed().while_up(move || {
-            let _ = locker.lock("personal");
+            let _ = locker.lock("personal", LockCause::UserRequest);
         }));
 
         assert_eq!(unlock(&fx, "personal"), locked_during());
@@ -609,7 +610,7 @@ mod tests {
         let (fx, prompts) = prompt_fixture();
         let locker = Arc::clone(&fx.databases);
         prompts.push(Step::new(PromptOutcome::Cancelled).while_up(move || {
-            let _ = locker.lock("work");
+            let _ = locker.lock("work", LockCause::UserRequest);
         }));
 
         assert_eq!(unlock(&fx, "personal"), cancelled());

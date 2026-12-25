@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use crate::clock::Moment;
+use crate::lock_cause::LockCause;
 
 /// How long a database goes without an offer after the user cancels the
 /// sheet.
@@ -132,9 +133,51 @@ pub(super) fn rule(record: &mut Record, verdict: Verdict, now: Moment) -> Ruling
     Ruling { keep, then }
 }
 
+/// Whether a lock for `cause` discards the sealed password. What the user
+/// asked for, and leaving for another account, do; a screen lock, a sleep, an
+/// idle timeout, a lost watch and a changed file leave it for the TTL. Every
+/// cause is named: a new one doesn't compile until it is decided here.
+pub(super) fn discards(cause: LockCause) -> bool {
+    match cause {
+        LockCause::UserRequest | LockCause::UserSwitch => true,
+        LockCause::ScreenLock
+        | LockCause::Sleep
+        | LockCause::Idle
+        | LockCause::WatchLost
+        | LockCause::FileChanged => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one table of which locks discard: each cause, once.
+    const DISCARDS: [(LockCause, bool); 7] = [
+        (LockCause::UserRequest, true),
+        (LockCause::UserSwitch, true),
+        (LockCause::ScreenLock, false),
+        (LockCause::Sleep, false),
+        (LockCause::Idle, false),
+        (LockCause::WatchLost, false),
+        (LockCause::FileChanged, false),
+    ];
+
+    #[test]
+    fn an_explicit_lock_and_a_user_switch_discard_and_no_other_cause_does() {
+        for (cause, discard) in DISCARDS {
+            assert_eq!(discards(cause), discard, "{cause:?}");
+        }
+    }
+
+    #[test]
+    fn the_table_names_every_cause_once() {
+        for cause in LockCause::ALL {
+            let rows = DISCARDS.iter().filter(|(row, _)| *row == cause).count();
+            assert_eq!(rows, 1, "{cause:?}");
+        }
+        assert_eq!(DISCARDS.len(), LockCause::ALL.len());
+    }
 
     const TTL: Duration = Duration::from_secs(3600);
 

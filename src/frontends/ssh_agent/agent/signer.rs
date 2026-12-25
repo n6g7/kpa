@@ -87,6 +87,7 @@ fn sign_with(key: &PrivateKey, data: &[u8], flags: SignFlags) -> Option<Vec<u8>>
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use ssh_key::{Algorithm, Signature};
     use uuid::Uuid;
 
@@ -224,7 +225,9 @@ mod tests {
         assert_eq!(kept.len(), keys.len());
         drop(hold);
 
-        databases.lock("personal").expect("locks");
+        databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("locks");
         assert!(state.inner().scanned.is_empty());
     }
 

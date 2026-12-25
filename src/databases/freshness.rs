@@ -23,6 +23,7 @@ use super::vault::{self, Stamp};
 use super::{Covered, Databases, Slot};
 use crate::cancel::CancelToken;
 use crate::config::DatabaseConfig;
+use crate::lock_cause::LockCause;
 use crate::log;
 
 /// How long a check waits for its files: the `stat` and, for a file whose
@@ -146,7 +147,7 @@ impl Databases {
             let Some(why) = Why::of(verdict, deadline) else {
                 return (slots, None);
             };
-            let token = slots[index].lock();
+            let token = self.lock_slot(&mut slots[index], index, LockCause::FileChanged);
             return (slots, Some(Ended { token, why }));
         }
     }
@@ -207,7 +208,7 @@ impl Databases {
                         return None;
                     }
                     let why = Why::of(verdict, deadline)?;
-                    let token = slots[index].lock();
+                    let token = self.lock_slot(&mut slots[index], index, LockCause::FileChanged);
                     Some((index, Ended { token, why }))
                 })
                 .collect()

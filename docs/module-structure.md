@@ -17,7 +17,8 @@ Each row lists what the subsystem uses from the rest of kpa, besides `log`,
 terminal-safe text, cancel tokens, time that counts sleep, writing a cache
 file, the lock a child's start takes), which any
 subsystem may use and which use nothing in kpa. Read together, the rows
-are the dependency graph; there is no arrow between two front ends.
+are the dependency graph; there is no arrow between two front ends. A test may name `lock_cause::LockCause` wherever it locks a database; the
+rows list the non-test uses.
 
 | Subsystem | Is | Uses |
 |---|---|---|
@@ -25,9 +26,10 @@ are the dependency graph; there is no arrow between two front ends.
 | `config` | the config file's types and parser | `paths`, `host_name`, `prompt` (the built-in password prompt), `password_cache` (whether this OS has one, for `quick_unlock_ttl`) |
 | `hardening` | what every process does about its own memory first: no core dumps, and on a Mac no debugger's attach | nothing |
 | `host_name` | what a host name is, in the one form two of them are compared in | nothing |
+| `lock_cause` | `LockCause`: why a database was locked (an explicit request, a user switch, a screen lock, a sleep, the idle timeout, a lost watch, a changed file). A leaf below `databases`, which carries it to its observers, and `password_cache`, which decides on it: neither may use the other (`databases` uses `config`, which uses `password_cache`) | nothing |
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the programs that answer a question, where a secret is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
-| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by a fingerprint: `PasswordCache` (`remember`, `recall`, `forget`), the TTL, cooldown and strike policy (`policy`, pure), and the OS's side inside (`macos.rs`: a Secure Enclave key; `linux.rs` has none). It seals, recalls and forgets, and knows nothing of unlocking a database | `prompt` (the queue, display sanitizing), `clock` |
+| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by a fingerprint: `PasswordCache` (`remember`, `recall`, `forget`, `on_lock`), the TTL, cooldown and strike policy and the one table of which lock causes discard (`policy`, pure), and the OS's side inside (`macos.rs`: a Secure Enclave key; `linux.rs` has none). It seals, recalls and forgets, and knows nothing of unlocking a database or of `databases` | `prompt` (the queue, display sanitizing), `clock`, `lock_cause` |
 | `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: the fingerprint or the prompt, the front end's own `finish`, and what the result means for the cache (`retrying`, `run`, `Unlock`). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
 | `authn` | `Requester`: who is on the other end of a socket, where it runs (`Origin`, opaque) and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
@@ -35,17 +37,17 @@ are the dependency graph; there is no arrow between two front ends.
 | `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler`, which can ask a `Departure` whether its requester has closed the connection | `authn`, `authz`, `socket` |
 | `main_thread` | macOS only: running a closure on the process's first thread, where AppKit's event loop runs, and waiting for its result | nothing |
 | `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session`, `main_thread` (macOS) |
-| `databases` | the databases and their lifecycle, `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config` |
+| `databases` | the databases and their lifecycle (every lock names its `LockCause`), `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config`, `lock_cause` |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, and the format, size and dimension checks on a custom image | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths` |
-| `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `transport`, `config` |
+| `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `lock_cause`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `transport`, `config` |
 | `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `config` |
-| `frontends::tray` | the status icon and its menu | `databases`, `authz`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `main_thread` (macOS) |
-| `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session notifications and the power messages on macOS), the sleep hold, the idle tick, `SleepHold`, and a hook the daemon gives it for the user leaving the display session | `databases`, `authn`, `display_session` |
-| `daemon` | wiring: builds the core, registers its observers in order, starts the threads | everything above it |
+| `frontends::tray` | the status icon and its menu | `databases`, `lock_cause`, `authz`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `main_thread` (macOS) |
+| `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session notifications and the power messages on macOS), the sleep hold, the idle tick, `SleepHold`, and the cause of each lock it makes (`lock_cause`: a user switch, a screen lock, a sleep, a lost watch) | `databases`, `authn`, `display_session`, `lock_cause` |
+| `daemon` | wiring: builds the core, registers its observers in order (the first, `ForgetOnLock`, discards a quick unlock's sealed password for each lock whose cause says so), starts the threads | everything above it |
 | `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `cli`), `frontends::auto_lock` (`Source`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
 
@@ -82,7 +84,9 @@ are the dependency graph; there is no arrow between two front ends.
   `frontends::control::authz::authorize_copy` do.
   When a callback can't be avoided, or a test needs a fake, the lower
   subsystem defines a trait for exactly what it needs, and the higher one
-  implements it (`databases::Observer`, `transport::Handler`). Don't add a trait with one
+  implements it (`databases::Observer`, `transport::Handler`). A value two
+  subsystems that may not use each other must both name goes in a leaf below
+  them, as `lock_cause::LockCause` does for `databases` and `password_cache`. Don't add a trait with one
   implementation and no test using a second.
 
 ## Within a subsystem
@@ -132,6 +136,7 @@ src/
   transport/     one line in, one answer out, per connection
   authn/  authz/ who is on the other end of a socket, and what they may do
   display_session.rs   DisplaySession, its writer and read-only handles
+  lock_cause.rs        why a database was locked
   socket/  paths/  clock/  hardening/   OS seams
   config.rs  host_name.rs  cache_file.rs  cancel.rs  spawn_gate.rs  log.rs  output/
 tests/           integration tests, each named for what it drives
@@ -188,11 +193,13 @@ test-support crate.
 - **`password_cache`** is tested by `policy.rs`'s pure table, and by
   `PasswordCache` against a fake `Enclave` (`password_cache/testing.rs`): a
   fresh process has nothing to recall, the TTL, the cooldown, the strikes, and
-  a forget that a recall can't undo. **`password_unlock`** is tested over the
+  a forget that a recall can't undo, and which lock causes discard. **`password_unlock`** is tested over the
   same fake: the fingerprint before the prompt, the empty answer, a rejected
   recalled password asking again, and a prompt that declines or fails. The
   front ends' tests fill the fake too: the first unlock asks the password, a
-  later one the fingerprint, and a lock discards. The Secure Enclave and a
+  later one the fingerprint, and a lock discards. The daemon's tests build
+  it over the fake: each cause discards or keeps, per database and for all,
+  also for a database that is locked already. The Secure Enclave and a
   finger can't run in CI: that is by hand before a release.
 - **A macOS runner** runs the unit and integration tests Linux runs, with the
   OS sides swapped: a peer's audit session read off a socket pair, the paths,

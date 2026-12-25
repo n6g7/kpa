@@ -33,6 +33,7 @@ use crate::clock::Moment;
 use crate::config::Config;
 use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
+use crate::lock_cause::LockCause;
 use crate::log;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
@@ -143,23 +144,19 @@ impl Api {
             .collect()
     }
 
-    /// `Ok` echoes what was locked: `None` means every database. An explicit
-    /// lock also discards the sealed password quick unlock holds, after the
-    /// lock has ended any unlock in progress.
+    /// `Ok` echoes what was locked: `None` means every database.
     fn lock(&self, request: &LockRequest) -> Result<Option<String>, LockError> {
         match request.db.as_deref() {
             Some(name) => {
                 self.databases
-                    .lock(name)
+                    .lock(name, LockCause::UserRequest)
                     .map_err(|UnknownDb| LockError::UnknownDb {
                         db: name.to_string(),
                     })?;
-                self.password_cache.forget(name);
                 Ok(Some(name.to_string()))
             }
             None => {
-                self.databases.lock_all();
-                self.password_cache.forget_all();
+                self.databases.lock_all(LockCause::UserRequest);
                 Ok(None)
             }
         }
@@ -655,7 +652,7 @@ mod tests {
                 SystemTime::now(),
             );
         }
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         assert!(fx.api.ssh_pending().is_empty());
     }
 
@@ -690,7 +687,7 @@ mod tests {
         assert_eq!((grants[0].uses, grants[0].expires_in), (0, None));
         assert!(grants[0].idle_lock_in > 0);
 
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         assert!(fx.api.ssh_grants().is_empty());
     }
 }
