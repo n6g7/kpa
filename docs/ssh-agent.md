@@ -497,7 +497,12 @@ reads the variable itself avoids that (threat model T-24).
 
 **Timeouts and cancels.** Prompts time out after `password_prompt_timeout`, the
 confirm prompt after `ssh_agent.confirm_prompt_timeout` if that is set,
-and a lock kills an open prompt ([`headless.md`](./headless.md) § 6). On top of
+and a lock kills an open prompt ([`headless.md`](./headless.md) § 6). A
+requester that leaves ends the agent's prompts too, the unlock and the
+confirm prompt alike: the connection is watched while a prompt is up, by
+peeking, so the start of the requester's next request is never read or taken
+for a departure. A prompt that ends so signs nothing, grants nothing and
+counts no use, and it isn't a backoff. On top of
 that, cancelling or timing out an unlock or confirm prompt raised by a
 signature puts that database in backoff for `ssh_agent.backoff` (default
 2 minutes). A deny, a prompt that fails to run and a lock that ends the

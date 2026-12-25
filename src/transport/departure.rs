@@ -6,9 +6,11 @@
 //! handler that is waiting on the user for it has nothing left to wait for.
 //!
 //! Only end of file or a hang-up counts, not a byte: a requester that sends
-//! more is not leaving, and the bytes are dropped. (The terminal prompt of a
-//! `control` request counts any readable byte, since that connection carries
-//! nothing after its request.)
+//! more is not leaving. On a connection that carries one request the bytes
+//! are dropped ([`Departure::new`]); on one that carries many they are left
+//! where they are, for the next frame to be read from ([`Departure::peeking`]).
+//! (The terminal prompt of a `control` request counts any readable byte,
+//! since that connection carries nothing after its request.)
 
 use std::cell::OnceCell;
 use std::io;
@@ -27,6 +29,8 @@ use crate::log;
 /// that works long enough for that to matter asks for [`Departure::token`].
 pub struct Departure<'a> {
     connection: &'a UnixStream,
+    /// Whether bytes the requester sends are left unread.
+    peek: bool,
     watch: OnceCell<Watch>,
 }
 
@@ -37,7 +41,21 @@ impl<'a> Departure<'a> {
     pub fn new(connection: &'a UnixStream) -> Departure<'a> {
         Departure {
             connection,
+            peek: false,
             watch: OnceCell::new(),
+        }
+    }
+
+    /// As [`Departure::new`], for a connection that carries several requests:
+    /// what the requester sends after the one being answered, the start of
+    /// its next, is not read, and doesn't make it a requester that has left.
+    /// A requester that closes behind such bytes is not seen on every OS
+    /// (macOS reports no hang-up for a socket with unread data unless asked
+    /// to read it), only once the handler has read them.
+    pub fn peeking(connection: &'a UnixStream) -> Departure<'a> {
+        Departure {
+            peek: true,
+            ..Departure::new(connection)
         }
     }
 
@@ -48,12 +66,12 @@ impl<'a> Departure<'a> {
     /// The connection is watched from the first call on, by a thread that
     /// ends with this `Departure`, so a handler that never asks costs
     /// nothing. Bytes the requester sends after its request are read and
-    /// dropped. A requester that can't be watched, for want of a descriptor
+    /// dropped, or left unread for a [`Departure::peeking`] one. A requester that can't be watched, for want of a descriptor
     /// or a thread, is taken to have left: the token is cancelled, so what
     /// waits on it doesn't run.
     pub fn token(&self) -> CancelToken {
         self.watch
-            .get_or_init(|| Watch::start(self.connection))
+            .get_or_init(|| Watch::start(self.connection, self.peek))
             .left
             .clone()
     }
@@ -73,11 +91,11 @@ struct Watcher {
 }
 
 impl Watch {
-    fn start(connection: &UnixStream) -> Watch {
+    fn start(connection: &UnixStream, peek: bool) -> Watch {
         let gone = CancelSource::new();
         let left = gone.token();
         // `gone` is dropped, which cancels `left`, wherever this fails.
-        let watcher = Watcher::spawn(connection, gone)
+        let watcher = Watcher::spawn(connection, gone, peek)
             .inspect_err(|err| {
                 log::warn(format_args!("could not watch a requester leave: {err}"));
             })
@@ -98,22 +116,32 @@ impl Drop for Watch {
 }
 
 impl Watcher {
-    fn spawn(connection: &UnixStream, gone: CancelSource) -> io::Result<Watcher> {
+    fn spawn(connection: &UnixStream, gone: CancelSource, peek: bool) -> io::Result<Watcher> {
         let connection = connection.try_clone()?;
         let (stop, stopped) = UnixStream::pair()?;
         let thread = thread::Builder::new()
             .name("requester watch".to_string())
-            .spawn(move || watch(&connection, &stopped, gone))?;
+            .spawn(move || watch(&connection, &stopped, gone, peek))?;
         Ok(Watcher { stop, thread })
     }
 }
 
 /// Waits until the requester has left or `stopped` reaches end of file, and
 /// ends by dropping `gone`, which cancels its token.
-fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource) {
+fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource, peek: bool) {
+    // Set once a peeking watch finds bytes waiting: they stay, so it stops
+    // asking to be woken for them, and a hang-up is still reported.
+    let mut waiting = false;
     loop {
         let mut fds = [
-            PollFd::new(connection, PollFlags::IN),
+            PollFd::new(
+                connection,
+                if waiting {
+                    PollFlags::empty()
+                } else {
+                    PollFlags::IN
+                },
+            ),
             PollFd::new(stopped, PollFlags::IN),
         ];
         match poll(&mut fds, None) {
@@ -130,10 +158,19 @@ fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource) {
             break;
         }
         let ready = fds[0].revents();
-        if ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-            || (ready.contains(PollFlags::IN) && requester_is_gone(connection))
-        {
+        if ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
             break;
+        }
+        if ready.contains(PollFlags::IN) {
+            if peek {
+                match requester_is_gone_peeking(connection) {
+                    Some(true) => break,
+                    Some(false) => waiting = true,
+                    None => {}
+                }
+            } else if requester_is_gone(connection) {
+                break;
+            }
         }
     }
     drop(gone);
@@ -154,6 +191,24 @@ fn requester_is_gone(connection: &UnixStream) -> bool {
                 "could not read from a requester, which is taken to have left: {err}"
             ));
             true
+        }
+    }
+}
+
+/// As [`requester_is_gone`], without reading anything: `Some(false)` where
+/// bytes are waiting, which stay, and `None` where the wake-up was for
+/// nothing.
+fn requester_is_gone_peeking(connection: &UnixStream) -> Option<bool> {
+    let mut seen = [0u8; 1];
+    match recv(connection, &mut seen, RecvFlags::PEEK | RecvFlags::DONTWAIT) {
+        Ok((0, _)) | Err(Errno::CONNRESET) => Some(true),
+        Ok(_) => Some(false),
+        Err(Errno::AGAIN | Errno::INTR) => None,
+        Err(err) => {
+            log::warn(format_args!(
+                "could not read from a requester, which is taken to have left: {err}"
+            ));
+            Some(true)
         }
     }
 }
@@ -248,6 +303,35 @@ mod tests {
         let mut answer = String::new();
         std::io::Read::read_to_string(&mut &requester, &mut answer).expect("read");
         assert_eq!(answer, "answer");
+    }
+
+    /// What a requester sends after its request is not read, and is not a
+    /// departure.
+    #[test]
+    fn a_peeking_watch_leaves_what_the_requester_sent_unread() {
+        let (mut requester, connection) = UnixStream::pair().expect("socket pair");
+        let departure = Departure::peeking(&connection);
+        let token = departure.token();
+
+        requester.write_all(&[7u8; 3]).expect("send");
+        assert!(stays_uncancelled(&token));
+        let mut next = [0u8; 3];
+        std::io::Read::read_exact(&mut &connection, &mut next).expect("still there");
+        assert_eq!(next, [7u8; 3]);
+
+        assert!(stays_uncancelled(&token));
+    }
+
+    #[test]
+    fn a_peeking_watch_sees_a_requester_close_with_nothing_waiting() {
+        let (requester, connection) = UnixStream::pair().expect("socket pair");
+        let departure = Departure::peeking(&connection);
+        let token = departure.token();
+        assert!(stays_uncancelled(&token));
+
+        drop(requester);
+
+        assert!(cancelled_soon(&token));
     }
 
     #[test]
