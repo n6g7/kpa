@@ -331,8 +331,9 @@ Rules:
   last binding's, and that binding must name a destination, and the login
   must be a hostbound one naming that destination's host key, so the
   signature is accepted only by the host the confirm prompt names. A bind
-  proves its sender holds the host key it names, not that the session is
-  with that key's holder; a server accepts a hostbound login only if the
+  proves its sender saw the signature the host made over the session
+  identifier, not that the sender holds the host key it names nor that the
+  session is with that key's holder; a server accepts a hostbound login only if the
   host key in it is its own. A plain `publickey` login is refused, so a
   forwarded hop to a server without hostbound support (OpenSSH before 8.5,
   other implementations) is refused, as `ssh-agent` refuses it for a
