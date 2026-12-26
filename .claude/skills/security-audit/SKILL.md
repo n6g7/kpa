@@ -75,10 +75,13 @@ log.
 
 Each host's tools trip a script written for the other:
 
-- **The Mac** has BSD tools. No `setsid` (`nohup … &`, then stop it by
-  PID), no `%N` in `date`, and a `sed -i` that differs from GNU's: edit
-  files with the Edit tool or a short Python script. `ps aux` is refused
-  in the agent's sandbox; `pgrep -lf` and `ps -p <pid>` work. A system
+- **The Mac** has BSD tools, and the user's Nix profile may put GNU's or
+  another build's first on `PATH`: name `/usr/bin/stat` and `/bin/ps`, and
+  edit files with the Edit tool or a short Python script, not `sed -i`. No
+  `setsid` (`nohup … &`, then stop it by PID) and no `%N` in `date`. `ps
+  aux`, `ps -M` and `ps -o rss,time` are refused in the agent's sandbox;
+  `pgrep -lf` and `ps -p <pid>` work. A build needs the shell's Nix
+  variables (`SDKROOT` among them); run a test binary under `env -i`. A system
   binary (`/bin/sh`, `/usr/bin/perl`, `/usr/bin/timeout`: everything under
   System Integrity Protection) drops `DYLD_*` from its environment: name
   `DYLD_INSERT_LIBRARIES` on the `env -i` that starts the plain-built
@@ -90,7 +93,10 @@ Each host's tools trip a script written for the other:
   (`nix develop ~/scratch/audit/tree -c …`, and `…/tree#fuzz` for the
   fuzzers, whose first build takes about 10 minutes). kpa is
   non-dumpable, so a plain `strace` of it prints pointers, not paths:
-  `sudo -n strace -u audit -f -y …` prints them.
+  `sudo -n strace -u audit -f -y …` prints them (under `env -i`, name
+  `/run/current-system/sw/bin/strace`). It has no `/bin/echo`: a prompt
+  stand-in is `/bin/sh -c`, and its Python has no `dbus`. End `sway` with
+  `swaymsg exit`: nixpkgs' wrapper's PID isn't the compositor's.
 - **On both,** the agent's own safety check refuses a removal whose target
   may be empty (`rm -rf "$D"/x` with `D` unset): write the path out, or
   use `${D:?}`.
@@ -129,7 +135,13 @@ on the box: its rules are for a machine with nothing of the user's on it.
   git-ignored). `cargo fuzz` and the live clipboard tests write into the
   tree they run in, so run them from a copy of it
   (`git archive HEAD | tar -x -C <scratch>/audit/tree`). The box gets the
-  audited tree the same way, never a clone.
+  audited tree the same way, never a clone. A copy that carries a test or a
+  hook of yours builds with a profile of its own, one per copy (add
+  `[profile.w4] inherits = "release"` to its `Cargo.toml`, build with
+  `--profile w4`, into `target/w4/`), or into its own `CARGO_TARGET_DIR`:
+  two copies built under one profile into one directory share a package
+  hash and a file name, so the second build replaces the first's `kpa` and
+  Cargo runs one copy's test binary for the other.
 - **Never touch the user's real setup: the Mac.** Everything on it is the
   user's, and a test that reaches it has a visible or lasting effect.
   - Always pass `--socket` and `--config` pointing into the scratchpad,
@@ -167,12 +179,11 @@ on the box: its rules are for a machine with nothing of the user's on it.
     kpa's, one the user's own kpa made included: a spawned `kpa serve`
     does, and so does a harness that drains the main queue. Run anything
     that copies, or drains the main queue under `Backends::real`, only if
-    the user agreed to it in phase 0, with fixture values only. In-process,
-    a copy runs on AppKit's main queue (`main_thread::run`): run the
+    the user agreed to it in phase 0, with fixture values only, the
     scenario on another thread and `dispatch_main()` on the main one
-    (`extern "C" { fn dispatch_main() -> !; }`). Without the agreement,
-    copy only in kpa's own unit tests, which use private named
-    pasteboards.
+    (`extern "C" { fn dispatch_main() -> !; }`), since a copy runs on
+    AppKit's main queue. Without the agreement, copy only in kpa's own unit
+    tests, which use private named pasteboards.
   - Workstreams share the pasteboard, the menu bar and the screen's lock
     state. Run every command that writes, reads or clears the general
     pasteboard, drains the main queue under `Backends::real`, or spawns
@@ -185,6 +196,15 @@ on the box: its rules are for a machine with nothing of the user's on it.
     or the output. Its types say what kpa wrote, and reading them needs no
     harness:
     `osascript -l JavaScript -e 'ObjC.import("AppKit"); JSON.stringify(ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types))'`.
+  - **Quick unlock** (`quick_unlock_ttl`) turns a second unlock within the
+    TTL into a real Touch ID sheet: set it where the real Secure Enclave
+    backs it only in an interactive check. W4's tests use a fake enclave.
+  - **Notifications.** Only a process in an app bundle posts, and kpa's
+    bundle identifier is the user's own kpa's: a post asks for a permission
+    on their screen, and a withdrawal removes what their kpa posted. Never
+    start kpa from a `.app` bundle: a plain binary posts nothing and logs
+    one warning. Post nothing to the user's screen unless the user agreed in
+    phase 0.
   - Never post a distributed notification named `com.apple.*`
     (`screenIsLocked`, `screenIsUnlocked`): it reaches the user's own kpa
     and every app of the session. Never lock the screen, switch users,
@@ -246,13 +266,26 @@ on the box: its rules are for a machine with nothing of the user's on it.
     The rig that works is `Backends::real` with `password_prompt` and
     `ssh_agent.confirm_prompt` set to `sh -c` scripts, a private session
     bus with a mock `org.freedesktop.systemd1` whose `Environment` names a
-    compositor, and a mock data-control compositor in `<run>`.
+    compositor, and a mock data-control compositor in `<run>`. It counts as
+    on the desktop only when it runs in a transient user unit, and with no
+    logind it has no display session: every on-screen unlock is
+    `no_prompt` and every copy `no_display`.
     `tests/common/mod.rs` isn't a library: name the calls a harness copies
     from it (`Backends::real`, `authn::assume_origin` with the
     `Origin::desktop()` or `Origin::outside()` its `origin_on` picks, the
     sleep-hold observer, `serve_control`). `busctl --user` and
     `systemctl --user` reach the box's own session bus: give `busctl` the
     `--address` of a bus you started.
+  - **One mock logind and one mock notification server** serve every
+    workstream: phase 0 builds them once (`harness-buses/`), as a program
+    that takes lines on stdin and prints each call with its time. The
+    logind owns `org.freedesktop.login1` on the system bus (`GetUser`,
+    `Inhibit` keeping the pipe's other end, `User.Display`, `LockedHint` and
+    `Active` as properties that announce changes) and sends `Lock` and
+    `PrepareForSleep` on a command. The server owns
+    `org.freedesktop.Notifications` on the session bus (W5). Start a rig
+    with `${DBUS_SESSION_BUS_ADDRESS:?}`: one that missed its address owns
+    the box's real session bus.
   - The box's desktop is one for all: its session's lock state, its
     clipboard and its user service manager. Hold
     `flock /tmp/kpa-audit-desktop.lock` for any command that locks its
@@ -363,7 +396,8 @@ on the box: its rules are for a machine with nothing of the user's on it.
    (and the `osascript` dialog) may go up for them to answer, a lockout
    among them (Touch ID then stays off until they type their password),
    and whether their screen may be locked a few times (their own kpa locks
-   with it). Each that they don't agree to leaves its clauses reasoned on
+   with it) and a scratch text window opened to see where keystrokes go.
+   Each that they don't agree to leaves its clauses reasoned on
    macOS. The sheets, dialogs and locks run after the workstreams, when
    the user is at the Mac (Interactive checks on the Mac). The orchestrator
    passes the answers on to every workstream, in the user's words.
@@ -404,9 +438,11 @@ on the box: its rules are for a machine with nothing of the user's on it.
      than `<scratch>`, so a socket's path stays under the OS's limit) for
      every socket, for `XDG_RUNTIME_DIR` on the box and for `HOME` on the
      Mac. Pass both hosts' paths to every workstream.
-   - `target/`: the shared `CARGO_TARGET_DIR`. Cargo serializes concurrent
-     builds on its lock, so sharing is safe and saves recompiling `keepass`
-     and the KDFs once per workstream.
+   - `target/`: the shared `CARGO_TARGET_DIR` for the audited tree and the
+     crates that depend on it by path. Cargo serializes concurrent builds on
+     its lock, so sharing is safe and saves recompiling `keepass` and the
+     KDFs once per workstream. A copy of the tree doesn't share it (Rules).
+   - `harness-buses/`: the mock logind and notification server (Rules).
    - `harness/`: a scratch crate depending on `kpa` by path (on the box,
      `~/scratch/audit/tree`), with `[profile.release] debug = true` (see
      `robustness-audit`'s Setup). Each workstream adds only its own
@@ -424,7 +460,10 @@ on the box: its rules are for a machine with nothing of the user's on it.
      `daemon::build` with its own `Paths`, a `DisplayWriter` to set the
      display session, `authn::assume_origin` with `Origin::desktop()` or
      `Origin::outside()` to place requesters on or outside the desktop,
-     and, on Linux, `auto_lock::Source::at` for a private bus.
+     and, on Linux, `auto_lock::Source::at` for a private bus. A daemon
+     that must reach the box's compositor takes `DisplaySession::new` with
+     seat0's real session id: `assume_origin` doesn't cover a socket the
+     daemon connects to.
    - `fixtures/`: run `tests/fixture.sh ~/scratch/audit/fixtures` on the
      box, in the dev shell, which has the tools it needs, and copy the
      directory to the Mac (`box 'tar -c -C ~/scratch/audit fixtures' |
@@ -453,7 +492,8 @@ on the box: its rules are for a machine with nothing of the user's on it.
      and change the thing under test. The script's `pykeepass` writes each
      new `<String>` after `<Binary>` and `<AutoType>`, which `keepass`
      rejects: add custom strings before attachments and move `<AutoType>`
-     last. Its `add_entry` fails on a title or username holding a double
+     last, so no fixture has the element order that other clients write:
+     make one that has it, from the separate crate (W3). Its `add_entry` fails on a title or username holding a double
      quote (it builds an XPath query): add the entry with a placeholder and
      assign `.title` after. It refuses `Password` as a custom field's key,
      and its XML library refuses the C0 controls but tab, CR and LF, which
@@ -470,7 +510,8 @@ on the box: its rules are for a machine with nothing of the user's on it.
    unseen. Hand W6 both results.
    The Mac's disk is the user's and may be nearly full: note `df -h` before
    the build, start no build on the Mac with less than 6 GiB free, keep
-   the Mac's builds in the shared target dir, and leave
+   the Mac's builds in the shared target dir (a copy of the tree in its own
+   profile, as Rules says), and leave
    fuzzing, kpa's own test suite and anything that builds many crates to
    the box. On the Mac, run only the tests a check is about, after reading
    what they start: a test whose daemon copies or spawns `kpa serve`
@@ -536,9 +577,9 @@ smaller one. Give each this prompt, filled in:
 | W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8, TB-9 |
 | W2 | Secret flow and persistence | G-3, G-4, G-6 | T-4, T-5, T-9, T-22, T-24 | TB-5, TB-7 |
 | W3 | File input and vault integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
-| W4 | Lock lifecycle and prompt routing | G-5, G-12 | T-8, T-10, T-19 | TB-6 |
-| W5 | Clipboard and entry content | G-7, G-10 | T-6, T-7, T-13 | TB-3, TB-4 |
-| W6 | Claims and model gaps | all (cross-check) | T-16, T-18, anything unassigned | all |
+| W4 | Lock lifecycle and prompt routing | G-5, G-12, G-18 | T-8, T-10, T-19, T-30 | TB-6 |
+| W5 | Clipboard and entry content | G-7, G-10, G-4.8 | T-6, T-7, T-13, T-16, T-31 | TB-3, TB-4 |
+| W6 | Claims and model gaps | all (cross-check) | T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
 | W8 | Browser surface | G-16.1 to G-16.4, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
 | W9 | Passkey sign-in | G-17, G-3.8, G-5.10, G-12.7, G-16.5 to G-16.7 | T-29, and the passkey parts of T-5, T-13, T-18, T-23, T-25, T-26, T-28 | TB-9, TB-10 |
@@ -557,6 +598,14 @@ the extension and the passkey part of every goal W8 and the others share
 (the sign-in's log line, what counts as activity, its prompts' text, the
 fuzz target `passkey_entry`). W8 hands those off too, and W9 hands back
 whatever it finds that isn't about a passkey.
+Quick unlock (`src/password_cache/`, `src/password_unlock/`, each front
+end's `quick_unlock_tests.rs`: G-18, G-5.12, T-30, the sheet's gate in
+G-12.8) is W4's; where the password's plaintext, ciphertext and key live
+(G-4.7, G-6, G-3.1) is W2's, and the other front ends only read their gate
+before a sheet. Notifications (`src/notify/`, each front end's notice,
+ASM-13) are W5's, and the others hand off what they see. Lock causes
+(`src/lock_cause.rs`, `src/databases/observer.rs`) are W4's, and
+`src/spawn_gate.rs` and the descriptors a child inherits W2's.
 What reaches a child's command line, its environment or a file is W2's,
 for `kpa pick` as for the prompts, and so is a terminal a request passed
 reaching a child. How text looks once it is shown is W5's, in `kpa
@@ -704,8 +753,18 @@ the head of §6.
    unreliable (glibc reuses and trims freed blocks): the scan at free
    time, with allocation and free stacks, is authoritative. A freeing
    frame doesn't say who made a copy, so record the allocation stack too.
-   Validate the detector against the documented old-versions exception
-   before trusting a clean result. Arm the free-time hook before the
+   A run on the real allocator blames whoever last freed a reused block: use
+   it only for what is left after a lock. Validate the detector against the
+   documented old-versions exception before trusting a clean result. A hook
+   inside the process changes what it measures (a preload hook with a
+   thread-local moved every thread's stack, and showed a copy the unmodified
+   binary lacked), so run the check on the unmodified release binaries too:
+   the flake's package, a plain `cargo build --release` and the release
+   workflow's musl build, which differ in allocator, stack handling and
+   layout. Probe from outside the process (a `bpftrace` uprobe on `free`, or
+   a root scan of the real `kpa serve`'s `/proc/<pid>/mem`), at several
+   stack layouts (the environment's size, a small thread-local added), and
+   give each result as n of m runs. Arm the free-time hook before the
    unlock: one armed later sees only what is still live. A key's needles
    include the forms its crate keeps it in: `rsa` holds `p` and `q` as
    little-endian 64-bit limbs, so search for the big-endian bytes
@@ -757,9 +816,9 @@ the head of §6.
    each `fzf` gets on its argv, in its environment and on its stdin, and
    at every file the run creates: nothing from a vault on a command line,
    no file from kpa. Then with the real `fzf`, set a `--history` file and
-   a `--preview` that leaves a mark, through `FZF_DEFAULT_OPTS` and
-   through `FZF_DEFAULT_OPTS_FILE`: the history stays empty and the
-   preview never runs. Read the line it prints and its errors for
+   a `--preview` that leaves a mark and a `--listen` port, through
+   `FZF_DEFAULT_OPTS` and through `FZF_DEFAULT_OPTS_FILE`: the history stays
+   empty, the preview never runs and no port opens. Read the line it prints and its errors for
    anything beyond the entry's title and database.
 9. **Where a `copy` lands** (G-3). With the in-process daemon, place the
    requester on and outside the desktop, against a display session that
@@ -768,6 +827,11 @@ the head of §6.
    before the clipboard is touched anywhere else. `status`'s `can_copy`
    says the same for the requester that asked. Change the display session
    after reading it: `copy` follows the session, not the hint.
+10. **Quick unlock's memory** (G-4.7, G-6, G-3.1). Where the password's
+    plaintext, ciphertext and key stand after a seal, a recall, the TTL's
+    end and a lock, with step 2's scan, through an in-process daemon
+    (`password_cache`'s `cancel` and `prompt` are private). The real recall
+    is one interactive check.
 
 **On macOS** (`src/hardening/macos.rs`, `src/prompt/default_secret/macos.rs`,
 `nix/hm-module.nix`):
@@ -812,10 +876,12 @@ the head of §6.
   against fixtures in a directory you snapshot before and after
   (`find -printf '%p %m %i %A@ %T@ %C@ %s\n'`). Any open with write
   intent, any new file, any changed modification or change time, and any
-  fd on the vault that outlives the read is a finding. A read moves the
-  access time as the mount's options say (`mount` lists them on both):
-  record it with them, as hardening at most, since G-1 forbids writes and
-  a read is none. The key cache is the one file kpa creates: check that
+  fd on the vault that outlives the read is a finding. `-y` splits a call
+  (`<unfinished …>`): count closes by path, not opens. A read moves the
+  access time as the mount's options say (`mount` lists them on Linux and
+  none on APFS: try an access time older than the modification time and one
+  newer, which differ): record it, as hardening at most, since G-1 forbids
+  writes and a read is none. The key cache is the one file kpa creates: check that
   it lands under the cache directory, wherever the vault is. Confirm in
   `Cargo.lock`/`cargo tree -e no-dev,features` that `keepass` is built
   without save support.
@@ -825,8 +891,12 @@ the head of §6.
   header and KDF values that drive loops or allocations (are they
   authenticated *before* use?), and mutation fuzzing with a per-iteration
   timeout. A header edit only gets past the unkeyed header hash if you
-  recompute it after each mutation. List every format the parser accepts,
-  not only the ones kpa documents, and open one of each. Also test that
+  recompute it after each mutation, and skip headers above about 2^20 AES
+  rounds, which meet the ceilings and look hung. List every format the
+  parser accepts, not only the ones kpa documents, and open one of each.
+  Open documents that other clients write, with their elements in another
+  order than the fixtures' (`pykeepass`'s, KeePassXC's, Strongbox's), and
+  test each patch release of a newer `keepass` line a fix would move to. Also test that
   one database's crafted file cannot affect another database's state in
   the same daemon. A passkey entry's attributes and key are file input
   too, but W9 tests them. A time the model states (T-11's KDF ceiling)
@@ -913,9 +983,26 @@ G-1 and G-8 run on both:
   a terminal, the requester leaving, a hang-up, and the terminal's modes
   after each way out. The browser's unlock prompt is W8's and a passkey's
   prompts are W9's.
+- **Quick unlock** (G-18, G-5.12, T-30, G-12.8's gate; `src/password_cache/`,
+  `src/password_unlock/`). Policy and races run in the crate's tests, on the
+  fake enclave of `password_cache/testing.rs` (a scripted touch per sheet,
+  `while_up` to run a hook while one is up) and each front end's
+  `fixture_with_quick`. Land a lock at each point: while the sheet is up,
+  waiting for its turn in the prompt queue, and between the vault opening
+  and the seal. Cover all four front ends (the agent has no
+  `quick_unlock_tests.rs`), and say what the password does after each touch
+  outcome. Compare the clocks the TTL reads (`Moment` counts a sleep,
+  `Instant` doesn't) and try a TTL `Config::parse` accepts and
+  `Config::validate`, which `load` runs, refuses. On the Mac, read a real
+  key's attributes (access control biometry-current-set with private-key
+  usage, not permanent): it raises no sheet. A real miss, a lockout and a
+  lock during a sheet are interactive checks: one script for the sheets and
+  one pair for the screen lock.
 - **Not built yet** is a goal status, not a finding, where the docs say so
   at that spot (see Rules). A feature the docs present as built and the
   code lacks is a finding.
+- **A prompt program that closes its output and stays** (G-5.5, G-5.6,
+  G-6), for each prompt, across a lock and the timeout.
 
 **On macOS** (`src/frontends/auto_lock/macos/`,
 `src/frontends/tray/macos/`, `src/prompt/device_check/route.rs`,
@@ -1004,6 +1091,32 @@ which the Rules keep the audit from driving.
   user, an `SSHSIG` namespace and the requester's command name are shown
   too, and so is the name a host goes by, from a `known_hosts` line or a
   host certificate's principal: put the same hostile strings in each.
+  Entry icons need a vault whose entries keep their `IconID` and `Times`:
+  one cut down to `UUID`, `CustomIconUUID` and `String` is `corrupt`.
+- **Notifications** (G-4.8, T-16, T-31, ASM-13; `src/notify/`, and the notice
+  each front end hands it beside its log line). Never post on the user's
+  screen: use a private session bus, phase 0's mock server and a daemon
+  under `env -i`.
+  - **The server** answers late, never, with an error and with a wrong type,
+    for each of `GetCapabilities`, `Notify` and `CloseNotification`. Try one
+    the bus starts on the first call (a service file), one whose first start
+    fails, an owner of the name that changes between calls, and none. Hold
+    it for more than two minutes, then let it recover, to see the queue.
+    Log the time of every call: `GetCapabilities` is asked at each post, and
+    the gaps between it, `Notify` and `CloseNotification` are where an old
+    state gets acted on. Advertise `body-markup` and don't.
+  - **Each use of each kind** (`ssh`, `passkey`, `fill`, `copy`; `when` both
+    ways; `kinds` empty and with an unknown name): the notice against the
+    log line of the same use, fact by fact, and a headline alone while the
+    display session is locked or unknown. Each lock cause of `auto_lock`
+    with a use in flight, against the mock logind: what is still shown
+    after, and what a use posts after the take-down. Hostile strings in a
+    body.
+  - **The cap** (about six a minute): more than 64 posts take 11 minutes, so
+    run that detached and use a fresh daemon for every other try. Give your
+    own tests in `notify::` a prefix and `--skip` it.
+  - **On macOS** a plain binary posts nothing and warns once; reason the
+    rest from `src/notify/macos.rs`.
 
 **On macOS** (`src/clipboard/macos/`):
 
@@ -1072,8 +1185,7 @@ conflicting triage.
   that §7 lacks, and for any entry that is wrong, too broad, or rated at
   the wrong severity. Each becomes a *Model gap* finding with the exact
   proposed text for `docs/threat-model.md`.
-- **T-16, T-18.** Record T-16's current state; findings there are
-  hardening. T-18 is an accepted risk with an in-scope list: test each
+- **T-18.** An accepted risk with an in-scope list: test each
   item on it, the daemon's memory read by the same uid among them. A
   ptrace check needs the tracer to be the daemon's ancestor, with a
   control child attached too: otherwise `ptrace_scope` alone explains the
@@ -1173,6 +1285,25 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   the message has room for.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
+- **A requester that leaves** (an unlock prompt and an approval). Close or
+  half-close its connection at each moment: before any byte, mid-frame,
+  with frames pipelined, queued behind another prompt, before its
+  database's turn, as one of several signers of a key, with the prompt up
+  and with the user typing. An unlock prompt stays up and ends only on its
+  database's lock and its timeout, so a typed password still unlocks; an
+  approval prompt and a Touch ID sheet end with their requester, and
+  nothing is signed. Then see where the typing goes: on the box, with the
+  real prompt program and `sway`, type into a window of your own behind it
+  (a terminal that logs its input); on the Mac that is an interactive check
+  with a scratch text window, a window of another app, which needs the
+  user's agreement in phase 0. Run W9's page that aborts and the agent's
+  case together.
+- A forwarded login is refused as `no destination` unless a non-forwarding
+  bind follows the forwarding one: a forwarded-prompt test needs both.
+  `tests/common/mod.rs` replaces `ssh_agent.known_hosts` with its own file:
+  a T-25 check changes that line in its copy. A debug build's key
+  derivation takes seconds: wait for the state, not a time. Fixtures copied
+  over a tree while its tests run make the freshness guard list no key.
 
 **On macOS** (`src/prompt/device_check/`). The policy is shared code, tested
 on the box with the real OpenSSH. On the Mac the Rules forbid the OpenSSH
@@ -1214,7 +1345,12 @@ profile of its own, to copy from. Outside the flake's VM, Chromium's
 driver needs a `version` in the extension's manifest (the tree's has
 none until it is packed) and
 `--disable-features=DisableLoadExtensionCommandLineSwitch`, without which
-Chromium ignores `--load-extension`. They load a
+Chromium ignores `--load-extension`; its Firefox opt-in check can't run on
+the box's Firefox outside the flake's own check, so run that or expect the
+failure. `node run.js` with `KPA_TEST_CHROMIUM`, `KPA_TEST_FIREFOX`,
+`KPA_TREE_CHROMIUM` and `KPA_TREE_FIREFOX` set runs `extension-find` outside
+the sandbox, in under a minute cut to one page: the cheapest way to try a
+hostile page in both browsers. They load a
 tree changed for the test, with the optional hosts granted and a driver
 page that a web page can reach: check what a page can see of the extension
 on the trees as they ship
@@ -1280,7 +1416,8 @@ frames on its stdin and a runtime directory of its own.
   and nowhere else (G-3.7), and keep no copy of one in any buffer: scan
   its heap as W2's heap-residue scan does, on the box (on a Mac another
   process's memory takes root). Run the `browser_host_frames`
-  fuzz target for a bounded time (`browser_request` is W1's).
+  fuzz target for a bounded time, with `-detect_leaks=0` or after rerunning a
+  leak's input (`browser_request` is W1's).
 - **`kpa browser register`** (G-1, T-3). Against scratch `HOME` and
   `XDG_CONFIG_HOME`, including empty and relative ones: only the browsers
   that have a configuration directory get a manifest, in their own
@@ -1311,6 +1448,10 @@ frames on its stdin and a runtime directory of its own.
   event to read the values. Nothing of the extension may be visible to a
   page before the popup is opened, with neither the badge nor passkeys on,
   and no value may reach a document of another origin than the listing's.
+  A field hidden from the start counts too: opacity or a clip on an
+  ancestor, a wrapper round a `<slot>`, an opaque cover over part of a
+  same-origin frame, a detached element, `maxLength`. Public login pages
+  may be loaded from the box with nothing typed.
   Messages from a page of a web site, another extension, a tab and the
   extension's own other pages are dropped with passkeys on as well, except a
   relay's connection, which W9 tests.
@@ -1368,30 +1509,26 @@ reference). The socket as a transport is W1's, a passkey's key in memory
 W2's (T-22), a hostile vault's framing W3's and W5's, and the popup, the
 badge and a fill W8's.
 
-Set it up so that no other workstream's daemon is touched. `kpa serve` binds the
-browser socket under `$XDG_RUNTIME_DIR` and writes the passkey cache under
-`$XDG_CACHE_HOME`: start it under `env -i` with both set into your work
-directory (the first in `<run>`), `HOME` too, the `DBUS_SESSION_BUS_ADDRESS` and
-`DBUS_SYSTEM_BUS_ADDRESS` of the two private `dbus-daemon`s the Rules ask for
-(without them it reaches the real logind), and a config whose databases are
-copies of the fixtures' passkey vault under other names, with
-`serve_passkeys = true` where the test needs it. A scripted
-`passkeys.confirm_prompt` and `password_prompt` give every outcome on demand:
-each writes what it was asked (the lines on its stdin, `KPA_PROMPT_MESSAGE`,
-`KPA_PROMPT_DATA`) and its process id to files, waits while a marker file
-exists, and prints a line from a queue file, a line kpa didn't offer, nothing,
-or exits with a failure. `tests/common/passkeys.rs` has both, and
-`Answer::verifies`, which checks a signature against the passkey's public key;
-`assert_signed` in `tests/browser.rs` checks the rest of an assertion as a site
-would (the credential id, the user handle, the hash of the site's id, the flags
-and the counter). A harness copies these. The sites are made-up names and the
-passkeys the fixtures' throwaway ones, never a real vault, site or account.
-Drive the socket with raw request lines as `tests/browser.rs` does,
-in-process, with `authn::Origin::outside()` to place the requester outside
-the desktop, and the host as `tests/browser_host.rs` does. Where a browser is
-needed, use the flake's `extension-find` check or a profile of your own on
-the box, as W8 does, never a browser on the Mac: say so where one couldn't
-run.
+Start `kpa serve` under `env -i` as the Rules ask (`XDG_RUNTIME_DIR` in
+`<run>`, `XDG_CACHE_HOME` and `HOME` in your work directory, both private
+buses), with a config whose databases are copies of the fixtures' passkey
+vault under other names and `serve_passkeys = true` where the test needs it.
+A scripted `passkeys.confirm_prompt` and `password_prompt` give every
+outcome on demand: each writes what it was asked (its stdin,
+`KPA_PROMPT_MESSAGE`, `KPA_PROMPT_DATA`) and its process id to files, waits
+while a marker file exists, and prints a line from a queue file, a line kpa
+didn't offer, nothing, or exits with a failure. `tests/common/passkeys.rs`
+has both, and `Answer::verifies`, which checks a signature against the
+passkey's public key; `assert_signed` in `tests/browser.rs` checks the rest
+of an assertion as a site would. A harness copies these. The sites are
+made-up names and the passkeys the fixtures' throwaway ones. Drive the
+socket with raw request lines as `tests/browser.rs` does, in-process, with
+`authn::Origin::outside()` to place the requester outside the desktop, and
+the host as `tests/browser_host.rs` does. Where a browser is needed, use the
+flake's `extension-find` check or a profile of your own on the box, as W8
+does, never one on the Mac: say so where none could run. Quick unlock covers
+a sign-in too: the fake enclave with `fixture_with_quick` drives it, and the
+repo has no such test for it.
 
 - **The origin and the site** (G-17.2, T-29). Drive § 7.5 step 2 with an
   origin of each kind: `https`, `http` on `localhost`, on a name under it and
@@ -1463,9 +1600,13 @@ run.
   question is `another_authenticator`, and a timeout, a lock, a wrong
   password, no output or a prompt that can't run is `refused`, as is a
   dismissal of an unlock picked from a choice. A requester that leaves while a
-  prompt is up (close its connection): the program is killed and nothing is
-  signed; one that leaves as the password is typed still unlocks; a sign-in
-  that asks nothing watches nobody.
+  prompt is up (a page that aborts, a closed connection, a tab that closes):
+  an unlock prompt stays up and ends only on its database's lock and its
+  timeout, so a password typed after still unlocks and signs nothing for
+  the page; an approval prompt and its Touch ID sheet end with the request
+  and nothing is signed; a sign-in that asks nothing watches nobody. Run it
+  with W7's agent cases, as one rig, and see where the typing goes after
+  (W7's method).
 - **The cache of hashes** (G-4.2, T-5, T-18). After each unlock read
   `$XDG_CACHE_HOME/kpa/passkeys/`: mode 0600, a line for each passkey kpa can
   sign with and none for one it skips, two 64-digit hex digests and nothing
@@ -1474,7 +1615,8 @@ run.
   removed, malformed and duplicate lines, a file over 4 MiB, a symlink or a
   directory at its path, a missing or read-only cache directory (the unlock
   still works, with a `warn`), a file left by a database that no longer serves
-  passkeys (never read).
+  passkeys (never read). A FIFO at the cache path shows without `strace` that
+  a refused request opens no cache.
 - **What leaves, and what is shown** (G-3.8, G-4.1, G-10, T-4, T-13, T-25).
   The credential id and user handle leave only in a `passkey_sign_in` answer,
   for the passkey signed with, and the private key nowhere: run `list`,
@@ -1560,7 +1702,10 @@ exists the same subagent, resumed, does the rest. The orchestrator relays
 paths and nothing else.
 
 First merge duplicates across workstreams (phase 3's rule) so that each
-root cause is verified once. Then, for every finding in the
+root cause is verified once, and say in each finding file which other
+records share its root cause (another workstream's, the other OS's seam,
+a carried-over one), with their paths: the verifier then judges the whole
+blast radius without reaching into code it wasn't sent to. Then, for every finding in the
 **Vulnerability** or **Model gap** bucket at Medium or above, launch a
 fresh `general-purpose` subagent with `model: "opus"`, all in one message:
 
@@ -1587,7 +1732,8 @@ fresh `general-purpose` subagent with `model: "opus"`, all in one message:
 > Write `<scratch>/audit/verify/<id>.verdict.md` in exactly this shape:
 > a `Verdict:` line (Confirmed | Confirmed with changes | Refuted), an
 > `Evidence:` line (Verified | Reasoned), an `OS:` line (Linux | macOS |
-> both: where you saw it hold), a `Bucket:` line and a
+> both: where you saw it hold; when a finding has two halves, say under
+> Corrections which OS each half was seen on), a `Bucket:` line and a
 > `Severity:` line (what you would assign), then `## Corrections` (each
 > claim in the record that is wrong, and the correct text) and
 > `## Reproduction` (the commands and trimmed output, at most 40 lines),
@@ -1599,7 +1745,8 @@ Apply the verdicts: drop refuted findings to Appendix B with the reason,
 fold corrections into the record, and take the verifier's bucket and
 severity unless you can say in one sentence why the original triage was
 right, or the verdict departs from §9 (Hardening is Informational,
-whatever the verifier rated it). Take its `OS` too. Raise "reasoned" to
+whatever the verifier rated it). Take its `OS` too, and for a finding with
+two halves each half's own. Raise "reasoned" to
 "verified" only when the verifier reproduced it, on the OS it did.
 
 ## Interactive checks on the Mac (orchestrator, with the user)
@@ -1634,11 +1781,12 @@ phase 3 can be drafted before them.
   buttons, a dialog's text, whether it closed by itself). Then stop and
   wait for them to say go: never announce and run in one message.
 - **Order.** A lockout leaves Touch ID off until the user types their
-  password, so run it just before the screen lock, whose unlock with the
-  password turns it back on, and say so in its steps. One sheet closes
-  after about three failed touches and the lockout comes after about
-  five, so a lockout takes two sheets, and a run after that finds Touch ID
-  locked out and raises none.
+  password, so the checks that lock it out come last, just before the
+  screen lock, whose unlock with the password turns it back on, and say so
+  in their steps. One sheet closes after about three failed touches and the
+  lockout comes after about five, so a lockout takes two sheets. A check
+  that finds Touch ID locked out already raises no sheet: run it without
+  the user, for the part that doesn't need one.
 - **The report.** Mark each spot a pending check settles with
   `<!-- PENDING IA-n -->`, and update the spot and drop the mark once the
   check has run. Appendix A gets the checks' results; none of their
@@ -1659,9 +1807,6 @@ keeping every workstream ID as it is wherever a record or Appendix A
 cites a source: a blanket substitution turns `W2-02, W2-03` into
 `F-15, F-15`. Write
 `docs/audits/<YYYY-MM-DD>.md`, adding `-2`, `-3`, … if that file exists.
-
-Goal statuses come per OS from each workstream's "Goal status" section.
-Where a clause is `n/a` on one OS, say so rather than leaving it blank.
 
 Appendix A lists clean results only. Something odd that breaks no goal
 still gets a record, as Hardening. Where several records share a rig,
