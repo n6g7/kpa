@@ -84,9 +84,9 @@ lock ends everything. What differs is what the OS gives kpa to build them on.
   browsers are served by the extension, and so is an app that signs in
   through a browser window with them.
 - **Unlocking with Touch ID, except by quick unlock.** The master password is
-  what unlocks a database for the first time in a process. Touch ID approves with `device_check = true`
-  (§ Configuration and logging), and, for a database that sets `quick_unlock_ttl`, unlocks within
-  that TTL of the last unlock with the password (§ Unlocking, Quick unlock). It
+  what unlocks a database for the first time in a process. Touch ID approves
+  with `device_check = true` (§ Configuration and logging), and, for a
+  database that sets `quick_unlock_ttl`, unlocks within that TTL of the last unlock with the password (§ Unlocking, Quick unlock). It
   never unlocks a database the password hasn't unlocked in the running
   process.
 - **Intel Macs.** kpa is built and tested on Apple silicon.

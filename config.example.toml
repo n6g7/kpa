@@ -66,25 +66,26 @@ password_prompt = ["/bin/sh", "-c", "printf %s testpass123"]
 # is ended with SIGTERM, which it may trap to clean up (to close a window a
 # launcher keeps open for it, say), and with SIGKILL once it has exited or a
 # second has passed. Any lock also ends a prompt in flight, the same way, and no
-# prompt is raised while the screen is known to be locked. The approval prompts below use it unless they have a timeout of
-# their own.
+# prompt is raised while the screen is known to be locked. The approval prompts
+# below use it unless they have a timeout of their own.
 password_prompt_timeout = "60s"
 
-# macOS only (a config error on Linux): with `true`, an approval, an SSH
-# signature or a passkey sign-in with one account, is answered with Touch ID,
-# on the sheet macOS draws, where the Mac can make the check, and with the
-# approval prompts below otherwise (no reader, the lid closed). Off unless set
-# to `true`: every approval goes to its prompt program. A passkey sign-in's
-# `Use another authenticator` is the sheet's second button, and a choice
-# between accounts or locked databases is always the prompt program's.
+# macOS only (a config error on Linux), a top-level setting. Off unless set to
+# `true`: every approval, an SSH signature or a passkey sign-in with one
+# account, goes to its prompt program (`ssh_agent.confirm_prompt` or
+# `passkeys.confirm_prompt`, below). With `true`, an approval is answered with
+# Touch ID, on the sheet macOS draws, where the Mac can make the check, and by
+# its prompt program otherwise (no reader, the lid closed). A passkey
+# sign-in's `Use another authenticator` is the sheet's second button, and a
+# choice between accounts or locked databases is always the prompt program's.
 # device_check = true
 
 # The SSH agent (docs/ssh-agent.md), off until a database sets
 # `serve_ssh_keys = true`. Its approval prompt is a dmenu-style program
 # like `password_prompt`, offered `Allow` and `Deny` on stdin; it is required
 # once a database serves keys, except on macOS with `device_check = true`,
-# where Touch ID answers and a signature is refused when no check can be made and no program
-# is set. It times out after `password_prompt_timeout` unless
+# where Touch ID answers and a signature is refused when no check can be made
+# and no program is set. It times out after `password_prompt_timeout` unless
 # `confirm_prompt_timeout` gives it a timeout of its own. A cancelled or
 # timed-out prompt raised by a signature holds that database's prompts back
 # for `backoff`.

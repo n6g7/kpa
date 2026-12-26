@@ -229,8 +229,7 @@ mod tests {
     }
 
     /// With no device check, as on Linux or with `device_check` unset or
-    /// `false`, the
-    /// program answers everything, an approval too.
+    /// `false`, the program answers everything, an approval too.
     #[test]
     fn with_no_check_the_program_answers_everything() {
         let program = Arc::new(Scripted::<Decision>::new());
