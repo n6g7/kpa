@@ -383,6 +383,18 @@ order the entries come, as `db`, `id`, `mime` and `data`, the image's bytes
 in standard base64. An icon no entry names is not sent. The browser socket has
 no `icons`.
 
+The answer holds at most 4 MiB of base64 in all, however many entries and
+databases there are: a vault file stores icons compressed, so its size says
+little of what the icons come to. An icon costs the budget once per database,
+however many entries name it. One that doesn't fit is left out of `icons` and
+named in `left_out`, a list of `db` and `id`, which the answer leaves out when
+it is empty; a smaller icon after it can still fit. So an icon an entry's
+`icon` names is in `icons` or in `left_out`, and one that is in neither is not
+served at all. `list` names an icon whether or not `icons` serves it. Asking
+for one database with `db` spends a budget of its own, but a database whose
+icons come to more than 4 MiB leaves some out however it is asked, so a client
+doesn't ask again expecting `left_out` to empty.
+
 **Checks.** Entries can be written by other people, so an image is sent, and
 named by `list`, only if it is:
 

@@ -18,6 +18,17 @@ pub struct IconsRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct IconsReport {
     pub icons: Vec<WireImage>,
+    /// The icons entries name that the budget left out, which a client can
+    /// tell from one that doesn't exist. Omitted from the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<IconRef>,
+}
+
+/// A custom icon by the `db` and `id` an entry's `icon` gives it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IconRef {
+    pub db: String,
+    pub id: Uuid,
 }
 
 /// One custom icon, which an entry's `icon` names by `db` and `id`.

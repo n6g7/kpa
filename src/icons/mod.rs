@@ -14,7 +14,10 @@
 //!   icon. (KeePass keeps no standard number beside a custom icon, so there
 //!   is none to fall back to.)
 
+mod budget;
 mod image;
+
+pub use budget::Budget;
 
 use uuid::Uuid;
 

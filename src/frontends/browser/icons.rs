@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::Api;
 use crate::databases::Entry;
-use crate::icons::{self, Icon};
+use crate::icons::{self, Budget, Icon};
 
 /// The most base64 icon data one answer carries. The host replaces an answer
 /// over 1 MiB with `too_large` (`host`), which would drop the whole list, so
@@ -47,34 +47,45 @@ pub struct WireImage {
 }
 
 /// The custom icons an answer's entries name, once each, by id.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Images(BTreeMap<Uuid, WireImage>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Images {
+    held: BTreeMap<Uuid, WireImage>,
+    budget: Budget<Uuid>,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Self {
+            held: BTreeMap::new(),
+            budget: Budget::new(BUDGET),
+        }
+    }
+}
 
 impl Images {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.held.is_empty()
     }
 
     /// Adds `image` under `id` if it fits the budget, or if the map already
     /// holds that very image, which costs nothing more. Whether it is in the
     /// map afterwards.
     fn add(&mut self, id: Uuid, image: WireImage) -> bool {
-        if let Some(held) = self.0.get(&id) {
+        if let Some(held) = self.held.get(&id) {
             // Two databases could give different images one id.
             return *held == image;
         }
-        let used: usize = self.0.values().map(|held| held.data.len()).sum();
-        if used + image.data.len() > BUDGET {
+        if !self.budget.admit(id, image.data.len()) {
             return false;
         }
-        self.0.insert(id, image);
+        self.held.insert(id, image);
         true
     }
 }
 
 impl Serialize for Images {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        self.held.serialize(serializer)
     }
 }
 
