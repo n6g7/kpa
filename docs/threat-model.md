@@ -25,7 +25,7 @@ files decrypted in memory. It has five front ends:
 
 | Front end | What it carries |
 | --- | --- |
-| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
+| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the custom images its entries use (`icons`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
 | Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
@@ -522,7 +522,7 @@ for a channel and G-4 for anything persistent:
      Mac it also locks on a switch to another user, and a screen lock whose
      notification was missed is caught within a second, by the read of the
      session dictionary.
-  2. Activity is a successful `list` or `ssh_keys` of that database, a
+  2. Activity is a successful `list`, `icons` or `ssh_keys` of that database, a
      successful `copy` or `fill` from it, a successful local signature with
      one of its keys, a passkey sign-in with one of its passkeys that the
      user approved on screen and that was signed, and the unlock that
@@ -639,7 +639,8 @@ for a channel and G-4 for anything persistent:
   never their policy (G-17). In `kpa pick`, an entry's text stays inside its own
   line of the list, and the entry and field copied are those of the line the user
   chose. Nor can entry content crash or hang a request or an unlock, or
-  make an unlock take memory out of proportion to its file. The same holds
+  make an unlock take memory out of proportion to its file, a compressed
+  payload's inflated size excepted (T-13). The same holds
   for the text a request carries (a database name, a login's user, a
   signature's namespace, a command name, a page's host, a passkey
   request's site and origin) and for the name a
@@ -1252,7 +1253,7 @@ listing unescaped, or its site id reaching a listing unescaped, an account
 name in the log, or an account line equal to another or to `Deny`; entry content
 that panics or hangs a request, an unlock or the key scan, or makes an unlock
 take memory out of proportion to its file (an attachment the scan parses, a
-passkey's key, a field `copy` computes from, a payload that inflates); vault
+passkey's key, a field `copy` computes from); vault
 content that makes a key forwardable, exempt from approval, or served from a
 database that doesn't opt in, and one that exempts a passkey from approval or has
 it served from a database that doesn't opt in (G-17). Residual: whoever writes a
@@ -1273,7 +1274,9 @@ an entry of another database the same way: in `kpa pick` the database's
 name ends each line, and a long enough title pushes it out of view. Another
 residual: `keepass` decompresses without a limit, so a compressed vault's
 inflated size is bounded only by the file ceiling (T-11) times its
-compression ratio.
+compression ratio, about 1000:1 for gzip: a file of a few megabytes can ask
+for gigabytes, and an allocation that fails aborts the daemon, which takes
+every unlocked database with it.
 
 **T-14 · Socket abuse** (D) — ACT-5 · TB-1, TB-9 · — → G-11  
 Response: 64 KiB line cap, 5 s total deadline per request and per
@@ -1646,8 +1649,9 @@ continues the sentence. Residual:
 - An account's name is the vault author's word (T-13): it can imitate
   another account's, and the prompt shows a passkey's name, not which of
   two entries it is.
-- A bind proves that its sender holds the host key and signed the session
-  identifier, not that the session is with that key's holder, and a plain
+- A bind proves that its sender saw the signature the host made over the
+  session identifier, not that the sender holds the host key nor that the
+  session is with that key's holder, and a plain
   `publickey` login names no host. So same-uid code that binds a key of its
   own to the session of a real connection to another server can have that
   login signed under a prompt, and an approval, that name its own key. That is
