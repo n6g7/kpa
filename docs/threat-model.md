@@ -584,11 +584,14 @@ for a channel and G-4 for anything persistent:
      is asked again.
   7. A copied secret expires after `clipboard_timeout`, and sooner if a
      lock ends the unlock it was read from, even a lock that lands while
-     the `copy` is in flight (the copy answers `locked`). No paste asked after
-     the lock is answered with the secret; one whose answer had already begun
+     the `copy` is in flight (the copy answers `locked`). On Linux no paste
+     asked after the lock is answered with the secret; one whose answer had already begun
      when the lock landed may finish. On a Mac the pasteboard holds the bytes
      and answers a paste itself, so a lock clears it, if kpa's copy is still on
      it, before the lock call returns; a paste made before that got the secret.
+     If the main thread can't take the clear within ten seconds, the lock call
+     returns with the copy still there, and pastes are answered with it until
+     kpa's retries, which go on until the clear has run, succeed.
   8. A pending request expires five minutes after it was last refused, and
      an approval for one signature after `ssh_agent.retry_window`.
   9. A `fill` leaves nothing in kpa to expire: the values are in the answer
@@ -1056,11 +1059,12 @@ in the passkey cache beyond two hashes for each passkey kpa can sign with; a
 **T-6 · Clipboard read by history managers** (I) — ACT-5 · TB-4 · A-2 → G-7, G-5  
 Response: sensitivity tag; kpa owns the offer and drops it at expiry. On a Mac
 the copy carries the concealed and transient markers, stays on this Mac, and is
-cleared at expiry or lock.
+cleared at expiry or lock, and a clear the main thread couldn't take in time
+is tried again until it has run.
 Residual: any data-control client can read the offer while it lives (on a Mac,
 any program of the session can read the pasteboard while kpa's copy is on
 it); managers that ignore the tag (NG-5). On a Mac a paste made before a lock
-cleared the pasteboard got the secret, and a daemon that dies leaves its copy
+cleared the pasteboard, or before a late clear ran, got the secret, and a daemon that dies leaves its copy
 there until the next one starts, which clears a pasteboard that carries its own
 marker with the two hiding ones, reading the pasteboard's types and never its
 content. A same-uid process that serves a
