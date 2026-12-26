@@ -12,6 +12,7 @@ self:
 let
   cfg = config.services.kpa;
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
   settingsFormat = pkgs.formats.toml { };
 
   # The agent's socket: `settings.ssh_agent.socket` if set, else kpa's
@@ -276,7 +277,7 @@ in
       # notifications it posts name the entry (`desktop-entry`), which
       # GNOME and KDE list for per-app settings. The entry is hidden from
       # launchers.
-      xdg.dataFile = lib.optionalAttrs (!isDarwin) {
+      xdg.dataFile = lib.optionalAttrs isLinux {
         "applications/fr.gnab.kpa.desktop".source = "${cfg.package}/share/applications/fr.gnab.kpa.desktop";
         "icons/hicolor/scalable/apps/fr.gnab.kpa.svg".source = "${cfg.package}/share/icons/hicolor/scalable/apps/fr.gnab.kpa.svg";
       };
@@ -285,7 +286,7 @@ in
 
     # The service manager, one per OS: a systemd user unit on Linux, a
     # launchd agent on macOS.
-    (lib.mkIf (cfg.enable && !isDarwin) {
+    (lib.mkIf (cfg.enable && isLinux) {
       systemd.user.services.kpa = {
         Unit = {
           Description = "kpa, a read-only KeePass agent";
@@ -415,7 +416,7 @@ in
           )
         );
 
-      xdg.configFile = lib.optionalAttrs (!isDarwin) (
+      xdg.configFile = lib.optionalAttrs isLinux (
         lib.listToAttrs (
           map (browser: {
             name = "${chromiumBasedDirectories.${browser}}/NativeMessagingHosts/kpa.json";
@@ -475,7 +476,7 @@ in
     # Linux: the graphical session and everything it starts
     # (environment.d), including tools that read `SSH_AUTH_SOCK` directly
     # rather than `ssh_config`.
-    (lib.mkIf (cfg.enable && cfg.sshAgent.enable && !isDarwin) {
+    (lib.mkIf (cfg.enable && cfg.sshAgent.enable && isLinux) {
       systemd.user.sessionVariables.SSH_AUTH_SOCK = lib.mkDefault envAgentSocket;
     })
 
