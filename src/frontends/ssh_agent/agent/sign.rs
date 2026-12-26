@@ -17,7 +17,8 @@
 //!    before it waits for its turn, and recorded as pending when it lacks
 //!    an approval, for the approval to be granted later (`docs/ssh-agent.md`
 //!    § 6.8). A prompt the user cancels, or leaves unanswered, holds the
-//!    database's prompts back for a while (backoff).
+//!    database's prompts back for a while (backoff). Both prompts end when
+//!    the requester leaves (`departure`).
 //! 4. Sign what the user allowed ([`Agent::sign_allowed`]), unless a lock
 //!    came in since, or sign if the request is ready now.
 //!
@@ -44,6 +45,7 @@ use crate::prompt::Declined;
 use crate::ssh::approvals::{Approvals, GrantSource, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use crate::ssh::known_hosts::HostNames;
+use crate::transport::Departure;
 
 /// The longest key name a log line carries: a `[[database.ssh_key]]`
 /// override's `name`, escaped and capped like an identity comment.
@@ -160,6 +162,7 @@ impl Agent {
         sign: &SignRequest,
         login_session_id: Option<&[u8]>,
         requester: &Requester,
+        departure: &Departure<'_>,
     ) -> AgentResponse {
         let Some(request) = Request::parse(class, sign, login_session_id) else {
             return AgentResponse::Failure;
@@ -178,7 +181,7 @@ impl Agent {
             return AgentResponse::Failure;
         };
         let db = found.database.as_str();
-        let outcome = self.sign_or_refuse(&found, &request, requester);
+        let outcome = self.sign_or_refuse(&found, &request, requester, departure);
         log_sign(db, self.configured_name(db, &request), &request, &outcome);
         match outcome {
             Ok(signature) => AgentResponse::SignResponse(signature),
@@ -195,6 +198,7 @@ impl Agent {
         found: &ServedKey,
         request: &Request<'_>,
         requester: &Requester,
+        departure: &Departure<'_>,
     ) -> Result<Vec<u8>, Refused> {
         if !signer::supported(request.key.key_data(), request.sign.flags) {
             return Err(Refused::Sha1Rsa);
@@ -238,7 +242,7 @@ impl Agent {
         // database's prompts back.
         let _turn = self.wait_for_turn(db)?;
         let allowed = self
-            .prompt_for_what_is_lacking(found, request, requester, approval.as_ref())
+            .prompt_for_what_is_lacking(found, request, requester, approval.as_ref(), departure)
             .inspect_err(|refused| {
                 if refused.starts_backoff() {
                     self.back_off(db);
@@ -338,6 +342,7 @@ fn sign_and_touch(hold: &mut Hold<'_>, request: &Request<'_>) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use crate::lock_cause::LockCause;
+    use std::os::unix::net::UnixStream;
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
@@ -453,8 +458,7 @@ mod tests {
     }
 
     fn sign_as(fx: &Fixture, key: &PrivateKey, class: &ConnectionClass) -> AgentResponse {
-        fx.agent
-            .sign(class, &request_with(key, 0), None, &requester())
+        sign_here(&fx.agent, class, &request_with(key, 0), None, &requester())
     }
 
     fn sign(fx: &Fixture, key: &PrivateKey) -> AgentResponse {
@@ -472,8 +476,32 @@ mod tests {
     fn outcome(fx: &Fixture, key: &PrivateKey) -> Result<Vec<u8>, Refused> {
         let sign = request_with(key, 0);
         let request = Request::parse(&ConnectionClass::LocalUnbound, &sign, None).expect("parses");
-        fx.agent
-            .sign_or_refuse(&found(fx, key), &request, &requester())
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
+        fx.agent.sign_or_refuse(
+            &found(fx, key),
+            &request,
+            &requester(),
+            &Departure::new(&connection),
+        )
+    }
+
+    /// `agent` signs `sign` for a requester that stays: its connection is
+    /// open and quiet.
+    fn sign_here(
+        agent: &Agent,
+        class: &ConnectionClass,
+        sign: &SignRequest,
+        login_session_id: Option<&[u8]>,
+        requester: &Requester,
+    ) -> AgentResponse {
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
+        agent.sign(
+            class,
+            sign,
+            login_session_id,
+            requester,
+            &Departure::new(&connection),
+        )
     }
 
     fn signed(response: &AgentResponse) -> bool {
@@ -549,7 +577,8 @@ mod tests {
         let (second_agent, second_key) = (Arc::clone(&fx.agent), key.clone());
         fx.confirms.push(Step::allow().while_up(move || {
             let request = std::thread::spawn(move || {
-                second_agent.sign(
+                sign_here(
+                    &second_agent,
                     &ConnectionClass::LocalUnbound,
                     &request_with(&second_key, 0),
                     None,
@@ -579,7 +608,8 @@ mod tests {
         fx.confirms.push(Step::allow().while_up(move || {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
-                let response = second_agent.sign(
+                let response = sign_here(
+                    &second_agent,
                     &ConnectionClass::LocalUnbound,
                     &request_with(&second_key, 0),
                     None,
@@ -829,7 +859,8 @@ mod tests {
         for _ in 0..n {
             let (agent, key) = (Arc::clone(&fx.agent), key.clone());
             let signer = std::thread::spawn(move || {
-                agent.sign(
+                sign_here(
+                    &agent,
                     &ConnectionClass::LocalUnbound,
                     &request_with(&key, 0),
                     None,
@@ -1039,8 +1070,13 @@ mod tests {
     }
 
     fn sign_as_outside(fx: &Fixture, key: &PrivateKey, class: &ConnectionClass) -> AgentResponse {
-        fx.agent
-            .sign(class, &request_with(key, 0), None, &outside_running("ssh"))
+        sign_here(
+            &fx.agent,
+            class,
+            &request_with(key, 0),
+            None,
+            &outside_running("ssh"),
+        )
     }
 
     /// Approves the first request pending for `key` by its id, for `window`.
@@ -1126,7 +1162,8 @@ mod tests {
             .map(|_| {
                 let (agent, key) = (Arc::clone(&fx.agent), key.clone());
                 std::thread::spawn(move || {
-                    agent.sign(
+                    sign_here(
+                        &agent,
                         &ConnectionClass::LocalUnbound,
                         &request_with(&key, 0),
                         None,
@@ -1217,7 +1254,7 @@ mod tests {
                 ),
                 ..request_with(&key, 0)
             };
-            fx.agent.sign(&bound, &sign, Some(b"sid"), requester)
+            sign_here(&fx.agent, &bound, &sign, Some(b"sid"), requester)
         };
 
         assert!(!signed(&login(3, &requester())));
@@ -1377,7 +1414,7 @@ mod tests {
             data: hostbound_login_data(key, session, "git", &dest),
             ..request_with(key, 0)
         };
-        fx.agent.sign(class, &sign, Some(session), requester)
+        sign_here(&fx.agent, class, &sign, Some(session), requester)
     }
 
     /// A forwarded login asks even for a `never` key, once per forwarding
@@ -1451,7 +1488,8 @@ mod tests {
             data: [b"SSHSIG".as_slice(), &[0, 0, 0, 3], b"git"].concat(),
             ..request_with(&key, 0)
         };
-        assert!(!signed(&fx.agent.sign(
+        assert!(!signed(&sign_here(
+            &fx.agent,
             &forwarded(1),
             &sshsig,
             Some(&[1]),
@@ -1475,7 +1513,8 @@ mod tests {
             data: login_data(&key, &[2], "git"),
             ..request_with(&key, 0)
         };
-        assert!(!signed(&fx.agent.sign(
+        assert!(!signed(&sign_here(
+            &fx.agent,
             &forwarded(1),
             &sign,
             Some(&[1]),
@@ -1653,16 +1692,22 @@ mod tests {
 
         let sha1 = request_with(&key, 0);
         let request = Request::parse(&unbound, &sha1, None).expect("parses");
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
         assert!(matches!(
-            fx.agent
-                .sign_or_refuse(&found(&fx, &key), &request, &requester()),
+            fx.agent.sign_or_refuse(
+                &found(&fx, &key),
+                &request,
+                &requester(),
+                &Departure::new(&connection)
+            ),
             Err(Refused::Sha1Rsa)
         ));
         assert!(fx.confirms.shown().is_empty());
 
         fx.confirms.push(Step::allow());
         let sha512 = request_with(&key, 4);
-        assert!(signed(&fx.agent.sign(
+        assert!(signed(&sign_here(
+            &fx.agent,
             &unbound,
             &sha512,
             None,

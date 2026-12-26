@@ -18,11 +18,13 @@ use super::sign::{Asked, Lacking, Refused};
 use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
+use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Surfaces};
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
+use crate::transport::Departure;
 
 impl Refused {
     /// Whether this is the user declining to answer a prompt, as opposed to
@@ -87,7 +89,7 @@ impl Agent {
 
     /// Asks the user for what the request lacks in `key`'s database: the
     /// unlock if the database is locked, then the confirmation of the
-    /// approval if it is still lacking. What they allowed, if they were asked
+    /// approval if it is still lacking. Both end when the requester leaves. What they allowed, if they were asked
     /// for an approval, and `None` where nothing is lacking any more or the
     /// answer to the unlock was all that was left.
     pub(super) fn prompt_for_what_is_lacking(
@@ -96,10 +98,11 @@ impl Agent {
         request: &Request<'_>,
         requester: &Requester,
         needed: Option<&SignatureApproval>,
+        departure: &Departure<'_>,
     ) -> Result<Option<Asked>, Refused> {
         let mut lacking = self.check_may_prompt(key, request, requester, needed)?;
         if matches!(lacking, Some(Lacking::Unlock)) {
-            self.prompt_to_unlock(key, request, requester)?;
+            self.prompt_to_unlock(key, request, requester, departure)?;
             // Looks again once: an unlock that left the database unlocked
             // but not yet scanned ends the flow here, and the signature is
             // refused as locked.
@@ -118,14 +121,19 @@ impl Agent {
             .served(request.fingerprint)?
             .clone();
         asked.approval.scope = asked.approval.scope.rekeyed(&fresh);
-        self.prompt_to_confirm(request, &asked)?;
+        self.prompt_to_confirm(request, &asked, departure)?;
         Ok(Some(*asked))
     }
 
     /// Shows the confirm prompt for signing `request` with the key `asked`'s
     /// approval is for, which ends when the unlock `asked` was found lacking
-    /// in is locked.
-    fn prompt_to_confirm(&self, request: &Request<'_>, asked: &Asked) -> Result<(), Refused> {
+    /// in is locked, and when the requester leaves.
+    fn prompt_to_confirm(
+        &self,
+        request: &Request<'_>,
+        asked: &Asked,
+        departure: &Departure<'_>,
+    ) -> Result<(), Refused> {
         let approval = message::approval(
             asked.approval.scope.key(),
             &request.purpose,
@@ -133,7 +141,10 @@ impl Agent {
             &request.forwarding_chain,
         );
         self.approval_prompt
-            .approve(&approval, &asked.unlock)
+            .approve(
+                &approval,
+                &CancelToken::any(&[asked.unlock.clone(), departure.token()]),
+            )
             .map_err(Refused::PromptFailed)?
             .allowed()
             .map_err(Refused::Declined)
@@ -148,6 +159,7 @@ impl Agent {
         key: &ServedKey,
         request: &Request<'_>,
         requester: &Requester,
+        departure: &Departure<'_>,
     ) -> Result<(), Refused> {
         let unlocked = password_unlock::retrying(|fingerprint| {
             let unlocking = match self.databases.begin_unlock(&key.database) {
@@ -175,7 +187,9 @@ impl Agent {
                 request.destination.as_ref(),
                 &request.forwarding_chain,
             );
-            let claim = unlocking.unlock_token().clone();
+            // The unlock's own lock ends the prompt, and so does the requester
+            // leaving.
+            let claim = CancelToken::any(&[unlocking.unlock_token().clone(), departure.token()]);
             password_unlock::run(
                 Target {
                     cache: &self.password_cache,

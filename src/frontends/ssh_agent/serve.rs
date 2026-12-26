@@ -6,7 +6,9 @@
 //!
 //! What a request may do is the agent's decision, not this module's: a
 //! forwarded `SIGN_REQUEST` reaches [`Agent::sign`] with its connection's
-//! class like any other.
+//! class like any other. A signature that asks the user something is told
+//! when its requester leaves ([`Departure`]), by peeking at the connection,
+//! so the next frame is never consumed.
 
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant};
 use crate::authn::Requester;
 use crate::authz;
 use crate::log;
+use crate::transport::Departure;
 
 use super::Agent;
 use super::bind::{BindOutcome, SessionBindState};
@@ -108,7 +111,7 @@ pub fn serve(agent: Arc<Agent>, listener: UnixListener) {
 /// Serves one connection until it closes, errors, sends an oversize frame,
 /// lets a frame take longer than `limits.frame_timeout`, or becomes
 /// forwarded while the forwarded cap is full.
-fn handle_connection(agent: &Agent, mut stream: UnixStream, owner: u32, limits: &Limits) {
+fn handle_connection(agent: &Agent, stream: UnixStream, owner: u32, limits: &Limits) {
     let requester = match Requester::of(&stream) {
         Ok(requester) if authz::may_connect(&requester, owner) => requester,
         Ok(requester) => {
@@ -120,7 +123,12 @@ fn handle_connection(agent: &Agent, mut stream: UnixStream, owner: u32, limits: 
         }
         Err(_) => return,
     };
+    serve_connection(agent, stream, &requester, limits);
+}
 
+/// Serves `stream`, whose peer is `requester`, until it ends as
+/// [`handle_connection`] says.
+fn serve_connection(agent: &Agent, mut stream: UnixStream, requester: &Requester, limits: &Limits) {
     let mut bindings = SessionBindState::new();
     // Held from the session-bind that makes this connection forwarded
     // until it closes.
@@ -136,7 +144,11 @@ fn handle_connection(agent: &Agent, mut stream: UnixStream, owner: u32, limits: 
                 Err(_oversize) => return,
                 Ok(Frame::Complete { message, consumed }) => {
                     let request = wire::decode_request(message);
-                    let response = dispatch(agent, &mut bindings, &request, &requester);
+                    // Watched only if the request asks the user something,
+                    // and by peeking: the next frame stays unread.
+                    let departure = Departure::peeking(&stream);
+                    let response = dispatch(agent, &mut bindings, &request, requester, &departure);
+                    drop(departure);
                     buf.drain(..consumed);
                     frame_deadline = None;
                     if forwarded_slot.is_none() && bindings.class().is_forwarded() {
@@ -192,6 +204,7 @@ fn dispatch(
     bindings: &mut SessionBindState,
     request: &AgentRequest,
     requester: &Requester,
+    departure: &Departure<'_>,
 ) -> AgentResponse {
     match request {
         AgentRequest::RequestIdentities => {
@@ -199,7 +212,13 @@ fn dispatch(
         }
         AgentRequest::SignRequest(sign_request) => {
             let class = bindings.class();
-            agent.sign(&class, sign_request, bindings.login_session_id(), requester)
+            agent.sign(
+                &class,
+                sign_request,
+                bindings.login_session_id(),
+                requester,
+                departure,
+            )
         }
         AgentRequest::SessionBind(msg) => match bindings.apply(msg) {
             BindOutcome::Accepted => AgentResponse::Success,
@@ -221,7 +240,10 @@ mod tests {
     use super::super::wire::{SignFlags, SignRequest};
     use super::*;
     use crate::config::Confirm;
+    use crate::databases::testing::PASSWORD;
+    use crate::prompt::{PromptOutcome, Step};
     use crate::ssh::testing::{database, test_key};
+    use zeroize::Zeroizing;
 
     /// An agent with one database, locked, and no keys.
     fn keyless() -> Fixture {
@@ -267,11 +289,13 @@ mod tests {
         let key = test_key(1);
         let fx = Fixture::unlocked(&key, Confirm::Once);
         let comment = |requester: &Requester| {
+            let (_peer, connection) = UnixStream::pair().expect("socket pair");
             let response = dispatch(
                 &fx.agent,
                 &mut SessionBindState::new(),
                 &AgentRequest::RequestIdentities,
                 requester,
+                &Departure::peeking(&connection),
             );
             let AgentResponse::IdentitiesAnswer(listed) = response else {
                 panic!("expected an identities answer");
@@ -296,8 +320,16 @@ mod tests {
         let key = test_key(1);
         let fx = Fixture::unlocked(&key, Confirm::Never);
         let mut state = SessionBindState::new();
-        let mut ask =
-            |request: &AgentRequest| dispatch(&fx.agent, &mut state, request, &requester());
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
+        let mut ask = |request: &AgentRequest| {
+            dispatch(
+                &fx.agent,
+                &mut state,
+                request,
+                &requester(),
+                &Departure::peeking(&connection),
+            )
+        };
 
         assert!(signs(&ask(&login_request(&key, b"other"))));
         let bound = ask(&AgentRequest::SessionBind(signed_bind(
@@ -313,6 +345,7 @@ mod tests {
     #[test]
     fn a_bad_session_bind_is_an_extension_failure() {
         let fx = keyless();
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
         let mut state = SessionBindState::new();
         let mut forged = signed_bind(&test_key(2), b"sid", false);
         forged.hostkey = test_key(3).public_key().to_bytes().expect("key encodes");
@@ -321,6 +354,7 @@ mod tests {
             &mut state,
             &AgentRequest::SessionBind(forged),
             &requester(),
+            &Departure::peeking(&connection),
         );
         assert!(matches!(response, AgentResponse::ExtensionFailure));
     }
@@ -328,12 +362,14 @@ mod tests {
     #[test]
     fn only_session_bind_is_advertised_and_everything_else_fails() {
         let fx = keyless();
+        let (_peer, connection) = UnixStream::pair().expect("socket pair");
         let mut state = SessionBindState::new();
         let query = dispatch(
             &fx.agent,
             &mut state,
             &AgentRequest::ExtensionQuery,
             &requester(),
+            &Departure::peeking(&connection),
         );
         assert!(matches!(
             query,
@@ -344,6 +380,7 @@ mod tests {
             &mut state,
             &AgentRequest::Unsupported,
             &requester(),
+            &Departure::peeking(&connection),
         );
         assert!(matches!(unsupported, AgentResponse::Failure));
     }
@@ -541,5 +578,80 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 2);
         drop(first);
         assert!(CapSlot::acquire(&count, 2).is_some());
+    }
+
+    /// A `SIGN_REQUEST` for `key` over plain data, as a frame.
+    fn sign_frame(key: &PrivateKey) -> Vec<u8> {
+        let key_blob = key.public_key().to_bytes().expect("key encodes");
+        let mut sign = vec![13u8];
+        for field in [key_blob.as_slice(), b"data to sign".as_slice()] {
+            sign.extend_from_slice(&u32::try_from(field.len()).unwrap().to_be_bytes());
+            sign.extend_from_slice(field);
+        }
+        sign.extend_from_slice(&0u32.to_be_bytes());
+        wire::encode_frame(&sign)
+    }
+
+    /// A requester that leaves while the confirm prompt is up ends it: what
+    /// the prompt would have answered grants nothing and signs nothing.
+    #[test]
+    fn a_requester_that_leaves_ends_the_confirm_prompt() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
+        let (mut ours, theirs) = UnixStream::pair().expect("socket pair");
+        ours.write_all(&sign_frame(&key)).expect("write");
+        fx.confirms
+            .push(Step::allow().while_up(move || drop(ours)).until_cancelled());
+
+        serve_connection(&fx.agent, theirs, &requester(), &Limits::new());
+
+        assert_eq!(fx.confirms.shown().len(), 1);
+        assert!(fx.grants().is_empty());
+    }
+
+    /// The same for the unlock prompt of an on-demand unlock: the database
+    /// stays locked and the approval is never asked for.
+    #[test]
+    fn a_requester_that_leaves_ends_the_unlock_prompt() {
+        let key = test_key(1);
+        let fx = Fixture::locked(&key, Confirm::Once);
+        let (mut ours, theirs) = UnixStream::pair().expect("socket pair");
+        ours.write_all(&sign_frame(&key)).expect("write");
+        fx.unlocks.push(
+            Step::new(PromptOutcome::Answer(Zeroizing::new(PASSWORD.to_string())))
+                .while_up(move || drop(ours))
+                .until_cancelled(),
+        );
+
+        serve_connection(&fx.agent, theirs, &requester(), &Limits::new());
+
+        assert_eq!(fx.unlocks.shown().len(), 1);
+        assert!(!fx.is_unlocked());
+        assert!(fx.confirms.shown().is_empty());
+    }
+
+    /// A requester that has sent the start of its next request while the
+    /// prompt is up has not left, and its next frame arrives whole.
+    #[test]
+    fn a_requester_that_sent_part_of_its_next_request_has_not_left() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
+        let (mut ours, theirs) = UnixStream::pair().expect("socket pair");
+        let next = wire::encode_frame(&[11]); // REQUEST_IDENTITIES
+        let mut first = sign_frame(&key);
+        first.extend_from_slice(&next[..2]);
+        ours.write_all(&first).expect("write");
+        fx.confirms
+            .push(Step::allow().while_up(|| std::thread::sleep(Duration::from_millis(400))));
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| serve_connection(&fx.agent, theirs, &requester(), &Limits::new()));
+            assert_eq!(read_response(&mut ours)[0], 14); // SIGN_RESPONSE
+            ours.write_all(&next[2..]).expect("write");
+            assert_eq!(read_response(&mut ours)[0], 12); // IDENTITIES_ANSWER
+            drop(ours);
+        });
+
+        assert_eq!(fx.grants().len(), 1);
     }
 }

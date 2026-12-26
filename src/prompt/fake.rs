@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
@@ -22,6 +22,9 @@ type Hook = Box<dyn FnOnce() + Send>;
 pub(crate) struct Step<T> {
     reply: io::Result<PromptOutcome<T>>,
     while_up: Option<Hook>,
+    /// Whether the prompt stays up, after `while_up`, until its token is
+    /// cancelled.
+    stays_up: bool,
     then: Option<Hook>,
 }
 
@@ -32,6 +35,7 @@ impl<T> Step<T> {
         Step {
             reply: Ok(outcome),
             while_up: None,
+            stays_up: false,
             then: None,
         }
     }
@@ -42,6 +46,7 @@ impl<T> Step<T> {
         Step {
             reply: Err(io::Error::other("the scripted prompt failed")),
             while_up: None,
+            stays_up: false,
             then: None,
         }
     }
@@ -50,6 +55,14 @@ impl<T> Step<T> {
     /// here ends it as `Interrupted`, as it ends a real one.
     pub(crate) fn while_up(mut self, f: impl FnOnce() + Send + 'static) -> Step<T> {
         self.while_up = Some(Box::new(f));
+        self
+    }
+
+    /// Keeps the prompt up, after `while_up`, until its token is cancelled
+    /// (and for ten seconds at most), as a prompt nobody answers: the answer
+    /// the step holds comes only to one that wasn't cancelled.
+    pub(crate) fn until_cancelled(mut self) -> Step<T> {
+        self.stays_up = true;
         self
     }
 
@@ -198,6 +211,12 @@ impl<T> Scripted<T> {
         self.0.shown.lock().expect("shown").push(shown);
         if let Some(while_up) = step.while_up {
             while_up();
+        }
+        if step.stays_up {
+            let give_up = Instant::now() + Duration::from_secs(10);
+            while !cancel.is_cancelled() && Instant::now() < give_up {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         // A cancel ends a prompt that is up, whatever it would answer.
         if cancel.is_cancelled() {
