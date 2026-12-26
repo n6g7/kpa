@@ -165,7 +165,7 @@ fn build_with(
         config.password_prompt_timeout,
     ));
     // A kind whose `confirm_prompt` is empty has no program, and is left to the
-    // device check, where there is one.
+    // device check, where `device_check` is on.
     let mut ssh_approval = ApprovalAsker::new(
         Arc::clone(&prompts),
         program(&config.ssh_agent.confirm_prompt, ApprovalProgram::new).map(|program| program as _),

@@ -37,7 +37,7 @@ Its design is in the docs of each part, from
 - **Logins and passkeys in Firefox and the Chromium-based browsers**,
   through the browser extension, as on Linux.
 - **Prompts are programs**, as on Linux, and an approval is a fingerprint
-  where the Mac has Touch ID.
+  where the Mac has Touch ID and `device_check = true` is set.
 - **Built from source**, with `cargo` or Nix. Nothing needs Apple's
   signature or a developer account.
 - **No Safari, and no autofill in native apps.** Both take credentials

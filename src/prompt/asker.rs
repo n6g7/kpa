@@ -104,8 +104,8 @@ impl SecretAsker {
     }
 }
 
-/// Asks the user to allow or deny: the SSH agent's approvals. Where the
-/// machine has a device check, and the asker is given it, an approval is
+/// Asks the user to allow or deny: the SSH agent's approvals. Where
+/// `device_check = true`, and the asker is given the check, an approval is
 /// answered by the check where one can be made, and by the program otherwise.
 ///
 /// What is asked is sanitized for display before anything shows it.
