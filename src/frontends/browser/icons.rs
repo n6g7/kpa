@@ -145,6 +145,21 @@ mod tests {
         bytes
     }
 
+    /// JPEGs whose frame header (16 by 16) comes after thousands of fill
+    /// bytes, restart markers or empty segments: a walk that follows them
+    /// all would name an icon.
+    fn slow_to_walk_jpegs() -> Vec<Vec<u8>> {
+        [&[0xFF][..], &[0xFF, 0xD0], &[0xFF, 0xE0, 0x00, 0x02]]
+            .iter()
+            .map(|unit| {
+                let mut bytes = vec![0xFF, 0xD8];
+                bytes.extend(unit.repeat(10_000));
+                bytes.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08, 0, 16, 0, 16]);
+                bytes
+            })
+            .collect()
+    }
+
     /// The answers to `logins` and `search`, as JSON, with the name of the
     /// list each holds.
     fn answers(fx: &Fixture) -> [(&'static str, Value); 2] {
@@ -230,6 +245,23 @@ mod tests {
                 icons[a.as_str().unwrap()],
                 json!({"mime": "image/png", "data": BASE64.encode(png(1, 0))})
             );
+        }
+    }
+
+    #[test]
+    fn logins_and_search_name_no_icon_for_a_jpeg_that_is_slow_to_walk() {
+        let fx = fixture(&[("personal", true)]);
+        let entries = slow_to_walk_jpegs()
+            .into_iter()
+            .map(|jpeg| site("shop", "https://example.com").custom_icon(jpeg))
+            .collect();
+        fx.databases.install_for_test("personal", entries);
+
+        for (list, answer) in answers(&fx) {
+            let rows = answer[list].as_array().expect("a list");
+            assert_eq!(rows.len(), 3, "{list}");
+            assert!(rows.iter().all(|row| row.get("icon").is_none()), "{list}");
+            assert!(answer.get("icons").is_none(), "{list}");
         }
     }
 

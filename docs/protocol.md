@@ -402,8 +402,11 @@ named by `list`, only if it is:
   and anything else is left out, so no markup reaches a launcher;
 - at most 64 KiB;
 - at most 256 by 256 pixels, read from the PNG's IHDR chunk, the GIF's logical
-  screen and the JPEG's first start-of-frame segment. A header cut short, or a
-  side of zero, fails the check.
+  screen and the JPEG's first start-of-frame segment, which the check looks
+  for in at most 256 steps (each segment hopped over and each `0xFF` fill byte
+  counts as one), so the check's cost doesn't depend on what the image holds. A
+  header cut short, a frame header past that walk, or a side of zero, fails the
+  check.
 
 `kpa icons [db]` prints the answer as `kpa list` prints its own: the daemon's
 response line.

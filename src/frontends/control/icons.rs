@@ -80,6 +80,21 @@ mod tests {
         bytes
     }
 
+    /// JPEGs whose frame header (16 by 16) comes after thousands of fill
+    /// bytes, restart markers or empty segments: a walk that follows them
+    /// all would name an icon.
+    fn slow_to_walk_jpegs() -> Vec<Vec<u8>> {
+        [&[0xFF][..], &[0xFF, 0xD0], &[0xFF, 0xE0, 0x00, 0x02]]
+            .iter()
+            .map(|unit| {
+                let mut bytes = vec![0xFF, 0xD8];
+                bytes.extend(unit.repeat(10_000));
+                bytes.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08, 0, 16, 0, 16]);
+                bytes
+            })
+            .collect()
+    }
+
     fn request(db: Option<&str>) -> IconsRequest {
         IconsRequest {
             db: db.map(str::to_string),
@@ -124,6 +139,20 @@ mod tests {
         assert_eq!(icons[..3], [None, None, Some(WireIcon::Standard(5))]);
         assert!(matches!(icons[3], Some(WireIcon::Custom(_))));
         assert_eq!(icons[4..], [None, None, None, None]);
+    }
+
+    #[test]
+    fn list_and_icons_name_no_icon_for_a_jpeg_that_is_slow_to_walk() {
+        let fx = fixture();
+        let entries = slow_to_walk_jpegs()
+            .into_iter()
+            .map(|jpeg| TestEntry::new("slow").custom_icon(jpeg))
+            .collect();
+        fx.databases.install_for_test("personal", entries);
+
+        assert_eq!(listed(&fx, "personal"), [None, None, None]);
+        let report = fx.api.icons(&request(Some("personal"))).expect("answers");
+        assert!(report.icons.is_empty());
     }
 
     #[test]
