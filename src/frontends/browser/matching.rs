@@ -9,10 +9,6 @@ use super::unprotected;
 use crate::databases::{Entry, fields};
 use crate::otp;
 
-/// The prefix of the custom fields in which Android KeePass clients keep an
-/// entry's extra URLs (`KP2A_URL`, `KP2A_URL_1`, …).
-const EXTRA_URL_PREFIX: &str = "KP2A_URL";
-
 /// How far a page's host is below an entry URL's host, in labels: `0` for the
 /// same host, `1` for a direct subdomain. A lower one is listed first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,7 +74,7 @@ fn url_texts<'e>(entry: &'e Entry<'_>, protected: bool) -> Vec<&'e str> {
     let mut urls: Vec<(bool, &str, &str)> = entry
         .fields()
         .filter(|field| protected || !field.protected)
-        .filter(|field| field.key == fields::URL || field.key.starts_with(EXTRA_URL_PREFIX))
+        .filter(|field| fields::is_url(field.key))
         .filter_map(|field| {
             let text = field.value.shareable()?;
             Some((field.key != fields::URL, field.key, text))

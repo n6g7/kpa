@@ -177,13 +177,17 @@ mod tests {
                     .field("UserName", "alice")
                     .field("Password", "x")
                     .custom_icon(png(4, 0)),
+                // A plain URL that matches, and an extra URL it keeps hidden.
+                site("shop k", "https://example.com")
+                    .protected_field("KP2A_URL", "https://hidden.test")
+                    .custom_icon(png(5, 0)),
             ],
         );
 
         for (list, answer) in answers(&fx) {
             let rows = answer[list].as_array().expect("a list");
             // A search can't find the entry whose title is protected.
-            assert_eq!(rows.len(), if list == "logins" { 9 } else { 8 }, "{list}");
+            assert_eq!(rows.len(), if list == "logins" { 10 } else { 9 }, "{list}");
             let by_title = |title: &str| {
                 rows.iter()
                     .find(|row| row["title"] == title)
@@ -201,8 +205,9 @@ mod tests {
             for none in ["shop e", "shop f", "shop g"] {
                 assert!(by_title(none).get("icon").is_none(), "{none}");
             }
-            // A protected URL, and a protected title: no icon, no image.
+            // A protected URL or extra URL, and a protected title: no icon, no image.
             assert!(by_title("shop j").get("icon").is_none());
+            assert!(by_title("shop k").get("icon").is_none());
             if list == "logins" {
                 let hidden = rows.iter().find(|row| row.get("title").is_none());
                 assert!(hidden.expect("a login with a protected title")["icon"].is_null());
