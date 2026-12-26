@@ -340,9 +340,11 @@ for a prompt on a terminal as for one on screen (§ 4).
 - **The requester leaving ends a terminal prompt.** A requester that closes
   its connection, or whose terminal hangs up, can't answer, so the prompt
   ends as `prompt_cancelled`, and the terminal is put back once the last
-  prompt on it has ended (§ 4). The prompts a passkey sign-in raises on
-  screen end when their requester leaves too ([`browser.md`](./browser.md)
-  § 7.3).
+  prompt on it has ended (§ 4). On screen, only a prompt that takes no typing
+  ends so: an approval, or the Touch ID sheet of a quick unlock. A password
+  prompt, a passkey sign-in's or the SSH agent's included, stays up when its
+  requester leaves, since what the user types into it is the master password
+  ([`browser.md`](./browser.md) § 7.5, [`ssh-agent.md`](./ssh-agent.md) § 6.6).
 - **No prompt on screen while the screen is known to be locked.** A locker
   that only sends the `Lock` signal never reports the unlock (ASM-7). Then
   kpa doesn't know the screen is locked, and the timeout bounds the cost.

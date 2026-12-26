@@ -49,6 +49,45 @@ impl Turns {
     }
 }
 
+/// What ends an unlock's password prompt: its database's lock, and the
+/// requester it is for leaving. The requester leaving ends it only while it is
+/// waiting for its turn, and never once it is up, because what the user types
+/// into it is the master password: a requester that could take it away would
+/// choose where the rest of the typing goes. It ends the Touch ID sheet that
+/// may come first, which takes no typing, the same way.
+///
+/// Only [`SecretAsker::secret_kept_up`] reads the two tokens apart.
+pub struct PromptEnds {
+    before: CancelToken,
+    lock: CancelToken,
+}
+
+impl PromptEnds {
+    /// Ends of a prompt that `lock` ends, for a requester whose departure is
+    /// `requester_left`, if it is watched.
+    pub fn new(lock: &CancelToken, requester_left: Option<&CancelToken>) -> PromptEnds {
+        let before = match requester_left {
+            Some(left) => CancelToken::any(&[lock.clone(), left.clone()]),
+            None => lock.clone(),
+        };
+        PromptEnds {
+            before,
+            lock: lock.clone(),
+        }
+    }
+
+    /// What ends the Touch ID sheet, or keeps a password prompt from being
+    /// shown: the lock and the requester's departure.
+    pub fn sheet(&self) -> &CancelToken {
+        &self.before
+    }
+
+    /// The lock alone, for a prompt of a front end that watches no requester.
+    pub fn lock(&self) -> &CancelToken {
+        &self.lock
+    }
+}
+
 /// Asks for a secret, such as a master password: `unlock`'s prompt.
 ///
 /// What is asked is sanitized for display before anything shows it.
@@ -69,6 +108,20 @@ impl SecretAsker {
             turns: Turns { queue, timeout },
             program,
         }
+    }
+
+    /// As [`SecretAsker::secret`] on screen, for an unlock's password prompt:
+    /// `ends` keeps it from being shown once the requester left, and once it
+    /// is up only the lock ends it.
+    pub fn secret_kept_up(
+        &self,
+        question: &Question,
+        ends: &PromptEnds,
+    ) -> io::Result<PromptOutcome<Zeroizing<String>>> {
+        let question = question.sanitized();
+        self.turns.in_turn(&ends.before, true, |until| {
+            self.program.ask(&question, until, &ends.lock)
+        })
     }
 
     /// Asks for a secret on one of `on`'s surfaces, and brings back what the

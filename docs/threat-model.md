@@ -594,12 +594,17 @@ for a channel and G-4 for anything persistent:
   9. A `fill` leaves nothing in kpa to expire: the values are in the answer
      and then in the page's fields, not in kpa. A lock ends the prompt of an
      unlock asked from the extension's popup as it ends any (clause 5).
-  10. A passkey sign-in's prompts, the approval and the unlock it raises,
-     end when its requester leaves the browser socket, and nothing is signed
-     for it. A password already typed when the requester leaves still
-     unlocks the database, since the user typed it, and the sign-in stops
-     there. A sign-in that asks nothing has no prompt to end, and kpa
-     watches no requester for it.
+  10. An approval prompt, the SSH agent's or a passkey sign-in's, ends when
+     its requester leaves, and nothing is signed or remembered for it. An
+     unlock prompt doesn't: it ends only on its database's lock and its
+     timeout, because what the user is typing into it is the master password,
+     and a requester that could end it would choose where the rest of the
+     typing goes. A password typed after the requester left unlocks the
+     database, and approves and signs nothing. A requester that left before
+     its unlock prompt was raised raises none. A quick unlock's sheet takes no
+     typing, and ends with its requester, and no password prompt follows it.
+     A sign-in that asks nothing has no prompt to end, and kpa watches no
+     requester for it.
   11. On a Mac a sleep waits for the lock: kpa acknowledges the will-sleep
      message only after every database is locked, so the pasteboard is cleared
      and the agent's keys are gone before the Mac sleeps. macOS holds the sleep
@@ -1487,8 +1492,8 @@ forwarded connection local; an approval reused across forwarding
 sessions, forwarding hosts or destinations, or a local approval covering
 forwarded use; a denied key listed or used over a forwarded connection; a
 forwarded signature resetting the idle timer; a forwarded host reaching
-the control socket, submitting a password, or learning whether one is
-right. Residual: a forwarded host sees the public keys and names of the
+the control socket, submitting a password, learning whether one is right,
+or being typed one. Residual: a forwarded host sees the public keys and names of the
 keys allowed on forwarded connections, and a name is its entry's title
 unless config gives one. During an approved forwarding session, the remote
 host can use the key for that destination, which is inherent to
@@ -1555,14 +1560,15 @@ time asking about a database, the rest finding what it got; timeouts; no
 prompt while the screen is known to be locked or for a requester outside the
 desktop. For a passkey sign-in also: a request that no passkey answers raises
 no prompt, a passkey whose site's `confirm` asks nothing raises none, a prompt
-ends when the page or the browser ends its request, and the extension has one
-request of a tab at kpa at a time, at least 500 ms apart. In scope: a prompt
+ends when the page or the browser ends its request, and an unlock prompt stays
+up (G-5.10), and the extension has one request of a tab at kpa at a time, at least 500 ms apart. In scope: a prompt
 that approves more than it says; an agent prompt raised during backoff; a second prompt on
 screen; a confirm prompt that approves by failing, being killed, timing
 out or printing anything but `Allow` (a passkey's: anything but a line kpa
 offered); a passkey prompt for a request the gate turned away, or for a
 site that no passkey of a database that opts in answers; a passkey prompt
-that outlives its requester. Residual: a `Deny` starts no
+that outlives its requester, or an answer to one that is kept after it left; an
+unlock prompt that its requester can take away. Residual: a `Deny` starts no
 backoff, so an agent requester can ask again at once, and a passkey sign-in has
 none at all: after a `Deny`, a cancelled or timed-out prompt or a dismissed
 unlock prompt, its next request raises its prompt at once, and neither kind's
@@ -1583,7 +1589,11 @@ the page signs in with no prompt: an assertion for its own site, which its
 own script could have asked for the button's way. What bounds a page's
 asking is `confirm`, the per-tab bound and the user's answer; the relay's
 hold and its turn for each document are conveniences, not boundaries
-(G-16.6). Look-alike prompts and answers the user didn't give are NG-8's.
+(G-16.6). Look-alike prompts and answers the user didn't give are NG-8's. Residual: an unlock prompt that
+its requester can't end is still ended by `password_prompt_timeout`, a moment
+the requester can work out from when the prompt came up, so the rest of a
+password typed that slowly can still go to the window behind (A-1, ACT-11,
+ACT-13). Nothing but a longer timeout narrows it.
 
 **T-24 · Prompt message read by another uid** (I) — ACT-1 · TB-3, TB-5 · A-3 → G-2  
 A prompt's message names the database and, for the agent's prompts, the
@@ -2037,7 +2047,8 @@ bucket, not Model gap: the model correction rides with the fix.
 
 Severity follows the asset and the actor's reach, not CVSS:
 
-- **Critical** — A-1/A-2 to ACT-1/ACT-2, or A-2 to a page the user made no
+- **Critical** — A-1/A-2 to ACT-1/ACT-2, A-1 to a forwarded host or a page
+  (ACT-11, ACT-13), or A-2 to a page the user made no
   pick on (ACT-13); a signature for ACT-1 or ACT-2; any write to the vault
   (G-1); code execution from a crafted file or from agent traffic (G-9,
   G-11).

@@ -17,8 +17,10 @@
 //!    before it waits for its turn, and recorded as pending when it lacks
 //!    an approval, for the approval to be granted later (`docs/ssh-agent.md`
 //!    § 6.8). A prompt the user cancels, or leaves unanswered, holds the
-//!    database's prompts back for a while (backoff). Both prompts end when
-//!    the requester leaves (`departure`).
+//!    database's prompts back for a while (backoff). The approval ends when
+//!    the requester leaves (`departure`), and so does a quick unlock's sheet;
+//!    the unlock's password prompt ends only with a lock or its timeout, once
+//!    it is up.
 //! 4. Sign what the user allowed ([`Agent::sign_allowed`]), unless a lock
 //!    came in since, or sign if the request is ready now.
 //!
@@ -488,6 +490,89 @@ mod tests {
 
         assert_eq!(fake.sealed(), ["old", PASSWORD]);
         assert_eq!(fx.unlocks.shown().len(), 1);
+    }
+
+    /// What `sign_or_refuse` makes of `key`'s request from a requester whose
+    /// connection `leave` closes while the unlock prompt is up: the prompt
+    /// goes on once `leave` has seen the requester gone.
+    fn outcome_of_a_requester_that_leaves(
+        fx: &Fixture,
+        key: &PrivateKey,
+        prompt: Step<Zeroizing<String>>,
+    ) -> Result<(), Refused> {
+        let sign = request_with(key, 0);
+        let request = Request::parse(&ConnectionClass::LocalUnbound, &sign, None).expect("parses");
+        let (peer, connection) = UnixStream::pair().expect("socket pair");
+        let departure = Departure::new(&connection);
+        let left = departure.token();
+        let mut peer = Some(peer);
+        fx.unlocks.push(prompt.while_up(move || {
+            drop(peer.take());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !left.is_cancelled() {
+                assert!(Instant::now() < deadline, "the departure was not seen");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }));
+        fx.agent
+            .sign_or_refuse(&found(fx, key), &request, &requester(), &departure)
+            .map(|_| ())
+    }
+
+    /// A requester that leaves while the unlock prompt is up leaves it up
+    /// (`docs/ssh-agent.md` § 6.6): what is typed is the master password, which
+    /// goes to the prompt. It unlocks the database, and asks and signs
+    /// nothing more.
+    #[test]
+    fn a_password_typed_after_the_requester_left_unlocks_and_signs_nothing() {
+        let key = test_key(1);
+        let fx = Fixture::locked(&key, Confirm::Once);
+
+        let outcome = outcome_of_a_requester_that_leaves(&fx, &key, typed());
+
+        assert!(fx.is_unlocked(), "the password unlocked");
+        assert!(
+            matches!(outcome, Err(Refused::UnlockDeclined(Declined::Interrupted))),
+            "{outcome:?}"
+        );
+        assert!(fx.confirms.shown().is_empty(), "no approval prompt");
+        assert!(fx.grants().is_empty());
+        assert_eq!(fx.unlocks.shown().len(), 1);
+    }
+
+    /// A key that needs no approval is not signed with either: the password
+    /// typed after the requester left unlocks, and the signature is refused.
+    #[test]
+    fn a_key_that_needs_no_approval_is_not_signed_for_a_requester_that_left() {
+        let key = test_key(1);
+        let fx = Fixture::locked(&key, Confirm::Never);
+
+        let outcome = outcome_of_a_requester_that_leaves(&fx, &key, typed());
+
+        assert!(fx.is_unlocked(), "the password unlocked");
+        assert!(
+            matches!(outcome, Err(Refused::UnlockDeclined(Declined::Interrupted))),
+            "{outcome:?}"
+        );
+        assert!(fx.confirms.shown().is_empty());
+    }
+
+    /// Dismissing a prompt whose requester has gone is a cancel, and holds the
+    /// database's prompts back as any dismissal does.
+    #[test]
+    fn dismissing_the_unlock_prompt_after_the_requester_left_starts_the_backoff() {
+        let key = test_key(1);
+        let fx = Fixture::locked(&key, Confirm::Once);
+
+        let dismissed =
+            outcome_of_a_requester_that_leaves(&fx, &key, Step::new(PromptOutcome::Cancelled));
+
+        assert!(
+            matches!(dismissed, Err(Refused::UnlockDeclined(Declined::Cancelled))),
+            "{dismissed:?}"
+        );
+        assert!(!fx.is_unlocked());
+        assert!(matches!(outcome(&fx, &key), Err(Refused::BackingOff)));
     }
 
     fn request_with(key: &PrivateKey, flags: u32) -> SignRequest {
