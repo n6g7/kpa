@@ -678,13 +678,17 @@ nothing of keys, passkeys or entries.
   that file and kpa's padlock icon (`assets/icon/colour/locked.svg`, as the
   icon `fr.gnab.kpa`), and the home-manager module links both into the user's
   data directory, so GNOME and KDE list kpa among the apps whose
-  notifications can be set. A withdrawal is a `CloseNotification`.
+  notifications can be set. The backend keeps the ids of the last 64 posted: one
+  pushed out of those is closed at once, and a withdrawal is a
+  `CloseNotification` for each one kept.
 - **macOS.** `UNUserNotificationCenter`, posting as kpa itself. It works only
   for a process in an app bundle with a bundle identifier, and raises for a
   bare binary, so kpa checks the main bundle's identifier first and without
   one posts nothing. The permission (alerts) is asked for at the first post,
   not at start, and belongs to the bundle identifier. A withdrawal is
-  `removeAllDeliveredNotifications` (the center keeps one until dismissed, and the remembered identifiers are only the latest, so every one of kpa's goes).
+  `removeAllDeliveredNotifications`: the center keeps a notification until
+  dismissed, so it takes every one of kpa's, an earlier run's too, and kpa
+  keeps no list of them.
 
 ## Protocol
 

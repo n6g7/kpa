@@ -7,15 +7,17 @@
 //! `body-markup` may read markup in what it shows, so `&`, `<` and `>` are
 //! escaped for it, and sent as they are to one that doesn't. The icon is
 //! kpa's padlock, `fr.gnab.kpa` in the icon theme, which the Nix package
-//! installs. A withdrawal is a `CloseNotification` for each id the server
-//! returned.
+//! installs. The last [`REMEMBERED`] ids the server returned are kept: a
+//! notification pushed out of those is closed at once, and a withdrawal is a
+//! `CloseNotification` for each one kept.
 
 use std::collections::HashMap;
 
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
 
-use super::backend::{PostError, Posted};
+use super::backend::PostError;
+use super::remembered::Remembered;
 use super::text::markup_escaped;
 use crate::log;
 
@@ -28,11 +30,14 @@ const APP_NAME: &str = "kpa";
 const DESKTOP_ENTRY: &str = "fr.gnab.kpa";
 /// How long the server shows a notification before it takes it down.
 const TIMEOUT_MS: i32 = 10_000;
+/// How many ids are kept for a withdrawal.
+const REMEMBERED: usize = 64;
 
 /// The notification server, reached over a connection made at the first post
 /// and made again after an error.
 pub(super) struct Native {
     connection: Option<Connected>,
+    ids: Remembered<u32>,
 }
 
 /// A connection to the session bus.
@@ -42,16 +47,45 @@ struct Connected {
 
 impl Native {
     pub(super) fn new() -> Native {
-        Native { connection: None }
-    }
-
-    fn connection(&mut self) -> Result<&Connected, PostError> {
-        if self.connection.is_none() {
-            let bus =
-                Connection::session().map_err(|err| PostError(format!("no session bus: {err}")))?;
-            self.connection = Some(Connected { bus });
+        Native {
+            connection: None,
+            ids: Remembered::new(REMEMBERED),
         }
-        Ok(self.connection.as_ref().expect("just connected"))
+    }
+}
+
+/// The connection in `slot`, made if there is none.
+fn connect(slot: &mut Option<Connected>) -> Result<&Connected, PostError> {
+    if slot.is_none() {
+        let bus =
+            Connection::session().map_err(|err| PostError(format!("no session bus: {err}")))?;
+        *slot = Some(Connected { bus });
+    }
+    Ok(slot.as_ref().expect("just connected"))
+}
+
+/// Closes the notifications with these ids, whatever else is shown.
+fn close_ids(slot: &mut Option<Connected>, ids: &[u32]) {
+    // After a failed post the connection is gone: what was shown before it
+    // is still taken down, through a new one.
+    if ids.is_empty() {
+        return;
+    }
+    let Ok(connected) = connect(slot) else {
+        return;
+    };
+    for id in ids {
+        let closed = connected.bus.call_method(
+            Some(DESTINATION),
+            PATH,
+            Some(INTERFACE),
+            "CloseNotification",
+            &(*id,),
+        );
+        // One the server has taken down already is an error to it.
+        if let Err(err) = closed {
+            log::debug(format_args!("notifications: close {id}: {err}"));
+        }
     }
 }
 
@@ -96,12 +130,12 @@ fn shown(text: &str, markup: bool) -> String {
 }
 
 impl super::Backend for Native {
-    fn post(&mut self, headline: &str, detail: &str) -> Result<Posted, PostError> {
+    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError> {
         let hints: HashMap<&str, Value<'_>> = HashMap::from([
             ("transient", Value::Bool(true)),
             ("desktop-entry", Value::from(DESKTOP_ENTRY)),
         ]);
-        let connected = self.connection()?;
+        let connected = connect(&mut self.connection)?;
         let markup = reads_markup(&connected.bus);
         let reply = connected.bus.call_method(
             Some(DESTINATION),
@@ -131,34 +165,16 @@ impl super::Backend for Native {
             // A server that went away is found again by a new connection.
             self.connection = None;
         }
-        id.map(|id| Posted::new(u64::from(id)))
+        let id = id?;
+        let connection = &mut self.connection;
+        self.ids
+            .push_closing(id, |oldest| close_ids(connection, &[oldest]));
+        Ok(())
     }
 
-    fn close(&mut self, posted: &[Posted]) {
-        // After a failed post the connection is gone: what was shown before it
-        // is still taken down, through a new one.
-        if posted.is_empty() {
-            return;
-        }
-        let Ok(connected) = self.connection() else {
-            return;
-        };
-        for posted in posted {
-            let Ok(id) = u32::try_from(posted.id()) else {
-                continue;
-            };
-            let closed = connected.bus.call_method(
-                Some(DESTINATION),
-                PATH,
-                Some(INTERFACE),
-                "CloseNotification",
-                &(id,),
-            );
-            // One the server has taken down already is an error to it.
-            if let Err(err) = closed {
-                log::debug(format_args!("notifications: close {id}: {err}"));
-            }
-        }
+    fn withdraw_all(&mut self) {
+        let connection = &mut self.connection;
+        self.ids.let_go_all(|ids| close_ids(connection, ids));
     }
 }
 

@@ -1,19 +1,13 @@
 //! The thread that owns the [`Backend`](super::Backend): it posts what the
 //! front ends' threads send, and takes down what is shown when told to.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use super::backend::{Backend, Posted};
+use super::backend::Backend;
 use crate::display_session::DisplayHandle;
 use crate::log;
-
-/// How many posted notifications are remembered for a withdrawal. Servers
-/// drop old ones themselves; a backend whose notifications stay until
-/// dismissed takes down all of its own, not only these.
-const MAX_REMEMBERED: usize = 64;
 
 /// What the worker is told, in order.
 pub(super) enum Command {
@@ -30,7 +24,6 @@ pub(super) struct Worker {
     backend: Box<dyn Backend>,
     display: DisplayHandle,
     queued: Arc<AtomicUsize>,
-    shown: VecDeque<Posted>,
     warned: bool,
 }
 
@@ -44,7 +37,6 @@ impl Worker {
             backend,
             display,
             queued,
-            shown: VecDeque::new(),
             warned: false,
         }
     }
@@ -58,8 +50,7 @@ impl Worker {
                     self.post(&headline, &detail);
                 }
                 Command::Withdraw => {
-                    let shown: Vec<Posted> = self.shown.drain(..).collect();
-                    self.backend.close(&shown);
+                    self.backend.withdraw_all();
                 }
                 #[cfg(test)]
                 Command::Settle(done) => {
@@ -80,12 +71,7 @@ impl Worker {
             detail
         };
         match self.backend.post(headline, detail) {
-            Ok(posted) => {
-                self.shown.push_back(posted);
-                if self.shown.len() > MAX_REMEMBERED {
-                    self.shown.pop_front();
-                }
-            }
+            Ok(()) => {}
             Err(err) if !self.warned => {
                 self.warned = true;
                 log::warn(format_args!(

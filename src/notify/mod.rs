@@ -14,7 +14,7 @@
 //! - `text.rs` escapes the text once more, whatever the front end did.
 //! - A worker thread (`worker.rs`) owns the [`Backend`], so a notification
 //!   server that hangs, or a Mac that is asking for permission, delays no
-//!   request. It remembers what it posted, for [`Notifier::withdraw_shown`].
+//!   request. [`Notifier::withdraw_shown`] has it take down what is shown.
 //!
 //! Where there is nowhere to post, kpa keeps serving: the first failure is
 //! logged once, and none after it.
@@ -25,6 +25,8 @@ mod limit;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", test))]
+mod remembered;
 mod text;
 mod worker;
 
@@ -35,7 +37,7 @@ use std::time::Instant;
 
 use serde::Deserialize;
 
-pub use backend::{Backend, PostError, Posted};
+pub use backend::{Backend, PostError};
 #[cfg(test)]
 pub(crate) use backend::{Recorder, Shown, ShownHandle};
 

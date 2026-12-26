@@ -3,22 +3,6 @@
 
 use std::fmt;
 
-/// A notification that was posted, as its backend names it: what
-/// [`Backend::close`] takes to withdraw it. Opaque outside the backend that
-/// made it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Posted(u64);
-
-impl Posted {
-    pub(super) fn new(id: u64) -> Posted {
-        Posted(id)
-    }
-
-    pub(super) fn id(self) -> u64 {
-        self.0
-    }
-}
-
 /// Why a notification wasn't posted: `Display` text for the log, never
 /// vault content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,13 +24,14 @@ impl std::error::Error for PostError {}
 pub trait Backend: Send + 'static {
     /// Shows one notification: `headline`, and `detail` under it unless it
     /// is empty.
-    fn post(&mut self, headline: &str, detail: &str) -> Result<Posted, PostError>;
+    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError>;
 
-    /// Takes down the notifications that are still shown: `posted` are the
-    /// latest this backend returned and may be fewer than there are. A backend
-    /// whose notifications stay until dismissed takes down every one of its
-    /// own. One that is gone already is not an error.
-    fn close(&mut self, posted: &[Posted]);
+    /// Takes down every notification of kpa's that is still shown, however
+    /// long ago it was posted. One that is gone already is not an error. A
+    /// backend whose notifications stay until dismissed has the center take
+    /// them all, an earlier run's too; one whose server expires them itself
+    /// closes the ones it has kept the names of, a bounded number.
+    fn withdraw_all(&mut self);
 }
 
 /// What a [`Recorder`] was asked to show.
@@ -102,27 +87,23 @@ impl Recorder {
 
 #[cfg(test)]
 impl Backend for Recorder {
-    fn post(&mut self, headline: &str, detail: &str) -> Result<Posted, PostError> {
+    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError> {
         std::thread::sleep(self.delay);
         if self.failing {
             return Err(PostError("no server".to_string()));
         }
-        let mut shown = self.shown.lock().unwrap();
-        shown.push(Shown {
+        self.shown.lock().unwrap().push(Shown {
             headline: headline.to_string(),
             detail: detail.to_string(),
             withdrawn: false,
         });
-        Ok(Posted::new(shown.len() as u64 - 1))
+        Ok(())
     }
 
-    fn close(&mut self, posted: &[Posted]) {
+    fn withdraw_all(&mut self) {
         std::thread::sleep(self.delay);
-        let mut shown = self.shown.lock().unwrap();
-        for id in posted {
-            if let Some(one) = shown.get_mut(id.id() as usize) {
-                one.withdrawn = true;
-            }
+        for one in self.shown.lock().unwrap().iter_mut() {
+            one.withdrawn = true;
         }
     }
 }

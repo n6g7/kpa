@@ -26,7 +26,7 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 
-use super::backend::{PostError, Posted};
+use super::backend::PostError;
 
 /// How long a post waits for the user to answer the permission question, or
 /// for the center to take a notification.
@@ -104,10 +104,10 @@ fn describe(error: *mut NSError) -> String {
 }
 
 impl Native {
-    /// The identifier of `posted`: a notification with the identifier of one
-    /// delivered replaces it, so it carries the run's start too.
-    fn identifier(&self, posted: Posted) -> String {
-        format!("kpa-{}-{}", self.run, posted.id())
+    /// The identifier of post number `n`: a notification with the identifier
+    /// of one delivered replaces it, so it carries the run's start too.
+    fn identifier(&self, n: u64) -> String {
+        format!("kpa-{}-{n}", self.run)
     }
 
     /// Gives the center its delegate, once. The center holds its delegate
@@ -158,7 +158,7 @@ impl Native {
 }
 
 impl super::Backend for Native {
-    fn post(&mut self, headline: &str, detail: &str) -> Result<Posted, PostError> {
+    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError> {
         if !bundled() {
             return Err(PostError(
                 "kpa is not running from an app bundle, which macOS needs to show notifications"
@@ -172,9 +172,8 @@ impl super::Backend for Native {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(headline));
         content.setBody(&NSString::from_str(detail));
-        let posted = Posted::new(self.next);
+        let identifier = NSString::from_str(&self.identifier(self.next));
         self.next += 1;
-        let identifier = NSString::from_str(&self.identifier(posted));
         let request: Retained<UNNotificationRequest> =
             UNNotificationRequest::requestWithIdentifier_content_trigger(
                 &identifier,
@@ -193,7 +192,7 @@ impl super::Backend for Native {
         });
         center.addNotificationRequest_withCompletionHandler(&request, Some(&block));
         match answered.recv_timeout(ANSWER_TIMEOUT) {
-            Ok(Ok(())) => Ok(posted),
+            Ok(Ok(())) => Ok(()),
             Ok(Err(reason)) => Err(PostError(format!("the notification center: {reason}"))),
             Err(_) => Err(PostError(
                 "the notification center didn't answer".to_string(),
@@ -201,12 +200,12 @@ impl super::Backend for Native {
         }
     }
 
-    fn close(&mut self, posted: &[Posted]) {
+    fn withdraw_all(&mut self) {
         if !bundled() {
             return;
         }
-        // `posted` lists only the latest; the center is kpa's own.
-        let _ = posted;
+        // The center is kpa's own and keeps a notification until the user
+        // dismisses it, so this takes an earlier run's too.
         UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
     }
 }
@@ -223,16 +222,13 @@ mod tests {
         let mut native = Native::new();
         let err = native.post("kpa: secret copied", "").unwrap_err();
         assert!(err.0.contains("app bundle"), "{err}");
-        native.close(&[Posted::new(0)]);
+        native.withdraw_all();
     }
 
     #[test]
     fn identifiers_are_kpas_own_and_differ_per_post() {
         let native = Native::new();
-        assert!(native.identifier(Posted::new(7)).starts_with("kpa-"));
-        assert_ne!(
-            native.identifier(Posted::new(0)),
-            native.identifier(Posted::new(1))
-        );
+        assert!(native.identifier(7).starts_with("kpa-"));
+        assert_ne!(native.identifier(0), native.identifier(1));
     }
 }
