@@ -2005,11 +2005,11 @@ mod passkeys {
         assert!(setup.daemon.databases.open("work").is_err());
     }
 
-    /// A requester that leaves while the unlock prompt is up ends it, as it
-    /// ends an approval: the program is killed, the database stays locked, and
-    /// the daemon goes on.
+    /// A requester that leaves while the unlock prompt is up leaves it up:
+    /// what the user types goes to it. The password unlocks the database, and
+    /// no approval is asked for the requester that left.
     #[test]
-    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_ends_it() {
+    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_leaves_it_up() {
         let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
         setup.lock("personal");
         setup.unlock_hold();
@@ -2017,23 +2017,23 @@ mod passkeys {
         let requester = setup.start_sign_in(&https("github.com"), "github.com");
         setup.wait_until_unlock_asked();
 
-        let left = Instant::now();
         drop(requester);
-        setup.wait_until_unlock_program_gone();
-
-        assert!(
-            left.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            left.elapsed()
-        );
+        // Long enough for the daemon to have seen the requester go.
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(setup.unlock_program_runs(), "the prompt is still up");
         assert!(setup.daemon.databases.open("personal").is_err());
-        assert!(!setup.asked());
-        // The queue is free for the next prompt, which is asked afresh.
-        setup.forget_unlock();
+
         setup.unlock_release();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while setup.daemon.databases.open("personal").is_err() {
+            assert!(Instant::now() < deadline, "the password never unlocked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!setup.asked(), "no approval for a requester that left");
+        // The queue is free for the next request, which is asked afresh.
         let next = setup.sign_in(&https("github.com"), "github.com", &[]);
         assert_eq!(next["ok"], true, "{next}");
-        assert!(setup.unlock_asked());
     }
 
     /// A lock of a database the account prompt lists, while it is up, ends it,
