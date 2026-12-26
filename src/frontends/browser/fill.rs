@@ -9,7 +9,9 @@ use super::proto::{Error, Field, FillRequest, Values};
 use super::{Api, unprotected};
 use crate::databases::{Entry, OpenError, fields};
 use crate::log;
+use crate::notify::{Approval, Kind, Notice};
 use crate::otp;
+use crate::output::quoted;
 
 impl Api {
     /// The values of `request.fields` of the entry, if it is still offered for
@@ -76,7 +78,29 @@ impl Api {
                 ""
             }
         ));
+        // Posted once the database is let go.
+        drop(open);
+        self.notifier.notice(fill_notice(&asked, &title, name));
         Ok(Values(values))
+    }
+}
+
+/// The longest entry title and database name the notification quotes.
+const MAX_NOTIFIED_LEN: usize = 48;
+
+/// The notification for a fill of `fields` of the entry titled `title` in
+/// `database`. Never the site: the log doesn't say it either.
+fn fill_notice(fields: &[&str], title: &str, database: &str) -> Notice {
+    Notice {
+        kind: Kind::Fill,
+        headline: "kpa: login filled".to_string(),
+        detail: format!(
+            "Filled {} of \"{}\" from \"{}\"",
+            fields.join(", "),
+            quoted(title, MAX_NOTIFIED_LEN),
+            quoted(database, MAX_NOTIFIED_LEN),
+        ),
+        approval: Approval::NotAsked,
     }
 }
 
@@ -531,5 +555,30 @@ mod tests {
 
         assert!(answered > before, "{before:?} then {answered:?}");
         assert_eq!(after_refused, answered);
+    }
+
+    #[test]
+    fn a_fill_notifies_with_the_fields_the_entry_and_the_database_but_not_the_site() {
+        let (fx, uuids) = with_entries(vec![site("Git\"Hub\n", "https://example.com")]);
+
+        fill_one(&fx, uuids[0], &[Field::Username, Field::Password]).expect("filled");
+
+        let notified = fx.notified();
+        assert_eq!(notified.len(), 1);
+        assert_eq!(notified[0].headline, "kpa: login filled");
+        assert_eq!(
+            notified[0].detail,
+            "Filled username, password of \"Git\\\"Hub\\u000a\" from \"personal\""
+        );
+        assert!(!notified[0].detail.contains("example.com"));
+    }
+
+    #[test]
+    fn a_fill_that_fails_does_not_notify() {
+        let (fx, uuids) = with_entries(vec![site("GitHub", "https://example.com")]);
+
+        assert!(fill_one(&fx, uuids[0], &[Field::Totp]).is_err());
+
+        assert!(fx.notified().is_empty());
     }
 }

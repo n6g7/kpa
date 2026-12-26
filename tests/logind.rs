@@ -835,7 +835,7 @@ fn auto_locked(address: &str) -> (Arc<Databases>, display_session::DisplayHandle
     .unwrap();
 
     let (writer, display) = display_session::channel();
-    let (hold, auto_lock) = auto_lock::start(writer);
+    let (hold, auto_lock) = auto_lock::start(writer, Arc::new(kpa::notify::Notifier::off()));
     let auto_lock = auto_lock.watching(Source::at(address));
     let mut databases = Databases::new(config.databases.clone(), Duration::from_secs(3600));
     databases.observe(Arc::new(hold));

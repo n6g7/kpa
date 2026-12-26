@@ -108,6 +108,13 @@ impl DisplaySession {
         matches!(self, DisplaySession::Locked { .. })
     }
 
+    /// Whether there is a display session whose screen is known to be
+    /// unlocked: the stricter question of the two, for what must not show on a
+    /// screen that may be locked ([`DisplaySession::None`] included).
+    pub fn is_unlocked(&self) -> bool {
+        matches!(self, DisplaySession::Unlocked { .. })
+    }
+
     /// The display session's id, if there is one.
     pub fn id(&self) -> Option<&SessionId> {
         match self {

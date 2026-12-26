@@ -657,6 +657,21 @@ tells kpa a session has ended, so an approval stays until the database locks
 Only one prompt is on screen at a time: unlock and confirm prompts share a
 queue.
 
+**What notifies.** A signature that was made notifies the user
+(`docs/design.md` § Notifications), unless the user answered the confirm
+prompt for that very signature, on screen or with Touch ID, and the config
+doesn't say `when = "always"`. So a signature that rides on an earlier
+approval, or that `confirm = "never"` needs none for, notifies; the first
+signature of an approval doesn't. A forwarded one says so in its headline
+(`kpa: SSH key used on a forwarded connection`). The detail is the confirm
+prompt's own words about what was done, with the same escaping and budgets
+(`Signed with key "github" on build-box to log in to git@github.com`), then
+`, asked by "ssh"`, the requester's command name, quoted. The notification
+is posted after the signature is made and the database is let go, and it
+never delays one. A refused request notifies nothing. The unlock prompt
+that a signature may raise first isn't an approval of it, and doesn't count
+as asking: only the confirm prompt does.
+
 ### 6.8 Where prompts may appear
 
 Prompts follow [`headless.md`](./headless.md) § 3: no prompt for a

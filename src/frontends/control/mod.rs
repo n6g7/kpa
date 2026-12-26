@@ -35,6 +35,7 @@ use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::lock_cause::LockCause;
 use crate::log;
+use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
@@ -55,6 +56,7 @@ pub struct Api {
     password_cache: Arc<PasswordCache>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
+    notifier: Arc<Notifier>,
     password_prompt_timeout: Duration,
     clipboard_timeout: Duration,
     retry_window: Duration,
@@ -72,6 +74,7 @@ impl Api {
         unlock: Arc<SecretAsker>,
         password_cache: Arc<PasswordCache>,
         passkey_cache: Arc<HashCache>,
+        notifier: Arc<Notifier>,
         config: &Config,
     ) -> Api {
         Api {
@@ -82,6 +85,7 @@ impl Api {
             unlock,
             password_cache,
             passkey_cache,
+            notifier,
             password_prompt_timeout: config.password_prompt_timeout,
             clipboard_timeout: config.clipboard_timeout,
             retry_window: config.ssh_agent.retry_window,

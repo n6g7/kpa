@@ -504,6 +504,14 @@ anything. KeePass clients set them the same way.
   idle timer. One that asked nothing (`"once"` already approved, `"never"`)
   doesn't, and neither does a refusal: nothing that can reach the socket
   keeps a database unlocked without a person answering.
+- **The notification.** A sign-in that was signed notifies the user
+  (`kpa: passkey used`: the site's id, the database and how it was
+  approved, never the account, the entry's title or the credential id),
+  unless the user answered the approval or picked an account on screen or
+  with Touch ID and the config says `when = "unasked"`, its default. A site
+  whose `confirm` is `"never"`, or `"once"` and approved already, notifies.
+  A refusal notifies nothing. With the screen locked the notification is
+  its headline alone (`docs/design.md` § Notifications).
 - **The log** has one line for each sign-in that was signed and each that
   was refused: the site's id, the databases, the outcome, and whether it
   asked. Never the account name, the entry's title or the credential id. A

@@ -373,6 +373,11 @@ it starts no event loop and no menu bar item, no prompt goes on screen, no
 copy lands, and it watches nothing, so neither a screen lock nor a sleep of
 the Mac locks it.
 
+Notifications are posted where there is somewhere to post them: a Linux
+daemon with no session bus or no notification server, or a Mac daemon with
+no app bundle, has none, logs one warning at the first use and posts nothing
+after it (`docs/design.md` § Notifications).
+
 The lock triggers are the same everywhere; what differs is which of them can
 fire:
 

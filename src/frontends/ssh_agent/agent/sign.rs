@@ -32,6 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ssh_key::Fingerprint;
 
 use super::hold::Hold;
+use super::notice;
 use super::request::{Request, log_sign};
 use super::{Agent, signer};
 use crate::authn::Requester;
@@ -89,6 +90,31 @@ pub(super) enum Refused {
     PromptFailed(std::io::Error),
     #[error("loading or signing failed")]
     SigningFailed,
+}
+
+/// A signature, and whether the user was asked for it.
+pub(super) struct Signed {
+    pub(super) signature: Vec<u8>,
+    /// The user answered the confirm prompt for this very signature, on
+    /// screen or by Touch ID. One made under an approval from before, or that
+    /// `confirm = "never"` needs none for, is not.
+    pub(super) asked: bool,
+}
+
+impl Signed {
+    fn asked(signature: Vec<u8>) -> Signed {
+        Signed {
+            signature,
+            asked: true,
+        }
+    }
+
+    fn unasked(signature: Vec<u8>) -> Signed {
+        Signed {
+            signature,
+            asked: false,
+        }
+    }
 }
 
 /// What a request still lacks before it can be signed.
@@ -182,9 +208,21 @@ impl Agent {
         };
         let db = found.database.as_str();
         let outcome = self.sign_or_refuse(&found, &request, requester, departure);
-        log_sign(db, self.configured_name(db, &request), &request, &outcome);
+        log_sign(
+            db,
+            self.configured_name(db, &request),
+            &request,
+            outcome.as_ref().map(|_| ()),
+        );
         match outcome {
-            Ok(signature) => AgentResponse::SignResponse(signature),
+            Ok(signed) => {
+                // The key as the unlocked database serves it now: `found`
+                // may be the cache's, which names it by its fingerprint.
+                let served = self.find_key(request.fingerprint).unwrap_or(found);
+                self.notifier
+                    .notice(notice::signed(&served, &request, requester, signed.asked));
+                AgentResponse::SignResponse(signed.signature)
+            }
             Err(_) => AgentResponse::Failure,
         }
     }
@@ -199,7 +237,7 @@ impl Agent {
         request: &Request<'_>,
         requester: &Requester,
         departure: &Departure<'_>,
-    ) -> Result<Vec<u8>, Refused> {
+    ) -> Result<Signed, Refused> {
         if !signer::supported(request.key.key_data(), request.sign.flags) {
             return Err(Refused::Sha1Rsa);
         }
@@ -230,7 +268,7 @@ impl Agent {
         // waiting for nobody.
         match self.sign_if_ready(db, request, approval.as_ref()) {
             Err(Refused::Locked | Refused::NeedsApproval) => {}
-            answer => return answer,
+            answer => return answer.map(Signed::unasked),
         }
 
         // 3. Something to ask. Refused here if the user can't be asked.
@@ -251,8 +289,10 @@ impl Agent {
 
         // 5. Sign.
         match allowed {
-            Some(asked) => self.sign_allowed(db, request, asked),
-            None => self.sign_if_ready(db, request, approval.as_ref()),
+            Some(asked) => self.sign_allowed(db, request, asked).map(Signed::asked),
+            None => self
+                .sign_if_ready(db, request, approval.as_ref())
+                .map(Signed::unasked),
         }
     }
 
@@ -360,6 +400,7 @@ mod tests {
         outside_running, requester, signed_bind,
     };
     use crate::frontends::ssh_agent::wire::SignFlags;
+    use crate::notify::{Settings, When};
     use crate::prompt::{Decision, PromptOutcome, Step};
     use crate::ssh::approvals::{GrantSource, Scope};
     use crate::ssh::known_hosts::HostNames;
@@ -473,16 +514,18 @@ mod tests {
     }
 
     /// What `sign` would log for an unbound request for `key`.
-    fn outcome(fx: &Fixture, key: &PrivateKey) -> Result<Vec<u8>, Refused> {
+    fn outcome(fx: &Fixture, key: &PrivateKey) -> Result<(), Refused> {
         let sign = request_with(key, 0);
         let request = Request::parse(&ConnectionClass::LocalUnbound, &sign, None).expect("parses");
         let (_peer, connection) = UnixStream::pair().expect("socket pair");
-        fx.agent.sign_or_refuse(
-            &found(fx, key),
-            &request,
-            &requester(),
-            &Departure::new(&connection),
-        )
+        fx.agent
+            .sign_or_refuse(
+                &found(fx, key),
+                &request,
+                &requester(),
+                &Departure::new(&connection),
+            )
+            .map(|_| ())
     }
 
     /// `agent` signs `sign` for a requester that stays: its connection is
@@ -1732,7 +1775,7 @@ mod tests {
         let request = Request::parse(&ConnectionClass::LocalUnbound, &sign, None).expect("parses");
         let line = |fx: &Fixture| {
             let name = fx.agent.configured_name("personal", &request);
-            sign_line("personal", name.as_deref(), &request, &Ok(Vec::new()))
+            sign_line("personal", name.as_deref(), &request, Ok(()))
         };
 
         for (name, logged) in [
@@ -1803,7 +1846,7 @@ mod tests {
             let request = Request::parse(&class, &sign, None)
                 .expect("parses")
                 .named(names, NOW);
-            sign_line("personal", None, &request, &Ok(Vec::new()))
+            sign_line("personal", None, &request, Ok(()))
         };
         let forwarded = |host: &PublicKey, dest: &PublicKey| ConnectionClass::Forwarded {
             host: Some(host.key_data().clone().into()),
@@ -1956,8 +1999,7 @@ mod tests {
                 trusted.then_some("build-box.example")
             );
             assert_eq!(
-                sign_line("personal", None, &request, &Ok(Vec::new()))
-                    .contains("dest build-box.example ("),
+                sign_line("personal", None, &request, Ok(())).contains("dest build-box.example ("),
                 trusted
             );
         }
@@ -2132,5 +2174,110 @@ mod tests {
 
             assert!(lacking_in(&fx, Some(&needed)).is_none(), "{remember}");
         }
+    }
+
+    /// What a notification says of a signature, for `key` as `github`.
+    fn notified_after(fx: &Fixture, key: &PrivateKey, requester: &Requester) -> Vec<String> {
+        assert!(signed(&sign_here(
+            &fx.agent,
+            &ConnectionClass::LocalUnbound,
+            &request_with(key, 0),
+            None,
+            requester,
+        )));
+        fx.notified().into_iter().map(|one| one.detail).collect()
+    }
+
+    #[test]
+    fn a_signature_nobody_was_asked_about_notifies_with_the_key_and_the_program() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked(&key, Confirm::Never);
+        let requester = Requester {
+            command: Some("git \"x\"".to_string()),
+            ..requester()
+        };
+
+        let details = notified_after(&fx, &key, &requester);
+
+        assert_eq!(
+            details,
+            ["Signed with key \"github\", asked by \"git \\\"x\\\"\""]
+        );
+        assert_eq!(fx.notified()[0].headline, "kpa: SSH key used");
+    }
+
+    #[test]
+    fn a_signature_the_user_just_approved_notifies_only_when_always() {
+        let key = test_key(1);
+        for (when, expected) in [(When::Unasked, 0), (When::Always, 1)] {
+            let fx = Fixture::unlocked_with(
+                &key,
+                Confirm::Always,
+                Options {
+                    notifications: Settings {
+                        when,
+                        ..Settings::default()
+                    },
+                    ..Options::default()
+                },
+            );
+            fx.confirms.push(Step::allow());
+            assert!(signed(&sign(&fx, &key)));
+            assert_eq!(fx.notified().len(), expected, "{when:?}");
+        }
+    }
+
+    #[test]
+    fn a_signature_that_rides_on_an_earlier_approval_notifies() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked(&key, Confirm::Once);
+        fx.confirms.push(Step::allow());
+        assert!(signed(&sign(&fx, &key)));
+        assert!(fx.notified().is_empty());
+
+        assert!(signed(&sign(&fx, &key)));
+        assert_eq!(fx.notified().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_signature_notifies_nothing() {
+        let key = test_key(1);
+        let fx = Fixture::locked(&key, Confirm::Never);
+        assert!(!signed(&sign_here(
+            &fx.agent,
+            &ConnectionClass::LocalUnbound,
+            &request_with(&key, 0),
+            None,
+            &outside(),
+        )));
+        assert!(fx.notified().is_empty());
+    }
+
+    #[test]
+    fn a_forwarded_signature_says_so() {
+        let key = test_key(1);
+        let fx = Fixture::unlocked_with(
+            &key,
+            Confirm::Never,
+            Options {
+                notifications: Settings {
+                    when: When::Always,
+                    ..Settings::default()
+                },
+                ..Options::default()
+            },
+        );
+        fx.confirms.push(Step::allow());
+        assert!(signed(&forwarded_login(
+            &fx,
+            &key,
+            &forwarded(1),
+            &[1],
+            &requester()
+        )));
+        assert_eq!(
+            fx.notified()[0].headline,
+            "kpa: SSH key used on a forwarded connection"
+        );
     }
 }
