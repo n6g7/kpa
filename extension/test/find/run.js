@@ -290,8 +290,11 @@ function check(page, output) {
 // and the events each field got, as the page's own scripts see them.
 const PAGE_STATE = `JSON.stringify((() => {
   const page = window.wrappedJSObject || window;
-  const frames = [...document.querySelectorAll('iframe')].map((frame) => frame.contentDocument);
-  const inputs = [document, ...frames].flatMap((doc) => [...doc.querySelectorAll('input')]);
+  const documents = [document];
+  for (const doc of documents) {
+    documents.push(...[...doc.querySelectorAll('iframe')].map((frame) => frame.contentDocument));
+  }
+  const inputs = documents.flatMap((doc) => [...doc.querySelectorAll('input')]);
   return {
     inputs: Object.fromEntries(inputs.map((input) => [input.id, input.value])),
     model: page.__model,

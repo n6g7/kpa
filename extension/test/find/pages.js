@@ -63,6 +63,60 @@ const TRACK = `<script>
   }
 </script>`;
 
+// A username and a password at known places, for a frame to hold: the
+// username's centre is 22px below the frame's top and the password's 62px,
+// whatever the fonts.
+const STACKED = `<body style="margin:0"><form>
+  <input type="text" id="user" name="user" style="position:absolute;left:10px;top:10px;width:150px;height:24px;margin:0">
+  <input type="password" id="pass" style="position:absolute;left:10px;top:50px;width:150px;height:24px;margin:0">
+</form></body>`;
+
+// A box over the corner of the frame, 50px to 100px down: it covers the
+// password of STACKED, in the frame and in a frame of it (see 'nested'), and
+// not the username, nor the frame's centre.
+const COVER = '<div style="position:absolute;left:0;top:50px;width:150px;height:50px;background:#fff"></div>';
+const framed = (src, { cover = false, around = '' } = {}) => `<div style="position:relative;width:400px;height:200px;${around}">
+  <iframe src="${src}" width="400" height="200" style="display:block;border:0"></iframe>${cover ? COVER : ''}</div>`;
+const SCALED = 'transform:translate(40px,30px) scale(0.5);transform-origin:0 0';
+const SPACER = '<div style="height:1500px"></div>';
+const SCROLL = '<script>window.scrollTo(0, 1400)</script>';
+
+// A form whose password field is slotted into the shadow root of its host,
+// which `shadow` is the content of; the username is beside it.
+const slotted = (mode, shadow) => `<form>${text('user', 'name="user"')}
+  <div id="host"><template shadowrootmode="${mode}">${shadow}</template>${password('pass')}</div><button>Log in</button></form>`;
+const HIDING_WRAPPER = '<div style="opacity:0"><slot></slot></div>';
+const NESTED_ROOTS = `<div id="inner"><template shadowrootmode="closed">${HIDING_WRAPPER}</template><slot></slot></div>`;
+
+// A field its own label stands in for, under a filter that hides the field.
+const labelled = (id, type, label) => `<div style="position:relative;width:250px;height:40px;margin:8px">
+  <input type="${type}" id="${id}" name="${id}" style="filter:opacity(0);width:250px;height:40px;box-sizing:border-box">
+  <label for="${id}" style="position:absolute;inset:0;background:#333;color:#fff">${label}</label></div>`;
+const FILTERED = `<style>html { filter: invert(1) }</style>${form('style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3))"', `
+  ${text('user', 'name="user" style="filter:brightness(1)"')}
+  <div style="position:relative"><label for="pass" style="position:absolute;left:4px;top:-8px;padding:0 2px;font-size:10px;background:rgba(255,200,0,0.4)">Password</label>
+  ${password('pass', 'style="filter:brightness(1)"')}</div><button>Log in</button>`)}`;
+
+// A page whose password field is to be offered, and filled.
+const offered = (body) => ({
+  body,
+  expect: { username: 'user', password: 'pass' },
+  fill: {
+    values: { username: 'alice', password: 'hunter2' },
+    expect: { written: ['username', 'password'], left: [], inputs: { user: 'alice', pass: 'hunter2' } },
+  },
+});
+// A page whose password field is hidden: the username is offered and filled,
+// the password left empty.
+const hidden = (body) => ({
+  body,
+  expect: { username: 'user' },
+  fill: {
+    values: { username: 'alice', password: 'hunter2' },
+    expect: { written: ['username'], left: [{ kind: 'password', reason: 'gone' }], inputs: { user: 'alice', pass: '' } },
+  },
+});
+
 const pages = {
   // The login form: a username and a password.
   'login': { body: form('', LOGIN), expect: { username: 'user', password: 'pass' } },
@@ -188,6 +242,39 @@ const pages = {
       <label for="user" style="position:absolute;left:0;top:0;width:200px;height:24px">Username</label></div>${password('pass')}`),
     expect: { username: 'user', password: 'pass' },
   },
+
+  // A password field hidden by a wrapper it is slotted under, in a shadow root
+  // that is open, closed or inside another: the username is offered, the
+  // password isn't.
+  'slotted-under-a-hidden-wrapper': hidden(slotted('open', HIDING_WRAPPER)),
+  'slotted-under-a-hidden-wrapper-in-a-closed-root': hidden(slotted('closed', HIDING_WRAPPER)),
+  'slotted-under-a-hidden-wrapper-in-nested-roots': hidden(slotted('open', NESTED_ROOTS)),
+  'slotted-under-a-visible-wrapper': offered(slotted('open', '<div style="opacity:0.9"><slot></slot></div>')),
+
+  // A password field in a frame of the same origin, covered at the field and
+  // not at the frame's centre or at the username: in a frame, in a frame of a
+  // frame, in a scaled frame, in a page and in a frame that are scrolled. Each
+  // has a page like it with no cover, which is offered.
+  'frame-covered-at-the-field': hidden(framed('/frame/stacked', { cover: true })),
+  'frame-not-covered': offered(framed('/frame/stacked')),
+  'nested-frames-covered-at-the-field': hidden(framed('/frame/nested', { cover: true })),
+  'nested-frames-not-covered': offered(framed('/frame/nested')),
+  'scaled-frame-covered-at-the-field': hidden(framed('/frame/stacked', { cover: true, around: SCALED })),
+  'scaled-frame-not-covered': offered(framed('/frame/stacked', { around: SCALED })),
+  'scrolled-page-frame-covered-at-the-field': hidden(`${SPACER}${framed('/frame/stacked', { cover: true })}${SCROLL}`),
+  'scrolled-page-frame-not-covered': offered(`${SPACER}${framed('/frame/stacked')}${SCROLL}`),
+  'scrolled-frame-covered-at-the-field': hidden(framed('/frame/stacked-scrolled', { cover: true })),
+  'scrolled-frame-not-covered': offered(framed('/frame/stacked-scrolled')),
+  // A frame that is rotated or mirrored can't be mapped to its parent, so
+  // its fields are not offered.
+  'rotated-frame': { body: framed('/frame/stacked', { around: 'transform:rotate(90deg)' }), expect: {} },
+  'mirrored-frame': { body: framed('/frame/stacked', { around: 'transform:scaleX(-1)' }), expect: {} },
+
+  // Fields that a filter hides or that their own label covers, as honest
+  // pages style them, are offered: nothing tells them from a page that hides
+  // a field on purpose.
+  'fields-drawn-by-their-labels': offered(`<form style="background:#000">${labelled('user', 'text', 'Email')}${labelled('pass', 'password', 'Password')}<button>Sign in</button></form>`),
+  'honest-filters': offered(FILTERED),
 
   // Fields in frames and shadow roots.
   'same-origin-frame': {
@@ -502,6 +589,14 @@ const frames = {
   'login': form('', LOGIN),
   // Served a second late (`slow-` frames are).
   'slow-login': form('', LOGIN),
+  // A username and a password at known places (STACKED).
+  'stacked': STACKED,
+  // The same in a frame of a frame, which is moved and has a border.
+  'nested': `<body style="margin:0"><iframe src="/frame/stacked" width="340" height="160"
+    style="position:absolute;left:30px;top:20px;border:5px solid #888"></iframe></body>`,
+  // The same, 1000px down in a document that is scrolled to it.
+  'stacked-scrolled': `<body style="margin:0"><div style="position:absolute;left:0;top:1000px;width:400px;height:200px">${STACKED}</div>
+    <div style="height:1200px"></div><script>window.scrollTo(0, 1000)</script></body>`,
   // Icons and nothing to fill.
   'svg-icons': `${icon('frame-mark')}<p>Terms</p>${icon('frame-other')}`,
   // Focuses its username when the page embedding it was loaded focused.

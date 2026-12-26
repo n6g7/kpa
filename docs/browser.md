@@ -394,14 +394,34 @@ both, closed ones included (the subtrees a web component keeps out of the
 page's own queries). Only HTML elements host a shadow root, so an SVG icon
 doesn't end the walk.
 
-A field counts only if the user can see it and type into it: enabled, not
-read-only, at least 10 pixels wide and high, not hidden by `display`,
-`visibility` or an opacity under 0.7 on it or a parent, and the topmost
-element at its centre is the field or its label. A form a page keeps out
-of sight gets nothing. The script asks the browser what is at a field's
+A field counts only if it passes the visibility check and the user can
+type into it: enabled, not read-only, at least 10 pixels wide and high, not
+hidden by `display`, `visibility` or an opacity under 0.7 on it or on any
+element it is drawn inside, and the topmost element at its centre is the
+field or its label. The elements it is drawn inside are its parents, and
+for a field slotted into a shadow root the slot and the parents of the
+slot, in every shadow root, closed ones too. A form a page keeps out of
+sight gets nothing. The script asks the browser what is at a field's
 centre, which it can answer only for what is in the window, so a field
 below the fold doesn't count and the popup says to scroll to the form. A
-field in a frame counts only if the frame does. Fields that fail the test
+field in a frame counts only if the frame does: the frame is not hidden,
+not smaller than 10 pixels, and is the topmost element at the place in its
+parent that the field's centre is drawn at, so a cover over the field
+alone refuses it, however the rest of the frame looks. The place is
+found by moving and scaling the point through the frame's border and
+padding, and through each frame above it in turn; a frame that is rotated,
+skewed, mirrored or in 3D has no such place, and its fields don't count.
+
+The check is there for the fields an honest page hides. Against a page that
+hides a field on purpose it is a best effort: a `filter` or a `mask` that
+makes a field transparent, an opaque cover that lets clicks through, a label
+drawn over the field, and a field styled to look like the page are all
+fields the check offers. They can't be refused, since honest pages do the
+same: a login page may hide its inputs with `filter: opacity(0)` and let
+their labels stand in for them, and a `filter` is on cards, on floating
+labels and on whole pages. A page that does this gets the value the user
+picked for its own origin, which the popup said it would fill (T-26 in
+`docs/threat-model.md`). Fields that fail the test
 are left out before the form is classified: a form whose password field is
 hidden can still be a username page.
 
@@ -2054,7 +2074,7 @@ everything it can do to the fields the extension reads and fills.
   nothing in the page and gives it nothing to see, or passkeys (§ 6.5), whose
   scripts a page can see. A login is filled only
   into the fields highlighted before the pick, in a frame of the origin kpa
-  matched, never into a field the user can't see, and never submitted.
+  matched, never into a field the visibility check refuses (§ 5.2), and never submitted.
   Where the browser names documents, a tab that has moved to another origin
   since the list gets nothing: the background sends the values only after
   the script's injection reports the listed document. On Chromium a page that
@@ -2406,8 +2426,12 @@ nix/
   pages, each of a shape § 5.2 names or turns down (a sign-up form beside a
   login form, sign-up and change-password forms with and without
   `autocomplete` marks, a search box, a newsletter box, hidden forms, a
-  covered field, fields in open and closed shadow roots, same-origin and
-  other-origin frames, a login in a frame that loads a second late, a
+  covered field, a password slotted under a hidden wrapper and one in a
+  frame covered at the field and not at the frame's centre (each beside a
+  page like it that is offered, with nested shadow roots, nested, scaled,
+  rotated and scrolled frames), fields drawn by their labels or under a
+  `filter` as honest pages do, fields in open and closed shadow roots,
+  same-origin and other-origin frames, a login in a frame that loads a second late, a
   login beside SVG icons, a postal code field beside a code field), name
   the fields each must find. The check also verifies the highlight's priority
   and offset, that a second run finds the same, and that giving the page
