@@ -31,7 +31,9 @@ pub(super) struct Watch {
     /// Reads the display session now.
     read: Box<dyn Fn() -> DisplaySession + Send + Sync>,
     /// The display session last sent, held while the next is read and sent
-    /// so that the loop hears the reads in the order they were made.
+    /// so that the loop hears the reads in the order they were made. A read
+    /// is a CoreGraphics call that needs nothing from the thread that waits
+    /// on this lock, so holding the lock across it can't deadlock.
     last: Mutex<Option<DisplaySession>>,
 }
 
@@ -51,14 +53,18 @@ impl Watch {
     /// one sent. Called at start, on every tick, on every wake and when
     /// the screen unlocks or the session comes back to the console.
     pub(super) fn refresh(&self) {
-        self.publish((self.read)(), Sending::OnChange);
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let session = (self.read)();
+        self.send(&mut last, session, Sending::OnChange);
     }
 
     /// The screen locked, as the notification says. Sent whether or not the
     /// last read already showed it: a notification always locks, and the
     /// read behind it may not have caught up.
     pub(super) fn screen_locked(&self) {
-        self.publish((self.read)().with_locked(true), Sending::Always);
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let session = (self.read)().with_locked(true);
+        self.send(&mut last, session, Sending::Always);
     }
 
     /// The user switched to another account, as the notification says. The
@@ -86,11 +92,6 @@ impl Watch {
         let _ = self.events.send(Event::Resumed);
         let session = (self.read)();
         self.send(&mut last, session, Sending::OnChange);
-    }
-
-    fn publish(&self, session: DisplaySession, sending: Sending) {
-        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        self.send(&mut last, session, sending);
     }
 
     /// Sends `session` as the display session, or as a lost watch if there
@@ -268,6 +269,41 @@ mod tests {
                 Event::DisplayChanged(unlocked())
             ]
         );
+    }
+
+    /// A tick whose read started before the lock notification can't send
+    /// its stale `Unlocked` after the `Locked`: the notification waits for
+    /// the tick's read and send.
+    #[test]
+    fn a_slow_read_cannot_send_unlocked_after_a_lock_notification() {
+        let (events, sent) = mpsc::channel();
+        let (reading, started) = mpsc::channel::<()>();
+        let reading = Mutex::new(reading);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let watch = Arc::new(Watch::new(events, move || {
+            // The tick's read: it has started, and returns after the
+            // notification thread has had time to send.
+            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                reading.lock().unwrap().send(()).unwrap();
+                thread::sleep(Duration::from_millis(200));
+                unlocked()
+            } else {
+                locked()
+            }
+        }));
+        let tick = {
+            let watch = watch.clone();
+            thread::spawn(move || watch.refresh())
+        };
+        started.recv().unwrap();
+        let notified = {
+            let watch = watch.clone();
+            thread::spawn(move || watch.screen_locked())
+        };
+        tick.join().unwrap();
+        notified.join().unwrap();
+        let events: Vec<_> = sent.try_iter().collect();
+        assert_eq!(events.last(), Some(&Event::DisplayChanged(locked())));
     }
 
     #[test]
