@@ -43,8 +43,9 @@ The background is transparent.
   rises by `lift` and its right leg comes out of the body, its end `lift +
   cheat` above where it is hidden when locked: `cheat` is how much shorter
   than rigid the leg is, so a clear gap stays under it (0.5, 0.25, 1 and 1
-  px at 16, 22, 32 and 44 px; none on the master). `lift` is 2, 4, 4 and 7
-  px on those grids and 36 on the master.
+  px at 16, 22, 32 and 44 px; none on the master; 2 on the macOS tray's
+  monochrome 32 px grid, one pixel more clear gap than the colour icon's).
+  `lift` is 2, 4, 4 and 7 px on those grids and 36 on the master.
 - **Placement.** The box around body and shackle is kept vertically centred
   in the canvas, and the shackle's rise makes it `lift` taller, so rising
   moves the body down by half of that and the shackle's top up by half of
