@@ -27,7 +27,7 @@ loads as a native library. It has four parts:
 
 | Part | Android component | Does |
 | --- | --- | --- |
-| The app | an activity | lists the databases, picks their files, unlocks and locks them, turns quick unlock on and off, and lists what each database serves and what it skipped, as `kpa passkeys` does |
+| The app | an activity | lists the databases, picks their files, unlocks and locks them, turns quick unlock on and off and sets how long it lasts, and lists what each database serves and what it skipped, as `kpa passkeys` does |
 | The fill service | an `AutofillService` | offers logins and one-time codes in the forms of other apps and of browsers |
 | The credential service | a `CredentialProviderService` | offers passkeys and logins to apps and browsers that ask Credential Manager |
 | The request screen | an activity no other app can start | unlocks, lets the user search for an entry, runs the device check (§ 6.3), and returns what a fill or a sign-in needs |
@@ -55,7 +55,7 @@ and copy (not planned on the roadmap), no way to create or save anything
 | C5 | A sign-in to a site kpa holds no passkey for | kpa offers nothing, and the sheet lists the other providers | The same: the cache has no hash for it |
 | C6 | A password request through Credential Manager | As F1 and F2 | As F1 |
 | C7 | A registration, or a save | kpa offers nothing (§ 9) | The same |
-| X1 | Android stops kpa's process | Every database is locked | — |
+| X1 | Android stops kpa's process | Every database is locked; a quick unlock outlasts it (§ 5.2) | — |
 
 ## 3. The app and the core
 
@@ -75,9 +75,9 @@ are in `kpa`'s:
 | `auto_lock` | `auto_lock` | what locks without a request: the screen turning off, which Kotlin passes on from the system's broadcast, and the idle tick |
 
 Like the desktop's, they don't use each other. `fill`, `credentials` and
-`app` each unlock: the four steps of an unlock and the request screen's
-question are in `unlock.rs`, below them, as what the desktop's front ends
-share is in `ssh/`.
+`app` each unlock: the four steps of an unlock, the fingerprint of a quick
+unlock and the request screen's question are in `unlock.rs`, below them, as
+what the desktop's front ends share is in `ssh/` and `password_unlock/`.
 
 No kpa window needs to be open for a fill or a sign-in. The system binds
 the services when a request comes, starting kpa's process if it isn't
@@ -116,7 +116,7 @@ kpa becomes a Cargo workspace of three crates:
 
 | Crate | Is | Uses |
 | --- | --- | --- |
-| `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys` and `logins` (§ 3.4), and below them `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
+| `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys`, `logins` and `password_cache` (§ 3.4), and below them `web_origin`, `lock_cause`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem | `kpa-core` |
 | `kpa-android` | a `cdylib`: the Android front ends (§ 3.1), the document source (§ 4.2), and the API UniFFI exports | `kpa-core` |
 
@@ -147,18 +147,24 @@ settings and takes its cache's directory from `paths`. `config` and
 `paths` stay in `kpa`: they read a TOML file and environment variables the
 app doesn't have. `databases` takes a description of its own instead (a
 database's name, its source, its keyfile and what it serves, and the one
-idle timeout every database's timer runs to), and `passkeys` the directory
-its cache goes in. `kpa` builds
-both from the config file, and keeps what only it reads, the SSH key and
-passkey site overrides, in `config`. The app builds both from its
-settings.
+idle timeout every database's timer runs to), `passkeys` the directory
+its cache goes in, and `password_cache` each database's quick-unlock time
+(`quick_unlock_ttl`). `kpa` builds
+them from the config file, and keeps what only it reads, the SSH key and
+passkey site overrides and the notifications, in `config`. The app builds
+them from its settings.
 
 **Seams.** `clock` is an OS seam, and Rust names Android an OS of its own
 (`target_os = "android"`), not Linux. So `clock` gains an Android side,
 `CLOCK_BOOTTIME` as on Linux. `log` becomes a seam: a side for Linux and
 macOS that writes to stderr, as it does now, and an Android side that
 writes to logcat. Both are picked at compile time, as `portability.md`
-picks every OS's code.
+picks every OS's code. `password_cache` seals through an `Enclave`: the
+Secure Enclave on a Mac (its `macos.rs`), none on Linux, and on Android the
+Keystore, which `kpa-android` implements over a callback into Kotlin, as it
+does the document source (§ 4.2). The prompt's queue, which a Mac's
+fingerprint sheet waits its turn in, is `prompt`'s and stays in `kpa`,
+handed in by the caller.
 
 ### 3.4 What the front ends share
 
@@ -171,17 +177,27 @@ below them, into `kpa-core`:
   ([`browser.md`](./browser.md) §§ 4.1 to 4.5, now
   `frontends/browser/matching.rs` and `origin.rs`). It takes an origin, or
   an app's package (§ 6.2), and an open database's entries, and returns
-  the matches. It knows nothing of the browser socket's wire types.
+  the matches. It knows nothing of the browser socket's wire types. The
+  reading of an origin is `web_origin`, below both `logins` and the passkey
+  origin check, so neither of those uses the other.
 - **The parts of a passkey sign-in that aren't the browser's**, into
   `passkeys`: the origin against the site's id (`site.rs`), the candidates
   without the `confirm` rule (`candidates.rs`), and the locked databases on
   offer (`locked.rs`), all now in `frontends/browser/passkeys/`.
+- **Quick unlock's store**, `password_cache`, with `lock_cause` below it:
+  sealing, recalling and forgetting a database's password, its policy (the
+  time, the cooldown, the strikes) and the one table of which lock causes
+  discard it ([`design.md`](./design.md) § Unlocking, Quick unlock). The
+  steps around it stay with each app: on the desktop `password_unlock`,
+  which asks through `prompt`; on Android `unlock.rs`, around kpa's own
+  screens (§ 5.2).
 
 What stays in `frontends::browser` is the browser's own: its gate, its
 prompts and their lines, `confirm` and the approvals `"once"` keeps, the
 client data kpa writes, and the flow. `passkeys` already knows nothing of
 browsers ([`passkeys.md`](./passkeys.md) § 11): it takes a site's id, a
-hash and an allow list, and returns an assertion.
+hash and an allow list, and returns an assertion. Notifications stay in
+`kpa`: the app posts none (§ 10).
 
 ## 4. Database files
 
@@ -254,7 +270,8 @@ descriptor type.
 ### 5.1 The unlock
 
 The app or the request screen asks for the master password on a screen of
-kpa's own. The window is secure, so it can't be captured and shows blank
+kpa's own, after the fingerprint where the database has a quick unlock
+(§ 5.2). The window is secure, so it can't be captured and shows blank
 among recent apps. The field uses the password keyboard, with the
 keyboard's personalized learning off, and is excluded from autofill, so no
 other autofill service sees it. The keyfile is read through its grant.
@@ -277,50 +294,94 @@ github.com?`.
 
 ### 5.2 Quick unlock
 
-After a full unlock the user can turn on quick unlock for that database,
-for a period they choose, 3 days by default. kpa then creates an AES-GCM
-key in Android Keystore, in StrongBox where the phone has it and in its
-trusted execution environment otherwise. The key can be used only after a
-strong biometric check, once per use, and only until the period ends. It
-is invalidated when a new fingerprint or face is enrolled, and Android
-also invalidates it if the screen lock is removed. kpa encrypts the master
-password with it and keeps the ciphertext in the app's private storage,
-out of backups.
+Quick unlock is the desktop's ([`design.md`](./design.md) § Unlocking,
+Quick unlock), with the phone's secure hardware in place of a Mac's Secure
+Enclave. In the app, the user turns it on for a database and picks how long
+it lasts: 3 days unless they pick another time, and at most 30 days, the
+desktop's limit on `quick_unlock_ttl`. Within that time of the last unlock
+with the master password, a fingerprint unlocks the database.
 
-A quick unlock is a `BiometricPrompt` bound to that key. The decrypted
-password goes to Rust as for a full unlock, the keyfile is read through its
-grant, and the unlock runs the database's KDF as usual. kpa stores the
-password, never a key derived from it, so a quick unlock is no shortcut
-past the KDF or the keyfile, and a password, keyfile or KDF changed in
-another client just makes it fail.
+- **What is kept.** After each unlock with a typed password, kpa seals the
+  password: a new AES-GCM key encrypts it, and the public half of the
+  database's key pair in Android Keystore, made when quick unlock is turned
+  on, wraps that key (RSA-OAEP).
+  Sealing asks nothing, as a Mac's doesn't. The private half is in
+  StrongBox where the phone has it, and in its trusted execution
+  environment otherwise. It never leaves that hardware, opens only after a
+  strong biometric check, once per use, and is invalidated when a
+  fingerprint or face is enrolled or the screen lock is removed. kpa keeps
+  the master password, never the keyfile or a key derived from it, as the
+  desktop does: the unlock still runs the database's KDF and reads the
+  keyfile through its grant, and a password, keyfile or KDF changed in
+  another client makes the recall fail.
+- **Where it is kept.** The sealed password, the time of the unlock that
+  sealed it and the boot it was sealed in (the boot count Android reports)
+  go to the app's private storage, out of backups. Unlike the desktop's,
+  which is in memory only (G-4.7), it outlasts the process: Android ends
+  kpa's process whenever it is out of sight, and a sealed password held in
+  memory alone would rarely be there for the next unlock. It doesn't
+  outlast a reboot. kpa deletes a record from an earlier boot unread, so
+  the first unlock after a reboot asks for the password, as the first after
+  a restart of `kpa serve` does.
+- **The recall.** The app and the request screen offer the fingerprint
+  before the password field, as the desktop's `password_unlock` offers its
+  sheet before the prompt: a `BiometricPrompt` bound to the private key,
+  with Cancel the one other way out. The password it opens goes to Rust as
+  a typed one does.
+- **The policy** is the desktop's, in `kpa-core`'s `password_cache`. The
+  time runs from the last unlock with the password, and a recall doesn't
+  move it. Cancel falls to the password field and starts a 30 second
+  cooldown with no fingerprint offered. A lockout, or no strong biometric
+  enrolled, falls to the password field too. Three fingerprints in a row
+  that don't match discard the password, and so does a password the
+  database rejects, after which the password field asks.
 
-Each full unlock while quick unlock is on replaces the key and the
-ciphertext and starts the period again, so the master password is typed
-at least once per period. Quick unlock ends when the user turns it off,
-when its period ends, when Android invalidates the key, and when an unlock
-with it fails. kpa then deletes the ciphertext and asks for the password.
+What happens to the sealed password is G-5.12's table, with the phone's
+events, decided by the cause each lock names (§ 5.3):
 
-This is the one way A-1 is persisted on Android (G-4): encrypted under a
-key that never leaves the phone's secure hardware, usable only with a
-strong biometric each time, and only for the period.
+| Event | Sealed password |
+| --- | --- |
+| The time runs out | no longer offered, and deleted at the next unlock of that database |
+| A fingerprint or face enrolled, the screen lock removed | discarded: Android invalidates the key |
+| The process ending | kept |
+| A reboot | discarded |
+| The screen turning off, the idle timeout | kept |
+| The app's Lock, for one database or all | discarded |
+| The database file changes | kept; discarded if the password no longer opens it |
+| The user cancels the fingerprint | kept; no fingerprint for 30 seconds |
+| Three fingerprints in a row that don't match | discarded |
+| A lockout, no strong biometric enrolled | kept |
+| Quick unlock turned off for the database | discarded |
+
+This is the one way A-1 is persisted on Android (G-4): sealed to a key
+that never leaves the phone's secure hardware, opened only with a strong
+biometric each time, and only until the time runs out or the phone
+restarts.
 
 ### 5.3 What locks a database
 
-- **The screen turning off** locks every database (`auto_lock`). It is the
-  phone's counterpart of the desktop's screen lock (G-5.1).
+Every lock names its cause (`lock_cause`), as on the desktop, and the
+cause decides what becomes of a quick unlock's sealed password (§ 5.2).
+
+- **The screen turning off** locks every database (`auto_lock`,
+  `ScreenLock`). It is the phone's counterpart of the desktop's screen lock
+  (G-5.1).
 - **Idle**: each database after the idle timeout, 30 minutes by default,
   without activity on it. A fill counts as activity once answered, and a
   passkey sign-in once signed, since every one is the user's pick. So does
   an unlock. A listing of suggestions doesn't, as a `logins` request
   doesn't on the desktop ([`browser.md`](./browser.md) § 5.7). `auto_lock`
-  runs the desktop's idle tick on a thread. Android freezes a process it
+  runs the desktop's idle tick on a thread (`Idle`). Android freezes a process it
   has cached, and the tick with it, so each front end also has the core
   lock the databases past their timeout before it reads one, on the clock
   that counts sleep.
-- **The file changing** (§ 4.2).
-- **The app's Lock button**, for one database or all (`app`).
-- **The process ending.** Android stops it at will. The memory goes back to
-  the kernel without kpa zeroizing it (§ 10).
+- **The file changing** (§ 4.2, `FileChanged`).
+- **The app's Lock button**, for one database or all (`app`,
+  `UserRequest`).
+- **The process ending.** Android stops it at will. It names no cause, since
+  nothing runs to name one: the memory goes back to the kernel without kpa
+  zeroizing it (§ 10), and a quick unlock's sealed password stays in
+  storage (§ 5.2).
 
 A lock closes a request screen open for that database, and a fill or a
 sign-in picked before the lock fails.
@@ -456,13 +517,21 @@ checks that the database is still in the unlock the entry came from. Then:
 
 **The device check** is a `BiometricPrompt` that takes a strong biometric
 or the phone's screen lock, the counterpart of a Mac's Touch ID approval
-([`portability.md`](./portability.md) § Seams, Prompts). Unlike a Mac's, it
+with `device_check = true` ([`portability.md`](./portability.md) § Seams,
+Prompts). Unlike a Mac's, it
 takes the screen lock in place of a biometric, which the system draws as it
 draws the biometric sheet, so a phone without a biometric still signs in.
 Every passkey sign-in asks it, after the pick, unless the same request's
 unlock has just asked (a quick unlock, or the master password). So the
 "user verified" flag rests on a check made for that sign-in, not only on
 the unlocked database as on the desktop.
+
+On a Mac the check is opt-in, and an approval is otherwise the
+`confirm_prompt` program's `Allow`, a question of its own. Android has no
+prompt program: without the check, a sign-in would ask nothing beyond the
+pick in the system's sheet. Google Password Manager checks the screen lock
+for each passkey sign-in, and kpa checks as much, so the check has no
+setting.
 
 There is no `confirm` setting on Android, and no `autofill` one. The pick
 in the system's sheet is the approval, and nothing can skip the check. A
@@ -485,8 +554,8 @@ The request screen is an activity that isn't exported. Only the pending
 intents kpa hands the system can start it, so no app can open it directly.
 Its window is secure.
 
-It shows only what a request needs: an unlock, the search list, or the
-device check. A pick that needs no question is answered without drawing
+It shows only what a request needs: an unlock (a quick unlock's
+fingerprint, or the password), the search list, or the device check. A pick that needs no question is answered without drawing
 anything. It ends when its database locks, when the system cancels the
 request, or when the user backs out, and the request then fails.
 
@@ -522,7 +591,7 @@ phone. Nothing in kpa opens a screen by itself (G-12).
   | --- | --- | --- | --- | --- |
   | debug | the emulator, with the test databases | yes | the release's, with `.debug` | the SDK's debug key |
   | dev | a developer's own phone, with their own databases | no | the release's, with `.dev`, shown as `kpa dev` | a dev key made once on the developer's machine and kept outside the repository |
-  | release | everyone | no | kpa's | kpa's release key, in CI |
+  | release | everyone | no | `fr.gnab.kpa`, the identifier of the Mac's app bundle and of the Linux desktop entry | kpa's release key, in CI |
 
   Only the debug build accepts a test list of browsers (§ 11). The dev
   build is the release's code and rules under its own id, so it sits beside
@@ -598,12 +667,26 @@ and a compromised secure element are NG-2.
   apps their entries name.
 - **What is persisted** (G-4): the settings, the cache of hashes (as G-4.2
   says of the desktop's, with a hash of each package an entry names), and
-  the quick-unlock ciphertext (§ 5.2). No keyfile. None of it is in a
+  a quick unlock's sealed password (§ 5.2), which, unlike G-4.7's,
+  outlasts the process but not a reboot. No keyfile. None of it is in a
   backup.
 - **Bounded exposure** (G-5, G-6): § 5.3.
 - **Freshness, file input and entry content** hold as on the desktop (G-8,
   G-9, G-10), with the document's metadata in place of `stat`.
 - **No screen where nobody can see it** (G-12): § 6.4.
+- **A quick unlock never skips a fingerprint, and unlocks only what the
+  password does** (G-18). It holds as on a Mac, with a Keystore key that
+  opens once per strong biometric in place of the Secure Enclave's
+  (ASM-12), the same limit of 30 days and the same policy. Two parts
+  differ: the sealed password outlasts the process ending, but not a reboot
+  (G-18.2), and the fingerprint is offered only on kpa's own screens, which
+  open from the user's pick on an unlocked phone (G-18.3, § 6.4). What
+  discards it is § 5.2's table, G-5.12's with the phone's events.
+- **No notifications** (G-4.8). The desktop posts one for each use of a
+  secret, so that a use the user didn't make gets noticed (T-16). On
+  Android every fill and sign-in follows the user's own pick, in
+  suggestions or a sheet the system draws, so kpa posts none. The log has
+  a line for each use, as on the desktop.
 - **A passkey signs only for the origin a listed browser reported, or for
   an app its entry names, from an unlocked database that opts in, after
   the user's pick and the device check** (G-17). For a browser, G-17.2's
@@ -635,8 +718,8 @@ and a compromised secure element are NG-2.
 - **The keyboard sees the master password typed**, and accessibility
   services see the screen and can tap it.
 - **Quick unlock trusts the phone's biometrics and secure hardware**, as
-  ASM-11 trusts a Mac's device check. Whoever passes the strong biometric
-  within the period unlocks the database, and a compromised secure element
+  ASM-12 trusts a Mac's Secure Enclave. Whoever passes the strong biometric
+  within the time unlocks the database, and a compromised secure element
   gives up the master password.
 - **Passkeys only for the apps an entry names** (§ 6.3).
 
@@ -654,7 +737,8 @@ crates/
                         and reading the packages an entry names
     passkeys/           as now, with the origin check, the candidates and the locked
                         databases; its cache also hashes the packages an entry names
-    otp.rs  host_name.rs  cache_file.rs  cancel.rs
+    password_cache/     quick unlock's store and policy, over an Enclave; macos.rs, linux.rs
+    web_origin.rs  lock_cause.rs  otp.rs  host_name.rs  cache_file.rs  cancel.rs
     clock/              linux.rs, macos.rs, android.rs
     log/                stderr on Linux and macOS, logcat on Android
   kpa/                  kpa serve, the CLI and kpa-browser-host: the root's src/, tests/
@@ -663,9 +747,12 @@ crates/
     lib.rs              the exported API: the core, a handle per front end, their
                         records and callbacks
     source.rs           the document source, over the Kotlin callback
+    enclave.rs          quick unlock's Keystore seal, over the Kotlin callback, and its
+                        record in the app's storage
     callers.rs          the list of browsers, checking a caller against it, and the
                         origin of an app's certificate
-    unlock.rs           the four steps of an unlock, around the request screen's question
+    unlock.rs           the four steps of an unlock, around the fingerprint and the
+                        request screen's question
     frontends/
       fill/             the fill service's decisions: fields, matches, the response
       credentials/      the credential service's: options, entries, answers
@@ -686,13 +773,16 @@ fuzz/                   its own package, as now
 ```
 
 The four front ends don't use each other. What they share is in
-`callers.rs`, `unlock.rs` and `kpa-core`: `logins` and `passkeys`.
+`callers.rs`, `unlock.rs` and `kpa-core`: `logins`, `passkeys` and
+`password_cache`.
 
 **Testing**
 
 - **`kpa-core`** as now, plus the source's rules against a fake source: a
   changed size, time or digest, a provider with no time, and one past the
-  deadline.
+  deadline. `password_cache` as now, over its fake `Enclave`, plus a record
+  a process leaves for the next: recalled within its boot and its time,
+  dropped after a reboot.
 - **`kpa`** as now: the browser front end's tests pin that the move of
   matching and of the sign-in's parts changes nothing it answers.
 - **`kpa-android`'s decisions** on the host, with no device: forms as
