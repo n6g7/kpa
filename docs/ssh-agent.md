@@ -552,15 +552,15 @@ contract as `password_prompt`, in dmenu style:
   optional, since Touch ID answers (below).
 
 **On a Mac with `device_check = true` the approval is a fingerprint** where
-the Mac can make one: the system's Touch ID sheet, drawn by macOS, which names the program and goes on
-with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
+the Mac can make one: the system's Touch ID sheet, drawn by macOS, which names
+the program and goes on with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
 (the message above, as a verb phrase). A fingerprint is `Allow`, and no
 program runs. A failed or dismissed check is `Deny`, and the sheet offers no
 password in its place. A lock, the prompt's timeout and a requester that
 leaves close it. Where the Mac can't make a check (no reader, the lid
 closed, or a reader locked out by too many wrong fingers), the approval goes
-to `ssh_agent.confirm_prompt` as on Linux, and with none set a signature that needs an approval is refused: `kpa serve`
-says at start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
+to `ssh_agent.confirm_prompt` as on Linux, and with none set a signature that
+needs an approval is refused: `kpa serve` says at start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
 § Configuration and logging has the sheet's details.
 
 The message, delivered the same way `password_prompt`'s is (`KPA_PROMPT_MESSAGE`, with

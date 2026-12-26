@@ -1001,8 +1001,8 @@ extension/
   carry over to macOS, so Chromium and Firefox there serve passkeys with the
   same code, with the cache of hashes under `~/Library/Caches/kpa/passkeys/`
   (`paths`). With `device_check = true` the approval is a Touch ID sheet
-  where the check can be made, whose `Use another authenticator` button hands the request to the
-  browser as the line of that name does. A requester leaving goes through
+  where the check can be made, whose `Use another authenticator` button hands
+  the request to the browser as the line of that name does. A requester leaving goes through
   `transport`'s seam
   ([`portability.md`](./portability.md)).
 - **Dependencies.** No crate of its own. `p256`, `ed25519-dalek` and `rsa` are
