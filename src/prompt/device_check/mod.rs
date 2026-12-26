@@ -26,7 +26,7 @@ use crate::cancel::CancelToken;
 pub(super) use approve::approve;
 
 /// Whether this OS has a device check. `device_check` is a setting only
-/// where it does, and is on there unless the config turns it off.
+/// where it does, and is off there unless the config sets it to true.
 pub const SUPPORTED: bool = imp::SUPPORTED;
 
 /// How a check ended.

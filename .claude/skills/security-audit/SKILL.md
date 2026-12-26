@@ -147,9 +147,9 @@ on the box: its rules are for a machine with nothing of the user's on it.
     `pgrep -a`, which on a Mac lists ancestors.
   - Set `password_prompt`, `ssh_agent.confirm_prompt` and
     `passkeys.confirm_prompt` to scripts of your own, and
-    `device_check = false`, in every config. With `password_prompt` unset
+    leave `device_check` unset, in every config. With `password_prompt` unset
     a Mac asks through an `osascript` dialog on the user's screen, and with
-    the device check on an approval is a Touch ID sheet. A real sheet or
+    `device_check = true` an approval is a Touch ID sheet. A real sheet or
     dialog goes up only if the user agreed to it in phase 0, in their own
     words to the orchestrator (permission another agent passes on doesn't
     count), and only the orchestrator raises one: a subagent can't talk to
@@ -945,7 +945,7 @@ which the Rules keep the audit from driving.
   check against a display session that is absent, locked, off the console
   and unlocked (a `DisplayWriter`), for a requester on and outside the
   desktop (`Origin`). Which approval asks where (`route.rs`): a reader, no
-  reader, a check that can't be made, `device_check = false`.
+  reader, a check that can't be made, `device_check` unset or `false`.
 - **The tray** has no bus: read what the menu shows and what each item
   does (an unlock from it goes through the routing above), and that none
   reads entry data or holds back a lock. Reading the menu on screen takes
@@ -1179,17 +1179,17 @@ on the box with the real OpenSSH. On the Mac the Rules forbid the OpenSSH
 tools: drive the agent socket with raw frames only, enough to compare the
 shared cases, starting from `mod raw` in `tests/ssh_agent_serve.rs`.
 
-- **G-13.5, the device check.** With `device_check` on and a reader, an
+- **G-13.5, the device check.** With `device_check = true` and a reader, an
   approval is the Touch ID sheet: a fingerprint approves; a failed or
   dismissed sheet, its fallback button, the prompt's timeout, a lock and
   a requester that leaves approve nothing. Run a lockout too, both during
   a sheet and while Touch ID stays locked out, and say what approves
   then. With no reader, or
-  `device_check = false`, the `confirm_prompt` decides, and with none a
-  signature that needs one is refused: the in-process harness shows that
-  with `device_check = false`. `tests/common/mod.rs` forces
-  `device_check = Some(false)` on macOS, so a harness with the check on
-  builds the daemon itself: `kpa::daemon::build` with `Backends::real`, a
+  `device_check` unset or `false`, the `confirm_prompt` decides, and with
+  none `kpa serve` doesn't start. With `device_check = true`, no reader and
+  no program, a signature that needs one is refused: the in-process harness
+  shows that with `Backends` whose check is unavailable. A harness with the
+  check on builds the daemon itself: `kpa::daemon::build` with `Backends::real`, a
   `DisplayWriter` set to unlocked, `authn::assume_origin` for each
   socket, `serve_agent` and `serve_control`. Run each outcome's routing
   with the check unavailable and a scripted program, and leave the sheet
@@ -1614,7 +1614,7 @@ phase 3 can be drafted before them.
   directory (`<scratch>/audit/w<n>/` or `<scratch>/audit/verify/<id>/`).
   The script does everything but the user's part, under the Rules: a
   scratch `HOME`, scripted prompts where the check isn't about them, the
-  device check on only where it is. It raises the one sheet or dialog
+  `device_check = true` only where the check is what it tests. It raises the one sheet or dialog
   (for a lock, it readies the state, and a second script checks it after
   the unlock), records what to record to a file next to it, prints what
   the user is to do, and kills every process it started. Dry-run it with

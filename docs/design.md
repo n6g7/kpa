@@ -84,8 +84,8 @@ lock ends everything. What differs is what the OS gives kpa to build them on.
   browsers are served by the extension, and so is an app that signs in
   through a browser window with them.
 - **Unlocking with Touch ID, except by quick unlock.** The master password is
-  what unlocks a database for the first time in a process. Touch ID approves (§ Configuration and
-  logging), and, for a database that sets `quick_unlock_ttl`, unlocks within
+  what unlocks a database for the first time in a process. Touch ID approves with `device_check = true`
+  (§ Configuration and logging), and, for a database that sets `quick_unlock_ttl`, unlocks within
   that TTL of the last unlock with the password (§ Unlocking, Quick unlock). It
   never unlocks a database the password hasn't unlocked in the running
   process.
@@ -1053,17 +1053,18 @@ who answers an approval.
 | Question | Asked by |
 | --- | --- |
 | The master password | `password_prompt`, or the `osascript` dialog when it is unset |
-| An approval of one thing: an SSH signature (`Allow`, `Deny`), a passkey sign-in with one account (`Allow`, `Use another authenticator`, `Deny`, or no middle line for a page that waits, [`browser.md`](./browser.md) § 7.5) | The device check. Where the Mac can't make one, or `device_check = false`, the `confirm_prompt` of `[ssh_agent]` or `[passkeys]` |
+| An approval of one thing: an SSH signature (`Allow`, `Deny`), a passkey sign-in with one account (`Allow`, `Use another authenticator`, `Deny`, or no middle line for a page that waits, [`browser.md`](./browser.md) § 7.5) | With `device_check = true`, the device check; where the Mac can't make one, or with `device_check` unset or `false`, the `confirm_prompt` of `[ssh_agent]` or `[passkeys]` |
 | A choice: the passkey prompt that lists accounts and locked databases ([`browser.md`](./browser.md) § 7.5) | `passkeys.confirm_prompt` |
 
 `device_check` and a database's `quick_unlock_ttl` are the settings that are
-macOS's alone: `device_check` is `true` unless the config turns it off,
-`quick_unlock_ttl` is off unless a database sets it (§ Unlocking, Quick
-unlock), and each is a config error on Linux. Three settings have
+macOS's alone: `device_check` is `false` unless the config sets it to
+`true`, `quick_unlock_ttl` is off unless a database sets it (§ Unlocking,
+Quick unlock), and each is a config error on Linux. Two settings have
 another default there: `password_prompt` is the built-in `osascript` dialog,
-where Linux has none, `ssh_agent.confirm_prompt` is optional, where Linux
-requires it once a database opts in, and `ssh_agent.socket` is
-`~/Library/Application Support/kpa/ssh-agent`.
+where Linux has none, and `ssh_agent.socket` is
+`~/Library/Application Support/kpa/ssh-agent`. `ssh_agent.confirm_prompt`
+is required once a database opts in on both OSes, except on a Mac with
+`device_check = true`, where it is optional.
 
 **With no `password_prompt` configured**, kpa asks with `osascript`'s
 `display dialog`, with a hidden answer: the one prompt program every Mac has.
@@ -1074,8 +1075,9 @@ detached process with no window in front, the dialog and a launcher's dmenu
 mode that prints the typed text both come to the front and take the keystrokes
 without a click, whether started from a shell or by a launch agent.
 
-**The device check** is LocalAuthentication's (`src/prompt/device_check/`): a
-fingerprint on Touch ID, or a tap on the user's watch. The system draws its
+**The device check**, on with `device_check = true`, is
+LocalAuthentication's (`src/prompt/device_check/`): a fingerprint on Touch ID,
+or a tap on the user's watch. The system draws its
 sheet, which names the program (`kpa`) and goes on with kpa's reason, so it
 reads as `"kpa" wants to use key "github" to log in to git@github.com`. The
 reason is the verb phrase that follows the name, and a question carries its

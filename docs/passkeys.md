@@ -1000,8 +1000,8 @@ extension/
 - **Portability.** Nothing here is OS-specific: the extension and its host
   carry over to macOS, so Chromium and Firefox there serve passkeys with the
   same code, with the cache of hashes under `~/Library/Caches/kpa/passkeys/`
-  (`paths`). The approval is a Touch ID sheet where the device check can be
-  made, whose `Use another authenticator` button hands the request to the
+  (`paths`). With `device_check = true` the approval is a Touch ID sheet
+  where the check can be made, whose `Use another authenticator` button hands the request to the
   browser as the line of that name does. A requester leaving goes through
   `transport`'s seam
   ([`portability.md`](./portability.md)).

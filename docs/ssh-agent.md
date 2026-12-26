@@ -548,19 +548,19 @@ contract as `password_prompt`, in dmenu style:
   A dialog-style program (`zenity`, `kdialog`) needs a wrapper script that
   prints `Allow` once the user confirms.
 - It is required once any database has `serve_ssh_keys = true`. Without it,
-  `kpa serve` refuses to start. On a Mac with `device_check` on it is
+  `kpa serve` refuses to start. On a Mac with `device_check = true` it is
   optional, since Touch ID answers (below).
 
-**On a Mac the approval is a fingerprint** where the Mac can make one: the
-system's Touch ID sheet, drawn by macOS, which names the program and goes on
+**On a Mac with `device_check = true` the approval is a fingerprint** where
+the Mac can make one: the system's Touch ID sheet, drawn by macOS, which names the program and goes on
 with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
 (the message above, as a verb phrase). A fingerprint is `Allow`, and no
 program runs. A failed or dismissed check is `Deny`, and the sheet offers no
 password in its place. A lock, the prompt's timeout and a requester that
 leaves close it. Where the Mac can't make a check (no reader, the lid
 closed, or a reader locked out by too many wrong fingers), the approval goes
-to `ssh_agent.confirm_prompt` as on Linux, and with none set a signature that needs an approval is refused: `kpa serve` says at
-start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
+to `ssh_agent.confirm_prompt` as on Linux, and with none set a signature that needs an approval is refused: `kpa serve`
+says at start that SSH signatures rest on Touch ID alone. [`design.md`](./design.md)
 § Configuration and logging has the sheet's details.
 
 The message, delivered the same way `password_prompt`'s is (`KPA_PROMPT_MESSAGE`, with
@@ -875,7 +875,7 @@ failed to recognize would make it a remote password-guessing oracle.
 | --- | --- | --- | --- |
 | `serve_ssh_keys` | `[[database]]` | `false` | Serve this database's SSH keys (§ 6.4) |
 | `socket` | `[ssh_agent]` | `$XDG_RUNTIME_DIR/kpa/ssh-agent`; on a Mac `~/Library/Application Support/kpa/ssh-agent` | The agent socket |
-| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in, except on a Mac with `device_check` on | The approval program, dmenu style (§ 6.7) |
+| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in, except on a Mac with `device_check = true` | The approval program, dmenu style (§ 6.7) |
 | `confirm_prompt_timeout` | `[ssh_agent]` | `password_prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the signature refused |
 | `backoff` | `[ssh_agent]` | `"2m"` | How long a cancelled prompt holds back prompts for its database (§ 6.6) |
 | `retry_window` | `[ssh_agent]` | `"1m"` | How long an approval of a `confirm = "always"` key from `ssh_approve` stays usable for the retry (§ 6.8) |

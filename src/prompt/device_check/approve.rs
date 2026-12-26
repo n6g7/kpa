@@ -228,7 +228,8 @@ mod tests {
         assert_eq!(fake.checks.load(Ordering::SeqCst), 1);
     }
 
-    /// With no device check, as on Linux or with `device_check = false`, the
+    /// With no device check, as on Linux or with `device_check` unset or
+    /// `false`, the
     /// program answers everything, an approval too.
     #[test]
     fn with_no_check_the_program_answers_everything() {
