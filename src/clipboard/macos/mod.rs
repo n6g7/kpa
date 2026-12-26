@@ -13,11 +13,19 @@
 //! ended; the pasteboard sends no notice when another program copies, so
 //! `is_live` doesn't turn false for that, and `end` then finds the count
 //! changed and leaves the pasteboard alone.
+//!
+//! An offer ends only once its clear has run. When the main thread can't take
+//! the clear in time (it is busy, or its loop isn't running yet), the offer
+//! stays live and the backend tries again every [`RETRY`] until it has run, so
+//! a copy is not forgotten. The attempts are the backend's own: whoever ended
+//! the offer, an expiry or a lock, is not kept waiting for them.
 
 mod pasteboard;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use zeroize::Zeroizing;
 
@@ -25,7 +33,11 @@ use super::{Backend, ClipboardError, Offer};
 use crate::cancel::CancelToken;
 use crate::display_session::DisplaySession;
 use crate::log;
-use pasteboard::{Board, Cleared};
+use pasteboard::{Board, ChangeCount, Cleared};
+
+/// How long to wait before trying again to clear a copy the main thread
+/// couldn't take the clear of.
+const RETRY: Duration = Duration::from_secs(2);
 
 /// Which pasteboard a backend writes. A name rather than the pasteboard, which
 /// belongs to the thread that opens it.
@@ -49,18 +61,22 @@ impl Target {
 }
 
 /// Which thread runs the pasteboard's calls.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Thread {
     /// AppKit's own, the daemon's.
     Main,
     /// The caller's, in tests, which have no event loop.
     #[cfg(test)]
     Caller,
+    /// The caller's, as long as the flag is set; while it is, the work does
+    /// not run, as when the main thread is busy.
+    #[cfg(test)]
+    Stalled(Arc<AtomicBool>),
 }
 
 impl Thread {
     fn run<T: Send + 'static>(
-        self,
+        &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, ClipboardError> {
         match self {
@@ -68,6 +84,14 @@ impl Thread {
                 .map_err(|_| ClipboardError("the main thread is not running".to_string())),
             #[cfg(test)]
             Thread::Caller => Ok(work()),
+            #[cfg(test)]
+            Thread::Stalled(stalled) => {
+                if stalled.load(Ordering::SeqCst) {
+                    Err(ClipboardError("the main thread is not running".to_string()))
+                } else {
+                    Ok(work())
+                }
+            }
         }
     }
 }
@@ -83,6 +107,7 @@ pub fn backend() -> Box<dyn Backend> {
     Box::new(PasteboardBackend {
         target: Target::General,
         thread: Thread::Main,
+        retry: RETRY,
     })
 }
 
@@ -90,6 +115,67 @@ pub fn backend() -> Box<dyn Backend> {
 struct PasteboardBackend {
     target: Target,
     thread: Thread,
+    /// The wait between attempts at a clear that didn't run.
+    retry: Duration,
+}
+
+/// One copy kpa wrote, and what it takes to clear it.
+struct Written {
+    target: Target,
+    thread: Thread,
+    kept: ChangeCount,
+    /// Set until a clear has run, or another program's copy was found.
+    live: Arc<AtomicBool>,
+    retry: Duration,
+    /// Whether a thread is already trying again.
+    retrying: AtomicBool,
+}
+
+impl Written {
+    /// Clears the pasteboard unless another program has written to it since,
+    /// and marks the offer ended. Whether the clear ran: when it couldn't,
+    /// the offer stays live.
+    fn clear(&self) -> bool {
+        let kept = self.kept;
+        let target = self.target.clone();
+        match self
+            .thread
+            .run(move || target.open().clear_if_unchanged(kept))
+        {
+            Ok(Cleared::Yes | Cleared::NewerCopy) => {
+                self.live.store(false, Ordering::SeqCst);
+                true
+            }
+            Err(err) => {
+                if !self.retrying.load(Ordering::SeqCst) {
+                    log::warn(format_args!("could not clear the copy yet: {err}"));
+                }
+                false
+            }
+        }
+    }
+
+    /// Ends the offer: clears now, or, when the clear couldn't run, keeps
+    /// trying on a thread of its own until it has.
+    fn end(self: &Arc<Self>) {
+        if self.clear() || self.retrying.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let written = Arc::clone(self);
+        let spawned = thread::Builder::new().spawn(move || {
+            while written.live.load(Ordering::SeqCst) {
+                thread::sleep(written.retry);
+                if written.live.load(Ordering::SeqCst) && written.clear() {
+                    break;
+                }
+            }
+            written.retrying.store(false, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            log::warn(format_args!("could not start a retry of the clear"));
+            self.retrying.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Backend for PasteboardBackend {
@@ -110,18 +196,15 @@ impl Backend for PasteboardBackend {
         let kept = kept.map_err(ClipboardError)?;
 
         let live = Arc::new(AtomicBool::new(true));
-        let ended = Arc::clone(&live);
-        let (target, thread) = (self.target.clone(), self.thread);
-        Ok(Arc::new(Offer::new(live, move || {
-            ended.store(false, Ordering::SeqCst);
-            match thread.run({
-                let target = target.clone();
-                move || target.open().clear_if_unchanged(kept)
-            }) {
-                Ok(Cleared::Yes | Cleared::NewerCopy) => {}
-                Err(err) => log::warn(format_args!("could not clear the copy: {err}")),
-            }
-        })))
+        let written = Arc::new(Written {
+            target: self.target.clone(),
+            thread: self.thread.clone(),
+            kept,
+            live: Arc::clone(&live),
+            retry: self.retry,
+            retrying: AtomicBool::new(false),
+        });
+        Ok(Arc::new(Offer::new(live, move || written.end())))
     }
 }
 
@@ -135,7 +218,26 @@ mod tests {
         PasteboardBackend {
             target: Target::Named(scratch.name.clone()),
             thread: Thread::Caller,
+            retry: Duration::from_millis(10),
         }
+    }
+
+    fn backend_stalled(scratch: &Scratch, stalled: &Arc<AtomicBool>) -> PasteboardBackend {
+        PasteboardBackend {
+            thread: Thread::Stalled(Arc::clone(stalled)),
+            ..backend_on(scratch)
+        }
+    }
+
+    /// Waits until `done` holds, for up to five seconds.
+    fn eventually(done: impl Fn() -> bool) -> bool {
+        for _ in 0..500 {
+            if done() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        done()
     }
 
     fn start(backend: &PasteboardBackend, secret: &str, unlock: &CancelToken) -> Arc<Offer> {
@@ -205,6 +307,60 @@ mod tests {
         );
 
         assert!(result.is_err());
+        assert_eq!(scratch.board().text(), None);
+    }
+
+    #[test]
+    fn a_clear_that_could_not_run_leaves_the_offer_live_and_is_made_later() {
+        let scratch = Scratch::new();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let backend = backend_stalled(&scratch, &stalled);
+        let offer = start(&backend, "hunter2", &CancelSource::new().token());
+
+        stalled.store(true, Ordering::SeqCst);
+        offer.end();
+
+        assert!(offer.is_live(), "no clear has run");
+        assert_eq!(scratch.board().text().as_deref(), Some("hunter2"));
+
+        stalled.store(false, Ordering::SeqCst);
+        assert!(eventually(|| !offer.is_live()), "the clear was retried");
+        assert_eq!(scratch.board().text(), None);
+    }
+
+    #[test]
+    fn a_clear_made_later_leaves_a_copy_made_since_alone() {
+        let scratch = Scratch::new();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let backend = backend_stalled(&scratch, &stalled);
+        let offer = start(&backend, "hunter2", &CancelSource::new().token());
+        stalled.store(true, Ordering::SeqCst);
+        offer.end();
+        // The user copies something else while the clear can't run.
+        scratch.board().write("the user's").unwrap();
+
+        stalled.store(false, Ordering::SeqCst);
+
+        assert!(eventually(|| !offer.is_live()), "the retry ran");
+        assert_eq!(scratch.board().text().as_deref(), Some("the user's"));
+    }
+
+    #[test]
+    fn ending_an_offer_again_after_a_clear_that_could_not_run_clears_it() {
+        let scratch = Scratch::new();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let mut backend = backend_stalled(&scratch, &stalled);
+        // No retry before the test ends the offer a second time.
+        backend.retry = Duration::from_secs(3600);
+        let offer = start(&backend, "hunter2", &CancelSource::new().token());
+        stalled.store(true, Ordering::SeqCst);
+        offer.end();
+        assert!(offer.is_live());
+
+        stalled.store(false, Ordering::SeqCst);
+        offer.end();
+
+        assert!(!offer.is_live());
         assert_eq!(scratch.board().text(), None);
     }
 }

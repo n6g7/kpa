@@ -797,6 +797,14 @@ clears the pasteboard only while the count is still the one it kept: nothing
 has been copied since, so what the pasteboard holds is kpa's secret. A copy
 made since, by any program, raised the count and stays.
 
+A clear is handed to the main thread and waits for it up to ten seconds. When
+the thread doesn't take it in time, the offer stays live, and kpa tries again,
+each attempt waiting its ten seconds, until the clear has run; the copy is then cleared late, but
+not forgotten. A lock ends the offers of its unlock only after releasing the mutex that
+holds the list of offers, so a lock of another database, run from the menu on
+the main thread, never waits behind it. The tray reads its snapshot of the databases on
+a thread of its own and hands only the result to the main thread.
+
 What differs from Wayland, where kpa answers each paste itself:
 
 - **The pasteboard holds the bytes.** A paste is answered by the pasteboard
