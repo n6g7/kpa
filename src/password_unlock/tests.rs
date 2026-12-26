@@ -41,9 +41,10 @@ fn attempt(
             db: "personal",
             reason: "unlock",
             unlock_token: &token(),
+            requester_left: None,
         },
         fingerprint,
-        || match prompt {
+        |_| match prompt {
             Some(text) => typed(text),
             None => panic!("the prompt was asked"),
         },
@@ -136,12 +137,13 @@ fn a_prompt_that_declines_or_fails_ends_the_unlock_before_finish() {
         db: "personal",
         reason: "unlock",
         unlock_token: &claim,
+        requester_left: None,
     };
 
     let declined = run(
         target(),
         false,
-        || Ok(PromptOutcome::Cancelled),
+        |_| Ok(PromptOutcome::Cancelled),
         |_| -> Result<(), &str> { panic!("finished") },
         |_| false,
     );
@@ -153,7 +155,7 @@ fn a_prompt_that_declines_or_fails_ends_the_unlock_before_finish() {
     let failed = run(
         target(),
         false,
-        || Err(io::Error::other("no prompt")),
+        |_| Err(io::Error::other("no prompt")),
         |_| -> Result<(), &str> { panic!("finished") },
         |_| false,
     );
@@ -206,9 +208,10 @@ fn retrying_runs_a_second_attempt_with_the_password_alone_after_type_again() {
                 db: "personal",
                 reason: "unlock",
                 unlock_token: &token(),
+                requester_left: None,
             },
             fingerprint,
-            || typed("new"),
+            |_| typed("new"),
             |password| match password {
                 Some(p) if p.as_str() == "new" => Ok(()),
                 _ => Err("wrong"),
@@ -232,4 +235,74 @@ fn retrying_stops_after_one_attempt_that_is_done() {
 
     assert!(matches!(unlocked, Unlock::Finished(Err("busy"))));
     assert_eq!(attempts, 1);
+}
+
+/// A requester that has left ends the sheet, which takes no typing, before it
+/// is shown, and no password prompt follows it.
+#[test]
+fn a_requester_that_has_left_ends_the_sheet_and_no_prompt_follows() {
+    let (fake, cache) = setup();
+    cache.remember("personal", &password("sealed"), &token());
+    let requester = CancelSource::new();
+    let left = requester.token();
+    drop(requester);
+
+    let answered = run(
+        Target {
+            cache: &cache,
+            db: "personal",
+            reason: "unlock",
+            unlock_token: &token(),
+            requester_left: Some(&left),
+        },
+        true,
+        |_| panic!("the prompt was asked"),
+        |_| -> Result<(), &str> { panic!("finished") },
+        |_| false,
+    );
+
+    assert!(matches!(
+        answered,
+        Attempt::Done(Unlock::Declined(Declined::Interrupted))
+    ));
+    assert!(fake.reasons().is_empty(), "the sheet was not shown");
+}
+
+/// The password prompt is given the requester's departure for the time before
+/// it is shown, and not for the time it is up; the lock of the unlock is both.
+#[test]
+fn the_requester_ends_the_prompt_only_before_it_is_up() {
+    let (_fake, cache) = setup();
+    let lock = CancelSource::new();
+    let requester = CancelSource::new();
+    let lock_token = lock.token();
+    let left = requester.token();
+
+    let answered = run(
+        Target {
+            cache: &cache,
+            db: "personal",
+            reason: "unlock",
+            unlock_token: &lock_token,
+            requester_left: Some(&left),
+        },
+        false,
+        |ends| {
+            drop(requester);
+            assert!(
+                ends.sheet().is_cancelled(),
+                "a requester ends it while queued"
+            );
+            assert!(!ends.lock().is_cancelled(), "and not once it is up");
+            typed("typed")
+        },
+        |password| match password {
+            Some(p) if p.as_str() == "typed" => Ok(()),
+            _ => Err("wrong"),
+        },
+        |_| false,
+    );
+
+    assert_eq!(finished(answered), Ok(()));
+    drop(lock);
 }

@@ -685,10 +685,10 @@ scheme, port or path, escaped as every string of the prompt data is. A
 database that is unlocked already answers at once.
 
 The prompt ends as any unlock prompt does: answered, after
-`password_prompt_timeout`, or by a lock. It doesn't end when its requester leaves:
-kpa doesn't watch the connection of an `unlock` (§ 7.3), so the popup
-closing, or the host's connection with it, leaves the prompt up, and an
-answer still unlocks the database. `unlock_in_progress` comes before the gate,
+`password_prompt_timeout`, or by a lock. It doesn't end when its requester leaves,
+and no unlock prompt does (§ 7.5): kpa doesn't watch the connection of an
+`unlock` (§ 7.3), so the popup closing, or the host's connection with it,
+leaves the prompt up, and an answer still unlocks the database. `unlock_in_progress` comes before the gate,
 as for `control`'s `unlock`. A prompt that nobody answered in time and one
 a lock ended are `prompt_cancelled`, as one the user dismissed is. A
 database that can't be opened for a reason other than its password (its
@@ -699,8 +699,9 @@ parser's text of a malformed file can carry bytes out of the decrypted
 database, so such a file has no `detail`.
 
 The unlock a passkey sign-in raises runs the same steps, with its own question
-(§ 7.5), and its prompt ends when its requester leaves, which this one's never
-does.
+(§ 7.5). Its password prompt stays up when its requester leaves too, as this
+one's does; only its Touch ID sheet, which takes no typing, ends with its
+requester.
 
 ### 5.7 Activity, lock and the log
 
@@ -1295,10 +1296,11 @@ file descriptor is `malformed_request`: the host passes none.
 A handler can ask whether its requester has left, which is the requester
 closing the connection, or its end for writing: a connection carries one
 request, so nothing more is expected from it. Only a `passkey_sign_in`
-asks, and it ends its prompts then, its unlock prompt among them (§ 7.5). The
-others don't, so a requester that closes its connection ends none of them:
-an `unlock`'s prompt outlives its requester, and an answer still unlocks the
-database. A
+asks, and it ends its approval prompts then, and the Touch ID sheet of its
+unlock, but not the unlock's password prompt once that is up (§ 7.5). The
+others don't ask, so a requester that closes its connection ends none of
+them: an `unlock`'s prompt outlives its requester, and an answer still
+unlocks the database. A
 requester kpa can't watch, for want of a descriptor or a thread, counts as
 having left: a `passkey_sign_in` that would raise a prompt is refused with no
 prompt, and a `warn` says why. One that raises none (a site whose `confirm`
@@ -1589,7 +1591,7 @@ this order:
    passkey for the site. The prompt shares the queue of every other
    prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
    of any database a candidate is in, and when the requester leaves (§ 7.3):
-   no one is left to take an answer. An approval that comes as the requester
+   no one is left to take an answer, and nothing is typed into it. An approval that comes as the requester
    leaves isn't taken. An account picked is signed with as step 8 says, and
    the databases on offer stay locked.
 6. **The unlock**, when the user picked an `Unlock` line or it was the one
@@ -1599,11 +1601,19 @@ this order:
    the config names it, as the popup's unlock gives it. The message shows the
    database cut to 24 bytes, and the site whole. The gate is read once the
    unlock has its token, which is what keeps a prompt from being raised behind
-   a screen lock. The prompt ends after `password_prompt_timeout`, with a lock
-   of the database, and when the requester leaves. A password already typed
-   when the requester leaves unlocks the database all the same, since the user
-   typed it and its key derivation can't be called back, and the sign-in stops
-   there: nothing more is asked and nothing is signed. A database that is
+   a screen lock. The password prompt ends after `password_prompt_timeout` and
+   with a lock of the database, and not when the requester leaves: what the
+   user types into it is the master password, and a requester that could take
+   the prompt away, a page that aborts its request while the user types, would
+   choose where the rest of the typing goes, which is the page's own window
+   behind. A requester that left before the prompt was raised raises none,
+   and the Touch ID sheet that may come first, which takes no typing, ends
+   with the requester, and no password prompt follows a sheet that ended so.
+   The password typed after the requester left unlocks the database, since
+   the user typed it and its key derivation can't be called back, and the
+   sign-in stops there: nothing more is asked and nothing is signed. The
+   timeout can still take the prompt away while the user types, at a moment
+   the requester can work out (T-23). A database that is
    unlocked by now, because someone else did it since the offer, is not asked
    for again, and one whose unlock someone else has started since is `refused`.
    Answering the prompt with no output is an answer of no password, as it is
@@ -2340,10 +2350,11 @@ nix/
   offer, and one finished by someone else; the gate read once the unlock has
   its token; a lock while the approval that follows an unlock is up, which
   ends it; and a requester that leaves while the unlock prompt is up (the
-  program is killed and the database stays locked, and it is said to have
-  left, whatever the prompt came to), as the password is typed (the database
-  is unlocked and nothing more is asked), or before its turn, and one whose
-  prompt is waiting behind another and is never shown; an unlock nobody
+  prompt stays up, the password typed then unlocks the database, and nothing
+  more is asked or signed, the requester being said to have left whatever the
+  prompt came to), while the Touch ID sheet is up (it ends, and no password
+  prompt follows), or before its turn, and one whose prompt is waiting behind
+  another and is never shown; an unlock nobody
   answers in time; and a cache that can't be written (the warning, and the
   unlock goes on).
 - **A requester leaving** (`src/transport/`, `tests/departure.rs`): a

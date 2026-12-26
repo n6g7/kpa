@@ -609,25 +609,33 @@ mod tests {
         assert!(fx.grants().is_empty());
     }
 
-    /// The same for the unlock prompt of an on-demand unlock: the database
-    /// stays locked and the approval is never asked for.
+    /// The unlock prompt of an on-demand unlock is not the confirm prompt: a
+    /// requester that leaves while it is up leaves it up, and what the user
+    /// types goes to it. The password unlocks the database, and the approval
+    /// is never asked for and nothing is signed.
     #[test]
-    fn a_requester_that_leaves_ends_the_unlock_prompt() {
+    fn a_requester_that_leaves_leaves_the_unlock_prompt_up() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Once);
         let (mut ours, theirs) = UnixStream::pair().expect("socket pair");
         ours.write_all(&sign_frame(&key)).expect("write");
+        // The prompt is answered a while after the requester left, which the
+        // agent has seen by then.
         fx.unlocks.push(
-            Step::new(PromptOutcome::Answer(Zeroizing::new(PASSWORD.to_string())))
-                .while_up(move || drop(ours))
-                .until_cancelled(),
+            Step::new(PromptOutcome::Answer(Zeroizing::new(PASSWORD.to_string()))).while_up(
+                move || {
+                    drop(ours);
+                    std::thread::sleep(Duration::from_millis(500));
+                },
+            ),
         );
 
         serve_connection(&fx.agent, theirs, &requester(), &Limits::new());
 
         assert_eq!(fx.unlocks.shown().len(), 1);
-        assert!(!fx.is_unlocked());
+        assert!(fx.is_unlocked());
         assert!(fx.confirms.shown().is_empty());
+        assert!(fx.grants().is_empty());
     }
 
     /// A requester that has sent the start of its next request while the

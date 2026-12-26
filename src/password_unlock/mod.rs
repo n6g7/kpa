@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::cancel::CancelToken;
 use crate::password_cache::{PasswordCache, Recalled};
-use crate::prompt::{Declined, PromptOutcome};
+use crate::prompt::{Declined, PromptEnds, PromptOutcome};
 
 /// What an unlock came to, where `E` is the front end's own failure.
 #[derive(Debug)]
@@ -79,25 +79,36 @@ pub struct Target<'a> {
     /// What the fingerprint's sheet says after `"kpa" wants to`.
     pub reason: &'a str,
     /// The token of the unlock the front end holds (`Unlocking::unlock_token`):
-    /// a lock of `db` cancels it, which ends the sheet and keeps the password
-    /// from being remembered.
+    /// a lock of `db` cancels it, which ends the sheet and the password
+    /// prompt and keeps the password from being remembered.
     pub unlock_token: &'a CancelToken,
+    /// Cancelled when the requester that the unlock is for leaves, if the
+    /// front end watches one. It ends the sheet, which takes no typing, and
+    /// keeps the password prompt from being raised. It doesn't end a password
+    /// prompt that is up: what the user types into it is the master password,
+    /// and a requester that could take the prompt away would choose where the
+    /// rest of the typing goes (`docs/threat-model.md` G-5.10). A password
+    /// typed after the requester left unlocks the database, and it is for the
+    /// front end to do nothing more.
+    pub requester_left: Option<&'a CancelToken>,
 }
 
 /// One attempt, once the front end holds its claim and has passed its gate:
 /// the password, from a fingerprint where `offer_fingerprint` is set (what
 /// [`retrying`] says of this attempt, and the front end's own gate, that the
-/// request is asked on screen) and the cache has one, else from `prompt`, which asks the
-/// password prompt; then `finish` with it, or with none for an empty answer
-/// (the way to a keyfile-only database); then what the result means for the cache. A typed password that
-/// unlocked is remembered. A recalled one that `is_wrong_password` says the
-/// vault rejected is forgotten, and the answer is [`Attempt::TypeAgain`].
+/// request is asked on screen) and the cache has one, else from `prompt`,
+/// which asks the password prompt and is given what ends it; then `finish`
+/// with it, or with none for an empty answer (the way to a keyfile-only
+/// database); then what the result means for the cache. A typed password that
+/// unlocked is remembered, unless the requester left. A recalled one that
+/// `is_wrong_password` says the vault rejected is forgotten, and the answer is
+/// [`Attempt::TypeAgain`].
 ///
 /// The password lives inside this call alone.
 pub fn run<E>(
     target: Target<'_>,
     offer_fingerprint: bool,
-    prompt: impl FnOnce() -> io::Result<PromptOutcome<Zeroizing<String>>>,
+    prompt: impl FnOnce(&PromptEnds) -> io::Result<PromptOutcome<Zeroizing<String>>>,
     finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), E>,
     is_wrong_password: impl FnOnce(&E) -> bool,
 ) -> Attempt<E> {
@@ -106,9 +117,11 @@ pub fn run<E>(
         db,
         reason,
         unlock_token,
+        requester_left,
     } = target;
+    let ends = PromptEnds::new(unlock_token, requester_left);
     let recalled = if offer_fingerprint {
-        cache.recall(db, reason, unlock_token)
+        cache.recall(db, reason, ends.sheet())
     } else {
         Recalled::AskPassword
     };
@@ -116,7 +129,7 @@ pub fn run<E>(
         Recalled::Password(password) => (password, true),
         Recalled::Interrupted => return Attempt::Done(Unlock::Declined(Declined::Interrupted)),
         Recalled::TimedOut => return Attempt::Done(Unlock::Declined(Declined::TimedOut)),
-        Recalled::AskPassword => match prompt().map(PromptOutcome::answered) {
+        Recalled::AskPassword => match prompt(&ends).map(PromptOutcome::answered) {
             Ok(Ok(password)) => (password, false),
             Ok(Err(declined)) => return Attempt::Done(Unlock::Declined(declined)),
             Err(err) => return Attempt::Done(Unlock::PromptFailed(err)),
@@ -124,7 +137,7 @@ pub fn run<E>(
     };
     let finished = finish(Some(&password).filter(|password| !password.is_empty()));
     match &finished {
-        Ok(()) if !was_recalled => cache.remember(db, &password, unlock_token),
+        Ok(()) if !was_recalled => cache.remember(db, &password, ends.sheet()),
         Err(failure) if was_recalled && is_wrong_password(failure) => {
             cache.forget(db);
             return Attempt::TypeAgain;

@@ -15,7 +15,7 @@ use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::log;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
-use crate::prompt::{Declined, Question, Surfaces};
+use crate::prompt::{Declined, Question};
 
 /// How an unlock that asked on screen ended without the database unlocked.
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +54,7 @@ impl Api {
         .with("database", name)
         .with("site", site.clone());
         let reason = format!("unlock \"{name}\" to find a login for {site}");
-        self.unlock_on_screen(name, requester, &question, &reason, &[])
+        self.unlock_on_screen(name, requester, &question, &reason, None)
             .map_err(|not_unlocked| match not_unlocked {
                 NotUnlocked::Declined(declined) => {
                     if declined == Declined::TimedOut {
@@ -70,9 +70,11 @@ impl Api {
 
     /// Unlocks the database `name`, asking for its password on screen with
     /// `question`: the core's four steps. One that is unlocked already is
-    /// unlocked. The prompt ends with a lock of `name`, and when any of
-    /// `also_ends` is cancelled: the popup's has none, since it outlives the
-    /// popup, and a sign-in's ends with its requester.
+    /// unlocked. The password prompt ends with a lock of `name` and with its
+    /// timeout. `requester_left` ends the fingerprint's sheet and keeps the
+    /// prompt from being raised, and doesn't end it once it is up
+    /// (`docs/browser.md` § 7.5): the popup's has none, since it outlives the
+    /// popup, and a sign-in's is its requester's.
     ///
     /// A fingerprint is offered first where one can be, with `reason` as the
     /// sheet's text after `"kpa" wants to`.
@@ -82,7 +84,7 @@ impl Api {
         requester: &Requester,
         question: &Question,
         reason: &str,
-        also_ends: &[CancelToken],
+        requester_left: Option<&CancelToken>,
     ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
         let unlocked = password_unlock::retrying(|fingerprint| {
@@ -104,21 +106,17 @@ impl Api {
             }
 
             log::debug(format_args!("prompting for {name:?}"));
-            let mut ends = vec![unlocking.unlock_token().clone()];
-            ends.extend_from_slice(also_ends);
-            let ends = CancelToken::any(&ends);
+            let lock = unlocking.unlock_token().clone();
             password_unlock::run(
                 Target {
                     cache: &self.password_cache,
                     db: name,
                     reason,
-                    unlock_token: &ends,
+                    unlock_token: &lock,
+                    requester_left,
                 },
                 fingerprint,
-                || {
-                    self.screen_unlock
-                        .secret(question, Surfaces::screen(), &ends)
-                },
+                |ends| self.screen_unlock.secret_kept_up(question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
                         UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
