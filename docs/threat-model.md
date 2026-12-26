@@ -386,7 +386,9 @@ for a channel and G-4 for anything persistent:
      and sent only if it is a PNG, JPEG or GIF by its magic bytes, at most
      64 KiB and 256 by 256 pixels (`src/icons/`): SVG, which is markup, and
      anything else never reaches a client. The checks read headers and bound
-     their own walk, and nothing is decoded. An `icons` answer holds at most
+     their own walk (a JPEG's in 256 steps, so the check costs a small
+     time whatever the image holds, and a lock never waits long behind a
+     listing), and nothing is decoded. An `icons` answer holds at most
      4 MiB of base64 in all (a shared icon costs it once per database), so a
      vault of many distinct 64 KiB icons, which its file stores compressed,
      can't make the answer many times the file's size; an icon past the
@@ -2044,8 +2046,8 @@ Severity follows the asset and the actor's reach, not CVSS:
 - **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a login
   filled into a page its entry doesn't name other than by the user's pick
   from a search, or a value written where the user wasn't shown it (G-16); a lock that
-  doesn't happen or doesn't hold (G-5), a signature from a locked database
-  included; a signature without the approval its key's policy asks for
+  doesn't happen, doesn't hold, or comes after the machine sleeps (G-5), a
+  signature from a locked database included; a signature without the approval its key's policy asks for
   (G-13, G-14), or a passkey assertion made without the approval its site's
   `confirm` asks for, or for a site the browser's origin doesn't name
   (G-17): the signature is the harm, as an SSH signature's is, and not the

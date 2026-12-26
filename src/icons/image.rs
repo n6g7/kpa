@@ -8,6 +8,12 @@ pub(super) const MAX_BYTES: usize = 64 * 1024;
 /// The most pixels an icon may be across, either way.
 pub(super) const MAX_SIDE: u32 = 256;
 
+/// The most steps the walk to a JPEG's frame header may take: each segment
+/// hopped over and each `0xFF` fill byte skipped counts as one. A real icon
+/// has a handful of segments before its frame header; the cap keeps the cost
+/// per image small, however the 64 KiB are filled.
+const MAX_JPEG_STEPS: usize = 256;
+
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// The media type of `bytes`, if they are an image kpa serves: a PNG, JPEG
@@ -61,10 +67,12 @@ fn gif_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Width and height from the first start-of-frame segment, found by hopping
-/// over the segments before it. Each hop moves at least two bytes forward,
-/// so the walk is bounded by the length of `bytes`.
+/// over the segments before it. The walk takes at most [`MAX_JPEG_STEPS`]
+/// steps, fill bytes and segments together; a JPEG whose frame header lies
+/// further in is refused.
 fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut at = 2;
+    let mut steps = 0;
     loop {
         if *bytes.get(at)? != 0xFF {
             return None;
@@ -72,6 +80,14 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         // Any number of 0xFF fill bytes may come before a marker.
         while *bytes.get(at + 1)? == 0xFF {
             at += 1;
+            steps += 1;
+            if steps > MAX_JPEG_STEPS {
+                return None;
+            }
+        }
+        steps += 1;
+        if steps > MAX_JPEG_STEPS {
+            return None;
         }
         let marker = *bytes.get(at + 1)?;
         match marker {
@@ -117,6 +133,34 @@ mod tests {
         bytes.extend_from_slice(&height.to_be_bytes());
         bytes.extend_from_slice(&width.to_be_bytes());
         bytes
+    }
+
+    /// A JPEG whose frame header comes after `filler`, which a walk has to
+    /// get through first.
+    fn jpeg_after(filler: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xFF, 0xD8];
+        bytes.extend_from_slice(filler);
+        bytes.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08, 0, 16, 0, 16]);
+        bytes
+    }
+
+    #[test]
+    fn a_jpeg_walk_takes_a_bounded_number_of_steps_whatever_fills_the_image() {
+        // One step each: a restart marker, an empty segment, a fill byte.
+        let shapes: [(&str, &[u8]); 3] = [
+            ("rst", &[0xFF, 0xD0]),
+            ("seg", &[0xFF, 0xE0, 0x00, 0x02]),
+            ("fill", &[0xFF]),
+        ];
+        for (name, unit) in shapes {
+            // The frame header is the step after `count - 1` of filler.
+            let within = jpeg_after(&unit.repeat(MAX_JPEG_STEPS - 1));
+            assert_eq!(mime(&within), Some("image/jpeg"), "{name} within the cap");
+            let past = jpeg_after(&unit.repeat(MAX_JPEG_STEPS + 1));
+            assert_eq!(mime(&past), None, "{name} past the cap");
+            let far = jpeg_after(&unit.repeat(10_000));
+            assert_eq!(mime(&far), None, "{name} far past the cap");
+        }
     }
 
     #[test]
