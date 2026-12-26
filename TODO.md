@@ -24,9 +24,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Triage the low and informational findings of the final security audit
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] Notifications: fold repeats of one use into one notification with a summary, if one per use proves too noisy
-- [ ] Notifications: a program of the user's own that posts them (`program`, with `KPA_NOTIFY_*` in its environment, as the prompt programs have)
-- [ ] Notifications: a switch per database or per SSH key or passkey, for a noisy vault
-- [ ] A recent-uses view in the menu bar and the tray, and `kpa recent`, beside the notifications
+- [ ] A recent-uses view in the tray's menu, and `kpa recent`, beside the notifications
 - [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
 - [ ] A browser autofill menu under a page's login fields, defended against clickjacking (`docs/browser.md` § 3)
 - [ ] Filling login forms in frames of another origin than the page's, which needs a host permission per site
