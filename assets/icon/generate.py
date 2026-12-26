@@ -401,30 +401,87 @@ def overview():
     return "\n".join(out)
 
 
-# The app icon's entries, by their `.icns` type code: the pixel size each
-# holds, and the SVG it is rendered from. Sizes with a grid of their own use
-# it, the rest the master. Each entry is a PNG.
+# The macOS app icon: the locked padlock on an opaque squircle, on Apple's
+# 1024 px grid (the squircle is 824 px, centred). macOS 26 puts an icon that
+# doesn't fill its own squircle, one with transparent corners or soft edges,
+# on a grey plate; an opaque one is shown as drawn.
+APP_SIZE = 1024
+APP_BODY = 824
+# The squircle's outline is a superellipse of this exponent.
+APP_CURVE = 5
+APP_BACKGROUND = ("#30364C", "#151927")
+# The padlock is brighter than the tray's and its shackle lighter, so that both
+# stand out from the dark background.
+APP_COLOURS = {SHACKLE: "#DCE3EC", BODY["locked"][0]: "#3D7DF0", BODY["locked"][1]: "#2F6FDE"}
+# How many times the master's padlock is magnified on the squircle.
+APP_PADLOCK_SCALE = 2.5
+
+
+def squircle():
+    """The outline of the app icon's squircle."""
+    r = APP_BODY / 2
+    c = APP_SIZE / 2
+    points = []
+    steps = 360
+    for i in range(steps):
+        t = 2 * math.pi * i / steps
+        cos, sin = math.cos(t), math.sin(t)
+        x = c + r * math.copysign(abs(cos) ** (2 / APP_CURVE), cos)
+        y = c + r * math.copysign(abs(sin) ** (2 / APP_CURVE), sin)
+        points.append(f"{num(x)},{num(y)}")
+    return "M" + " L".join(points) + " Z"
+
+
+def app_icon():
+    """The app icon's SVG: the master's locked padlock, recoloured, centred on
+    the squircle."""
+    defs, shapes = draw(MASTER, "locked")
+    body = "\n".join(shapes)
+    for old, new in APP_COLOURS.items():
+        body = body.replace(old, new)
+    scale = APP_PADLOCK_SCALE
+    # The padlock's box on the master is centred on (128, 133.5).
+    move = f"translate({num(APP_SIZE / 2 - 128 * scale)} {num(APP_SIZE / 2 - 133.5 * scale)}) scale({scale})"
+    top, bottom = APP_BACKGROUND
+    return "\n".join(
+        [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{APP_SIZE}" height="{APP_SIZE}" viewBox="0 0 {APP_SIZE} {APP_SIZE}">',
+            f"<defs>{''.join(defs)}"
+            f'<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+            f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>',
+            f'<path d="{squircle()}" fill="url(#bg)"/>',
+            f'<g transform="{move}">',
+            body,
+            "</g>",
+            "</svg>",
+            "",
+        ]
+    )
+
+
+# The app icon's entries, by their `.icns` type code and the pixel size each
+# holds. Each entry is a PNG, rendered from the one SVG.
 ICNS = (
-    ("icp4", 16, "locked-16"),
-    ("ic11", 32, "locked-32"),
-    ("ic12", 64, "locked"),
-    ("ic07", 128, "locked"),
-    ("ic13", 256, "locked"),
-    ("ic08", 256, "locked"),
-    ("ic14", 512, "locked"),
-    ("ic09", 512, "locked"),
-    ("ic10", 1024, "locked"),
+    ("icp4", 16),
+    ("ic11", 32),
+    ("ic12", 64),
+    ("ic07", 128),
+    ("ic13", 256),
+    ("ic08", 256),
+    ("ic14", 512),
+    ("ic09", 512),
+    ("ic10", 1024),
 )
 
 
-def icns(render, source):
-    """The app icon as an `.icns` file: the colour locked padlock at each size
-    of `ICNS`, rendered by `render(svg, png, size)` from `source`'s SVGs."""
+def icns(render, svg):
+    """The app icon as an `.icns` file: `svg` at each size of `ICNS`, rendered
+    by `render(svg, png, size)`."""
     with tempfile.TemporaryDirectory() as scratch:
         entries = b""
-        for code, size, name in ICNS:
+        for code, size in ICNS:
             png = Path(scratch) / f"{code}.png"
-            render(source / f"{name}.svg", png, size)
+            render(svg, png, size)
             data = png.read_bytes()
             entries += code.encode() + struct.pack(">I", 8 + len(data)) + data
     return b"icns" + struct.pack(">I", 8 + len(entries)) + entries
@@ -466,7 +523,8 @@ def main():
             render(path.with_suffix(".svg"), path.with_suffix(".png"), FRAME_SIZE)
 
     # The macOS app bundle's icon.
-    (icon / "kpa.icns").write_bytes(icns(render, icon / "colour"))
+    write(icon / "colour" / "app.svg", app_icon())
+    (icon / "kpa.icns").write_bytes(icns(render, icon / "colour" / "app.svg"))
 
     # The extension: the locked icon on grids of its own, and the master cropped.
     for size, g in EXTENSION.items():

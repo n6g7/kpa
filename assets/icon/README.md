@@ -79,11 +79,13 @@ The background is transparent.
   no room above the shackle for the raised one, and `colour/extension.svg` is
   the master cropped to the icon's box. The icon is taller than it is wide, so
   the 16 px one fills the square's height and 14 px of its width.
-- `kpa.icns` is the macOS app bundle's icon (`kpa.app`, which Finder and
-  the system's panels show): the locked icon as PNGs at 16, 32, 64, 128, 256,
-  512 and 1024 px in one file, written by `generate.py` without a tool of its
-  own. The 16 and 32 px entries are rendered from those grids, and the rest from
-  the master.
+- `colour/app.svg` and `kpa.icns` are the macOS app bundle's icon (`kpa.app`,
+  which Finder and the system's panels show): the locked padlock on a
+  dark slate-navy squircle, with a lighter shackle, drawn on Apple's 1024 px grid
+  (the squircle 824 px, centred). The squircle is opaque, with no soft edges at
+  its corners: macOS 26 puts an icon that doesn't fill its own squircle on a
+  grey plate. `kpa.icns` holds PNGs of it at 16, 32, 64, 128, 256, 512 and
+  1024 px, written by `generate.py` without a tool of its own.
 - `mono/<state>-22.png`, `-32` and `-44` are the monochrome set at the
   tray's sizes. The macOS tray embeds the 32 px ones, which are 32 by 36 px:
   the grid with 2 px of empty canvas above and below, so the shackle's

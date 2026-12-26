@@ -190,7 +190,7 @@ the `PATH` the module sets (`services.kpa.promptPath`).
 
 **The app bundle.** On a Mac `kpa` is the executable of an app bundle,
 `kpa.app`, with the bundle identifier `fr.gnab.kpa`, the name "kpa", the
-padlock for an icon (`assets/icon/kpa.icns`) and `LSUIElement` set, so it has
+padlock on an opaque dark navy squircle for an icon (`assets/icon/kpa.icns`) and `LSUIElement` set, so it has
 no Dock icon. macOS gives some of its services (the notification centre) only
 to a program in a bundle, and keys the user's allowance of notifications by
 the bundle identifier, so it survives a rebuild and a new path. The answer to
