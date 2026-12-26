@@ -3,6 +3,7 @@
 //! ssh grants` and `kpa ssh pending` (`docs/ssh-agent.md` § 6.2, § 6.7,
 //! § 6.8).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ssh_key::certificate::CertType;
@@ -21,7 +22,7 @@ use ssh_key::{Certificate, Fingerprint, HashAlg};
 /// nothing.
 #[derive(Debug, Default)]
 pub struct HostNames {
-    named: Vec<(Fingerprint, String)>,
+    named: HashMap<Fingerprint, String>,
     authorities: Vec<Authority>,
     revoked: Vec<Fingerprint>,
 }
@@ -71,11 +72,10 @@ impl HostNames {
                         .iter()
                         .find(|pattern| !pattern.starts_with('!') && !pattern.contains(['*', '?']));
                     // A key a line before this one, in this file or an earlier
-                    // one, named keeps that name.
-                    if let Some(name) = plain
-                        && !self.named.iter().any(|(named, _)| *named == key)
-                    {
-                        self.named.push((key, name.clone()));
+                    // one, named keeps that name. The lookup is O(1), so a
+                    // read costs time in proportion to the size of the files.
+                    if let Some(name) = plain {
+                        self.named.entry(key).or_insert_with(|| name.clone());
                     }
                 }
                 (None, HostPatterns::HashedName { .. }) => {}
@@ -89,10 +89,7 @@ impl HostNames {
         if self.revoked.contains(fingerprint) {
             return None;
         }
-        self.named
-            .iter()
-            .find(|(known, _)| known == fingerprint)
-            .map(|(_, name)| name.as_str())
+        self.named.get(fingerprint).map(String::as_str)
     }
 
     /// The name for the host whose key is `key`, which presented
@@ -550,6 +547,55 @@ mod tests {
             Some("plain.example")
         );
         assert_eq!(names.name_of(&host(4), None, NOW), None);
+    }
+
+    /// A key named by two lines of one file keeps the first name.
+    #[test]
+    fn a_key_named_by_two_lines_keeps_the_first_name() {
+        let names = names_from(&format!(
+            "first.example {key}\nsecond.example {key}\n",
+            key = line_key(1)
+        ));
+
+        assert_eq!(names.name(&fingerprint(1)), Some("first.example"));
+    }
+
+    /// Reading n plain entries with distinct keys takes time linear in n. A
+    /// quadratic read of 100000 lines takes minutes in a debug build; the
+    /// bound is far above what a linear read needs on a slow runner.
+    #[test]
+    fn reading_many_plain_entries_is_linear() {
+        use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
+
+        const N: u32 = 100_000;
+        let mut text = String::new();
+        for i in 0..N {
+            // An ssh-ed25519 blob: the type, then the 32-byte key.
+            let mut blob = Vec::new();
+            blob.extend_from_slice(&11u32.to_be_bytes());
+            blob.extend_from_slice(b"ssh-ed25519");
+            blob.extend_from_slice(&32u32.to_be_bytes());
+            let mut point = [0u8; 32];
+            point[..4].copy_from_slice(&i.to_be_bytes());
+            blob.extend_from_slice(&point);
+            text.push_str(&format!(
+                "host{i}.example ssh-ed25519 {}\n",
+                STANDARD.encode(blob)
+            ));
+        }
+        let mut probe = [0u8; 32];
+        probe[..4].copy_from_slice(&(N - 1).to_be_bytes());
+
+        let start = std::time::Instant::now();
+        let names = names_from(&text);
+        let took = start.elapsed();
+
+        assert!(
+            took < std::time::Duration::from_secs(30),
+            "reading {N} entries took {took:?}"
+        );
+        assert_eq!(names.named.len(), N as usize);
     }
 
     /// Several files, read as `ssh` reads them. `files[i]` is the text of
