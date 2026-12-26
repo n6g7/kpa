@@ -248,6 +248,10 @@ in
     {
       assertions = [
         {
+          assertion = (cfg.enable && isDarwin) -> cfg.package ? bundleExecutable;
+          message = "services.kpa.package has no app bundle (its `bundleExecutable` passthru), which the macOS launch agent runs: use a kpa package built for macOS from this flake.";
+        }
+        {
           assertion = cfg.browsers != [ ] -> cfg.enable;
           message = "services.kpa.browsers requires services.kpa.enable.";
         }
@@ -354,13 +358,17 @@ in
     # - kpa logs to stderr, one line per event, and launchd keeps no journal
     #   of an agent's stderr, so it goes to `~/Library/Logs/kpa.log`.
     # - `PATH` is `promptPath` and the system directories.
+    # - It runs the binary inside the package's app bundle by that path, not
+    #   `bin/kpa`: that is a link, and a process started through a link isn't
+    #   the bundle's (macOS finds the bundle from the path it was started
+    #   by), so it would have no notification centre.
     (lib.mkIf (cfg.enable && isDarwin) {
       launchd.agents.kpa = {
         enable = true;
         config = {
           Label = "kpa";
           ProgramArguments = [
-            (lib.getExe cfg.package)
+            "${cfg.package}/${cfg.package.bundleExecutable}"
             "serve"
           ];
           EnvironmentVariables.PATH = lib.concatStringsSep ":" (

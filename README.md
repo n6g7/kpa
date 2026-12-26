@@ -41,7 +41,9 @@ SSH login to the Mac has no desktop, so kpa asks there on the terminal
 Each release also carries `kpa-<version>-<target>.tar.gz` with `kpa` and
 `kpa-browser-host`, for Linux (`x86_64` and `aarch64`, static musl) and for
 macOS on Apple silicon (`aarch64-apple-darwin`; Intel Macs aren't
-supported). The macOS binaries are signed ad hoc and not notarized, so a
+supported). On macOS, `kpa` is a link to the program inside the app bundle
+`kpa.app`, which the archive carries beside it: keep `kpa` and `kpa.app` together. The
+bundle and `kpa-browser-host` are signed ad hoc and not notarized, so a
 browser-downloaded archive is quarantined: clear that before running them.
 
 ```sh
@@ -81,11 +83,12 @@ is applied with `lib.mkDefault`, so it can be loosened per directive with
 `systemd.user.services.kpa.Service.<name> = lib.mkForce ...;`.
 
 On macOS the module runs `kpa serve` as a launch agent instead, started at
-login, logging to `~/Library/Logs/kpa.log`, and the Nix package's binaries
-are signed ad hoc with the hardened runtime (`codesign -d --verbose=2
-$(which kpa)` shows `runtime` among the flags). `services.kpa.promptPath`
-sets the `PATH` of the launch agent, which is where a prompt program named
-without a full path is found.
+login, logging to `~/Library/Logs/kpa.log`. The Nix package's `kpa` is the
+app bundle `kpa.app` (`bin/kpa` links to it, and the launch agent runs it from
+inside), and its binaries are signed ad hoc with the hardened runtime
+(`codesign -d --verbose=2 $(which kpa)` shows `runtime` among the flags).
+`services.kpa.promptPath` sets the `PATH` of the launch agent, which is where a
+prompt program named without a full path is found.
 
 `services.kpa.sshAgent.enable = true` makes kpa your SSH agent, on Linux and
 on macOS: the module points `ssh_config`, login shells and, for apps started
@@ -130,9 +133,11 @@ Without Nix, each [release](https://github.com/n6g7/kpa/releases) carries
 statically linked so they run on any distribution, and for macOS on Apple
 silicon, in `kpa-<version>-<target>.tar.gz`, where `<target>` is the Rust
 target triple (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
-`aarch64-apple-darwin`). Put both on your `PATH`, start `kpa serve` with
+`aarch64-apple-darwin`). Put both on your `PATH` (on a Mac, the directory
+that holds `kpa`, `kpa.app` and `kpa-browser-host`), start `kpa serve` with
 your session (on a Mac, with a launch agent like the one in
-`nix/hm-module.nix`), and run `kpa browser register` for the browser
+`nix/hm-module.nix`, which runs `kpa.app/Contents/MacOS/kpa` by that path),
+and run `kpa browser register` for the browser
 extension.
 
 ## Build & test

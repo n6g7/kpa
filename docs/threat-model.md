@@ -278,9 +278,9 @@ kpa (see §9).
   credentials. kpa does not verify the binaries or packages a user installs
   from a release; the Firefox package is signed by Mozilla for kpa's id,
   and the Chromium package is unsigned, its id fixed by its public key. The
-  macOS binaries a release attaches are signed ad hoc and not notarized: the
-  signature names no one, so it vouches for who built them no more than the
-  pipeline does.
+  macOS app bundle and browser host a release attaches are signed ad hoc and not
+  notarized: the signature names no one, so it vouches for who built them no
+  more than the pipeline does.
 - **ASM-11** — On a Mac, the system's device check is the user's.
   LocalAuthentication passes a check only on the user's fingerprint, or the tap
   of their watch, on a sheet macOS draws; no program can answer one by sending

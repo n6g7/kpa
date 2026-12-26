@@ -37,7 +37,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Consider an emulated USB security key over `/dev/uhid`, for programs the browser extension doesn't reach (`docs/passkeys.md` § 3)
 - [ ] An SSH agent on Android, for the clients that can use another app's keys: Termux through a bridge serving `SSH_AUTH_SOCK` (as OkcAgent does), and the OpenIntents SSH Authentication API (TermBot, Android Password Store)
 - [ ] Fail the read of a database or keyfile that iCloud Drive or another file provider has evicted, instead of downloading it, so an unlock never waits on the network
-- [ ] Notarize the macOS release binaries, so Gatekeeper accepts a browser-downloaded archive without clearing its quarantine flag
+- [ ] Notarize the macOS release's app bundle (`kpa.app`) and `kpa-browser-host`, so Gatekeeper accepts a browser-downloaded archive without clearing its quarantine flag
 - [ ] Release binaries and a CI runner for Intel Macs
 
 ## Done

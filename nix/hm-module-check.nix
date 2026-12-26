@@ -16,6 +16,15 @@
 # Run it with `nix build .#checks.x86_64-linux.hm-module-browsers -L`, or
 # `.#checks.aarch64-darwin.hm-module-browsers`.
 let
+  # The package the module is given. The macOS package carries the path of
+  # its app bundle's program (`bundleExecutable`), which the launch agent
+  # runs. The module is also evaluated for a Mac here with a Linux package,
+  # which has none, so one is given.
+  kpaWithBundle = {
+    bundleExecutable = "lib/kpa/kpa.app/Contents/MacOS/kpa";
+  }
+  // kpa;
+
   # The options of home-manager's and the system's that the module reads or
   # sets, with types that only collect what is defined.
   stub =
@@ -120,7 +129,7 @@ let
           home.homeDirectory = "/home/user";
           home.profileDirectory = "/home/user/.nix-profile";
           services.kpa = {
-            package = kpa;
+            package = kpaWithBundle;
           }
           // kpaSettings;
         }
@@ -255,7 +264,7 @@ assert expect "the launch agent" (builtins.attrNames mac.launchd.agents) [ "kpa"
 assert expect "the launch agent's job" mac.launchd.agents.kpa.config {
   Label = "kpa";
   ProgramArguments = [
-    "${kpa}/bin/kpa"
+    "${kpaWithBundle}/${kpaWithBundle.bundleExecutable}"
     "serve"
   ];
   EnvironmentVariables.PATH = "/home/user/.nix-profile/bin:/run/current-system/sw/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
@@ -352,6 +361,7 @@ assert expect "a configured socket on a Mac"
     "/home/user/agent sock"
   ];
 assert expect "browsers without the service" (map (a: a.assertion) withoutKpa.assertions) [
+  true
   false
   true
   true
