@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.7.0](https://github.com/n6g7/kpa/compare/v0.6.0...v0.7.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** Touch ID approvals are now opt-in with `device_check = true`; a macOS config that serves SSH keys needs `ssh_agent.confirm_prompt` or `device_check = true`.
+
+### Features
+
+* approve SSH signatures and passkeys with Touch ID on macOS ([#244](https://github.com/n6g7/kpa/issues/244)) ([99ec093](https://github.com/n6g7/kpa/commit/99ec093408b82ecbd09f30b05fb6523786641904))
+* **browser:** register host manifests in a Mac's browser directories ([#249](https://github.com/n6g7/kpa/issues/249)) ([bd5c9c0](https://github.com/n6g7/kpa/commit/bd5c9c0567cbc58674dbf268cfc71c8e496083a9))
+* build and serve on macOS with no display session ([#238](https://github.com/n6g7/kpa/issues/238)) ([ec0010d](https://github.com/n6g7/kpa/commit/ec0010dbe0f20542420f3caf0425527ef6b8bb83))
+* **config:** default device_check to false ([#280](https://github.com/n6g7/kpa/issues/280)) ([720fdda](https://github.com/n6g7/kpa/commit/720fddae423234f38e527b401bff3f146c5c37da))
+* copy to the macOS pasteboard ([#245](https://github.com/n6g7/kpa/issues/245)) ([63e4736](https://github.com/n6g7/kpa/commit/63e47363f4f012951cc09f96c9940097f33a189e))
+* **extension:** open the settings from the popup ([#251](https://github.com/n6g7/kpa/issues/251)) ([6118b01](https://github.com/n6g7/kpa/commit/6118b010d8da6e271009668450769aa4f1499a07))
+* **extension:** show entry icons in the popup ([#261](https://github.com/n6g7/kpa/issues/261)) ([a8f58d9](https://github.com/n6g7/kpa/commit/a8f58d99fedc1f1aec9614f833ec97f981868331))
+* list each entry's icon and serve custom icons ([#260](https://github.com/n6g7/kpa/issues/260)) ([d9fbb1b](https://github.com/n6g7/kpa/commit/d9fbb1bc18140af8d76f2fba77427bb606b27f35))
+* lock with the Mac's screen, user switch and sleep ([#240](https://github.com/n6g7/kpa/issues/240)) ([eaea69d](https://github.com/n6g7/kpa/commit/eaea69de5373174effe4491fa2399f02b88e6f69))
+* **macos:** ship kpa as an app bundle, kpa.app ([#276](https://github.com/n6g7/kpa/issues/276)) ([ba04cc1](https://github.com/n6g7/kpa/commit/ba04cc1b92b883d94aa24352d37c0ea2c9b59395))
+* **nix:** wire the SSH agent and sign the package on macOS ([#250](https://github.com/n6g7/kpa/issues/250)) ([2765c0a](https://github.com/n6g7/kpa/commit/2765c0acd1f035e503de756c14ceb144e14c3291))
+* **notify:** a desktop notification whenever kpa uses a secret ([#277](https://github.com/n6g7/kpa/issues/277)) ([17c37bd](https://github.com/n6g7/kpa/commit/17c37bd5fe2deb251b6e503fc29b4b7ba7d7046c))
+* prompt on macOS with osascript and run as a launch agent ([#241](https://github.com/n6g7/kpa/issues/241)) ([bf12079](https://github.com/n6g7/kpa/commit/bf12079a2f520b8f92fdece4f329281e6f3bd01e))
+* quick unlock on macOS with Touch ID ([#274](https://github.com/n6g7/kpa/issues/274)) ([64c0923](https://github.com/n6g7/kpa/commit/64c0923eaadb5905031c499cd26921611a456871))
+* show kpa's lock state in the macOS menu bar ([#252](https://github.com/n6g7/kpa/issues/252)) ([f647139](https://github.com/n6g7/kpa/commit/f647139adbf1200d498bcbb2db169e38604eed32))
+* **tray:** animate the macOS menu bar padlock ([#273](https://github.com/n6g7/kpa/issues/273)) ([0c2f289](https://github.com/n6g7/kpa/commit/0c2f2898dd6f0d7e86fe2be352398806c65fc3e1))
+* **tray:** lock or unlock each database from the menu's top level ([#255](https://github.com/n6g7/kpa/issues/255)) ([e86bdb5](https://github.com/n6g7/kpa/commit/e86bdb5adf008a70f9610ff6d989d1221829eed5))
+
+
+### Bug Fixes
+
+* **auto-lock:** read the macOS display session under the lock ([#284](https://github.com/n6g7/kpa/issues/284)) ([c5046ba](https://github.com/n6g7/kpa/commit/c5046baaeb3513e0e1cee3c02c561cea5991be6e))
+* **ci:** fail the required check when a job never got a runner ([#272](https://github.com/n6g7/kpa/issues/272)) ([c045d3b](https://github.com/n6g7/kpa/commit/c045d3b37c870112615a155d96eaa7315321f5a3))
+* **control:** bound the icons answer with a budget ([#285](https://github.com/n6g7/kpa/issues/285)) ([2368489](https://github.com/n6g7/kpa/commit/2368489834f7c3f57fe97a56ecb860f708b8d109))
+* **deps:** bump keepass to 0.15.5 so KDBX 3.1 attachments stay with their entries ([#269](https://github.com/n6g7/kpa/issues/269)) ([8a81136](https://github.com/n6g7/kpa/commit/8a81136c9ba7cd66af09b0e4768f122d5337aacf))
+* **extension:** suggest Alt+Shift+K, and Command+Shift+K on a Mac ([#253](https://github.com/n6g7/kpa/issues/253)) ([9239a26](https://github.com/n6g7/kpa/commit/9239a26002ab935e5e64451a23b26613a1320c42))
+* **icons:** a protected KP2A_URL field withholds the icon ([#283](https://github.com/n6g7/kpa/issues/283)) ([7e0b151](https://github.com/n6g7/kpa/commit/7e0b1511663ea51a15064a8078c9396c95cc2bc9))
+* **icons:** bound the JPEG header walk ([#289](https://github.com/n6g7/kpa/issues/289)) ([710eb5f](https://github.com/n6g7/kpa/commit/710eb5f0898ea6b6b62acffc26d3c84696653a4d))
+* **icons:** one more pixel between the menu bar icon's shackle and body ([#288](https://github.com/n6g7/kpa/issues/288)) ([f8dcf1a](https://github.com/n6g7/kpa/commit/f8dcf1a012aefa5eae2e25400cffca9edb1ead4c))
+* **nix:** read the system from stdenv.hostPlatform ([#257](https://github.com/n6g7/kpa/issues/257)) ([14bf2d6](https://github.com/n6g7/kpa/commit/14bf2d66fd6060bda0d85e88b8680000a6cdfa1f))
+* **prompt:** let a prompt program clean up before it is killed ([#246](https://github.com/n6g7/kpa/issues/246)) ([701f489](https://github.com/n6g7/kpa/commit/701f489b1a85339a8f7dbaaf0d359f033f3c2e21))
+* **ssh-agent:** end approval and unlock prompts when the requester leaves ([#286](https://github.com/n6g7/kpa/issues/286)) ([6319b3a](https://github.com/n6g7/kpa/commit/6319b3acdd1c7a059bc257380f414c679feda19f))
+* **ssh-agent:** wipe the whole block of a boxed private key on lock ([#271](https://github.com/n6g7/kpa/issues/271)) ([c73b6a4](https://github.com/n6g7/kpa/commit/c73b6a4456ac90d1ea3a97ed55d038d3685164d3))
+* **ssh:** read plain known_hosts entries in linear time ([#282](https://github.com/n6g7/kpa/issues/282)) ([406c6ce](https://github.com/n6g7/kpa/commit/406c6cedb2608a2705c21a3168fc3dfe3de40e90))
+
 ## [0.6.0](https://github.com/n6g7/kpa/compare/v0.5.0...v0.6.0) (2026-12-13)
 
 
