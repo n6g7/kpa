@@ -15,7 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 # The chevrons' colours in each state: their left half, then their right
@@ -129,6 +129,11 @@ EXTENSION = {
 # The master cropped to the locked icon's box, for the extension's 48 px and
 # 128 px: the x and y of its corner, and its side.
 EXTENSION_CROP = (16, 32, 224)
+
+# The macOS tray's monochrome 32 px icons and the animation's frames are drawn
+# on this grid: the 32 px one with the raised shackle's right leg `cheat` 2
+# short of rigid, one pixel more clear gap under it than the colour icon's.
+TRAY_GRID = replace(SMALL[32], cheat=2)
 
 # The macOS tray's monochrome 32 px icons, and the animation's frames, have
 # this many pixels of empty canvas above and below the grid: the shackle's
@@ -390,6 +395,8 @@ def overview():
         for p, (_, _, ink) in enumerate(panels):
             x = label_w + p * panel_w + pad
             for i, (g, s) in enumerate(zip(grids, shown)):
+                if mono and g.size == TRAY_GRID.size:
+                    g = TRAY_GRID
                 defs, shapes = draw(g, state, mono, count, ink, ids=f"r{r}p{p}g{i}")
                 top = y + (row_h - s) / 2
                 out.append(
@@ -503,7 +510,9 @@ def main():
         for state in STATES:
             write(icon / kind / f"{state}.svg", document(MASTER, *draw(MASTER, state, mono)))
             for size, g in SMALL.items():
-                headroom = TRAY_HEADROOM if mono and size == 32 else 0
+                tray = mono and size == 32
+                g = TRAY_GRID if tray else g
+                headroom = TRAY_HEADROOM if tray else 0
                 write(icon / kind / f"{state}-{size}.svg", document(g, *draw(g, state, mono), headroom=headroom))
     write(icon / "overview.svg", overview())
 
@@ -515,7 +524,7 @@ def main():
 
     # The macOS tray's animation: the monochrome frames between locked and
     # unlocked, on the 32 px grid with the tray's headroom.
-    g = SMALL[FRAME_SIZE]
+    g = TRAY_GRID
     for name, unlocking in (("unlock", True), ("lock", False)):
         for i, p in enumerate(animation(unlocking)[:-1], 1):
             path = icon / "mono" / "frames" / f"{name}-{i:02d}-{FRAME_SIZE}"
