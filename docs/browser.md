@@ -410,7 +410,8 @@ parent that the field's centre is drawn at, so a cover over the field
 alone refuses it, however the rest of the frame looks. The place is
 found by moving and scaling the point through the frame's border and
 padding, and through each frame above it in turn; a frame that is rotated,
-skewed, mirrored or in 3D has no such place, and its fields don't count.
+skewed, mirrored, in 3D, zoomed or moved along an offset path has no such
+place, and its fields don't count.
 
 The check is there for the fields an honest page hides. Against a page that
 hides a field on purpose it is a best effort: a `filter` or a `mask` that
@@ -2429,7 +2430,7 @@ nix/
   covered field, a password slotted under a hidden wrapper and one in a
   frame covered at the field and not at the frame's centre (each beside a
   page like it that is offered, with nested shadow roots, nested, scaled,
-  rotated and scrolled frames), fields drawn by their labels or under a
+  rotated, zoomed, offset-path and scrolled frames), fields drawn by their labels or under a
   `filter` as honest pages do, fields in open and closed shadow roots,
   same-origin and other-origin frames, a login in a frame that loads a second late, a
   login beside SVG icons, a postal code field beside a code field), name

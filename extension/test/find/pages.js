@@ -269,6 +269,10 @@ const pages = {
   // its fields are not offered.
   'rotated-frame': { body: framed('/frame/stacked', { around: 'transform:rotate(90deg)' }), expect: {} },
   'mirrored-frame': { body: framed('/frame/stacked', { around: 'transform:scaleX(-1)' }), expect: {} },
+  // A frame that is zoomed, or moved along an offset path, doesn't show it in
+  // its `transform`, and has no place in its parent either.
+  'zoomed-frame': { body: framed('/frame/stacked', { around: 'zoom:2' }), expect: {} },
+  'frame-on-an-offset-path': { body: framed('/frame/stacked', { around: 'offset-path:path(\'M0 0L50 50\')' }), expect: {} },
 
   // Fields that a filter hides or that their own label covers, as honest
   // pages style them, are offered: nothing tells them from a page that hides

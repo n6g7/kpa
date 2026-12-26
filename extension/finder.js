@@ -135,11 +135,17 @@
   }
 
   // Whether a frame's content is drawn only moved and scaled, which is what
-  // `pointInParent` can map: no rotation, skew, mirroring or 3D on the frame
-  // or the elements around it in its own document.
+  // `pointInParent` can map: no rotation, skew, mirroring, 3D, `zoom` or
+  // `offset-path` on the frame or the elements around it in its own document.
+  // A browser that lacks `zoom` or `offset-path` has none of either, which
+  // reads as their initial values.
   function isMovedAndScaled(frame) {
     for (let node = frame; node; node = composedParent(node)) {
       const style = windowOf(node).getComputedStyle(node);
+      const unzoomed = style.zoom === undefined || ['1', 'normal', '100%'].includes(style.zoom);
+      if (!unzoomed || (style.offsetPath || 'none') !== 'none') {
+        return false;
+      }
       const scales = style.scale === 'none'
         || (style.scale.split(' ').length <= 2 && style.scale.split(' ').every((value) => parseFloat(value) > 0));
       const flat = style.translate.split(' ').length <= 2 && style.perspective === 'none';
