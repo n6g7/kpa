@@ -64,9 +64,9 @@ impl Watch {
     /// The user switched to another account, as the notification says. The
     /// dictionary may not show it yet, so the session is sent as locked and
     /// inactive whatever the read shows, and sent again even if it was
-    /// already: that event is what has `auto_lock` call its session-left
-    /// hook, which discards what outlives a plain lock, without waiting for
-    /// the next tick. Then everything is locked.
+    /// already: that event is what has `auto_lock` lock everything for
+    /// `LockCause::UserSwitch`, which discards what outlives a plain lock,
+    /// without waiting for the next tick. Then everything is locked again.
     pub(super) fn session_resigned(&self) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let session = (self.read)().locked_and_inactive();
