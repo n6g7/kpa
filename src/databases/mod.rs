@@ -11,8 +11,11 @@
 //! - Every lock replaces the database's cancel source, which cancels the
 //!   [`CancelToken`] of the unlock it ends. An unlock installs only if its
 //!   token is still live, so a lock beats an unlock.
-//! - What must die with a lock lives in the front ends, which register an
-//!   [`Observer`] and are told after the core's lock is released.
+//! - Every lock names its [`LockCause`]. What must die with a lock lives in
+//!   the front ends and the daemon's wiring, which register an [`Observer`]:
+//!   it is told, with the core's lock held, which cause locked a database
+//!   (`during_lock`), and after the lock is released, which unlock it ended
+//!   (`locked`).
 
 mod decrypted;
 mod entry;
@@ -35,6 +38,7 @@ use uuid::Uuid;
 use crate::cancel::{CancelSource, CancelToken};
 use crate::clock::Moment;
 use crate::config::DatabaseConfig;
+use crate::lock_cause::LockCause;
 use crate::log;
 use decrypted::Decrypted;
 use vault::Stamp;
@@ -244,24 +248,27 @@ impl Databases {
         self.slots().iter().any(|slot| slot.loaded.is_some())
     }
 
-    /// Locks one database, a locked one included (that ends a prompt waiting
-    /// on it), then tells observers.
-    pub fn lock(&self, name: &str) -> Result<(), UnknownDb> {
+    /// Locks one database for `cause`, a locked one included (that ends a
+    /// prompt waiting on it), then tells observers.
+    pub fn lock(&self, name: &str, cause: LockCause) -> Result<(), UnknownDb> {
         let index = self.index(name).ok_or(UnknownDb)?;
-        let token = self.slots()[index].lock();
+        let token = self.lock_slot(&mut self.slots()[index], index, cause);
         self.tell_locked(&[self.covered(index, token)]);
         Ok(())
     }
 
-    /// Locks every database in one hold; observers are told of each, in
-    /// config order, before the call returns.
-    pub fn lock_all(&self) {
+    /// Locks every database for `cause` in one hold; observers are told of
+    /// each, in config order, before the call returns.
+    pub fn lock_all(&self, cause: LockCause) {
         let covered: Vec<Covered> = {
             let mut slots = self.slots();
             slots
                 .iter_mut()
                 .enumerate()
-                .map(|(index, slot)| self.covered(index, slot.lock()))
+                .map(|(index, slot)| {
+                    let token = self.lock_slot(slot, index, cause);
+                    self.covered(index, token)
+                })
                 .collect()
         };
         self.tell_locked(&covered);
@@ -277,7 +284,8 @@ impl Databases {
                     now.saturating_duration_since(loaded.last_activity) >= self.idle_timeout
                 });
                 if idle {
-                    covered.push(self.covered(index, slot.lock()));
+                    let token = self.lock_slot(slot, index, LockCause::Idle);
+                    covered.push(self.covered(index, token));
                 }
             }
             covered
@@ -299,6 +307,18 @@ impl Databases {
 
     fn index(&self, name: &str) -> Option<usize> {
         self.configs.iter().position(|config| config.name == name)
+    }
+
+    /// Locks `slot`, which is slot `index` and is held under the core's lock,
+    /// and tells each observer's [`Observer::during_lock`] before that lock is
+    /// released. Every lock goes through here.
+    fn lock_slot(&self, slot: &mut Slot, index: usize, cause: LockCause) -> CancelToken {
+        let token = slot.lock();
+        let name = &self.configs[index].name;
+        for observer in &self.observers {
+            observer.during_lock(name, cause);
+        }
+        token
     }
 
     fn covered(&self, index: usize, token: CancelToken) -> Covered {

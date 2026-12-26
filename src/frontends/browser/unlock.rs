@@ -172,6 +172,7 @@ fn unlock_failed(name: &str, err: VaultError) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use serde_json::json;
     use zeroize::Zeroizing;
 
@@ -378,7 +379,7 @@ mod tests {
             id: SESSION.into(),
             active: true,
         });
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         assert!(unlocking.unlock_token().is_cancelled());
         drop(unlocking);
 
@@ -392,7 +393,7 @@ mod tests {
         let fx = locked();
         let databases = std::sync::Arc::clone(&fx.databases);
         fx.prompts
-            .push(answer(PASSWORD).while_up(move || databases.lock_all()));
+            .push(answer(PASSWORD).while_up(move || databases.lock_all(LockCause::UserRequest)));
 
         assert_eq!(
             unlock(&fx, "personal"),

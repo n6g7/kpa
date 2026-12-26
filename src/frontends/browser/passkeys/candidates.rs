@@ -157,6 +157,7 @@ mod tests {
         Fixture, passkey_entry, passkey_fixture, passkey_fixture_confirming,
         passkey_fixture_overriding,
     };
+    use crate::lock_cause::LockCause;
     use crate::passkeys::Algorithm;
 
     /// What a site's override says when it sets `autofill` and nothing else.
@@ -286,7 +287,9 @@ mod tests {
             vec![passkey_entry("w", "example.org", "b", Algorithm::Es256)],
             vec![],
         );
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         assert_eq!(
             accounts(&candidates_of(&fx, "example.org", &[])),
             [named("work", "w")]
@@ -308,7 +311,9 @@ mod tests {
         let candidates = candidates_of(&fx, "example.org", &[]);
         assert!(candidates.iter().all(|c| !c.unlock.is_cancelled()));
 
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
 
         assert!(!candidates[0].unlock.is_cancelled());
         assert!(candidates[1].unlock.is_cancelled());
@@ -384,8 +389,12 @@ mod tests {
             Vec::<String>::new()
         );
 
-        fx.databases.lock("work").expect("configured");
-        fx.databases.lock("private").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
+        fx.databases
+            .lock("private", LockCause::UserRequest)
+            .expect("configured");
         let (candidates, unread) = fx.api.candidates("example.org", &[], false);
         assert_eq!(accounts(&candidates), [named("personal", "p")]);
         assert_eq!(unread, ["work"]);
@@ -421,7 +430,9 @@ mod tests {
             [named("personal", "first"), named("personal", "other")]
         );
         assert!(found.iter().all(|c| !c.unlock.is_cancelled()));
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         assert!(found.iter().all(|c| c.unlock.is_cancelled()));
         assert_eq!(
             fx.api.candidates_in("personal", "example.org", &[]).err(),
@@ -530,8 +541,12 @@ mod tests {
             ]
         );
 
-        fx.databases.lock("work").expect("configured");
-        fx.databases.lock("archive").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
+        fx.databases
+            .lock("archive", LockCause::UserRequest)
+            .expect("configured");
         let (waiting, unread) = fx.api.candidates("example.org", &[], true);
         assert_eq!(accounts(&waiting), [named("personal", "p")]);
         assert_eq!(unread, ["archive"]);
@@ -672,7 +687,9 @@ mod tests {
             [("a".to_string(), true), ("b".to_string(), false)]
         );
 
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         fx.unlock("personal");
         assert_eq!(
             approved(&fx),

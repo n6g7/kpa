@@ -9,6 +9,7 @@ use crate::clipboard::{OfferHandles, RecordingBackend};
 use crate::databases::testing::TestEntry;
 use crate::display_session::DisplaySession;
 use crate::frontends::control::proto::{CopyRequest, Op, Request, encode_request};
+use crate::lock_cause::LockCause;
 use zeroize::Zeroizing;
 
 use crate::prompt::Scripted;
@@ -132,7 +133,7 @@ fn the_sleep_hold_is_told_after_the_secret_holders() {
     );
     assert!(reply.contains("\"ok\":true"), "the copy failed: {reply}");
 
-    databases.lock_all();
+    databases.lock_all(LockCause::UserRequest);
 
     assert_eq!(*probe.live_when_told.lock().unwrap(), [false]);
 }
@@ -203,4 +204,153 @@ mod tray {
         assert!(reply.contains("prompt_cancelled"), "{reply}");
         assert_eq!(prompts.shown(), ["Unlock personal", "Unlock work"]);
     }
+}
+
+struct NoHold;
+
+impl Observer for NoHold {}
+
+/// The daemon over a fake enclave, `personal` and `work` each with a sealed
+/// password, and the cache.
+fn with_sealed_passwords(
+    dir: &Path,
+) -> (
+    Daemon,
+    Arc<crate::password_cache::PasswordCache>,
+    crate::cancel::CancelSource,
+    crate::password_cache::testing::Fake,
+) {
+    let fake = crate::password_cache::testing::Fake::new();
+    let hour = std::time::Duration::from_secs(3600);
+    let cache = Arc::new(fake.password_cache(&[("personal", hour), ("work", hour)]));
+    let (backends, _offers) = backends(Scripted::new());
+    let daemon = build_with(
+        config_of(dir, &["personal", "work"]),
+        Paths::default(),
+        backends,
+        desktop_display(),
+        Arc::new(NoHold),
+        Arc::new(PromptQueue::new()),
+        Arc::clone(&cache),
+    );
+    let source = crate::cancel::CancelSource::new();
+    (daemon, cache, source, fake)
+}
+
+fn seal(
+    cache: &crate::password_cache::PasswordCache,
+    db: &str,
+    source: &crate::cancel::CancelSource,
+) {
+    cache.remember(db, &Zeroizing::new("pw".to_string()), &source.token());
+}
+
+fn sealed(cache: &crate::password_cache::PasswordCache, db: &str) -> bool {
+    cache.expires_in(db).is_some()
+}
+
+/// The one table of which lock discards, as the daemon wires it: a lock
+/// that discards leaves no sealed password to recall, for the database it
+/// covers alone when it covers one and for every database when it covers
+/// all, whether or not the database was unlocked.
+#[test]
+fn a_lock_discards_the_sealed_password_exactly_when_its_cause_says_so() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (daemon, cache, source, _fake) = with_sealed_passwords(dir.path());
+    let databases = &daemon.databases;
+    seal(&cache, "personal", &source);
+    seal(&cache, "work", &source);
+
+    // Causes that keep it, for one database and for all.
+    databases
+        .lock("personal", LockCause::ScreenLock)
+        .expect("configured");
+    databases.lock_all(LockCause::Sleep);
+    databases.lock_all(LockCause::WatchLost);
+    databases.install_for_test("personal", Vec::new());
+    databases.expire_idle(crate::clock::Moment::now() + std::time::Duration::from_secs(7200));
+    assert!(sealed(&cache, "personal") && sealed(&cache, "work"));
+
+    // An explicit lock of one leaves the other.
+    databases
+        .lock("personal", LockCause::UserRequest)
+        .expect("configured");
+    assert!(!sealed(&cache, "personal") && sealed(&cache, "work"));
+
+    // A user switch discards what is left, at once.
+    databases.lock_all(LockCause::UserSwitch);
+    assert!(!sealed(&cache, "work"));
+
+    // An explicit lock of all.
+    seal(&cache, "personal", &source);
+    seal(&cache, "work", &source);
+    databases.lock_all(LockCause::UserRequest);
+    assert!(!sealed(&cache, "personal") && !sealed(&cache, "work"));
+}
+
+/// A database that is locked already, by a screen lock that kept its
+/// password, still discards it when the user asks for a lock.
+#[test]
+fn an_explicit_lock_of_a_locked_database_still_discards() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (daemon, cache, source, _fake) = with_sealed_passwords(dir.path());
+    daemon.databases.install_for_test("personal", Vec::new());
+    seal(&cache, "personal", &source);
+    daemon
+        .databases
+        .lock("personal", LockCause::ScreenLock)
+        .expect("configured");
+    assert!(sealed(&cache, "personal"));
+    assert!(!daemon.databases.any_unlocked());
+
+    daemon
+        .databases
+        .lock("personal", LockCause::UserRequest)
+        .expect("configured");
+
+    let recalled = cache.recall("personal", "unlock", &source.token());
+    assert!(matches!(
+        recalled,
+        crate::password_cache::Recalled::AskPassword
+    ));
+}
+
+/// A changed file locks a database and keeps the password: the guard's lock
+/// is a `FileChanged` one.
+#[test]
+fn a_changed_file_keeps_the_sealed_password() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (daemon, cache, source, _fake) = with_sealed_passwords(dir.path());
+    daemon.databases.install_for_test("personal", Vec::new());
+    seal(&cache, "personal", &source);
+    daemon.databases.change_file_for_test("personal");
+
+    daemon.databases.drop_stale(["personal"]);
+
+    assert!(!daemon.databases.any_unlocked());
+    assert!(sealed(&cache, "personal"));
+}
+
+/// An explicit lock that comes while the fingerprint sheet is up leaves
+/// nothing sealed: the recall that is out puts nothing back, and the next
+/// unlock asks for the password.
+#[test]
+fn an_explicit_lock_while_the_sheet_is_up_leaves_nothing_to_recall() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (daemon, cache, source, fake) = with_sealed_passwords(dir.path());
+    seal(&cache, "personal", &source);
+    let databases = Arc::clone(&daemon.databases);
+    fake.while_up(move || {
+        databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured")
+    });
+
+    let _ = cache.recall("personal", "unlock", &source.token());
+
+    assert!(!sealed(&cache, "personal"));
+    assert!(matches!(
+        cache.recall("personal", "unlock", &source.token()),
+        crate::password_cache::Recalled::AskPassword
+    ));
 }

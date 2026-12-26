@@ -47,6 +47,7 @@ use self::sni as imp;
 use crate::cancel::CancelToken;
 use crate::databases::{Databases, Observer, Snapshot, UnknownDb};
 use crate::display_session::DisplayHandle;
+use crate::lock_cause::LockCause;
 use crate::log;
 use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
@@ -145,7 +146,7 @@ struct Controls {
     display: DisplayHandle,
     /// How an unlock asks for the password.
     unlock: Arc<SecretAsker>,
-    /// The sealed passwords a fingerprint can unlock with; a lock discards them.
+    /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,
 }
 
@@ -158,16 +159,14 @@ impl Controls {
     /// lock for a moment, so the item can refresh right after.
     fn lock(&self, db: Option<&str>) {
         match db {
-            Some(name) => match self.databases.lock(name) {
+            Some(name) => match self.databases.lock(name, LockCause::UserRequest) {
                 Ok(()) => {
-                    self.password_cache.forget(name);
                     log::info(format_args!("locked {name:?}"));
                 }
                 Err(UnknownDb) => log::warn(format_args!("lock failed: no database {name:?}")),
             },
             None => {
-                self.databases.lock_all();
-                self.password_cache.forget_all();
+                self.databases.lock_all(LockCause::UserRequest);
                 log::info(format_args!("locked every database"));
             }
         }
@@ -280,13 +279,15 @@ mod tests {
         databases.install_for_test("personal", vec![]);
         assert_eq!(told(), 1, "an unlock");
 
-        databases.lock("personal").expect("configured");
+        databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         assert_eq!(told(), 1, "a lock of one database");
 
         databases.install_for_test("personal", vec![]);
         databases.install_for_test("work", vec![]);
         told();
-        databases.lock_all();
+        databases.lock_all(LockCause::UserRequest);
         assert_eq!(told(), 2, "a lock of everything tells once per database");
 
         databases.install_for_test("personal", vec![]);
@@ -310,7 +311,7 @@ mod tests {
         drop(wake);
 
         databases.install_for_test("personal", vec![]);
-        databases.lock_all();
+        databases.lock_all(LockCause::UserRequest);
 
         assert!(databases.snapshot()[0].is_locked());
     }

@@ -88,6 +88,7 @@ mod tests {
     use super::*;
     use crate::databases::testing::TestEntry;
     use crate::frontends::browser::testing::{Fixture, passkey_entry, passkey_fixture};
+    use crate::lock_cause::LockCause;
     use crate::passkeys::{self, Algorithm};
 
     /// `personal` and `work`, each unlocked from a file that holds two passkeys
@@ -110,7 +111,9 @@ mod tests {
 
     /// A lock, then an unlock of the same file.
     fn unlock_again(fx: &Fixture, db: &str) {
-        fx.databases.lock(db).expect("configured");
+        fx.databases
+            .lock(db, LockCause::UserRequest)
+            .expect("configured");
         fx.unlock(db);
     }
 
@@ -158,7 +161,9 @@ mod tests {
         assert!(!holds(&fx, "work", &work));
 
         grant(&fx, "work", &work);
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         assert!(holds(&fx, "work", &work));
     }
 
@@ -192,7 +197,9 @@ mod tests {
         let a = passkey(&fx, "personal", "a");
         grant(&fx, "personal", &a);
 
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
         assert!(holds(&fx, "personal", &a));
 
         unlock_again(&fx, "personal");

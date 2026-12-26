@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use kpa::config::{Confirm, PasskeySettings};
+use kpa::lock_cause::LockCause;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use signature::Verifier as _;
@@ -568,7 +569,7 @@ impl Setup {
     pub fn lock(&self, database: &str) {
         self.daemon
             .databases
-            .lock(database)
+            .lock(database, LockCause::UserRequest)
             .expect("a configured database");
     }
 

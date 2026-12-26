@@ -413,19 +413,26 @@ module that made it:
 | an unlock's prompt and its answer | the unlock's token |
 | the sealed password of a quick unlock | `password_cache::PasswordCache` |
 
-The first six are observers; the last two are not. What an unlock of a database that
+The first six and the sealed password are observers; the unlock's prompt is not. What an unlock of a database that
 serves passkeys leaves for it to be known by while it is locked, the cache of
 hashes (§ Front ends), is not dropped by a lock: it is what the browser offers
 the database's unlock by, and the next unlock replaces it.
 
-**The sealed password is not an observer's.** A lock tells an `Observer` of
-no cause, and a screen lock, a sleep and an idle lock leave the password on
-purpose, so `PasswordCache` is told by the callers that know why: the control
-socket's `lock` and the tray's Lock discard it (after the lock has cancelled
-the unlocks in flight), and `auto_lock`'s hook for the user having left the
-display session, which `daemon` wires, discards every one. A typed unlock
-seals its password only if its token isn't cancelled yet, and a recall that a
-discard came during puts nothing back, so a lock beats an unlock here too.
+**The sealed password goes with the lock that says so.** Every lock names its
+`LockCause` (`lock_cause.rs`): the control socket's `lock` and the tray's Lock
+are `UserRequest`, `auto_lock` says `UserSwitch` (the user left the display
+session for another account's), `ScreenLock`, `Sleep` and `WatchLost`, the
+idle tick `Idle`, and the freshness guard `FileChanged`. `PasswordCache::on_lock`
+discards by one pure table (`password_cache/policy.rs`): `UserRequest` and
+`UserSwitch` discard, the rest keep the password for the TTL. `daemon` wires it
+as the first observer, through `Observer::during_lock`, which the core calls
+with its lock held, right after the database's unlock token is cancelled and
+before any other observer is told. No front end forgets for a lock, and a new
+cause doesn't compile until the table decides it. An unlock begins under the
+core's lock, so the discard is done before any later unlock can recall. A
+typed unlock seals its password only if its token isn't cancelled yet, and a
+recall that a discard came during puts nothing back, so a lock beats an
+unlock here too.
 
 | Event | Sealed password |
 |---|---|
@@ -445,14 +452,18 @@ discard came during puts nothing back, so a lock beats an unlock here too.
 pub trait Observer: Send + Sync {
     /// `db` was unlocked. The core's lock is not held, so it may take it.
     fn unlocked(&self, _databases: &Databases, _db: &str, _unlock: &CancelToken) {}
+    /// A lock covered `db`, unlocked or not, for `cause`. The core's lock is
+    /// held: it must not call the core or block, and an observer's own lock
+    /// is taken after the core's, never before.
+    fn during_lock(&self, _db: &str, _cause: LockCause) {}
     /// A lock covered `db`, unlocked or not. `unlock` is the token of the
     /// unlock it ended.
     fn locked(&self, _databases: &Databases, _db: &str, _unlock: &CancelToken) {}
 }
 ```
 
-Observers run after the core's mutex is released, in the thread that caused
-the change, before the call returns: when `kpa lock` is answered, the clipboard
+`locked` and `unlocked` run after the core's mutex is released, in the thread
+that caused the change, before the call returns: when `kpa lock` is answered, the clipboard
 offer has ended. Each tags what it holds with the token of the unlock it was
 made for and compares on every use, so a notice that arrives late for an old
 unlock can't touch a new one's state; "a lock beats an unlock" holds because

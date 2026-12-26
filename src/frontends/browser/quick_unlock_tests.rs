@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 use super::proto::UnlockRequest;
 use super::testing::{Fixture, config, fixture_with_quick, origin, requester_in};
 use crate::databases::testing::PASSWORD;
+use crate::lock_cause::LockCause;
 use crate::password_cache::testing::Fake;
 use crate::prompt::{PromptOutcome, Step};
 
@@ -48,7 +49,7 @@ fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint_that_names_t
 
     assert_eq!(unlock(&fx), Ok(()));
     assert!(fake.reasons().is_empty(), "no sheet at the first unlock");
-    fx.databases.lock_all();
+    fx.databases.lock_all(LockCause::ScreenLock);
 
     assert_eq!(unlock(&fx), Ok(()));
 

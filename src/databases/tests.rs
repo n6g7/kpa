@@ -17,6 +17,8 @@ use super::{
 };
 use zeroize::Zeroizing;
 
+use crate::lock_cause::LockCause;
+
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::config::DatabaseConfig;
@@ -134,7 +136,7 @@ fn observed(names: &[&str]) -> (Databases, Arc<Recorder>, Arc<Mutex<Vec<String>>
 fn a_lock_beats_an_unlock() {
     let (databases, recorder, _) = observed(&["work"]);
     let unlocking = started(&databases, "work");
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
 
     let (db, stamp) = opened(&databases, "work");
     let result = unlocking.install(db, stamp);
@@ -173,7 +175,7 @@ fn a_token_is_cancelled_for_good_by_the_lock_that_ends_its_unlock() {
     assert_eq!(recorder.tokens()[0].1, token);
     assert!(!token.is_cancelled());
 
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert!(token.is_cancelled());
     assert_eq!(recorder.tokens()[1].1, token);
 
@@ -191,16 +193,19 @@ fn a_lock_replaces_the_source_even_for_a_locked_database() {
     let unlocking = started(&databases, "work");
     let token = unlocking.unlock_token().clone();
 
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert!(token.is_cancelled(), "the database was locked all along");
 
     // A lock of another database leaves it be.
     let other = started(&databases, "home").unlock_token().clone();
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert!(!other.is_cancelled());
-    databases.lock_all();
+    databases.lock_all(LockCause::UserRequest);
     assert!(other.is_cancelled());
-    assert_eq!(databases.lock("nope"), Err(UnknownDb));
+    assert_eq!(
+        databases.lock("nope", LockCause::UserRequest),
+        Err(UnknownDb)
+    );
 }
 
 #[test]
@@ -231,7 +236,7 @@ fn one_unlock_at_a_time_and_every_way_out_clears_the_claim() {
 
     // Overtaken by a lock.
     let unlocking = started(&databases, "work");
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     let (db, stamp) = opened(&databases, "work");
     assert!(unlocking.install(db, stamp).is_err());
     assert!(matches!(begin(&databases), Ok(Begin::Started(_))));
@@ -240,7 +245,7 @@ fn one_unlock_at_a_time_and_every_way_out_clears_the_claim() {
     let (db, stamp) = opened(&databases, "work");
     started(&databases, "work").install(db, stamp).unwrap();
     assert!(matches!(begin(&databases), Ok(Begin::AlreadyUnlocked)));
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert!(matches!(begin(&databases), Ok(Begin::Started(_))));
 
     assert!(matches!(
@@ -284,7 +289,7 @@ fn a_late_drop_does_not_clear_a_newer_claim() {
     // unlock before `old` is dropped: its drop must leave that claim alone.
     let (db, stamp) = opened(&databases, "work");
     old.install(db, stamp).unwrap();
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     let _newer = started(&databases, "work");
     assert!(matches!(
         databases.begin_unlock("work"),
@@ -431,7 +436,7 @@ fn observers_run_in_registration_order_each_told_of_every_database() {
     log.lock().unwrap().clear();
 
     // Covers a locked database too.
-    databases.lock_all();
+    databases.lock_all(LockCause::UserRequest);
 
     // Each saw `open` fail as locked, so the core's lock was not held.
     assert_eq!(
@@ -457,7 +462,7 @@ fn observers_are_told_before_the_call_returns_in_every_kind_of_lock() {
     };
 
     databases.install_for_test("work", vec![]);
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert_eq!(told(), 1);
 
     databases.install_for_test("work", vec![]);
@@ -550,9 +555,9 @@ fn a_written_database_is_read_by_finish_like_any_file() {
     assert_eq!(databases.open("work").ok().unwrap().entry_count(), 1);
     assert_eq!(*log.lock().unwrap(), ["a:unlocked:work"]);
 
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     let unlocking = started(&databases, "work");
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     assert!(matches!(
         unlocking.finish(right.as_ref()),
         Err(UnlockFailure::LockedMeanwhile)
@@ -717,9 +722,11 @@ fn a_stalled_stat_does_not_hold_up_the_locks() {
         let d = Arc::clone(&databases);
         promptly("expire_idle", move || d.expire_idle(Moment::now()));
         let d = Arc::clone(&databases);
-        promptly("lock_all", move || d.lock_all());
+        promptly("lock_all", move || d.lock_all(LockCause::UserRequest));
         let d = Arc::clone(&databases);
-        promptly("lock", move || d.lock("work").unwrap());
+        promptly("lock", move || {
+            d.lock("work", LockCause::UserRequest).unwrap()
+        });
         assert!(!is_unlocked(&databases, "work"), "{name}");
 
         drop(stall.release);
@@ -792,7 +799,7 @@ fn a_lock_and_a_fresh_unlock_during_the_stat_make_the_check_look_again() {
 
     // The file changes, and the user locks and unlocks it again.
     databases.change_file_for_test("work");
-    databases.lock("work").unwrap();
+    databases.lock("work", LockCause::UserRequest).unwrap();
     databases.install_for_test("work", vec![]);
     let calls = Arc::clone(&stall.calls);
     drop(stall.release);
@@ -817,4 +824,119 @@ fn a_stalled_stat_of_one_database_leaves_the_others_alone() {
 
     assert!(!is_unlocked(&databases, "work"));
     assert!(is_unlocked(&databases, "home"));
+}
+
+/// What each database was locked for, as `during_lock` is told.
+struct Causes(Mutex<Vec<(String, LockCause)>>);
+
+impl Causes {
+    fn take(&self) -> Vec<(String, LockCause)> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+impl Observer for Causes {
+    fn during_lock(&self, db: &str, cause: LockCause) {
+        self.0.lock().unwrap().push((db.to_string(), cause));
+    }
+}
+
+fn told(db: &str, cause: LockCause) -> (String, LockCause) {
+    (db.to_string(), cause)
+}
+
+#[test]
+fn every_lock_names_its_cause_to_the_observers() {
+    let causes = Arc::new(Causes(Mutex::new(Vec::new())));
+    let mut databases = databases(&["work", "home"]);
+    databases.observe(causes.clone());
+    databases.install_for_test("work", vec![]);
+
+    databases.lock("work", LockCause::UserRequest).unwrap();
+    assert_eq!(causes.take(), [told("work", LockCause::UserRequest)]);
+
+    // Every database, a locked one too.
+    databases.lock_all(LockCause::ScreenLock);
+    assert_eq!(
+        causes.take(),
+        [
+            told("work", LockCause::ScreenLock),
+            told("home", LockCause::ScreenLock)
+        ]
+    );
+
+    databases.install_for_test("work", vec![]);
+    databases.expire_idle(Moment::now() + HOUR + HOUR);
+    assert_eq!(causes.take(), [told("work", LockCause::Idle)]);
+
+    databases.install_for_test("work", vec![]);
+    databases.change_file_for_test("work");
+    databases.drop_stale(["work"]);
+    assert_eq!(causes.take(), [told("work", LockCause::FileChanged)]);
+
+    databases.install_for_test("work", vec![]);
+    databases.change_file_for_test("work");
+    assert_eq!(databases.open("work").err(), Some(OpenError::Stale));
+    assert_eq!(causes.take(), [told("work", LockCause::FileChanged)]);
+
+    assert_eq!(
+        databases.lock("nope", LockCause::UserRequest),
+        Err(UnknownDb)
+    );
+    assert_eq!(causes.take(), []);
+}
+
+/// Holds `during_lock` until it is let go.
+struct Holds {
+    inside: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Observer for Holds {
+    fn during_lock(&self, _db: &str, _cause: LockCause) {
+        self.inside.send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+    }
+}
+
+/// What `during_lock` discards is gone before any later unlock can start: the
+/// core's lock is held while it runs, so an unlock's start waits for it.
+#[test]
+fn an_unlock_cannot_begin_while_during_lock_runs() {
+    let (inside, entered) = mpsc::channel();
+    let (let_go, release) = mpsc::channel();
+    let mut databases = databases(&["work"]);
+    databases.observe(Arc::new(Holds {
+        inside,
+        release: Mutex::new(release),
+    }));
+    let databases = Arc::new(databases);
+
+    let locking = {
+        let databases = Arc::clone(&databases);
+        std::thread::spawn(move || databases.lock("work", LockCause::UserRequest).unwrap())
+    };
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (begun, began) = mpsc::channel();
+    let beginning = {
+        let databases = Arc::clone(&databases);
+        std::thread::spawn(move || {
+            let result = databases.begin_unlock("work").map(|_| ());
+            let _ = begun.send(result);
+        })
+    };
+
+    assert!(
+        began.recv_timeout(Duration::from_millis(300)).is_err(),
+        "an unlock began while the lock's observers were still running"
+    );
+    let_go.send(()).unwrap();
+    assert!(
+        began
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the unlock begins once the lock is done")
+            .is_ok()
+    );
+    locking.join().unwrap();
+    beginning.join().unwrap();
 }

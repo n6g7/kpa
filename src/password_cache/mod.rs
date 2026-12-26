@@ -16,8 +16,9 @@
 //! `password_unlock`'s and the front ends'.
 //!
 //! - [`PasswordCache`]: [`recall`] a password with a fingerprint,
-//!   [`remember`] one a typed password unlocked with, [`forget`] on an
-//!   explicit lock or a user switch.
+//!   [`remember`] one a typed password unlocked with, [`forget`] a
+//!   password the database rejected, and [`on_lock`] for a lock, which
+//!   forgets when its cause says to.
 //! - `policy`: what is decided, as pure functions: the TTL, the cooldown
 //!   after a cancel, the strikes.
 //! - The OS's side is [`Enclave`] and [`Sealed`]: `macos.rs` has one, and
@@ -26,6 +27,7 @@
 //! [`recall`]: PasswordCache::recall
 //! [`remember`]: PasswordCache::remember
 //! [`forget`]: PasswordCache::forget
+//! [`on_lock`]: PasswordCache::on_lock
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
@@ -47,6 +49,7 @@ use zeroize::Zeroizing;
 use self::policy::{Record, Skip, Then, Verdict};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
+use crate::lock_cause::LockCause;
 use crate::log;
 use crate::prompt::{PromptQueue, sanitize_message};
 
@@ -316,19 +319,23 @@ impl PasswordCache {
         }
     }
 
-    /// Discards `db`'s sealed password: an explicit lock, a user switch, or a
-    /// recalled password the database rejected. It beats a recall that is
-    /// out.
+    /// Discards `db`'s sealed password, as when the database rejected a
+    /// recalled one. A lock goes through [`PasswordCache::on_lock`]. It beats
+    /// a recall that is out.
     pub fn forget(&self, db: &str) {
         if let Some(slot) = self.slots().get_mut(db) {
             slot.discard();
         }
     }
 
-    /// Discards every sealed password.
-    pub fn forget_all(&self) {
-        for slot in self.slots().values_mut() {
-            slot.discard();
+    /// A lock of `db` for `cause` has happened: discards its sealed password
+    /// if `cause` says so (`policy::discards`). It is meant to run with the
+    /// core's lock held (`Observer::during_lock`), so it takes this cache's
+    /// mutex for a moment only and never holds it across a sheet; it calls
+    /// nothing outside this subsystem.
+    pub fn on_lock(&self, db: &str, cause: LockCause) {
+        if policy::discards(cause) {
+            self.forget(db);
         }
     }
 

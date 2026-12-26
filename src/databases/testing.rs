@@ -11,8 +11,30 @@ use keepass::db::{Value, fields};
 
 use super::decrypted::Decrypted;
 use super::vault;
-use super::{Databases, Slot};
+use super::{Databases, Observer, Slot};
 use crate::config::DatabaseConfig;
+use crate::lock_cause::LockCause;
+
+/// Records the cause of every lock it is told of, for a test of a front end
+/// that locks: which cause it names.
+#[derive(Default)]
+pub(crate) struct LockCauses(std::sync::Mutex<Vec<(String, LockCause)>>);
+
+impl LockCauses {
+    /// What was told since the last call, in order.
+    pub(crate) fn take(&self) -> Vec<(String, LockCause)> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl Observer for LockCauses {
+    fn during_lock(&self, db: &str, cause: LockCause) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((db.to_string(), cause));
+    }
+}
 
 /// The password of the databases [`Databases::write_for_test`] writes.
 pub(crate) const PASSWORD: &str = "hunter2";

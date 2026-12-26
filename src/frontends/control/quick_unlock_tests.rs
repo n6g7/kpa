@@ -13,6 +13,7 @@ use super::testing::{Fixture, desktop, fixture_with_quick, outside};
 use crate::authn::Requester;
 use crate::cancel::CancelSource;
 use crate::databases::BeginError;
+use crate::lock_cause::LockCause;
 use crate::password_cache::testing::{Fake, Touch};
 use crate::prompt::testing::{pty, read_until};
 use crate::prompt::{PromptOn, PromptOutcome, Step, Terminal};
@@ -53,7 +54,7 @@ fn personal() -> Result<String, UnlockError> {
 fn unlocked_once_and_locked(fx: &Fixture) {
     fx.prompts.push(typed());
     assert_eq!(unlock(fx, &desktop()), personal());
-    fx.databases.lock_all();
+    fx.databases.lock_all(LockCause::ScreenLock);
 }
 
 /// Nothing is sealed at a start: the first unlock of a database asks the
@@ -167,7 +168,7 @@ fn a_lock_while_the_sheet_is_up_beats_the_unlock() {
     let (fx, fake) = fixture();
     unlocked_once_and_locked(&fx);
     let locker = Arc::clone(&fx.databases);
-    fake.while_up(move || locker.lock_all());
+    fake.while_up(move || locker.lock_all(LockCause::UserRequest));
 
     assert_eq!(
         unlock(&fx, &desktop()),
@@ -179,32 +180,26 @@ fn a_lock_while_the_sheet_is_up_beats_the_unlock() {
     assert!(!fx.databases.any_unlocked());
 }
 
+/// `kpa lock` names `UserRequest`, which the password cache discards for
+/// (`password_cache::policy`), for one database and for all.
 #[test]
-fn an_explicit_lock_discards_the_sealed_password_and_status_shows_it() {
+fn an_explicit_lock_is_a_user_request_for_one_database_and_for_all() {
     let (fx, _fake) = fixture();
-    unlocked_once_and_locked(&fx);
-    let shown = |fx: &Fixture| fx.api.status()[0].quick_unlock;
-
-    assert!(shown(&fx).is_some_and(|quick| quick.expires_in > 3500));
+    fx.causes.take();
 
     fx.api
         .lock(&LockRequest {
             db: Some("personal".to_string()),
         })
         .expect("locks");
-
-    assert_eq!(shown(&fx), None);
-    fx.prompts.push(typed());
-    assert_eq!(unlock(&fx, &desktop()), personal());
-    assert_eq!(fx.prompts.shown().len(), 2, "the password again");
-}
-
-#[test]
-fn locking_every_database_discards_them_all() {
-    let (fx, _fake) = fixture();
-    unlocked_once_and_locked(&fx);
+    assert_eq!(
+        fx.causes.take(),
+        [("personal".to_string(), LockCause::UserRequest)]
+    );
 
     fx.api.lock(&LockRequest { db: None }).expect("locks");
-
-    assert_eq!(fx.password_cache.expires_in("personal"), None);
+    assert_eq!(
+        fx.causes.take(),
+        [("personal".to_string(), LockCause::UserRequest)]
+    );
 }

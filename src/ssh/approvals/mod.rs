@@ -408,6 +408,7 @@ impl Observer for Approvals {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::Arc;
 
     use super::*;
@@ -436,7 +437,9 @@ mod tests {
     }
 
     fn unlock_again(databases: &Databases, db: &str) {
-        databases.lock(db).expect("configured");
+        databases
+            .lock(db, LockCause::UserRequest)
+            .expect("configured");
         databases.install_for_test(db, vec![TestEntry::new("github")]);
     }
 
@@ -550,7 +553,7 @@ mod tests {
             };
             approvals.record(&open, ask, requested("ssh"), now);
         }
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
         assert!(approvals.held().get("personal").is_none());
 
         databases.install_for_test("personal", vec![TestEntry::new("github")]);

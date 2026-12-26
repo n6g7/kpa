@@ -175,6 +175,7 @@ impl Observer for SshState {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -282,7 +283,7 @@ mod tests {
             .private_keys
             .insert(fingerprint, WipedBox::new(test_key(1)));
 
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
 
         assert_eq!(scanned_keys(&state, "personal"), None);
     }
@@ -294,7 +295,7 @@ mod tests {
         let (databases, state) = fixture(None);
         databases.install_for_test("personal", github(1));
         let old = databases.open("personal").unwrap().unlock_token();
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
         databases.install_for_test("personal", github(2));
         let new = state.inner().scanned["personal"].served[0].fingerprint;
 
@@ -311,7 +312,7 @@ mod tests {
         let (databases, state) = fixture(None);
         databases.install_for_test("personal", github(1));
         let unlock = databases.open("personal").unwrap().unlock_token();
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
 
         state.unlocked(&databases, "personal", &unlock);
 
@@ -326,7 +327,7 @@ mod tests {
         let later = Instant::now() + IDLE;
         state.inner().backoff.insert("personal".to_string(), later);
 
-        databases.lock("personal").unwrap();
+        databases.lock("personal", LockCause::UserRequest).unwrap();
         assert_eq!(state.inner().backoff.get("personal"), Some(&later));
 
         databases.install_for_test("personal", github(1));

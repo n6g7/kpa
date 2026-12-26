@@ -464,6 +464,7 @@ fn named(databases: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
@@ -971,8 +972,11 @@ mod tests {
     fn a_lock_while_the_approval_is_up_refuses_the_sign_in() {
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
         let databases = Arc::clone(&fx.databases);
-        fx.passkey_prompts
-            .push(picked(0).while_up(move || databases.lock("personal").expect("configured")));
+        fx.passkey_prompts.push(picked(0).while_up(move || {
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
     }
@@ -983,8 +987,11 @@ mod tests {
         for locked in ["personal", "work"] {
             let fx = fixture_with(vec![github("alice", "a")], vec![github("bob", "b")], vec![]);
             let databases = Arc::clone(&fx.databases);
-            fx.passkey_prompts
-                .push(picked(0).while_up(move || databases.lock(locked).expect("configured")));
+            fx.passkey_prompts.push(picked(0).while_up(move || {
+                databases
+                    .lock(locked, LockCause::UserRequest)
+                    .expect("configured")
+            }));
 
             assert_eq!(
                 sign_in(&fx, &request()).err(),
@@ -1008,7 +1015,7 @@ mod tests {
                 id: SESSION.into(),
                 active: true,
             });
-            databases.lock_all();
+            databases.lock_all(LockCause::UserRequest);
         }));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
@@ -1061,8 +1068,11 @@ mod tests {
     fn a_lock_of_another_database_does_not_end_it() {
         let fx = fixture_with(vec![github("alice", "a")], vec![], vec![]);
         let databases = Arc::clone(&fx.databases);
-        fx.passkey_prompts
-            .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
+        fx.passkey_prompts.push(picked(0).while_up(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         assert!(sign_in(&fx, &request()).is_ok());
     }
@@ -1170,14 +1180,17 @@ mod tests {
     fn a_lock_between_the_approval_and_the_signature_refuses_it() {
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
         let databases = Arc::clone(&fx.databases);
-        fx.passkey_prompts
-            .push(picked(0).then(move || databases.lock("personal").expect("configured")));
+        fx.passkey_prompts.push(picked(0).then(move || {
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured")
+        }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
         let databases = Arc::clone(&fx.databases);
         fx.passkey_prompts.push(picked(0).then(move || {
-            databases.lock_all();
+            databases.lock_all(LockCause::UserRequest);
             databases.install_for_test("personal", vec![github("alice", "id")]);
         }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
@@ -1598,15 +1611,20 @@ mod tests {
         let fx = fixture_with(vec![], vec![], vec![]);
         fx.databases
             .install_for_test("work", vec![github("alice", "id")]);
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
         fx.prompts.push(answer(PASSWORD));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
         assert!(is_locked(&fx, "work"));
 
         let fx = with_work_locked(vec![], vec![github("alice", "id")]);
         let databases = Arc::clone(&fx.databases);
-        fx.prompts
-            .push(answer(PASSWORD).then(move || databases.lock("work").expect("configured")));
+        fx.prompts.push(answer(PASSWORD).then(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
         assert!(is_locked(&fx, "work"));
         assert!(fx.passkey_prompts.shown().is_empty());
@@ -1617,8 +1635,11 @@ mod tests {
     fn a_lock_while_the_unlock_prompt_is_up_ends_it() {
         let fx = with_work_locked(vec![], vec![github("alice", "id")]);
         let databases = Arc::clone(&fx.databases);
-        fx.prompts
-            .push(answer(PASSWORD).while_up(move || databases.lock("work").expect("configured")));
+        fx.prompts.push(answer(PASSWORD).while_up(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
@@ -1632,8 +1653,11 @@ mod tests {
     fn a_lock_while_the_choice_with_an_unlock_line_is_up_ends_it() {
         let fx = with_work_locked(vec![github("alice", "id")], vec![github("bob", "work-id")]);
         let databases = Arc::clone(&fx.databases);
-        fx.passkey_prompts
-            .push(picked(1).while_up(move || databases.lock("personal").expect("configured")));
+        fx.passkey_prompts.push(picked(1).while_up(move || {
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
@@ -1686,7 +1710,9 @@ mod tests {
         fx.databases
             .install_for_test("work", vec![github("alice", "gone")]);
         fx.databases.write_for_test("work", vec![]);
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
         fx.prompts.push(answer(PASSWORD));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
@@ -1708,7 +1734,9 @@ mod tests {
         fx.databases
             .write_for_test("work", vec![github("alice", "new")]);
         fx.databases.install_for_test("work", vec![]);
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::NoPasskey));
 
@@ -1875,8 +1903,11 @@ mod tests {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         let databases = Arc::clone(&fx.databases);
         fx.prompts.push(answer(PASSWORD));
-        fx.passkey_prompts
-            .push(picked(0).then(move || databases.lock("work").expect("configured")));
+        fx.passkey_prompts.push(picked(0).then(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
     }
@@ -1888,8 +1919,11 @@ mod tests {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         let databases = Arc::clone(&fx.databases);
         fx.prompts.push(answer(PASSWORD));
-        fx.passkey_prompts
-            .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
+        fx.passkey_prompts.push(picked(0).while_up(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
@@ -1946,8 +1980,11 @@ mod tests {
         let databases = Arc::clone(&fx.databases);
         fx.prompts.push(answer(PASSWORD));
         // It would answer `Allow`, if the lock didn't end it.
-        fx.passkey_prompts
-            .push(picked(0).while_up(move || databases.lock("work").expect("configured")));
+        fx.passkey_prompts.push(picked(0).while_up(move || {
+            databases
+                .lock("work", LockCause::UserRequest)
+                .expect("configured")
+        }));
 
         let outcome = chosen_by(&fx, CancelToken::any(&[]));
 
@@ -2054,7 +2091,9 @@ mod tests {
 
     /// A lock of `personal`, then an unlock of its file.
     fn lock_and_unlock_again(fx: &Fixture) {
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         fx.unlock("personal");
     }
 
@@ -2259,7 +2298,9 @@ mod tests {
         sign_in(&fx, &request()).expect("signed with no prompt");
         assert_eq!(fx.passkey_prompts.shown().len(), 1);
 
-        fx.databases.lock("work").expect("configured");
+        fx.databases
+            .lock("work", LockCause::UserRequest)
+            .expect("configured");
         sign_in(&fx, &request()).expect("signed with no prompt");
         assert_eq!(fx.passkey_prompts.shown().len(), 1);
 
@@ -2279,7 +2320,9 @@ mod tests {
         let fx = confirming_from_its_file(Confirm::Once, vec![github("alice", "id")]);
         let databases = Arc::clone(&fx.databases);
         fx.passkey_prompts.push(picked(0).then(move || {
-            databases.lock("personal").expect("configured");
+            databases
+                .lock("personal", LockCause::UserRequest)
+                .expect("configured");
             unlock_from_file(&databases, "personal");
         }));
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
@@ -2608,7 +2651,9 @@ mod tests {
         let approved = chosen_by(&fx, CancelToken::any(&[])).expect("chosen");
         assert!(!approved.on_screen);
 
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
 
         let outcome = fx.api.signed(&approved, client_data());
         assert!(matches!(outcome, Err(NotSigned::Locked)));

@@ -31,6 +31,7 @@ use crate::frontends::auto_lock;
 use crate::frontends::browser::{self, PasskeyApprovals};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
+use crate::lock_cause::LockCause;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
@@ -72,19 +73,28 @@ pub struct Daemon {
     api: Arc<Api>,
     agent: Arc<Agent>,
     browser: Arc<browser::Api>,
-    /// The sealed passwords, which only a front end that unlocks or locks
-    /// touches, and a user switch discards.
-    password_cache: Arc<PasswordCache>,
     /// What only the OS side wires in (`linux.rs`: the tray).
     os: imp::Wiring,
 }
 
-/// Builds the core with its observers registered, in this order: what holds
-/// a secret or an approval (the clipboard offer, the SSH approvals, the
-/// passkey approvals, the agent's keys), then `sleep_hold`, so that when a
-/// suspend's lock has let the sleep delay go, every offer has ended and every
-/// private key is gone, then the passkey cache's and the tray's, which hold
-/// nothing.
+/// Discards a quick unlock's sealed password for the locks that say so
+/// (`password_cache::PasswordCache::on_lock`): the one place a lock reaches
+/// the cache, so that no lock path has to remember it.
+struct ForgetOnLock(Arc<PasswordCache>);
+
+impl Observer for ForgetOnLock {
+    fn during_lock(&self, db: &str, cause: LockCause) {
+        self.0.on_lock(db, cause);
+    }
+}
+
+/// Builds the core with its observers registered, in this order: the sealed
+/// password of a quick unlock, which a lock discards before anything else is
+/// told, then what holds a secret or an approval (the clipboard offer, the SSH
+/// approvals, the passkey approvals, the agent's keys), then `sleep_hold`, so
+/// that when a suspend's lock has let the sleep delay go, every offer has
+/// ended and every private key is gone, then the passkey cache's and the
+/// tray's, which hold nothing.
 ///
 /// What only an OS has, the tray on Linux, is the OS file's to build and run
 /// ([`imp::wire`], [`imp::Wiring::start`]).
@@ -94,6 +104,40 @@ pub fn build(
     backends: Backends,
     display: DisplayHandle,
     sleep_hold: Arc<dyn Observer>,
+) -> Daemon {
+    // One prompt on screen at a time, whoever asks. The fingerprint sheet takes
+    // its turn in the same queue. Nothing is sealed until a typed password has
+    // unlocked in this process.
+    let prompts = Arc::new(PromptQueue::new());
+    let password_cache = Arc::new(PasswordCache::new(
+        config
+            .databases
+            .iter()
+            .filter_map(|db| Some((db.name.clone(), db.quick_unlock_ttl?))),
+        Arc::clone(&prompts),
+        config.password_prompt_timeout,
+    ));
+    build_with(
+        config,
+        paths,
+        backends,
+        display,
+        sleep_hold,
+        prompts,
+        password_cache,
+    )
+}
+
+/// [`build`] over the prompt queue and the password cache it is given, which
+/// is how a test puts a fake enclave under the daemon.
+fn build_with(
+    config: Config,
+    paths: Paths,
+    backends: Backends,
+    display: DisplayHandle,
+    sleep_hold: Arc<dyn Observer>,
+    prompts: Arc<PromptQueue>,
+    password_cache: Arc<PasswordCache>,
 ) -> Daemon {
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
@@ -105,6 +149,7 @@ pub fn build(
     let passkey_cache = Arc::new(HashCache::new(&paths));
     let passkey_approvals = Arc::new(PasskeyApprovals::new());
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
+    databases.observe(Arc::new(ForgetOnLock(Arc::clone(&password_cache))));
     databases.observe(copies.clone());
     databases.observe(approvals.clone());
     databases.observe(passkey_approvals.clone());
@@ -114,18 +159,6 @@ pub fn build(
     let observed = imp::observe(&mut databases);
     let databases = Arc::new(databases);
 
-    // One prompt on screen at a time, whoever asks.
-    let prompts = Arc::new(PromptQueue::new());
-    // The fingerprint sheet takes its turn in the same queue. Nothing is sealed
-    // until a typed password has unlocked in this process.
-    let password_cache = Arc::new(PasswordCache::new(
-        config
-            .databases
-            .iter()
-            .filter_map(|db| Some((db.name.clone(), db.quick_unlock_ttl?))),
-        Arc::clone(&prompts),
-        config.password_prompt_timeout,
-    ));
     let unlock = Arc::new(SecretAsker::new(
         Arc::clone(&prompts),
         backends.unlock,
@@ -186,7 +219,6 @@ pub fn build(
         api,
         agent,
         browser,
-        password_cache,
         os,
     }
 }
@@ -225,10 +257,6 @@ pub fn serve(
     let backends = Backends::real(&config);
     let daemon = build(config, paths, backends, display, Arc::new(sleep_hold));
 
-    // What outlives a plain lock goes when the user leaves: another user's
-    // session on the Mac must not find a fingerprint that unlocks.
-    let password_cache = Arc::clone(&daemon.password_cache);
-    let auto_lock = auto_lock.on_session_left(move || password_cache.forget_all());
     let databases = Arc::clone(&daemon.databases);
     std::thread::Builder::new()
         .name("auto-lock".to_string())

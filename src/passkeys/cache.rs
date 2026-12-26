@@ -263,6 +263,7 @@ fn nibble(digit: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use crate::lock_cause::LockCause;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::sync::Arc;
@@ -499,7 +500,9 @@ mod tests {
             vec![passkey("Old", "github.com", "old", "alice")],
         );
 
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         assert_eq!(fx.lines("personal"), [hashes("github.com", "old")]);
 
         fx.databases.install_for_test(
@@ -507,7 +510,7 @@ mod tests {
             vec![passkey("New", "example.org", "new", "alice")],
         );
         assert_eq!(fx.lines("personal"), [hashes("example.org", "new")]);
-        fx.databases.lock_all();
+        fx.databases.lock_all(LockCause::UserRequest);
         assert_eq!(fx.lines("personal"), [hashes("example.org", "new")]);
     }
 
@@ -539,7 +542,9 @@ mod tests {
             vec![passkey("First", "github.com", "first", "alice")],
         );
         let first = fx.databases.open("personal").ok().unwrap().unlock_token();
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         fx.databases.install_for_test(
             "personal",
             vec![passkey("Second", "example.org", "second", "alice")],
@@ -567,7 +572,9 @@ mod tests {
             vec![passkey("First", "github.com", "first", "alice")],
         );
         let unlock = fx.databases.open("personal").ok().unwrap().unlock_token();
-        fx.databases.lock("personal").expect("configured");
+        fx.databases
+            .lock("personal", LockCause::UserRequest)
+            .expect("configured");
         std::fs::write(fx.file("personal"), b"marked\n").expect("mark the file");
 
         fx.cache.unlocked(&fx.databases, "personal", &unlock);

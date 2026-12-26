@@ -23,6 +23,7 @@ use kpa::databases::{Begin, Databases};
 use kpa::display_session::{self, DisplaySession};
 use kpa::frontends::auto_lock::logind::{self, Bus, Inhibitor};
 use kpa::frontends::auto_lock::{self, Event, Source};
+use kpa::lock_cause::LockCause;
 use zbus::blocking::Connection;
 use zbus::blocking::connection::Builder;
 use zbus::zvariant::{self, OwnedObjectPath, Value};
@@ -899,7 +900,7 @@ fn auto_lock_locks_everything_and_follows_the_display_session_over_a_bus() {
     eventually("the inhibitor to be taken at resume", || {
         mock.inhibitor_count() == taken + 1 && !mock.last_inhibitor_released()
     });
-    databases.lock_all();
+    databases.lock_all(LockCause::UserRequest);
     eventually("the inhibitor to be released once locked", || {
         mock.last_inhibitor_released()
     });
