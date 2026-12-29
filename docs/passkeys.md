@@ -982,7 +982,7 @@ src/
     client/passkeys_report.rs the text and the --toml blocks `kpa passkeys` prints
   prompt/                     ChoiceProgram, Choice with lines to pick among, distinct lines
   cancel.rs                   CancelToken::any: a prompt ends with any of several
-  transport/departure.rs      Departure: a token cancelled when the requester leaves
+  transport/departure/        Departure: a token cancelled when the requester leaves
   daemon/mod.rs               wires HashCache and PasskeyApprovals as observers, and the prompt
   main.rs                     the `passkeys` subcommand (alias `pk`)
 extension/

@@ -28,10 +28,10 @@ use crate::cancel::{CancelSource, CancelToken};
 use crate::log;
 
 #[cfg(target_os = "linux")]
-#[path = "departure/linux.rs"]
+#[path = "linux.rs"]
 mod imp;
 #[cfg(target_os = "macos")]
-#[path = "departure/macos.rs"]
+#[path = "macos.rs"]
 mod imp;
 
 use imp::HangUp;
