@@ -1,13 +1,19 @@
 name: release
 
 # What each release carries beside its source: kpa's binaries, and the
-# browser extension's packages. Each job builds one kind and attaches it to
-# the release. A release's workflow run is started by release-please's own
-# release, which its personal access token lets trigger workflows (see
-# release-please.yml).
+# browser extension's packages. Each build job builds one kind with a token
+# that can only read the repository, and hands what it built to the `publish`
+# job as workflow artifacts. `publish` runs no build: it is the one job that
+# can write to the repository, and it attaches the artifacts to the release.
+# A release's workflow run is started by release-please's own release, which
+# its personal access token lets trigger workflows (see release-please.yml).
+#
+# Every third-party action is pinned to the commit its tag pointed to when it
+# was added, with the tag in a comment, so that moving a tag changes nothing
+# here.
 #
 # Run by hand ("Run workflow") without a tag, it builds and checks everything
-# and uploads nothing, signs nothing and publishes nothing. So does a pull
+# and attaches nothing to a release, signs nothing and publishes nothing. So does a pull
 # request, for each job whose inputs it changes: the binaries when it changes
 # kpa's source, what its build reads, the flake or this workflow; the
 # extension when it changes the extension, the version in Cargo.toml, the
@@ -18,6 +24,15 @@ name: release
 # what it builds to that release, replacing what is already there, except the
 # Firefox package: AMO refuses a version it has already been sent, so it
 # signs nothing.
+#
+# `publish` attaches whatever the build jobs left, also when one of them
+# failed, and then fails if one did. A release that lacks an archive (a
+# runner that never came, a build that failed) thus keeps the others, and
+# "Re-run failed jobs" builds only what is missing and has `publish` attach
+# everything again; a build that succeeded isn't run again, so the Firefox
+# package isn't sent to Mozilla a second time. A signing that failed is the
+# extension job's failure: its error says how to attach the package by hand.
+# `publish` waits for every build, the signing's wait included.
 
 on:
   release:
@@ -52,8 +67,9 @@ jobs:
       binaries: ${{ steps.filter.outputs.binaries }}
       extension: ${{ steps.filter.outputs.extension }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           # The merge base of the pull request's two sides is in the history.
           fetch-depth: 0
       - name: files the pull request changes
@@ -94,6 +110,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.binaries == 'true'
     strategy:
+      # One target's failure doesn't cancel the others: their archives still
+      # reach the release.
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
@@ -104,20 +123,21 @@ jobs:
             runner: macos-15
     runs-on: ${{ matrix.runner }}
     permissions:
-      # Attaching the archive to the release.
-      contents: write
+      contents: read
     defaults:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # Nothing after the checkout needs the token.
+          persist-credentials: false
           # A manual run's tag is checked out as a tag, never as a branch of
           # the same name. Without one, the event's own ref is built.
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
-      - uses: DeterminateSystems/nix-installer-action@v23
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
         with:
           use-gha-cache: disabled
 
@@ -208,23 +228,16 @@ jobs:
           fi
           echo "archive=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT"
 
-      # A pull request's or manual run's archives are kept for a few days, to
-      # try by hand.
+      # The archive goes to `publish` when there is a tag; otherwise it is kept
+      # for a few days, to try by hand.
       - name: Keep the archive
-        if: env.TAG == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kpa-${{ matrix.target }}
           path: ${{ steps.pack.outputs.archive }}
           retention-days: 7
-
-      - name: Attach the archive to the release
-        if: env.TAG != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          ARCHIVE: ${{ steps.pack.outputs.archive }}
-        run: gh release upload "$TAG" "$ARCHIVE" --clobber
+          # A re-run of this job replaces the archive of the first run.
+          overwrite: true
 
   # The browser extension's packages (docs/browser.md § 9.2): the Chromium
   # tree as a zip, and the Firefox package as an .xpi that Mozilla has signed
@@ -232,7 +245,7 @@ jobs:
   # is usually automatic, but AMO may hold a version for review before it
   # signs it, so the signing step waits up to 45 minutes for it.
   #
-  # The Chromium zip is attached before the Firefox package is touched, so a
+  # The Chromium zip is handed over before the Firefox package is touched, so a
   # signing that fails, or whose wait runs out, leaves the release with the
   # zip. The signing step's error then says how to attach the .xpi by hand.
   #
@@ -247,21 +260,22 @@ jobs:
     # come on top of the build.
     timeout-minutes: 60
     permissions:
-      # Attaching the packages to the release.
-      contents: write
+      contents: read
     defaults:
       run:
         # Every script runs in the dev shell that has web-ext, zip and jq.
         shell: nix develop .#release -c bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # Nothing after the checkout needs the token.
+          persist-credentials: false
           # A manual run's tag is checked out as a tag, never as a branch of
           # the same name. Without one, the event's own ref is built.
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
-      - uses: DeterminateSystems/nix-installer-action@v23
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
         with:
           use-gha-cache: disabled
 
@@ -309,16 +323,16 @@ jobs:
           echo "Chromium: dist/kpa-extension-chromium-$VERSION.zip"
           unzip -l "dist/kpa-extension-chromium-$VERSION.zip"
 
-      # Before anything of Firefox's, so that nothing below can leave the
-      # release without it.
-      - name: Attach the Chromium zip to the release
-        if: env.TAG != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          gh release upload "$TAG" "dist/kpa-extension-chromium-$VERSION.zip" --clobber
+      # Handed over before anything of Firefox's, so that nothing below can
+      # leave the release without it: `publish` attaches it even when the
+      # signing fails.
+      - name: Keep the Chromium zip
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: extension-chromium
+          path: dist/kpa-extension-chromium-${{ steps.version.outputs.version }}.zip
+          retention-days: 7
+          overwrite: true
 
       - name: Pack the Firefox package
         run: |
@@ -376,27 +390,66 @@ jobs:
           echo "Firefox: $firefox"
           unzip -l "$firefox"
 
-      - name: Attach the Firefox package to the release
+      - name: Keep the Firefox package
         if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: extension-firefox
+          path: dist/kpa-extension-firefox-${{ steps.version.outputs.version }}.xpi
+          retention-days: 7
+          overwrite: true
+
+  # Attaches what the builds handed over to the release, with the only token
+  # in this workflow that can write to the repository. It runs only when there
+  # is a tag, runs no build and checks out nothing. It runs also when a build
+  # failed, to attach what the others made, and then fails, so that "Re-run
+  # failed jobs" runs it again once the missing build is repaired. An
+  # archive it attaches replaces one of the same name already there.
+  publish:
+    needs: [changes, binaries, extension]
+    # `env` isn't available to a job's `if`: this is TAG's own expression.
+    if: ${{ !cancelled() && (github.event.release.tag_name || inputs.tag || '') != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: fetch what the builds made
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: attach it to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release upload "$TAG" "dist/kpa-extension-firefox-$VERSION.xpi" --clobber
+          set -euo pipefail
+          if [ -d assets ] && [ -n "$(ls -A assets)" ]; then
+            ls -l assets
+            gh release upload "$TAG" assets/* --clobber
+          fi
 
-  # The one check the ruleset requires: it passes when every job above passed
-  # or was skipped, and fails when one failed or was cancelled. Requiring this
-  # instead of each job keeps renames and matrix changes from breaking the
-  # ruleset, and a skipped build from blocking a merge.
-  release:
-    needs: [changes, binaries, extension]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: no job failed or was cancelled
+      - name: every build passed
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          echo "$RESULTS" | jq -e 'any(. == "failure" or . == "cancelled") | not' > /dev/null
+          echo "$RESULTS" | jq -e 'all(. == "success" or . == "skipped")' > /dev/null
+
+  # The one check the ruleset requires: it passes when every job above passed
+  # or was skipped, and fails on any other result: failed, cancelled, or
+  # abandoned (a job that never got a runner, as the Mac's often does).
+  # Requiring this instead of each job keeps renames and matrix changes from
+  # breaking the ruleset, and a skipped build from blocking a merge.
+  release:
+    needs: [changes, binaries, extension, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: every job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'all(. == "success" or . == "skipped")' > /dev/null

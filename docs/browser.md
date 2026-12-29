@@ -1913,12 +1913,14 @@ The extension job of `.github/workflows/release.yml` runs when a release
 is published, and by hand. It builds both trees and checks that the version in each is
 the release's tag, so a tag on a commit that wasn't bumped fails before
 anything is attached or signed. It packs the Chromium zip, checks that it
-is a zip whose manifest has the right version and its `key`, and attaches
-it to the release, all before it touches the Firefox package, so that
-whatever happens to the signing, the release has the zip. It then lints
-and builds the Firefox package with `web-ext`, signs it (`web-ext sign
---channel=unlisted`), checks that it is a zip whose manifest has the
-right version and id, and attaches it.
+is a zip whose manifest has the right version and its `key`, and hands it
+over as a workflow artifact, all before it touches the Firefox package. It
+then lints and builds the Firefox package with `web-ext`, signs it
+(`web-ext sign --channel=unlisted`), checks that it is a zip whose manifest
+has the right version and id, and hands that over too. The `publish` job
+of the workflow attaches the artifacts to the release, also when the
+extension job failed, so that whatever happens to the signing, the release
+has the zip.
 
 The signing step waits up to 45 minutes for AMO to sign the package
 (`--approval-timeout`), and the job's own limit is an hour. When the wait
@@ -1928,15 +1930,16 @@ says what to do by hand: once the version is approved, download the signed
 `kpa-extension-firefox-<version>.xpi` and upload it with
 `gh release upload <tag>` and that file. The signing credentials are
 repository secrets that reach the signing step's environment alone, and
-the job has no permission beyond writing the release's assets. Without the
+the job can only read the repository: the `publish` job, which builds
+nothing, is the one that can write the release's assets. Without the
 credentials, as in a fork, the signing is skipped and the release carries
 the Chromium zip alone: an unsigned Firefox package is never attached.
 
 Run by hand without a tag, the job builds and checks both packages
-and signs and uploads nothing. Run with the `tag` input, which names an
+and signs and attaches nothing. Run with the `tag` input, which names an
 existing release, it checks out that tag, builds and checks both packages
-(the version must be the tag's) and attaches the Chromium zip to that
-release, replacing one already there. It signs nothing, since AMO refuses
+(the version must be the tag's) and has `publish` attach the Chromium zip to
+that release, replacing one already there. It signs nothing, since AMO refuses
 a version it has already been sent: that release's Firefox package is
 attached by hand, as above. The release workflow is apart from
 release-please's, so that a run by hand doesn't run release-please.
