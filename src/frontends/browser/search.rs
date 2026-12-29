@@ -4,7 +4,7 @@
 //! says of each whether it matches the page, so that the popup can tell a
 //! suggestion for the page from a pick of the user's own.
 
-use super::icons::icon_of;
+use super::icons::{Note, Row, Shown, shown};
 use super::matching::{Closeness, Query, find};
 use super::proto::{Found, SearchRequest, Searched};
 use super::{Api, unprotected};
@@ -25,7 +25,7 @@ impl Api {
         let Some(query) = Query::parse(&request.query) else {
             return Searched::default();
         };
-        let mut hits: Vec<(Option<Closeness>, String, Found)> = Vec::new();
+        let mut hits: Vec<(Option<Closeness>, String, Found, Option<Note>)> = Vec::new();
         for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
             // A locked database, or one whose file changed, has nothing to
             // search.
@@ -34,6 +34,7 @@ impl Api {
             };
             hits.extend(open.entries().filter_map(|entry| {
                 let hit = find(&entry, &request.origin, &query)?;
+                let Shown { icon, note } = shown(&entry);
                 let found = Found {
                     db: config.name.clone(),
                     uuid: entry.uuid(),
@@ -42,19 +43,20 @@ impl Api {
                     has: hit.has,
                     host: hit.host.map(|host| host.to_string()),
                     matches_origin: hit.closeness.is_some(),
-                    icon: icon_of(&entry),
+                    icon,
                 };
                 Some((
                     hit.closeness,
                     super::logins::sort_key(found.title.as_deref()),
                     found,
+                    note,
                 ))
             }));
         }
         // Stable, so what ties keeps the databases' order. A match for the
         // page sorts before one that isn't (`None` is the lesser `Option`, so
         // the test comes first).
-        hits.sort_by(|(a_closeness, a_title, _), (b_closeness, b_title, _)| {
+        hits.sort_by(|(a_closeness, a_title, ..), (b_closeness, b_title, ..)| {
             a_closeness
                 .is_none()
                 .cmp(&b_closeness.is_none())
@@ -62,12 +64,16 @@ impl Api {
                 .then_with(|| a_title.cmp(b_title))
         });
         hits.truncate(MAX_RESULTS);
-        let mut results: Vec<Found> = hits.into_iter().map(|(_, _, found)| found).collect();
-        let icons = self.attach_images(
-            results
-                .iter_mut()
-                .map(|found| (found.db.as_str(), found.uuid, &mut found.icon)),
-        );
+        let (mut results, notes): (Vec<Found>, Vec<Option<Note>>) = hits
+            .into_iter()
+            .map(|(_, _, found, note)| (found, note))
+            .unzip();
+        let icons = self.attach_images(results.iter_mut().zip(notes).map(|(found, note)| Row {
+            db: found.db.as_str(),
+            uuid: found.uuid,
+            note,
+            icon: &mut found.icon,
+        }));
         Searched { results, icons }
     }
 }

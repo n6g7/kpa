@@ -131,6 +131,9 @@ pub struct Databases {
     /// Keeps the placeholder files of [`Databases::for_test`] alive.
     #[cfg(test)]
     scratch: Option<tempfile::TempDir>,
+    /// How many freshness checks have run, for tests that count them.
+    #[cfg(test)]
+    freshness_checks: std::sync::atomic::AtomicUsize,
 }
 
 struct Slot {
@@ -205,6 +208,8 @@ impl Databases {
             observers: Vec::new(),
             #[cfg(test)]
             scratch: None,
+            #[cfg(test)]
+            freshness_checks: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 

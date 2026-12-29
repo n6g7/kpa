@@ -1424,7 +1424,10 @@ An answer carries at most 256 KiB of base64 icon data, so that it stays
 under the 1 MiB the host passes (§ 7.2): `too_large` would drop the whole
 list. Images are added in the order the entries are answered, and one that
 doesn't fit is left out of the map, with the `icon` of the entries that name
-it: they are listed without one. It is never an error. Two databases that give
+it: they are listed without one. It is never an error. Each row's image is measured as the rows are read, the budget is spent on
+those measurements, and then each database is opened once more to read and
+encode the images that are in the answer, once each: a database's file is
+checked twice at most per answer, however many rows have an icon. Two databases that give
 one id different images keep the first. `fill`, `unlock` and
 `passkey_sign_in` list nothing and carry no icon. An older extension ignores
 these fields, and the protocol's `v` stays 3: a newer extension with an older

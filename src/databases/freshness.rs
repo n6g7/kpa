@@ -112,6 +112,9 @@ impl Databases {
     /// still before its use: a file can change after it (`docs/threat-model.md`
     /// T-12).
     pub(super) fn checked_slots(&self, index: usize) -> (MutexGuard<'_, Vec<Slot>>, Option<Ended>) {
+        #[cfg(test)]
+        self.freshness_checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.checked_slots_with(index, vault::is_unchanged, STAT_DEADLINE)
     }
 

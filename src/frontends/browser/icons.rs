@@ -30,11 +30,49 @@ pub enum WireIcon {
     Custom(Uuid),
 }
 
+/// What a listing reads of the icon of an entry, under the guard it reads the
+/// entry with.
+pub(super) struct Shown {
+    pub icon: Option<WireIcon>,
+    /// What the image of a custom icon is, to decide whether it fits before it
+    /// is read again and encoded ([`Api::attach_images`]).
+    pub note: Option<Note>,
+}
+
 /// The icon `entry` shows, by name.
-pub(super) fn icon_of(entry: &Entry<'_>) -> Option<WireIcon> {
-    match icons::of(entry)? {
-        Icon::Standard(number) => Some(WireIcon::Standard(number)),
-        Icon::Custom(custom) => Some(WireIcon::Custom(custom.id())),
+pub(super) fn shown(entry: &Entry<'_>) -> Shown {
+    match icons::of(entry) {
+        None => Shown {
+            icon: None,
+            note: None,
+        },
+        Some(Icon::Standard(number)) => Shown {
+            icon: Some(WireIcon::Standard(number)),
+            note: None,
+        },
+        Some(Icon::Custom(custom)) => Shown {
+            icon: Some(WireIcon::Custom(custom.id())),
+            note: Some(Note::of(&custom)),
+        },
+    }
+}
+
+/// An image's type and size: what it costs the budget, and what the image
+/// is expected to be when it is read again. A listing holds the database's
+/// guard, so it takes no more of the image than that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Note {
+    mime: &'static str,
+    /// The length of its base64.
+    cost: usize,
+}
+
+impl Note {
+    fn of(custom: &icons::CustomIcon<'_>) -> Self {
+        Self {
+            mime: custom.mime(),
+            cost: custom.bytes().len().div_ceil(3) * 4,
+        }
     }
 }
 
@@ -47,39 +85,14 @@ pub struct WireImage {
 }
 
 /// The custom icons an answer's entries name, once each, by id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Images {
     held: BTreeMap<Uuid, WireImage>,
-    budget: Budget<Uuid>,
-}
-
-impl Default for Images {
-    fn default() -> Self {
-        Self {
-            held: BTreeMap::new(),
-            budget: Budget::new(BUDGET),
-        }
-    }
 }
 
 impl Images {
     pub fn is_empty(&self) -> bool {
         self.held.is_empty()
-    }
-
-    /// Adds `image` under `id` if it fits the budget, or if the map already
-    /// holds that very image, which costs nothing more. Whether it is in the
-    /// map afterwards.
-    fn add(&mut self, id: Uuid, image: WireImage) -> bool {
-        if let Some(held) = self.held.get(&id) {
-            // Two databases could give different images one id.
-            return *held == image;
-        }
-        if !self.budget.admit(id, image.data.len()) {
-            return false;
-        }
-        self.held.insert(id, image);
-        true
     }
 }
 
@@ -89,42 +102,91 @@ impl Serialize for Images {
     }
 }
 
+/// One row of an answer, as [`Api::attach_images`] takes it.
+pub(super) struct Row<'r> {
+    pub db: &'r str,
+    pub uuid: Uuid,
+    pub note: Option<Note>,
+    pub icon: &'r mut Option<WireIcon>,
+}
+
 impl Api {
     /// Adds the images the icons name to a map, in the order the rows come,
     /// and clears each icon whose image is not in it: one that doesn't fit the
-    /// budget, or whose entry the database no longer holds. Each row is
-    /// (database, entry, icon).
-    pub(super) fn attach_images<'r>(
-        &self,
-        rows: impl IntoIterator<Item = (&'r str, Uuid, &'r mut Option<WireIcon>)>,
-    ) -> Images {
-        let mut images = Images::default();
-        for (db, uuid, icon) in rows {
-            let Some(WireIcon::Custom(id)) = *icon else {
+    /// budget, or whose entry the database no longer holds.
+    ///
+    /// The budget is spent on the rows' notes, which were read with the rows.
+    /// Then each database is opened once, whatever the number of its rows, and
+    /// only an image that is to be in the answer is read and encoded, once.
+    pub(super) fn attach_images<'r>(&self, rows: impl IntoIterator<Item = Row<'r>>) -> Images {
+        let mut rows: Vec<Row<'r>> = rows.into_iter().collect();
+        let mut budget = Budget::new(BUDGET);
+        // The note and the first entry of each image the answer is to hold.
+        let mut admitted: BTreeMap<Uuid, (Note, &str, Uuid)> = BTreeMap::new();
+        for row in &mut rows {
+            let Some(WireIcon::Custom(id)) = *row.icon else {
                 continue;
             };
-            let fits = self
-                .image(db, uuid)
-                .is_some_and(|image| images.add(id, image));
+            let fits = match (row.note, admitted.get(&id)) {
+                (None, _) => false,
+                // Two databases could give different images one id.
+                (Some(note), Some((held, _, _))) => note == *held,
+                (Some(note), None) => {
+                    let fits = budget.admit(id, note.cost);
+                    if fits {
+                        admitted.insert(id, (note, row.db, row.uuid));
+                    }
+                    fits
+                }
+            };
             if !fits {
-                *icon = None;
+                *row.icon = None;
+            }
+        }
+
+        // What is admitted, by the database that holds it.
+        let mut by_db: BTreeMap<&str, Vec<(Uuid, Note, Uuid)>> = BTreeMap::new();
+        for (&id, &(note, db, uuid)) in &admitted {
+            by_db.entry(db).or_default().push((id, note, uuid));
+        }
+        let mut images = Images::default();
+        for (db, wanted) in by_db {
+            let Ok(open) = self.databases.open(db) else {
+                continue;
+            };
+            for (id, note, uuid) in wanted {
+                if let Some(image) = open
+                    .entry(uuid)
+                    .and_then(|entry| image_of(&entry, id, note))
+                {
+                    images.held.insert(id, image);
+                }
+            }
+        }
+        for row in &mut rows {
+            if let Some(WireIcon::Custom(id)) = *row.icon
+                && !images.held.contains_key(&id)
+            {
+                *row.icon = None;
             }
         }
         images
     }
+}
 
-    /// The image of the custom icon the entry shows.
-    fn image(&self, db: &str, uuid: Uuid) -> Option<WireImage> {
-        let open = self.databases.open(db).ok()?;
-        let entry = open.entry(uuid)?;
-        let Some(Icon::Custom(custom)) = icons::of(&entry) else {
-            return None;
-        };
-        Some(WireImage {
-            mime: custom.mime().to_string(),
-            data: BASE64.encode(custom.bytes()),
-        })
+/// The image of the custom icon `entry` shows, if it is the image `id` and
+/// `note` name.
+fn image_of(entry: &Entry<'_>, id: Uuid, note: Note) -> Option<WireImage> {
+    let Some(Icon::Custom(custom)) = icons::of(entry) else {
+        return None;
+    };
+    if custom.id() != id || Note::of(&custom) != note {
+        return None;
     }
+    Some(WireImage {
+        mime: custom.mime().to_string(),
+        data: BASE64.encode(custom.bytes()),
+    })
 }
 
 #[cfg(test)]
