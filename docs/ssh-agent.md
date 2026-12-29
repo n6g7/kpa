@@ -370,7 +370,10 @@ scans it:
 The private key is read again at its first signature and cached in the
 database's `SshState` until lock. An attachment comes out of the database only
 as a derive-only value, read where it lies: `ssh` parses a key from its bytes
-and signs with it, and nothing else reads one (`threat-model.md` G-3). The title
+and signs with it, and nothing else reads one (`threat-model.md` G-3). The
+decode at the scan and the first signature, and every signature, run inside
+`stack_wipe::clearing`, which overwrites the stack they used before they
+return (T-22). The title
 a key goes by is the entry's `Title` field, and `ssh` leaves it out when the
 user marked it protected in their KeePass client.
 

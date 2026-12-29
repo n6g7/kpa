@@ -1168,7 +1168,7 @@ entries, which stay as they were until the allocator reuses them; what a
 request carries, which is request content and not a copy kpa made, even where
 it equals a vault value (a passkey request's allow list holds the credential
 ids the site sent), and whose buffers kpa does not wipe; copies inside
-`keepass` and `ssh-key`, and what they leave on a thread's stack (NG-4).
+`keepass` and `ssh-key`, and what `keepass` leaves on a thread's stack (NG-4).
 
 **T-10 · Spoofed D-Bus input** (S, D) — ACT-1, ACT-6 · TB-6 · A-2, A-3 → G-5, G-12  
 Response: logind's signals are accepted only from the unique name that owns
@@ -1550,7 +1550,9 @@ scope: a private key, a passkey's included, that outlives its database's
 lock; a key recoverable from
 signatures, failures or the time either takes. Residual: decoding a key
 and signing with it leave bytes of it on the stack of the thread that did
-so, which no lock wipes, and an RSA key's signature leaves the primes in
+so, which kpa clears after each to a fixed depth (`stack_wipe`: 64 KiB, a
+chosen bound, below the caller's frame), so that nothing later run on the
+thread moves them into a block it frees; and an RSA key's signature leaves the primes in
 `rsa`'s temporaries (NG-4).
 
 **T-23 · Prompts on demand** (S, D) — ACT-6, ACT-10, ACT-11, ACT-12, ACT-13 · TB-5, TB-8, TB-9, TB-10 · A-1, A-6 → G-12, G-13, G-17  
@@ -1979,8 +1981,10 @@ scope, or at most hardening.
   while they decode a passkey's or sign with it (`rsa` leaves copies of the
   primes it precomputes with, for an SSH key's signatures too), and
   what the `url` crate allocates while it parses an entry's URL for the
-  browser socket, and what `ssh-key` leaves on a thread's stack while it
-  decodes a key or signs with it: kpa does not wipe stacks. This covers
+  browser socket. A block that the standard library allocates for kpa is
+  kpa's (G-6), whatever stack bytes its padding carried: what `keepass` leaves
+  on a thread's stack is not wiped, and what the key crates leave on a thread's stack while they decode a key or sign with it is
+  cleared by kpa after each (T-22). This covers
   memory hygiene only: parser bugs are in scope (G-9, G-11, ASM-5). A
   finding that kpa could avoid such a copy (a different API, not cloning) is
   hardening.

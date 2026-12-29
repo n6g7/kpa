@@ -50,6 +50,11 @@ pub(crate) fn test_key(seed: u64) -> PrivateKey {
     PrivateKey::random(&mut TestRng(seed), Algorithm::Ed25519).expect("key generation")
 }
 
+/// A key of `algorithm`, the same for the same `seed`.
+pub(crate) fn test_key_of(seed: u64, algorithm: Algorithm) -> PrivateKey {
+    PrivateKey::random(&mut TestRng(seed), algorithm).expect("key generation")
+}
+
 /// An entry titled `title` holding `key` as an OpenSSH attachment, the way a
 /// KeePass client stores one.
 pub(crate) fn key_entry(title: &str, key: &PrivateKey) -> TestEntry {

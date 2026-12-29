@@ -59,6 +59,7 @@ use super::key::{self, Algorithm, PrivateKey};
 use super::reason::SkipReason;
 use crate::databases::{Entry, Open, Secret, Value, fields};
 use crate::host_name;
+use crate::stack_wipe;
 
 /// The longest credential id WebAuthn allows, in bytes.
 pub(super) const MAX_CREDENTIAL_ID_LEN: usize = 1023;
@@ -116,6 +117,12 @@ impl fmt::Debug for Skipped {
 /// every entry but those in the recycle bin, and no history. An entry that
 /// holds none is not reported at all.
 pub fn scan(open: &Open) -> Scan {
+    // Reading a key leaves it on this thread's stack: cleared before this
+    // returns (`stack_wipe`).
+    stack_wipe::clearing(|| scan_entries(open))
+}
+
+fn scan_entries(open: &Open) -> Scan {
     let mut scan = Scan::default();
     for entry in entries_to_read(open) {
         let (attributes, private_key) = fields_of(&entry);
@@ -151,15 +158,21 @@ pub fn scan(open: &Open) -> Scan {
 /// and parsed, to know it signs, and dropped before this returns, so no other
 /// passkey's key is read for the request.
 pub fn answering(open: &Open<'_>, site: &str, allow: &[Vec<u8>]) -> Vec<Passkey> {
-    entries_to_read(open)
-        .filter_map(|entry| {
-            let (attributes, private_key) = fields_of(&entry);
-            let Some(Ok(passkey)) = read(entry.uuid(), &attributes, private_key.is_some()) else {
-                return None;
-            };
-            (answers(&passkey, site, allow) && read_key(&private_key?).is_ok()).then_some(passkey)
-        })
-        .collect()
+    // Reading a key leaves it on this thread's stack: cleared before this
+    // returns (`stack_wipe`).
+    stack_wipe::clearing(|| {
+        entries_to_read(open)
+            .filter_map(|entry| {
+                let (attributes, private_key) = fields_of(&entry);
+                let Some(Ok(passkey)) = read(entry.uuid(), &attributes, private_key.is_some())
+                else {
+                    return None;
+                };
+                (answers(&passkey, site, allow) && read_key(&private_key?).is_ok())
+                    .then_some(passkey)
+            })
+            .collect()
+    })
 }
 
 /// Whether `passkey` is one a request for `site`, with `allow` as the
