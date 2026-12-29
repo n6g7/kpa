@@ -2,7 +2,7 @@
 //! database that serves logins, in the order they are shown (`docs/browser.md`
 //! § 4.5, § 5.1), and the locked databases the user could unlock to see more.
 
-use super::icons::icon_of;
+use super::icons::{Note, Row, Shown, shown};
 use super::matching::{Closeness, offered};
 use super::origin::Origin;
 use super::proto::{Login, Logins};
@@ -18,22 +18,28 @@ impl Api {
     /// that matches through a parent domain, the closer parent first; then by
     /// title; then by the databases' order in the config.
     pub(super) fn logins(&self, origin: &Origin) -> Logins {
-        let mut listed: Vec<(Closeness, String, Login)> = Vec::new();
+        let mut listed: Vec<(Closeness, String, Login, Option<Note>)> = Vec::new();
         let mut locked = Vec::new();
         for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
             match self.databases.open(&config.name) {
                 Ok(open) => listed.extend(open.entries().filter_map(|entry| {
                     let offered = offered(&entry, origin)?;
                     let title = unprotected(&entry, fields::TITLE).map(str::to_owned);
+                    let Shown { icon, note } = shown(&entry);
                     let login = Login {
                         db: config.name.clone(),
                         uuid: entry.uuid(),
                         username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
                         has: offered.has,
                         title,
-                        icon: icon_of(&entry),
+                        icon,
                     };
-                    Some((offered.closeness, sort_key(login.title.as_deref()), login))
+                    Some((
+                        offered.closeness,
+                        sort_key(login.title.as_deref()),
+                        login,
+                        note,
+                    ))
                 })),
                 Err(OpenError::Locked | OpenError::Stale) => locked.push(config.name.clone()),
                 // The config names it, so the core knows it.
@@ -42,17 +48,21 @@ impl Api {
         }
         // Stable, so what ties keeps the databases' order, and then the order
         // of an entry in its database.
-        listed.sort_by(|(a_closeness, a_title, _), (b_closeness, b_title, _)| {
+        listed.sort_by(|(a_closeness, a_title, ..), (b_closeness, b_title, ..)| {
             a_closeness
                 .cmp(b_closeness)
                 .then_with(|| a_title.cmp(b_title))
         });
-        let mut logins: Vec<Login> = listed.into_iter().map(|(_, _, login)| login).collect();
-        let icons = self.attach_images(
-            logins
-                .iter_mut()
-                .map(|login| (login.db.as_str(), login.uuid, &mut login.icon)),
-        );
+        let (mut logins, notes): (Vec<Login>, Vec<Option<Note>>) = listed
+            .into_iter()
+            .map(|(_, _, login, note)| (login, note))
+            .unzip();
+        let icons = self.attach_images(logins.iter_mut().zip(notes).map(|(login, note)| Row {
+            db: login.db.as_str(),
+            uuid: login.uuid,
+            note,
+            icon: &mut login.icon,
+        }));
         Logins {
             logins,
             locked,

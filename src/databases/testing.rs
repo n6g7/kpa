@@ -250,6 +250,12 @@ impl Databases {
             .expect("saves");
     }
 
+    /// How many freshness checks `open` and the rest have run so far.
+    pub(crate) fn freshness_checks_for_test(&self) -> usize {
+        self.freshness_checks
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Rewrites the placeholder file, so the freshness guard sees a change.
     pub(crate) fn change_file_for_test(&self, name: &str) {
         let index = self.index(name).expect("a configured database");

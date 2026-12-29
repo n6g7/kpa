@@ -15,6 +15,8 @@ pub mod proto;
 
 mod fill;
 mod icons;
+#[cfg(test)]
+mod icons_cost_tests;
 mod input_wait;
 mod logins;
 mod matching;
