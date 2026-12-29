@@ -26,7 +26,7 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 
-use super::backend::PostError;
+use super::backend::{Decide, PostError, Verdict};
 
 /// How long a post waits for the user to answer the permission question, or
 /// for the center to take a notification.
@@ -158,7 +158,7 @@ impl Native {
 }
 
 impl super::Backend for Native {
-    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError> {
+    fn post(&mut self, headline: &str, decide: Decide<'_>) -> Result<(), PostError> {
         if !bundled() {
             return Err(PostError(
                 "kpa is not running from an app bundle, which macOS needs to show notifications"
@@ -169,9 +169,14 @@ impl super::Backend for Native {
         self.delegate(&center);
         self.authorise(&center)?;
 
+        // After the permission question, which can wait for the user: the
+        // detail is whatever may be shown now.
+        let Verdict::Post { detail } = decide() else {
+            return Ok(());
+        };
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(headline));
-        content.setBody(&NSString::from_str(detail));
+        content.setBody(&NSString::from_str(&detail));
         let identifier = NSString::from_str(&self.identifier(self.next));
         self.next += 1;
         let request: Retained<UNNotificationRequest> =
@@ -220,7 +225,11 @@ mod tests {
     #[test]
     fn an_unbundled_process_posts_nothing_and_says_why() {
         let mut native = Native::new();
-        let err = native.post("kpa: secret copied", "").unwrap_err();
+        let err = native
+            .post("kpa: secret copied", &mut || Verdict::Post {
+                detail: String::new(),
+            })
+            .unwrap_err();
         assert!(err.0.contains("app bundle"), "{err}");
         native.withdraw_all();
     }

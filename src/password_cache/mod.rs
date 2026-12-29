@@ -142,9 +142,19 @@ pub struct PasswordCache {
     /// How long the sheet may stay up from the moment its turn comes.
     timeout: Duration,
     slots: Mutex<HashMap<String, Slot>>,
+    /// Called each time a fingerprint on the sheet opens a recall.
+    on_fingerprint: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl PasswordCache {
+    /// Calls `matched` each time a fingerprint on the sheet opens a recall,
+    /// unless a lock has ended the unlock meanwhile: someone is at the
+    /// screen. A failed, cancelled or expired sheet doesn't call it.
+    /// Set once: a second call changes nothing.
+    pub fn on_fingerprint(&self, matched: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_fingerprint.set(Box::new(matched));
+    }
+
     /// The quick unlock of the databases that have a TTL (`ttls`: a database's
     /// name and its TTL), whose sheet takes its turn in `queue` and stays up
     /// for `timeout` at most. With no TTL, or on an OS with no quick unlock,
@@ -182,6 +192,7 @@ impl PasswordCache {
             queue,
             timeout,
             slots: Mutex::new(slots),
+            on_fingerprint: std::sync::OnceLock::new(),
         }
     }
 
@@ -271,7 +282,15 @@ impl PasswordCache {
         let keep = ruling.keep && opened.usable;
         self.check_in(db, generation, record, keep.then_some(sealed));
         match (ruling.then, opened.password) {
-            (Then::Unlock, Some(password)) => Recalled::Password(password),
+            (Then::Unlock, Some(password)) => {
+                // A match that a lock overtook says nothing of who is there.
+                if let (Some(matched), false) =
+                    (self.on_fingerprint.get(), unlock_token.is_cancelled())
+                {
+                    matched();
+                }
+                Recalled::Password(password)
+            }
             (Then::Interrupted, _) => Recalled::Interrupted,
             (Then::TimedOut, _) => Recalled::TimedOut,
             (Then::Prompt | Then::Unlock, _) => Recalled::AskPassword,

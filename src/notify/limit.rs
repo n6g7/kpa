@@ -1,12 +1,13 @@
 //! The flood cap: at most [`MAX_PER_MINUTE`] posts in any minute, and one
-//! warning a minute for the uses past it. Pure: the time is passed in.
+//! warning a minute for the uses past it. A notice that has waited a whole
+//! minute is stale, and not posted either. Pure: the time is passed in.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Posts allowed in any [`WINDOW`].
 pub(super) const MAX_PER_MINUTE: usize = 6;
-const WINDOW: Duration = Duration::from_secs(60);
+pub(super) const WINDOW: Duration = Duration::from_secs(60);
 
 /// What the cap says of one use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,23 +20,56 @@ pub(super) enum Admit {
     },
 }
 
-#[derive(Default)]
 pub(super) struct Limiter {
+    /// The minute, shorter in a test.
+    window: Duration,
     /// When each of the last posts was admitted, oldest first.
     admitted: VecDeque<Instant>,
     last_warned: Option<Instant>,
 }
 
+impl Default for Limiter {
+    fn default() -> Limiter {
+        Limiter::with_window(WINDOW)
+    }
+}
+
 impl Limiter {
-    /// Whether a use at `now` may post.
-    pub(super) fn admit(&mut self, now: Instant) -> Admit {
+    /// A cap of [`MAX_PER_MINUTE`] in any `window`, which is a minute outside
+    /// a test.
+    pub(super) fn with_window(window: Duration) -> Limiter {
+        Limiter {
+            window,
+            admitted: VecDeque::new(),
+            last_warned: None,
+        }
+    }
+
+    /// Whether a notice taken at `noticed` is too old at `now` to be shown as
+    /// news: a window has passed since the use.
+    pub(super) fn is_stale(&self, noticed: Instant, now: Instant) -> bool {
+        now.saturating_duration_since(noticed) >= self.window
+    }
+
+    /// Whether a use at `now` would be admitted, counting nothing.
+    pub(super) fn would_admit(&mut self, now: Instant) -> bool {
+        self.expire(now);
+        self.admitted.len() < MAX_PER_MINUTE
+    }
+
+    fn expire(&mut self, now: Instant) {
         while let Some(&oldest) = self.admitted.front() {
-            if now.saturating_duration_since(oldest) >= WINDOW {
+            if now.saturating_duration_since(oldest) >= self.window {
                 self.admitted.pop_front();
             } else {
                 break;
             }
         }
+    }
+
+    /// Whether a use at `now` may post: it is counted if it may.
+    pub(super) fn admit(&mut self, now: Instant) -> Admit {
+        self.expire(now);
         if self.admitted.len() < MAX_PER_MINUTE {
             self.admitted.push_back(now);
             return Admit::Post;
@@ -44,11 +78,11 @@ impl Limiter {
     }
 
     /// A use dropped for another reason than the cap (the worker's queue is
-    /// full), on the same warning clock.
+    /// full, or the notice is stale), on the same warning clock.
     pub(super) fn dropped(&mut self, now: Instant) -> Admit {
         let warn = self
             .last_warned
-            .is_none_or(|at| now.saturating_duration_since(at) >= WINDOW);
+            .is_none_or(|at| now.saturating_duration_since(at) >= self.window);
         if warn {
             self.last_warned = Some(now);
         }
@@ -98,6 +132,14 @@ mod tests {
             assert_eq!(limiter.admit(at(start, 61)), Admit::Post);
         }
         assert_eq!(limiter.admit(at(start, 62)), Admit::Drop { warn: true });
+    }
+
+    #[test]
+    fn a_notice_is_stale_once_a_window_has_passed() {
+        let start = Instant::now();
+        let limiter = Limiter::default();
+        assert!(!limiter.is_stale(start, at(start, 59)));
+        assert!(limiter.is_stale(start, at(start, 60)));
     }
 
     #[test]

@@ -64,9 +64,10 @@ pub enum Event {
 
 /// Returns the observer that reports what is unlocked, to register after the
 /// observers that hold secrets, and the loop that reacts to everything. The
-/// loop takes down `notifier`'s notifications each time it locks every
-/// database, and watches nothing of the OS until `AutoLock::watching` (the OS file's) says where; the
-/// idle timer runs without it.
+/// loop tells `notifier` the user may be away each time it locks every
+/// database, and tells it when a screen that was locked unlocks. It watches
+/// nothing of the OS until `AutoLock::watching` (the OS file's) says where;
+/// the idle timer runs without it.
 pub fn start(display: DisplayWriter, notifier: Arc<Notifier>) -> (SleepHold, AutoLock) {
     let (events, incoming) = mpsc::channel();
     (
@@ -108,8 +109,8 @@ pub struct AutoLock {
     /// hold the delay of a sleep and to let one go ahead.
     hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
     sleep: SleepState,
-    /// Takes down what kpa has notified, wherever the loop locks every
-    /// database.
+    /// Told that the user may be away wherever the loop locks every database,
+    /// and that they are back when a locked screen unlocks.
     notifier: Arc<Notifier>,
 }
 
@@ -210,14 +211,30 @@ fn lock_cause(event: &Event) -> Option<LockCause> {
     }
 }
 
+/// Whether the display session going from `before` to `after` shows the user
+/// back at the screen: a locked screen that is now unlocked and in front. A
+/// session that is unlocked when the watch (re)starts, or that comes back
+/// from a lost watch, shows nothing: the user may be away, and a locker that
+/// never marks the session would look the same. Pure.
+fn shows_user_back(before: &DisplaySession, after: &DisplaySession) -> bool {
+    before.is_locked() && matches!(after, DisplaySession::Unlocked { active: true, .. })
+}
+
 /// What one trigger means. A locked display session is written before
 /// anything is locked; a lock request alone doesn't mark it; a lost watch
 /// forgets it, since its state is unknown until the watch is back. Every lock
 /// is for the cause [`lock_cause`] gives, so that a user switch discards a
-/// quick unlock's password at once, as a screen lock doesn't.
+/// quick unlock's password at once, as a screen lock doesn't. What `notifier`
+/// shows is decided from the same events: whatever locks, the user may be
+/// away, and a screen that unlocks after being locked shows them back.
 fn react(databases: &Databases, display: &DisplayWriter, notifier: &Notifier, event: Event) {
     match &event {
-        Event::DisplayChanged(session) => display.set(session.clone()),
+        Event::DisplayChanged(session) => {
+            let before = display.replace(session.clone());
+            if shows_user_back(&before, session) {
+                notifier.user_back();
+            }
+        }
         Event::WatchLost => display.set(DisplaySession::None),
         Event::LockRequested | Event::Sleeping | Event::Resumed | Event::Unlocked(_) => {}
     }
@@ -236,12 +253,18 @@ fn react(databases: &Databases, display: &DisplayWriter, notifier: &Notifier, ev
     }
 }
 
-/// Locks every database, and takes down what kpa has notified: a lock of the
-/// screen, a suspend and a lost watch all end here, so none leaves a
-/// notification on a screen nobody may read.
+/// Locks every database, and has the notifier treat the user as away: it
+/// stops showing details and takes down what kpa has notified. A lock of the
+/// screen, a lock logind is only asked for, a suspend, a user switch and a
+/// lost watch all end here, so none leaves a notification, or lets a later
+/// one show a detail, on a screen nobody may read. The notifier hears of it
+/// before the databases lock, so a use that holds one up posts no detail.
 fn lock_everything(databases: &Databases, notifier: &Notifier, cause: LockCause) {
-    notifier.withdraw_shown();
+    notifier.user_away();
     databases.lock_all(cause);
+    // An answer that was already on its way when the first call came is
+    // refused now that the unlocks are cancelled, or overwritten here.
+    notifier.user_away();
 }
 
 /// Checks the idle timer on a fixed tick for as long as the daemon runs.
@@ -339,6 +362,177 @@ mod tests {
             notifier.settle();
 
             assert_eq!(shown.lock().unwrap()[0].withdrawn, withdrawn, "{event:?}");
+        }
+    }
+
+    /// A notifier whose post waits at a latch, a display session `display`
+    /// says is unlocked, and what it showed.
+    fn held_notifier() -> (
+        Notifier,
+        crate::notify::ShownHandle,
+        crate::notify::Latch,
+        DisplayWriter,
+    ) {
+        use crate::notify::{Latch, Recorder, Settings};
+        let (writer, display) = channel();
+        writer.set(session(false));
+        let latch = Latch::default();
+        let (recorder, shown) = Recorder::new();
+        let notifier = Notifier::new(
+            Settings::default(),
+            Box::new(recorder.held(&latch)),
+            display,
+        );
+        (notifier, shown, latch, writer)
+    }
+
+    fn secret_copied() -> crate::notify::Notice {
+        use crate::notify::{Approval, Kind, Notice};
+        Notice {
+            kind: Kind::Copy,
+            headline: "kpa: secret copied".to_string(),
+            detail: "password of \"Bank\"".to_string(),
+            approval: Approval::NotAsked,
+        }
+    }
+
+    fn details(shown: &crate::notify::ShownHandle) -> Vec<String> {
+        shown
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|one| one.detail.clone())
+            .collect()
+    }
+
+    /// Whatever makes kpa lock because the user may be away leaves a post
+    /// that is waiting on the server with no detail, whether or not the
+    /// display session is marked locked, and takes it down once posted.
+    #[test]
+    fn every_lock_of_everything_leaves_a_waiting_post_with_no_detail() {
+        for event in [
+            Event::LockRequested,
+            Event::Sleeping,
+            Event::WatchLost,
+            Event::DisplayChanged(session(true)),
+            Event::DisplayChanged(DisplaySession::new("31", true, false)),
+        ] {
+            let databases = databases(HOUR);
+            let (notifier, shown, latch, writer) = held_notifier();
+            notifier.notice(secret_copied());
+            latch.until_a_post_waits();
+            react(&databases, &writer, &notifier, event.clone());
+            latch.open();
+            notifier.settle();
+            assert_eq!(details(&shown), [""], "{event:?}");
+            assert!(shown.lock().unwrap()[0].withdrawn, "{event:?}");
+        }
+    }
+
+    /// What is used behind a lock that logind was only asked for, or a
+    /// suspend, shows no detail, though the display session says unlocked;
+    /// and what brings the details back is a locked screen that unlocks, and
+    /// nothing else of what `auto_lock` hears.
+    #[test]
+    fn details_return_when_a_locked_screen_unlocks_and_not_for_the_other_events() {
+        for away in [Event::LockRequested, Event::Sleeping, Event::WatchLost] {
+            let databases = databases(HOUR);
+            let (notifier, shown, latch, writer) = held_notifier();
+            latch.open();
+            react(&databases, &writer, &notifier, away.clone());
+            let use_it = |event: Option<Event>| {
+                if let Some(event) = event {
+                    react(&databases, &writer, &notifier, event);
+                }
+                notifier.notice(secret_copied());
+                notifier.settle();
+            };
+            // The session is unmarked (or unknown after a lost watch), so the
+            // events that follow say nothing of the user.
+            use_it(None);
+            use_it(Some(Event::Resumed));
+            use_it(Some(Event::DisplayChanged(session(false))));
+            use_it(Some(Event::Unlocked(true)));
+            assert_eq!(details(&shown), ["", "", "", ""], "{away:?}");
+            // The screen is marked locked, then unlocked: the user is back.
+            use_it(Some(Event::DisplayChanged(session(true))));
+            use_it(Some(Event::DisplayChanged(session(false))));
+            assert_eq!(
+                details(&shown)[4..],
+                ["", "password of \"Bank\""],
+                "{away:?}"
+            );
+        }
+    }
+
+    /// The details a notifier shows after `events` were reacted to, each
+    /// followed by a use.
+    fn details_after(events: &[Event]) -> Vec<String> {
+        let databases = databases(HOUR);
+        let (notifier, shown, latch, writer) = held_notifier();
+        latch.open();
+        for event in events {
+            react(&databases, &writer, &notifier, event.clone());
+            notifier.notice(secret_copied());
+            notifier.settle();
+        }
+        details(&shown)
+    }
+
+    /// A Mac that sleeps and wakes with its screen never locking: nothing
+    /// shows the user back, and the details stay off.
+    #[test]
+    fn a_sleep_and_wake_that_locks_nothing_leaves_the_details_off() {
+        let seen = details_after(&[
+            Event::Sleeping,
+            Event::Resumed,
+            Event::DisplayChanged(session(false)),
+        ]);
+        assert_eq!(seen, ["", "", ""]);
+    }
+
+    /// Sleep, then the lock notification, then the unlock: back.
+    #[test]
+    fn a_sleep_then_a_lock_then_an_unlock_brings_the_details_back() {
+        let seen = details_after(&[
+            Event::Sleeping,
+            Event::DisplayChanged(session(true)),
+            Event::Resumed,
+            Event::DisplayChanged(session(false)),
+        ]);
+        assert_eq!(seen, ["", "", "", "password of \"Bank\""]);
+    }
+
+    /// The lock seen only after the wake: still back once it unlocks.
+    #[test]
+    fn a_lock_seen_only_after_the_wake_brings_the_details_back_when_it_unlocks() {
+        let seen = details_after(&[
+            Event::Sleeping,
+            Event::Resumed,
+            Event::DisplayChanged(session(true)),
+            Event::DisplayChanged(session(false)),
+        ]);
+        assert_eq!(seen, ["", "", "", "password of \"Bank\""]);
+    }
+
+    #[test]
+    fn only_a_locked_screen_that_unlocks_in_front_shows_the_user_back() {
+        let inactive = DisplaySession::new("31", false, false);
+        for (before, after, back) in [
+            (session(true), session(false), true),
+            (DisplaySession::new("31", true, false), session(false), true),
+            (session(true), inactive.clone(), false),
+            (session(false), session(false), false),
+            (DisplaySession::None, session(false), false),
+            (session(true), session(true), false),
+            (session(false), session(true), false),
+            (session(true), DisplaySession::None, false),
+        ] {
+            assert_eq!(
+                shows_user_back(&before, &after),
+                back,
+                "{before:?} {after:?}"
+            );
         }
     }
 

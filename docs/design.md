@@ -660,32 +660,60 @@ nothing of keys, passkeys or entries.
   prompts' are, and `notify` escapes the text once more, to one line, with a
   cap. On Linux, if the server advertises `body-markup` (asked at each post), `&`, `<` and `>` are escaped too; a server that doesn't gets plain
   text, so "AT&T" reads as written.
-- **The locked screen.** While the display session is locked at the moment
-  of use, or kpa can't tell that it isn't, only the headline is posted. When the screen locks (the lock
-  `auto_lock` reacts to, which also locks every database), kpa takes down the
-  notifications it posted that are still shown.
+- **When the detail is shown.** Whether a notification carries its facts is
+  decided by one gate (`notify/gate.rs`), asked at the last moment before
+  the backend hands the notification to the OS, after any wait on the
+  notification server or on the Mac's permission question, and not when the
+  use is noticed. The detail is shown only while the display session is known
+  to be unlocked and the user is not known to have gone away; otherwise the
+  notification is its headline alone. A lock that comes while the post waits
+  leaves the detail out.
+- **Away, and back.** Whatever makes `auto_lock` lock every database because
+  the user may be away (a screen lock, logind's `Lock` with no `LockedHint`, a
+  suspend, a switch of user, a lost watch) tells the notifier, before it
+  locks, that the user is away. That stops the details whatever the display
+  session says, and takes down every notification shown. Only three things
+  bring them back: a locked screen that is reported unlocked and in front (the
+  display session going from locked to unlocked), a password typed into the
+  unlock prompt on screen, and a fingerprint that opens the quick unlock's
+  sheet. The last two count only if no lock ended the unlock first. A resume,
+  a watch that is back, an unlock on a terminal and any other event don't:
+  behind a locker that never marks the session locked (ASM-7), or on a Mac
+  that sleeps and wakes with its screen never locking, the first unlock on
+  screen after the lock is what shows the user back. The prompts don't read
+  this state; they follow the display session alone (`authz`), so a user whose
+  locker never marks the session can still unlock kpa on screen. A password
+  answered in the instant after a lock can clear the away state the lock just
+  set; the databases are locked by then, so a use needs a new unlock first.
 - **One per use, with a cap.** Every use is posted on its own, up to about six
-  a minute. Past that a use isn't posted, and one warning a minute goes to the
-  log. A worker thread owns the OS side, so a notification server that hangs,
-  or a Mac asking for its permission, delays no request.
+  a minute. The cap is applied as the post is handed to the OS, so it holds
+  for what reaches the screen even after a server that was slow answers
+  again; a notice that has waited a minute for that is dropped, so an old use
+  isn't shown as new. Past the cap a use isn't posted, and one warning a
+  minute goes to the log. A worker thread owns the OS side, so a notification
+  server that hangs, or a Mac asking for its permission, delays no request;
+  sixteen posts at most wait for it.
 - **Nowhere to post.** With no notification server on the bus, no session bus,
   no app bundle on a Mac, or the permission refused, kpa keeps serving, warns
   once in the log, and says no more of it.
-- **Linux.** A `Notify` call to `org.freedesktop.Notifications` on the
-  session bus: app name `kpa`, no actions, the `transient` hint, a ten
-  second timeout, and the `desktop-entry` hint `fr.gnab.kpa`, which is
+- **Linux.** A `Notify` call to `org.freedesktop.Notifications` on the session
+  bus: app name `kpa`, no actions, the `transient` hint, a ten second timeout,
+  and the `desktop-entry` hint `fr.gnab.kpa`, which is
   `assets/fr.gnab.kpa.desktop` (`NoDisplay=true`). The Nix package installs
   that file and kpa's padlock icon (`assets/icon/colour/locked.svg`, as the
   icon `fr.gnab.kpa`), and the home-manager module links both into the user's
-  data directory, so GNOME and KDE list kpa among the apps whose
-  notifications can be set. The backend keeps the ids of the last 64 posted: one
-  pushed out of those is closed at once, and a withdrawal is a
-  `CloseNotification` for each one kept.
+  data directory, so GNOME and KDE list kpa among the apps whose notifications
+  can be set. `Notify` goes out with the flag that has the bus start no server
+  for it: a server is started, if at all, by the `GetCapabilities` call before
+  it, so no start can wait between the decision about the detail and the call.
+  The backend keeps the ids of the last 64 posted: one pushed out of those is
+  closed at once, and a withdrawal is a `CloseNotification` for each one kept.
 - **macOS.** `UNUserNotificationCenter`, posting as kpa itself. It works only
   for a process in an app bundle with a bundle identifier, and raises for a
   bare binary, so kpa checks the main bundle's identifier first and without
   one posts nothing. The permission (alerts) is asked for at the first post,
-  not at start, and belongs to the bundle identifier. A withdrawal is
+  not at start, and belongs to the bundle identifier; the detail is decided
+  after that question is answered. A withdrawal is
   `removeAllDeliveredNotifications`: the center keeps a notification until
   dismissed, so it takes every one of kpa's, an earlier run's too, and kpa
   keeps no list of them.

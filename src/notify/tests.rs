@@ -130,7 +130,7 @@ fn withdrawing_takes_down_what_was_shown() {
     let (notifier, shown, _) = notifier(Settings::default());
     notifier.notice(notice(Kind::Ssh));
     notifier.notice(notice(Kind::Copy));
-    notifier.withdraw_shown();
+    notifier.user_away();
     notifier.notice(notice(Kind::Fill));
     notifier.settle();
     let shown = shown.lock().unwrap();
@@ -172,7 +172,7 @@ fn a_backend_that_hangs_delays_no_use() {
     for _ in 0..4 {
         notifier.notice(notice(Kind::Copy));
     }
-    notifier.withdraw_shown();
+    notifier.user_away();
     assert!(start.elapsed() < Duration::from_millis(500));
 }
 
@@ -183,7 +183,7 @@ fn a_backend_that_fails_leaves_the_notifier_working() {
     let notifier = Notifier::new(Settings::default(), Box::new(backend.failing()), handle);
     notifier.notice(notice(Kind::Ssh));
     notifier.notice(notice(Kind::Ssh));
-    notifier.withdraw_shown();
+    notifier.user_away();
     notifier.settle();
     assert!(shown.lock().unwrap().is_empty());
 }
@@ -192,7 +192,7 @@ fn a_backend_that_fails_leaves_the_notifier_working() {
 fn off_posts_nothing_and_never_fails() {
     let notifier = Notifier::off();
     notifier.notice(notice(Kind::Ssh));
-    notifier.withdraw_shown();
+    notifier.user_away();
     notifier.settle();
 }
 
@@ -216,4 +216,144 @@ fn a_session_that_cannot_be_read_gets_the_headline_alone() {
     notifier.notice(notice(Kind::Ssh));
     notifier.settle();
     assert_eq!(shown.lock().unwrap()[0].detail, "");
+}
+
+/// A notifier whose backend holds every post at `latch`, until the test opens
+/// it.
+fn held_notifier(
+    latch: &Latch,
+    window: Option<Duration>,
+) -> (Notifier, ShownHandle, DisplayWriter) {
+    let (backend, shown) = Recorder::new();
+    let (writer, handle) = screen(false);
+    let backend = Box::new(backend.held(latch));
+    let notifier = match window {
+        Some(window) => Notifier::with_window(Settings::default(), backend, handle, window),
+        None => Notifier::new(Settings::default(), backend, handle),
+    };
+    (notifier, shown, writer)
+}
+
+/// The details of everything shown.
+fn details(shown: &ShownHandle) -> Vec<String> {
+    shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|one| one.detail.clone())
+        .collect()
+}
+
+#[test]
+fn a_screen_that_locks_while_the_server_is_waited_on_gets_the_headline_alone() {
+    let latch = Latch::default();
+    let (notifier, shown, writer) = held_notifier(&latch, None);
+    notifier.notice(notice(Kind::Ssh));
+    latch.until_a_post_waits();
+    writer.set(DisplaySession::new("1", true, true));
+    latch.open();
+    notifier.settle();
+    assert_eq!(details(&shown), [""]);
+}
+
+#[test]
+fn a_user_who_leaves_while_the_server_is_waited_on_gets_the_headline_alone() {
+    let latch = Latch::default();
+    let (notifier, shown, _writer) = held_notifier(&latch, None);
+    notifier.notice(notice(Kind::Ssh));
+    latch.until_a_post_waits();
+    // A suspend or a lock logind was only asked for: the display session
+    // still says unlocked.
+    notifier.user_away();
+    latch.open();
+    notifier.settle();
+    let shown = shown.lock().unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].detail, "");
+    assert!(shown[0].withdrawn);
+}
+
+#[test]
+fn a_user_who_is_away_gets_the_headline_alone_until_they_are_back() {
+    let (notifier, shown, writer) = notifier(Settings::default());
+    notifier.user_away();
+    notifier.notice(notice(Kind::Ssh));
+    notifier.settle();
+    // Back while the screen is locked shows nothing either.
+    writer.set(DisplaySession::new("1", true, true));
+    notifier.user_back();
+    notifier.notice(notice(Kind::Ssh));
+    notifier.settle();
+    writer.set(DisplaySession::new("1", false, true));
+    notifier.notice(notice(Kind::Ssh));
+    notifier.settle();
+    assert_eq!(details(&shown), ["", "", "Signed with key \"github\""]);
+}
+
+#[test]
+fn a_user_who_is_away_is_not_back_until_told_so() {
+    let (notifier, shown, writer) = notifier(Settings::default());
+    notifier.user_away();
+    // The display session unlocking by itself says nothing of the user.
+    writer.set(DisplaySession::new("1", true, true));
+    writer.set(DisplaySession::new("1", false, true));
+    notifier.notice(notice(Kind::Ssh));
+    notifier.settle();
+    assert_eq!(details(&shown), [""]);
+}
+
+#[test]
+fn no_use_is_posted_when_the_cap_is_reached_by_the_time_the_server_answers() {
+    let latch = Latch::default();
+    let (notifier, shown, _writer) = held_notifier(&latch, None);
+    for _ in 0..10 {
+        notifier.notice(notice(Kind::Copy));
+    }
+    latch.until_a_post_waits();
+    latch.open();
+    notifier.settle();
+    assert_eq!(shown.lock().unwrap().len(), limit::MAX_PER_MINUTE);
+}
+
+#[test]
+fn a_notice_that_waited_a_window_for_the_server_is_not_posted() {
+    let latch = Latch::default();
+    let (notifier, shown, _writer) = held_notifier(&latch, Some(Duration::from_millis(500)));
+    notifier.notice(notice(Kind::Copy));
+    latch.until_a_post_waits();
+    std::thread::sleep(Duration::from_millis(700));
+    notifier.notice(notice(Kind::Copy));
+    latch.open();
+    notifier.settle();
+    assert_eq!(shown.lock().unwrap().len(), 1);
+}
+
+/// A use past the cap costs the server no call at all: the backend is asked
+/// about six posts and no more.
+#[test]
+fn a_use_past_the_cap_is_never_handed_to_the_backend() {
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Backend for Counting {
+        fn post(&mut self, _: &str, decide: Decide<'_>) -> Result<(), PostError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = decide();
+            Ok(())
+        }
+        fn withdraw_all(&mut self) {}
+    }
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (_writer, handle) = screen(false);
+    let notifier = Notifier::new(
+        Settings::default(),
+        Box::new(Counting(calls.clone())),
+        handle,
+    );
+    for _ in 0..12 {
+        notifier.notice(notice(Kind::Copy));
+    }
+    notifier.settle();
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        limit::MAX_PER_MINUTE
+    );
 }

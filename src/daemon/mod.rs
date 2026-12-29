@@ -166,11 +166,25 @@ fn build_with(
     let observed = imp::observe(&mut databases);
     let databases = Arc::new(databases);
 
-    let unlock = Arc::new(SecretAsker::new(
-        Arc::clone(&prompts),
-        backends.unlock,
-        config.password_prompt_timeout,
-    ));
+    // A password typed into a prompt on screen shows the user at it, and so
+    // does a fingerprint on the quick unlock's sheet: that is what lets
+    // notifications show their detail again after a lock that left the display
+    // session unmarked.
+    password_cache.on_fingerprint({
+        let notifier = Arc::clone(&notifier);
+        move || notifier.user_back()
+    });
+    let unlock = Arc::new(
+        SecretAsker::new(
+            Arc::clone(&prompts),
+            backends.unlock,
+            config.password_prompt_timeout,
+        )
+        .on_screen_answer({
+            let notifier = Arc::clone(&notifier);
+            move || notifier.user_back()
+        }),
+    );
     // A kind whose `confirm_prompt` is empty has no program, and is left to the
     // device check, where `device_check` is on.
     let mut ssh_approval = ApprovalAsker::new(

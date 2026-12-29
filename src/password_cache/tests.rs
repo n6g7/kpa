@@ -320,3 +320,28 @@ fn a_password_typed_again_replaces_the_sealed_one_and_restarts_the_ttl() {
     assert_eq!(fake.sealed(), ["old", "new"]);
     assert_eq!(recalled(&quick).as_deref(), Some("new"));
 }
+
+/// Whoever listens hears of a fingerprint that opened the sheet, and of
+/// nothing else: not a miss, a cancel, or a sheet that a lock ended.
+#[test]
+fn a_fingerprint_is_told_only_when_it_opened_the_sheet_and_no_lock_ended_it() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Each touch on a cache of its own: a cancel starts a cooldown.
+    let told = |touch: Touch, unlock: CancelToken| {
+        let (fake, quick) = setup();
+        let heard = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&heard);
+        quick.on_fingerprint(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        quick.remember("personal", &password("pw"), &token());
+        fake.push(touch);
+        let _ = quick.recall("personal", "unlock", &unlock);
+        heard.load(Ordering::SeqCst)
+    };
+    assert_eq!(told(Touch::Match, token()), 1);
+    assert_eq!(told(Touch::Miss, token()), 0);
+    assert_eq!(told(Touch::Cancel, token()), 0);
+    assert_eq!(told(Touch::Broken, token()), 0);
+    assert_eq!(told(Touch::Match, cancelled()), 0);
+}

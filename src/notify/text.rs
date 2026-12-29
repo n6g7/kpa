@@ -13,16 +13,13 @@ const MAX_HEADLINE_LEN: usize = 64;
 /// the requester's name.
 const MAX_DETAIL_LEN: usize = 512;
 
-/// The headline and the detail of `notice` as they are posted. With the
-/// screen `locked` the detail is empty, so no vault fact leaves kpa.
-pub(super) fn render(notice: &Notice, locked: bool) -> (String, String) {
-    let headline = escape_one_line(&notice.headline, MAX_HEADLINE_LEN);
-    let detail = if locked {
-        String::new()
-    } else {
-        escape_one_line(&notice.detail, MAX_DETAIL_LEN)
-    };
-    (headline, detail)
+/// The headline and the detail of `notice`, each escaped to one line. Whether
+/// the detail is posted is decided later, by the gate.
+pub(super) fn render(notice: &Notice) -> (String, String) {
+    (
+        escape_one_line(&notice.headline, MAX_HEADLINE_LEN),
+        escape_one_line(&notice.detail, MAX_DETAIL_LEN),
+    )
 }
 
 /// `text` for a server that reads markup in what it shows: `&`, `<` and `>`

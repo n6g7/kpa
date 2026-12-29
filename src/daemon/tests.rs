@@ -211,6 +211,138 @@ struct NoHold;
 
 impl Observer for NoHold {}
 
+/// A fingerprint that opens the quick unlock's sheet shows the user back, as
+/// a password typed on screen does; a sheet that fails doesn't.
+#[test]
+fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again() {
+    use crate::frontends::control::proto::UnlockRequest;
+    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::password_cache::testing::Touch;
+    use crate::prompt::{PromptOutcome, Step};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (recorder, shown) = Recorder::new();
+    let notifier = Arc::new(Notifier::new(
+        Settings::default(),
+        Box::new(recorder),
+        desktop_display(),
+    ));
+    let prompts = Scripted::<Zeroizing<String>>::new();
+    let (mut backends, _offers) = backends(prompts.clone());
+    backends.notifier = Arc::clone(&notifier);
+    let fake = crate::password_cache::testing::Fake::new();
+    let hour = std::time::Duration::from_secs(3600);
+    let cache = Arc::new(fake.password_cache(&[("personal", hour)]));
+    let daemon = build_with(
+        config_of(dir.path(), &["personal"]),
+        Paths::default(),
+        backends,
+        desktop_display(),
+        Arc::new(NoHold),
+        Arc::new(PromptQueue::new()),
+        Arc::clone(&cache),
+    );
+    let socket = serve_on_the_desktop(Arc::clone(&daemon.api), dir.path());
+    let source = crate::cancel::CancelSource::new();
+    let unlock = |touch: Touch| {
+        seal(&cache, "personal", &source);
+        fake.push(touch);
+        // A sheet that doesn't match leaves the password prompt, which is
+        // cancelled.
+        prompts.push(Step::new(PromptOutcome::Cancelled));
+        ask(
+            &socket,
+            Op::Unlock(UnlockRequest {
+                db: "personal".to_string(),
+            }),
+        );
+    };
+    let use_it = || {
+        notifier.notice(Notice {
+            kind: Kind::Copy,
+            headline: "kpa: secret copied".to_string(),
+            detail: "password of \"Bank\"".to_string(),
+            approval: Approval::NotAsked,
+        });
+        notifier.settle();
+    };
+
+    // No locked session was seen: a sleep that locked nothing.
+    notifier.user_away();
+    for touch in [Touch::Miss, Touch::Cancel] {
+        unlock(touch);
+        use_it();
+    }
+    unlock(Touch::Match);
+    use_it();
+    let details: Vec<String> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|one| one.detail.clone())
+        .collect();
+    assert_eq!(details, ["", "", "password of \"Bank\""]);
+}
+
+/// A password typed into the unlock prompt on screen shows the user back at
+/// it, for the notifier; a prompt that is cancelled does not.
+#[test]
+fn an_unlock_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
+    use crate::frontends::control::proto::UnlockRequest;
+    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::prompt::{PromptOutcome, Step};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = config_of(dir.path(), &["personal"]);
+    let prompts = Scripted::<Zeroizing<String>>::new();
+    let (recorder, shown) = Recorder::new();
+    let notifier = Arc::new(Notifier::new(
+        Settings::default(),
+        Box::new(recorder),
+        desktop_display(),
+    ));
+    let (mut backends, _offers) = backends(prompts.clone());
+    backends.notifier = Arc::clone(&notifier);
+    let daemon = build(
+        config,
+        Paths::default(),
+        backends,
+        desktop_display(),
+        Arc::new(NoHold),
+    );
+    let socket = serve_on_the_desktop(Arc::clone(&daemon.api), dir.path());
+    let unlock = |answer: PromptOutcome<Zeroizing<String>>| {
+        prompts.push(Step::new(answer));
+        ask(
+            &socket,
+            Op::Unlock(UnlockRequest {
+                db: "personal".to_string(),
+            }),
+        );
+    };
+    let use_it = || {
+        notifier.notice(Notice {
+            kind: Kind::Copy,
+            headline: "kpa: secret copied".to_string(),
+            detail: "password of \"Bank\"".to_string(),
+            approval: Approval::NotAsked,
+        });
+        notifier.settle();
+    };
+
+    // The display session is unlocked and a lock was only signalled.
+    notifier.user_away();
+    unlock(PromptOutcome::Cancelled);
+    use_it();
+    unlock(PromptOutcome::Answer(Zeroizing::new("pw".to_string())));
+    use_it();
+    let details: Vec<String> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|one| one.detail.clone())
+        .collect();
+    assert_eq!(details, ["", "password of \"Bank\""]);
+}
+
 /// The daemon over a fake enclave, `personal` and `work` each with a sealed
 /// password, and the cache.
 fn with_sealed_passwords(

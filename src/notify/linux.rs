@@ -5,7 +5,11 @@
 //! hint `fr.gnab.kpa` (kpa's `.desktop` file, which GNOME and KDE list for
 //! per-app settings) and a short timeout. A server that advertises
 //! `body-markup` may read markup in what it shows, so `&`, `<` and `>` are
-//! escaped for it, and sent as they are to one that doesn't. The icon is
+//! escaped for it, and sent as they are to one that doesn't. `Notify` is built
+//! only once `GetCapabilities` has answered, which can take as long as the bus
+//! needs to start a server, and goes out with the flag that has the bus start
+//! no server for it: the detail is asked for as `Notify` is built, and no
+//! second wait comes after it. The icon is
 //! kpa's padlock, `fr.gnab.kpa` in the icon theme, which the Nix package
 //! installs. The last [`REMEMBERED`] ids the server returned are kept: a
 //! notification pushed out of those is closed at once, and a withdrawal is a
@@ -14,9 +18,11 @@
 use std::collections::HashMap;
 
 use zbus::blocking::Connection;
+use zbus::blocking::proxy::{Builder, Proxy};
+use zbus::proxy::{CacheProperties, MethodFlags};
 use zbus::zvariant::Value;
 
-use super::backend::PostError;
+use super::backend::{Decide, PostError, Verdict};
 use super::remembered::Remembered;
 use super::text::markup_escaped;
 use crate::log;
@@ -49,6 +55,15 @@ impl Native {
     pub(super) fn new() -> Native {
         Native {
             connection: None,
+            ids: Remembered::new(REMEMBERED),
+        }
+    }
+
+    /// A backend that talks over `bus`, a connection to a bus of a test's own.
+    #[cfg(test)]
+    pub(super) fn on(bus: Connection) -> Native {
+        Native {
+            connection: Some(Connected { bus }),
             ids: Remembered::new(REMEMBERED),
         }
     }
@@ -129,37 +144,53 @@ fn shown(text: &str, markup: bool) -> String {
     }
 }
 
+/// `Notify`, sent with no start of a server for it (`NO_AUTO_START`), so that
+/// nothing waits between asking for the detail and sending the call.
+fn notify(
+    bus: &Connection,
+    headline: &str,
+    detail: &str,
+    markup: bool,
+) -> zbus::Result<Option<u32>> {
+    let hints: HashMap<&str, Value<'_>> = HashMap::from([
+        ("transient", Value::Bool(true)),
+        ("desktop-entry", Value::from(DESKTOP_ENTRY)),
+    ]);
+    let server: Proxy<'_> = Builder::new(bus)
+        .destination(DESTINATION)?
+        .path(PATH)?
+        .interface(INTERFACE)?
+        .cache_properties(CacheProperties::No)
+        .build()?;
+    server.call_with_flags(
+        "Notify",
+        MethodFlags::NoAutoStart.into(),
+        &(
+            APP_NAME,
+            0u32,
+            DESKTOP_ENTRY,
+            shown(headline, markup),
+            shown(detail, markup),
+            Vec::<&str>::new(),
+            hints,
+            TIMEOUT_MS,
+        ),
+    )
+}
+
 impl super::Backend for Native {
-    fn post(&mut self, headline: &str, detail: &str) -> Result<(), PostError> {
-        let hints: HashMap<&str, Value<'_>> = HashMap::from([
-            ("transient", Value::Bool(true)),
-            ("desktop-entry", Value::from(DESKTOP_ENTRY)),
-        ]);
+    fn post(&mut self, headline: &str, decide: Decide<'_>) -> Result<(), PostError> {
         let connected = connect(&mut self.connection)?;
         let markup = reads_markup(&connected.bus);
-        let reply = connected.bus.call_method(
-            Some(DESTINATION),
-            PATH,
-            Some(INTERFACE),
-            "Notify",
-            &(
-                APP_NAME,
-                0u32,
-                DESKTOP_ENTRY,
-                shown(headline, markup),
-                shown(detail, markup),
-                Vec::<&str>::new(),
-                hints,
-                TIMEOUT_MS,
-            ),
-        );
-        let id = reply
+        // After every wait on the server: the detail is whatever may be shown
+        // now.
+        let Verdict::Post { detail } = decide() else {
+            return Ok(());
+        };
+        let id = notify(&connected.bus, headline, &detail, markup)
             .map_err(|err| PostError(format!("the notification server: {err}")))
-            .and_then(|reply| {
-                reply
-                    .body()
-                    .deserialize::<u32>()
-                    .map_err(|err| PostError(format!("the notification server's reply: {err}")))
+            .and_then(|id| {
+                id.ok_or_else(|| PostError("the notification server sent no id".to_string()))
             });
         if id.is_err() {
             // A server that went away is found again by a new connection.
