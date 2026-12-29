@@ -21,17 +21,19 @@ SSH_DB="$OUT/fixture-ssh.kdbx"
 SSH_KDBX3_DB="$OUT/fixture-ssh-kdbx3.kdbx"
 PASSKEYS_DB="$OUT/fixture-passkeys.kdbx"
 ICONS_DB="$OUT/fixture-icons.kdbx"
+ORDER_ALL_DB="$OUT/fixture-order-all.kdbx"
+ORDER_ONE_DB="$OUT/fixture-order-one.kdbx"
 # The keys of the passkeys that sign in through the browser socket's tests, one
 # file each (`es256`, `eddsa`, `rs256`), which check a signature with them.
 PASSKEY_KEYS_DIR="$OUT/passkey-keys"
 
-if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$SSH_KDBX3_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$ICONS_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
+if [ -f "$PASSWORD_DB" ] && [ -f "$KEYFILE_DB" ] && [ -f "$KEYFILE" ] && [ -f "$KDBX4_DB" ] && [ -f "$HOSTILE_DB" ] && [ -f "$FIELDS_DB" ] && [ -f "$SSH_DB" ] && [ -f "$SSH_KDBX3_DB" ] && [ -f "$PASSKEYS_DB" ] && [ -f "$ICONS_DB" ] && [ -f "$ORDER_ALL_DB" ] && [ -f "$ORDER_ONE_DB" ] && [ -f "$PASSKEY_KEYS_DIR/rs256" ]; then
     exit 0
 fi
 
 # Some fixture is missing, so rebuild all of them: keepassxc-cli's db-create
 # refuses to overwrite an existing file, so a partial set can't be topped up.
-rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$SSH_KDBX3_DB" "$PASSKEYS_DB" "$ICONS_DB"
+rm -f "$PASSWORD_DB" "$KEYFILE_DB" "$KEYFILE" "$KDBX4_DB" "$HOSTILE_DB" "$FIELDS_DB" "$SSH_DB" "$SSH_KDBX3_DB" "$PASSKEYS_DB" "$ICONS_DB" "$ORDER_ALL_DB" "$ORDER_ONE_DB"
 rm -rf "$PASSKEY_KEYS_DIR"
 
 # Password-only db with one group and one entry. keepassxc-cli's interactive
@@ -110,19 +112,6 @@ no_otp = kp.add_entry(group, "NoOtp", "bob", "entrypass2")
 
 bad_otp = kp.add_entry(group, "BadOtp", "carol", "entrypass3")
 bad_otp.otp = "not an otpauth url"
-
-# pykeepass appends each new <String> after the existing <AutoType>
-# element, but `keepass`'s XML deserializer only collects a run of
-# consecutive same-named elements into its `string_fields` list — a
-# <String> that resumes after a different tag starts a second, separate
-# run, which it rejects as a duplicate field. Moving <AutoType> back to
-# the end of each entry keeps every <String> contiguous, matching what a
-# KeePass client itself would write.
-for e in (entry, no_otp, bad_otp):
-    auto_type = e._element.find("AutoType")
-    if auto_type is not None:
-        e._element.remove(auto_type)
-        e._element.append(auto_type)
 
 kp.save()
 PYEOF
@@ -268,16 +257,6 @@ def passkey(entry, site, name, pem, username=None, older=False, protect_site=Fal
         entry.set_custom_property("KPXC_PASSKEY_USERNAME" if older else "KPEX_PASSKEY_USERNAME", username)
 
 
-def settle(entry):
-    # pykeepass appends each new <String> after the existing <AutoType>, but
-    # `keepass` only collects a run of consecutive <String> elements: moving
-    # <AutoType> back to the end keeps them contiguous.
-    auto_type = entry._element.find("AutoType")
-    if auto_type is not None:
-        entry._element.remove(auto_type)
-        entry._element.append(auto_type)
-
-
 # A login that is also a passkey, ES256: its password, its one-time-password
 # seed and its passkey's key are three fields of one entry.
 entry = kp.add_entry(group, "GitHub", "alice@example.org", "pw-github", url="https://github.com")
@@ -285,44 +264,36 @@ entry.otp = "otpauth://totp/Example:none?secret=JBSWY3DPEHPK3PXP&period=30&digit
 passkey(entry, "github.com", "github", key("es256"), username="alice")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "1")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "1")
-settle(entry)
 
 # EdDSA, with no username of its own: the entry's is the account.
 entry = kp.add_entry(group, "Git host", "alice-ci", "")
 passkey(entry, "git.example.org", "githost", key("eddsa"))
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BE", "true")
 entry.set_custom_property("KPEX_PASSKEY_FLAG_BS", "false")
-settle(entry)
 
 # RS256, in an older client's names, with the key as bare base64 in one line and
 # not marked protected.
 entry = kp.add_entry(group, "Mail", "", "")
 passkey(entry, "mail.example.net", "mail", bare(key("rs256")), username="carol", older=True, protect_key=False)
-settle(entry)
 
 # A site id the user marked protected, which no listing shows.
 entry = kp.add_entry(group, "Hidden site", "", "")
 passkey(entry, "hidden.example.org", "hidden", key("es256"), username="dave", protect_site=True)
-settle(entry)
 
 # Not served.
 entry = kp.add_entry(group, "Old forum", "", "")
 passkey(entry, "forum.example.com", "forum", key("p384"), username="erin")
-settle(entry)
 
 entry = kp.add_entry(group, "Tiny", "", "")
 passkey(entry, "tiny.example.com", "tiny", key("rsa1024"), username="frank")
-settle(entry)
 
 entry = kp.add_entry(group, "Router", "", "")
 passkey(entry, "192.168.1.1", "router", key("es256"), username="admin")
-settle(entry)
 
 # Held only in history: the snapshot captures the passkey, then it is taken
 # off the live entry, so a scan must not look there.
 entry = kp.add_entry(group, "Historical", "", "")
 passkey(entry, "history.example.com", "history", key("history"), username="gina")
-settle(entry)
 entry.save_history()
 for name in (
     "KPEX_PASSKEY_RELYING_PARTY",
@@ -336,7 +307,6 @@ for name in (
 # Held only in the recycle bin.
 entry = kp.add_entry(group, "Recycled", "", "")
 passkey(entry, "recycled.example.com", "recycled", key("recycled"), username="hank")
-settle(entry)
 recycle_bin = kp._create_or_get_recyclebin_group()
 kp.move_entry(entry, recycle_bin)
 
@@ -398,12 +368,6 @@ def entry(title, icon_id=None, custom_icon=None, url=None):
         sibling = etree.Element("CustomIconUUID")
         sibling.text = base64.b64encode(uuid.UUID(custom_icon).bytes).decode()
         element.find("IconID").addnext(sibling)
-    # `keepass` collects a run of <String> elements only when they are
-    # contiguous, so <AutoType> goes back to the end of the entry.
-    auto_type = element.find("AutoType")
-    if auto_type is not None:
-        element.remove(auto_type)
-        element.append(auto_type)
     return e
 
 
@@ -437,4 +401,35 @@ for icon_id, data in icons.values():
     etree.SubElement(icon, "Data").text = base64.b64encode(data).decode()
 
 kp.save()
+PYEOF
+
+# Entries as pykeepass writes one it edits (`docs/audits/2026-12-26.md` F-06):
+# `save_history` puts the earlier version in a <History> element, and a field
+# set afterwards removes its <String> and appends a new one after <History>,
+# so the strings of an edited entry stand on both sides of it. The protected
+# values of a file are one stream cipher's output, in the order they stand in
+# the XML, so a reader that takes the history's values before the strings'
+# serves wrong ones. Each database has the edited entry and one after it,
+# which must read right too: `fixture-order-all.kdbx` has every string of the
+# entry set again, `fixture-order-one.kdbx` only its password.
+python3 - "$ORDER_ALL_DB" "$ORDER_ONE_DB" <<'PYEOF'
+import sys
+from pykeepass import create_database, PyKeePass
+
+for path, all_strings in ((sys.argv[1], True), (sys.argv[2], False)):
+    kp = create_database(path, password="testpass123")
+    group = kp.add_group(kp.root_group, "Web")
+    kp.add_entry(group, "Bank", "alice", "old-password-1", url="https://bank.example.com")
+    kp.add_entry(group, "Next", "bob", "next-password")
+    kp.save()
+    # Reopened, so the entries are read back as a client's edit finds them.
+    kp = PyKeePass(path, password="testpass123")
+    entry = kp.find_entries(title="Bank", first=True)
+    entry.save_history()
+    if all_strings:
+        entry.title = "Bank"
+        entry.username = "alice"
+        entry.url = "https://bank.example.com"
+    entry.password = "new-password-2"
+    kp.save()
 PYEOF

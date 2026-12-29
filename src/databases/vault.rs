@@ -317,11 +317,11 @@ impl From<DatabaseOpenError> for VaultError {
 /// iterations), and the threads Argon2 spawns (lanes times iterations,
 /// whatever the memory).
 ///
-/// One more gap in `keepass` 0.15.0 that `open` closes:
+/// One more gap in `keepass` 0.18.9 that `open` closes:
 ///
 /// - **KDBX3's header hash is checked here, not by `keepass`.** KDBX3
 ///   authenticates its outer header only through `Meta/HeaderHash` inside
-///   the encrypted payload, and `keepass` 0.15 never compares it. `open`
+///   the encrypted payload, and `keepass` 0.18 never compares it. `open`
 ///   verifies it (see `verify_kdbx3_header`) before returning the database,
 ///   so a file whose header was altered without the key is rejected rather
 ///   than served with wrong protected values. That check needs the KDF to

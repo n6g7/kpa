@@ -201,6 +201,37 @@ fn totp_against_a_real_database() {
     assert!(kpa::otp::code(&titled(&open, "NoOtp")).is_none());
 }
 
+/// An entry whose `<History>` stands before its `<String>`s, or between them,
+/// is read right, as `docs/audits/2026-12-26.md` F-06 describes: the
+/// protected values of the file are one cipher's output in document order,
+/// and a reader that takes the history's before the strings' serves another
+/// value's bytes as the password, or refuses the file.
+fn an_edited_entry_reads_right(path: &Path) {
+    let databases = unlocked_at(path, None);
+    let open = databases.open("work").expect("unlocked");
+
+    let bank = titled(&open, "Bank");
+    assert_eq!(text(&bank, "Password").as_deref(), Some("new-password-2"));
+    assert_eq!(text(&bank, "UserName").as_deref(), Some("alice"));
+    let next = titled(&open, "Next");
+    assert_eq!(text(&next, "Password").as_deref(), Some("next-password"));
+    assert_eq!(text(&next, "UserName").as_deref(), Some("bob"));
+}
+
+/// Every string of the entry was set again, so all of them stand after its
+/// `<History>`.
+#[test]
+fn an_entry_whose_history_comes_before_its_strings_reads_right() {
+    an_edited_entry_reads_right(&common::order_all_db());
+}
+
+/// One field was set again, so it stands after the `<History>` and the others
+/// before it.
+#[test]
+fn an_entry_with_a_string_after_its_history_reads_right() {
+    an_edited_entry_reads_right(&common::order_one_db());
+}
+
 #[test]
 fn opens_a_genuine_kdbx4_database() {
     // keepass's own docs claim KDBX3 *and* KDBX4 support, and

@@ -17,7 +17,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "alloc", "std"] }
 # `passkey_entry` writes the database it scans, which kpa itself never does.
-keepass = { version = "0.15.0", default-features = false, features = ["totp", "save_kdbx4"] }
+keepass = { version = "0.18.9", default-features = false, features = ["totp", "save_kdbx4"] }
 zeroize = "1"
 
 [dependencies.kpa]
