@@ -94,6 +94,8 @@ impl PromptEnds {
 pub struct SecretAsker {
     turns: Turns,
     program: Arc<dyn Program<Question>>,
+    /// Called each time the user answers a prompt shown on screen.
+    on_screen_answer: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl SecretAsker {
@@ -107,7 +109,32 @@ impl SecretAsker {
         SecretAsker {
             turns: Turns { queue, timeout },
             program,
+            on_screen_answer: None,
         }
+    }
+
+    /// Calls `answered` each time a prompt this asker shows on screen is
+    /// answered: someone is at the screen. A prompt on a terminal, one that
+    /// is cancelled, times out or is ended by a lock doesn't call it.
+    pub fn on_screen_answer(mut self, answered: impl Fn() + Send + Sync + 'static) -> SecretAsker {
+        self.on_screen_answer = Some(Arc::new(answered));
+        self
+    }
+
+    /// `outcome` of a prompt shown on screen, after telling whoever listens
+    /// if it was answered.
+    fn answered_on_screen(
+        &self,
+        outcome: io::Result<PromptOutcome<Zeroizing<String>>>,
+        cancel: &CancelToken,
+    ) -> io::Result<PromptOutcome<Zeroizing<String>>> {
+        // An answer that a lock overtook says nothing of who is at the screen.
+        if let (Ok(PromptOutcome::Answer(_)), Some(answered), false) =
+            (&outcome, &self.on_screen_answer, cancel.is_cancelled())
+        {
+            answered();
+        }
+        outcome
     }
 
     /// As [`SecretAsker::secret`] on screen, for an unlock's password prompt:
@@ -119,9 +146,12 @@ impl SecretAsker {
         ends: &PromptEnds,
     ) -> io::Result<PromptOutcome<Zeroizing<String>>> {
         let question = question.sanitized();
-        self.turns.in_turn(&ends.before, true, |until| {
-            self.program.ask(&question, until, &ends.lock)
-        })
+        self.answered_on_screen(
+            self.turns.in_turn(&ends.before, true, |until| {
+                self.program.ask(&question, until, &ends.lock)
+            }),
+            &ends.lock,
+        )
     }
 
     /// Asks for a secret on one of `on`'s surfaces, and brings back what the
@@ -144,9 +174,12 @@ impl SecretAsker {
             pick(on.screen, on.terminal.is_some(), on.preferred),
             on.terminal,
         ) {
-            (Some(Surface::Screen), _) => self.turns.in_turn(cancel, true, |until| {
-                self.program.ask(&question, until, cancel)
-            }),
+            (Some(Surface::Screen), _) => self.answered_on_screen(
+                self.turns.in_turn(cancel, true, |until| {
+                    self.program.ask(&question, until, cancel)
+                }),
+                cancel,
+            ),
             (Some(Surface::Terminal), Some(terminal)) => {
                 self.turns.in_turn(cancel, false, |until| {
                     SecretTerminal::new(terminal.clone()).ask(&question, until, cancel)
@@ -388,6 +421,51 @@ mod tests {
             Ok(PromptOutcome::Unavailable)
         ));
         assert!(script.shown().is_empty());
+    }
+
+    /// Whoever listens hears of an answer to a prompt on screen, and of
+    /// nothing else: not a cancel, a timeout, a lock or a prompt on a
+    /// terminal.
+    #[test]
+    fn an_answer_on_screen_is_told_and_nothing_else_is() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let heard = Arc::new(AtomicUsize::new(0));
+        let (asker, script) = asker();
+        let counter = Arc::clone(&heard);
+        let asker = asker.on_screen_answer(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let source = CancelSource::new();
+        let token = source.token();
+        let ask = |surfaces| asker.secret(&question("Unlock personal"), surfaces, &token);
+
+        for outcome in [
+            PromptOutcome::Cancelled,
+            PromptOutcome::TimedOut,
+            PromptOutcome::Interrupted,
+        ] {
+            script.push(Step::new(outcome));
+            let _ = ask(Surfaces::screen());
+        }
+        let _ = ask(Surfaces {
+            screen: false,
+            terminal: None,
+            preferred: None,
+        });
+        assert_eq!(heard.load(Ordering::SeqCst), 0);
+
+        script.push(Step::new(PromptOutcome::Answer(Zeroizing::new(
+            "pw".to_string(),
+        ))));
+        let _ = ask(Surfaces::screen());
+        assert_eq!(heard.load(Ordering::SeqCst), 1);
+
+        script.push(Step::new(PromptOutcome::Answer(Zeroizing::new(
+            "pw".to_string(),
+        ))));
+        let ends = PromptEnds::new(&token, None);
+        let _ = asker.secret_kept_up(&question("Unlock personal"), &ends);
+        assert_eq!(heard.load(Ordering::SeqCst), 2);
     }
 
     /// Two askers with their own programs share one queue: the second waits

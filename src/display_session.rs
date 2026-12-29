@@ -151,7 +151,16 @@ pub fn channel() -> (DisplayWriter, DisplayHandle) {
 
 impl DisplayWriter {
     pub fn set(&self, session: DisplaySession) {
-        *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = session;
+        self.replace(session);
+    }
+
+    /// As [`set`](DisplayWriter::set), and gives back the session it
+    /// replaced.
+    pub fn replace(&self, session: DisplaySession) -> DisplaySession {
+        std::mem::replace(
+            &mut *self.shared.lock().unwrap_or_else(|e| e.into_inner()),
+            session,
+        )
     }
 }
 

@@ -9,17 +9,21 @@
 //! - [`Settings`] say which [`Kind`]s are shown, and whether a use the user
 //!   was just asked about is ([`When`]).
 //! - The flood cap (`limit.rs`) lets about six posts through a minute and
-//!   logs one warning a minute for the rest.
-//! - With the display session locked, only the headline is posted.
+//!   logs one warning a minute for the rest. It is applied as a post is
+//!   handed to the OS, and a notice that waited a minute for that is dropped.
+//! - A detail is posted only where `gate.rs` allows it at that moment: with
+//!   the display session known to be unlocked and the user not known to have
+//!   gone away ([`Notifier::user_away`]); otherwise only the headline is.
 //! - `text.rs` escapes the text once more, whatever the front end did.
 //! - A worker thread (`worker.rs`) owns the [`Backend`], so a notification
 //!   server that hangs, or a Mac that is asking for permission, delays no
-//!   request. [`Notifier::withdraw_shown`] has it take down what is shown.
+//!   request. [`Notifier::user_away`] has it take down what is shown.
 //!
 //! Where there is nowhere to post, kpa keeps serving: the first failure is
 //! logged once, and none after it.
 
 mod backend;
+mod gate;
 mod limit;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -37,11 +41,12 @@ use std::time::Instant;
 
 use serde::Deserialize;
 
-pub use backend::{Backend, PostError};
+pub use backend::{Backend, Decide, PostError, Verdict};
 #[cfg(test)]
-pub(crate) use backend::{Recorder, Shown, ShownHandle};
+pub(crate) use backend::{Latch, Recorder, Shown, ShownHandle};
 
-use self::limit::{Admit, Limiter};
+use self::gate::DetailGate;
+use self::limit::Limiter;
 use self::worker::Command;
 use crate::display_session::DisplayHandle;
 use crate::log;
@@ -138,9 +143,11 @@ pub struct Notifier {
 
 struct On {
     settings: Settings,
-    /// Whether the screen is locked, read when the use is noticed.
-    display: DisplayHandle,
-    limiter: Mutex<Limiter>,
+    /// Whether a detail may be shown, read as each post is handed to the OS.
+    gate: Arc<DetailGate>,
+    /// The flood cap, applied by the worker as it posts; this side uses it
+    /// for the warning of a full queue.
+    limiter: Arc<Mutex<Limiter>>,
     /// Posts sent to the worker and not yet taken.
     queued: Arc<AtomicUsize>,
     commands: Sender<Command>,
@@ -151,12 +158,28 @@ impl Notifier {
     /// With no kind in `settings` there is no thread, and `backend` is
     /// dropped. `display` says whether the screen is locked.
     pub fn new(settings: Settings, backend: Box<dyn Backend>, display: DisplayHandle) -> Notifier {
+        Notifier::with_limiter(settings, backend, display, Limiter::default())
+    }
+
+    fn with_limiter(
+        settings: Settings,
+        backend: Box<dyn Backend>,
+        display: DisplayHandle,
+        limiter: Limiter,
+    ) -> Notifier {
         if settings.kinds.is_empty() {
             return Notifier::off();
         }
         let (commands, incoming) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let worker = worker::Worker::new(backend, display.clone(), Arc::clone(&queued));
+        let gate = Arc::new(DetailGate::new(display));
+        let limiter = Arc::new(Mutex::new(limiter));
+        let worker = worker::Worker::new(
+            backend,
+            Arc::clone(&gate),
+            Arc::clone(&limiter),
+            Arc::clone(&queued),
+        );
         let spawned = std::thread::Builder::new()
             .name("notify".to_string())
             .spawn(move || worker.run(incoming));
@@ -167,8 +190,8 @@ impl Notifier {
         Notifier {
             on: Some(On {
                 settings,
-                display,
-                limiter: Mutex::new(Limiter::default()),
+                gate,
+                limiter,
                 queued,
                 commands,
             }),
@@ -190,40 +213,59 @@ impl Notifier {
         if !on.settings.wants(&notice) {
             return;
         }
-        let now = Instant::now();
-        let mut limiter = on.limiter.lock().unwrap_or_else(|e| e.into_inner());
-        let mut admit = limiter.admit(now);
-        if admit == Admit::Post && on.queued.load(Ordering::SeqCst) >= MAX_QUEUED {
-            admit = limiter.dropped(now);
-        }
-        drop(limiter);
-        if let Admit::Drop { warn } = admit {
-            if warn {
-                log::warn(format_args!(
-                    "notifications: not posted: more than {} uses in a minute, or the notification \
-                     service is not keeping up",
-                    limit::MAX_PER_MINUTE
-                ));
-            }
+        // The flood cap and the detail are decided by the worker, as the post
+        // is handed to the OS: this side only bounds what waits.
+        if on.queued.load(Ordering::SeqCst) >= MAX_QUEUED {
+            let admit = on
+                .limiter
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .dropped(Instant::now());
+            worker::report(admit);
             return;
         }
-        // The screen is read at the moment of use. The worker reads it again
-        // when it posts.
-        let locked = !on.display.get().is_unlocked();
-        let (headline, detail) = text::render(&notice, locked);
+        let (headline, detail) = text::render(&notice);
         on.queued.fetch_add(1, Ordering::SeqCst);
-        let post = Command::Post { headline, detail };
+        let post = Command::Post {
+            headline,
+            detail,
+            noticed: Instant::now(),
+        };
         if on.commands.send(post).is_err() {
             on.queued.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
-    /// Takes down every notification posted so far that is still shown, and
-    /// those sent before this call. Called when the screen locks.
-    pub fn withdraw_shown(&self) {
+    /// The user may have left: a suspend, a lock, a user switch or a lost
+    /// watch on the display session. No notification shows a detail from now
+    /// until [`Notifier::user_back`], whatever the display session says, and
+    /// every notification shown so far, and every one sent before this call,
+    /// is taken down. Takes effect for a post already waiting on the OS.
+    pub fn user_away(&self) {
         if let Some(on) = &self.on {
+            on.gate.away();
             let _ = on.commands.send(Command::Withdraw);
         }
+    }
+
+    /// The user is known to be back at the screen: they unlocked it, or typed
+    /// a password into a prompt on it. Details may be shown again where the
+    /// display session is unlocked.
+    pub fn user_back(&self) {
+        if let Some(on) = &self.on {
+            on.gate.back();
+        }
+    }
+
+    /// A notifier whose flood cap is over `window` and not a minute.
+    #[cfg(test)]
+    pub(crate) fn with_window(
+        settings: Settings,
+        backend: Box<dyn Backend>,
+        display: DisplayHandle,
+        window: std::time::Duration,
+    ) -> Notifier {
+        Notifier::with_limiter(settings, backend, display, Limiter::with_window(window))
     }
 
     /// Waits until the worker has done everything sent so far.
@@ -244,5 +286,7 @@ pub fn system_backend() -> Box<dyn Backend> {
     Box::new(system::Native::new())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests;
 #[cfg(test)]
 mod tests;

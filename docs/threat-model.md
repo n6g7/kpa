@@ -303,7 +303,8 @@ kpa (see §9).
   owns `org.freedesktop.Notifications` on the session bus, and on a Mac the
   user notification center. kpa hands it A-3 (§ 6, G-4.8) unless the config
   turns the kinds off, as it trusts the compositor with the clipboard (ASM-4):
-  it, its history and what it shows on a lock screen see every notification.
+  it and its history see every notification kpa posts, a headline alone
+  while the screen is locked (G-4.8).
   A same-uid process that owns the name first, which the bus allows to anyone
   of the user's (ACT-6, NG-1), reads them. On the default setting this trust
   is given without the user having asked for it.
@@ -541,10 +542,17 @@ for a channel and G-4 for anything persistent:
      the hosts it went to (the prompt's words), a passkey's site id and
      database and never the account, a fill's or a copy's field names, the
      entry's title and the database. Every piece is escaped to one line, and
-     on Linux, for a server that reads markup, for markup too. While the display session is
-     locked, or kpa can't tell that it isn't, a notification is its headline alone: no key, host, title or
-     site. When the screen locks, kpa takes down every notification it posted
-     that is still shown. A notification is never A-1 or A-2.
+     on Linux, for a server that reads markup, for markup too. While the
+     display session is locked, or kpa can't tell that it isn't, or kpa locks
+     because the user may be away (a screen lock, a lock logind is only asked
+     for, a suspend, a switch of user, a lost watch), a notification is its
+     headline alone: no key, host, title or site. Whether it is is decided as
+     the notification is handed to the OS, after any wait on the server or on
+     a Mac's permission question. Until the user is known to be back (a locked
+     screen that unlocks, a password typed into a prompt on screen, or a
+     fingerprint on the quick unlock's sheet), no detail is shown, and when
+     kpa locks for one of those causes it takes down every notification it
+     posted that is still shown. A notification is never A-1 or A-2.
 - **G-5 Bounded exposure time.**
   1. A database locks on screen lock; on suspend, before the machine
      sleeps; when the watch on the display session is lost; after
@@ -706,9 +714,10 @@ for a channel and G-4 for anything persistent:
   agent socket. The native messaging host is bounded the same way: a frame over
   the socket's cap, a frame cut short, no daemon to ask and an answer over what
   a browser takes end in an answer or a clean exit, never a crash or a hang.
-  A flood of uses posts at most six notifications a minute, with one warning
-  a minute in the log for the rest, and a notification server that hangs or
-  an absent one delays no request: posting runs on a thread of its own.
+  A flood of uses posts at most six notifications a minute to the screen, as
+  they are handed to the OS, with one warning a minute in the log for the
+  rest, and a notification server that hangs or an absent one delays no
+  request: posting runs on a thread of its own.
 - **G-12 No prompt where nobody can see it.**
   1. A request from outside the desktop, or one that arrives while the
      screen is known to be locked, never raises a prompt on screen.
@@ -1122,8 +1131,10 @@ in-flight unlock and ends what that unlock made: its prompt, its
 clipboard offers, its approvals and pending requests, the agent's private
 keys. Residual: a screen lock is an event, not a state, so a database
 unlocked on a terminal while the screen is already locked stays unlocked
-until the next trigger; the locked desk gets nothing from it, neither a
-`copy` nor a prompt (`docs/headless.md` § 7). A local signature is
+until the next trigger; behind a locker that sets `LockedHint` the locked
+desk gets nothing from it, neither a `copy` nor a prompt
+(`docs/headless.md` § 7), and behind one that only signals `Lock` a `fill`
+from the desktop is answered. A local signature is
 activity, so automation that keeps signing keeps its database unlocked:
 the idle timer catches walking away, not a machine left working
 (`docs/ssh-agent.md` § 6.9). A suspend locks what is unlocked when
@@ -1939,17 +1950,25 @@ into being; and the TTL moving with a recall. Same-uid code that asks for
 unlocks repeatedly is T-23's and NG-1's: one unlock per database, one sheet at
 a time, the prompt timeout and the cooldown bound it.
 
-**T-31 · The notification channel is flooded or read** (D, I) — ACT-6, ACT-10 · TB-6 · A-3 → G-4.8, G-11  
+**T-31 · The notification channel is flooded or read** (D, I) — ACT-6, ACT-7, ACT-10 · TB-6 · A-3 → G-4.8, G-11  
 Response: at most six notifications a minute, whatever the uses are; a
-notification is plain text, escaped to one line and for markup, with no
-action and no image, so it can't carry a link or a button; posting runs on a
-thread of its own, so a server that hangs delays no request, and a queue of
-sixteen posts bounds what waits for one; on a locked screen only the headline
-is posted, and a screen lock takes down what is shown. Residual: a same-uid
-process that owns `org.freedesktop.Notifications` before the real server
-reads every notification (ASM-13, NG-1), as it can watch the clipboard
-(T-6); a notification posted just before a lock shows its detail until the
-take-down reaches the server; what a server keeps in its history is its own,
+notification is plain text, escaped to one line and for markup, with no action
+and no image, so it can't carry a link or a button; posting runs on a thread
+of its own, so a server that hangs delays no request, and a queue of sixteen
+posts bounds what waits for one; the cap is applied as a post is handed to the
+OS, and a notice that has waited a minute is dropped; the detail is decided at
+that moment, and is left out on a locked screen and while the user may be away
+(a screen lock, a lock logind is only asked for, a suspend, a user switch, a
+lost watch), and those causes take down what is shown. Residual: a same-uid
+process that owns `org.freedesktop.Notifications` before the real server reads
+every notification (ASM-13, NG-1), as it can watch the clipboard (T-6); a
+notification posted just before a lock shows its detail until the take-down
+reaches the server; a locker that tells logind nothing (ASM-7) marks nothing,
+so a use behind it posts its detail until a lock that kpa sees or an unlock on
+screen; on a Mac a forged lock notification (T-10), followed by the read that
+finds the screen unlocked, shows the user back; a `Notify` that finds the
+server gone between `GetCapabilities` and the call posts nothing, as the call
+starts no server; what a server keeps in its history is its own,
 though kpa marks each notification `transient` so servers that honour it keep
 none. On a Mac the notification center keeps a delivered notification until
 the user dismisses it or kpa takes it down at a screen lock, which removes every
