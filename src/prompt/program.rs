@@ -44,7 +44,8 @@ const APPROVAL_CHOICES: &[u8] = b"Allow\nDeny\n";
 /// Asks for a secret by running a dmenu-style program (`docs/design.md`
 /// decision #9), such as the unlock prompt's argv (`Config::prompt`). The
 /// program runs in its own process group. It is killed, with everything it
-/// started, at its deadline, or as soon as its token is cancelled.
+/// started, at its deadline, or as soon as its token is cancelled, and that holds after it
+/// has closed its output too: an answer it printed is dropped.
 pub struct SecretProgram {
     argv: Vec<String>,
 }
@@ -248,11 +249,69 @@ fn run(
         }
     };
 
-    if !child.wait()?.success() {
+    // The output is closed, but the program may not have exited: it is still
+    // bound by the deadline and the token. `buf` is wiped when it drops, on
+    // either way out.
+    let status = match wait_for_exit(&mut child, deadline, &cancel) {
+        Ok(Ok(status)) => status,
+        Ok(Err(ended)) => {
+            kill_prompt(&mut child);
+            return Ok(ended);
+        }
+        Err(err) => {
+            kill_prompt(&mut child);
+            return Err(err);
+        }
+    };
+    if !status.success() {
         return Ok(PromptOutcome::Cancelled);
     }
 
     PromptOutcome::from_output(&buf[..len])
+}
+
+/// How often [`wait_for_exit`] looks at the program again between two checks
+/// of the deadline and the token: what an ordinary program that exits just
+/// after closing its output waits at most.
+const EXIT_TICK: Duration = Duration::from_millis(2);
+
+/// Wait for the program to exit once its output has closed, with the same
+/// rule as [`read_prompt`]: `TimedOut` at `deadline`, `Interrupted` once
+/// `cancel` wakes, and the cancel wins. The program is not reaped when either
+/// comes; the caller ends it with [`kill_prompt`].
+fn wait_for_exit(
+    child: &mut Child,
+    deadline: Option<Instant>,
+    cancel: &UnixStream,
+) -> std::io::Result<Result<std::process::ExitStatus, PromptOutcome>> {
+    use rustix::event::{PollFd, PollFlags, poll};
+
+    // The first look doesn't wait: a program that has already exited is
+    // answered at once.
+    let mut tick = Duration::ZERO;
+    loop {
+        let mut fds = [PollFd::new(cancel, PollFlags::IN)];
+        match poll(&mut fds, Some(&poll_timeout(tick))) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(err.into()),
+        }
+        if !fds[0].revents().is_empty() {
+            return Ok(Err(PromptOutcome::Interrupted));
+        }
+        if let Some(status) = child.try_wait()? {
+            return Ok(Ok(status));
+        }
+        tick = match deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(Err(PromptOutcome::TimedOut));
+                }
+                left.min(EXIT_TICK)
+            }
+            None => EXIT_TICK,
+        };
+    }
 }
 
 /// Read the child's stdout into `buf` until EOF, returning how much was
@@ -956,5 +1015,121 @@ mod tests {
             "{second:?}"
         );
         assert!(!marker.exists(), "a cancelled, still-queued prompt ran");
+    }
+
+    /// A program that answers, closes its output and stays.
+    const LINGERING: &str = "echo Allow; exec >&-; exec sleep 30";
+
+    /// Asks `kind` of prompt program to run `LINGERING`, cancelling its token
+    /// after `cancel_after` or, when that is `None`, ending it at `deadline`.
+    fn lingering_outcome(
+        kind: usize,
+        deadline: Option<Duration>,
+        cancel_after: Option<Duration>,
+    ) -> String {
+        let source = CancelSource::new();
+        let token = source.token();
+        let deadline = deadline.map(|d| Instant::now() + d);
+        std::thread::scope(|scope| {
+            if let Some(after) = cancel_after {
+                scope.spawn(move || {
+                    std::thread::sleep(after);
+                    drop(source);
+                });
+            }
+            let q = question("test message");
+            match kind {
+                0 => format!(
+                    "{:?}",
+                    SecretProgram::new(sh(LINGERING)).ask(&q, deadline, &token)
+                ),
+                1 => format!(
+                    "{:?}",
+                    ApprovalProgram::new(sh(LINGERING)).ask(
+                        &Approval::new(q, "do it"),
+                        deadline,
+                        &token
+                    )
+                ),
+                _ => format!(
+                    "{:?}",
+                    ChoiceProgram::new(sh(LINGERING)).ask(
+                        &choice("test message", ["Allow", "Deny"]),
+                        deadline,
+                        &token
+                    )
+                ),
+            }
+        })
+    }
+
+    /// F-07 (`docs/audits/2026-12-26.md`): a program that has answered and
+    /// closed its output but not exited is still bound by the deadline.
+    #[test]
+    fn a_program_that_closed_its_output_still_ends_at_its_deadline() {
+        let _spawning = spawn_lock();
+        for kind in 0..3 {
+            let started = Instant::now();
+            let outcome = lingering_outcome(kind, Some(Duration::from_millis(300)), None);
+            assert_eq!(outcome, "Ok(TimedOut)", "kind {kind}");
+            assert!(started.elapsed() < Duration::from_secs(5), "kind {kind}");
+        }
+    }
+
+    /// ... and by what cancels the prompt.
+    #[test]
+    fn a_program_that_closed_its_output_still_ends_when_cancelled() {
+        let _spawning = spawn_lock();
+        for kind in 0..3 {
+            let started = Instant::now();
+            let outcome = lingering_outcome(kind, None, Some(Duration::from_millis(300)));
+            assert_eq!(outcome, "Ok(Interrupted)", "kind {kind}");
+            assert!(started.elapsed() < Duration::from_secs(5), "kind {kind}");
+        }
+    }
+
+    /// A program that exits a little after its output closes is answered.
+    #[test]
+    fn a_program_that_exits_just_after_closing_its_output_is_answered() {
+        let _spawning = spawn_lock();
+        let outcome = shown(
+            "printf hunter2; exec >&-; sleep 0.1",
+            "test message",
+            Duration::from_secs(60),
+        );
+        let Ok(PromptOutcome::Answer(answer)) = outcome else {
+            panic!("expected an answer, got {outcome:?}");
+        };
+        assert_eq!(answer.as_str(), "hunter2");
+    }
+
+    /// The turn of a prompt whose program lingers is given up at its
+    /// deadline, so the next prompt goes up.
+    #[test]
+    fn a_second_prompt_goes_up_once_a_lingering_one_has_ended() {
+        let _spawning = spawn_lock();
+        let script = format!(
+            "if [ \"${PROMPT_MESSAGE_ENV}\" = first ]; then printf hunter2; exec >&-; exec sleep 30; fi; \
+             printf second"
+        );
+        let unlock = queued(&script, 1);
+        let (a, b) = (CancelSource::new(), CancelSource::new());
+        let started = Instant::now();
+
+        let (first, second) = std::thread::scope(|scope| {
+            let first =
+                scope.spawn(|| unlock.secret(&question("first"), Surfaces::screen(), &a.token()));
+            std::thread::sleep(Duration::from_millis(100));
+            let second =
+                scope.spawn(|| unlock.secret(&question("second"), Surfaces::screen(), &b.token()));
+            (first.join().expect("first"), second.join().expect("second"))
+        });
+
+        assert!(matches!(first, Ok(PromptOutcome::TimedOut)), "{first:?}");
+        assert!(
+            matches!(second, Ok(PromptOutcome::Answer(ref s)) if s.as_str() == "second"),
+            "{second:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(8));
     }
 }
