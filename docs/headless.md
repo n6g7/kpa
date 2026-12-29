@@ -331,7 +331,8 @@ for a prompt on a terminal as for one on screen (§ 4).
   program and everything it started get `SIGTERM`, so a wrapper can clean up
   after itself (a launcher's window it left open, say), and `SIGKILL` once the
   program has exited or a second has passed; the lock that ends a prompt does not wait for
-  that second; a terminal prompt stops reading and ends, which puts the terminal
+  that second; a program that has closed its output but not exited is still
+  bound by the timeout and by a lock, and loses the answer it printed; a terminal prompt stops reading and ends, which puts the terminal
   back unless another prompt is still up on it (§ 4).
 - **A lock ends an open prompt.** Any lock (screen lock, suspend, explicit)
   ends a prompt still open for that database, on screen or on a terminal.

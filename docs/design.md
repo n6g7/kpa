@@ -1191,6 +1191,11 @@ approve. With none configured an SSH signature's approval is refused, and
 `device_check/route.rs` decides who answers, from whether a check can be made
 and whether a program is set.
 
+**A program that lingers.** A prompt program that has printed its answer and
+closed its output is still bound by the prompt's deadline and by what cancels
+the prompt until it exits. If either comes first, the program is ended, the
+prompt gives up its turn and the answer is dropped.
+
 **What a prompt program has to do on a Mac** is what it does on Linux: print
 the password, or the chosen line, on its stdout, and exit non-zero when the
 user dismisses it. Two things are macOS's. A launch agent starts it with

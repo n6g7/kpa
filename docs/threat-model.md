@@ -578,6 +578,11 @@ for a channel and G-4 for anything persistent:
      the same way; a confirm prompt, `ssh_agent.confirm_prompt_timeout`, or
      `passkeys.confirm_prompt_timeout` for a passkey's, if that is set), and a
      terminal prompt ends when its requester leaves or the terminal hangs up.
+     A screen prompt's program that has printed its answer and closed its
+     output but not exited is bound the same way: at the deadline, or on what
+     cancels the prompt (a lock, or a requester that leaves where clause 10
+     says so), it is ended and its answer is dropped, however late it was
+     read, and the next prompt takes its turn.
      On a Mac one wait has no bound: macOS's own question before a program's
      first read of a database in a folder it protects (Documents, Desktop,
      Downloads, iCloud Drive, a cloud provider's folder, an external volume).
@@ -642,7 +647,10 @@ for a channel and G-4 for anything persistent:
   place before the database is dropped, which every lock, every unlock thrown
   away and every reload does. Old versions of entries are the exception: the
   `keepass` crate gives no mutable access to an entry's history. A-1 is not
-  held that long: kpa's copies go once the key is derived. What a request
+  held that long: kpa's copies go once the key is derived or the unlock ends,
+  which a lock makes it do. A password a prompt program was handed back and
+  whose output it closed is wiped at the deadline or the lock even if the
+  program has not exited: the program is ended and its answer dropped. What a request
   carries is request content, not a copy kpa made, even where it equals a
   vault value: a passkey request's allow list holds the credential ids the
   site sent, and kpa does not wipe a request's buffers. (Copies inside
@@ -2080,7 +2088,8 @@ Severity follows the asset and the actor's reach, not CVSS:
   entry content breaking out of its field (G-10), a prompt that misstates
   what is being approved included; clipboard missing its tag (G-7).
 - **Low** — crash, hang, or resource exhaustion from file or socket input;
-  a prompt raised where G-12 forbids one; anything reachable only by ACT-6
+  a prompt raised where G-12 forbids one; a prompt that outlives a lock, its
+  timeout or its requester (G-5.5, G-5.6), where no secret does; anything reachable only by ACT-6
   that can neither read data nor sign; anything a page (ACT-13) can do to
   the extension that gets it neither data nor a fill (G-16.2, G-16.3), and
   a page learning or asking more than G-16.5 to G-16.7 allow, which is never
