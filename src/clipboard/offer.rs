@@ -16,7 +16,9 @@ pub struct Offer {
 impl Offer {
     /// An offer that is live while `live` is set, and that `stop` ends: it
     /// stops serving and returns once the clipboard no longer holds the
-    /// secret, or when the backend gives up waiting for that. `stop` only
+    /// secret, or when the backend gives up waiting for that. A backend that
+    /// can't finish at once leaves the offer live and finishes by itself
+    /// later; ending it again is allowed and does the same. `stop` only
     /// runs for an offer that is live, and it touches only the secret kpa
     /// offered, never what someone else has copied since.
     pub fn new(live: Arc<AtomicBool>, stop: impl Fn() + Send + Sync + 'static) -> Offer {

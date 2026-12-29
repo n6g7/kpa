@@ -115,15 +115,21 @@ impl CopyState {
 impl Observer for CopyState {
     /// Ends every offer that came from the unlock this lock ended, and
     /// leaves any other: a lock of another database, or a late notice for
-    /// an old unlock.
+    /// an old unlock. The records' mutex is released before any offer is
+    /// ended: ending one can wait on the main thread, which may itself be
+    /// waiting on that mutex for a lock of another database.
     fn locked(&self, _: &Databases, db: &str, unlock: &CancelToken) {
-        held(&self.held).retain(|held| {
-            let ended = held.db == db && held.unlock == *unlock;
-            if ended {
-                held.offer.end();
-            }
-            !ended
-        });
+        let ended: Vec<Arc<Offer>> = {
+            let mut records = held(&self.held);
+            let (ended, kept) = std::mem::take(&mut *records)
+                .into_iter()
+                .partition(|held| held.db == db && held.unlock == *unlock);
+            *records = kept;
+            ended.into_iter().map(|held: Held| held.offer).collect()
+        };
+        for offer in ended {
+            offer.end();
+        }
     }
 }
 
@@ -960,6 +966,55 @@ mod tests {
         fx.api.copies.locked(&fx.databases, "personal", &old);
 
         assert!(live(&fx, 0));
+    }
+
+    /// Ending an offer can wait on the main thread, which may be waiting for
+    /// the records to lock another database. A lock whose offer is slow to
+    /// end holds nobody else up, and its own offer is still ended.
+    #[test]
+    fn a_lock_whose_offer_is_slow_to_end_does_not_hold_up_another_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let rig = rig();
+        let (a, b) = (rig.token("a"), rig.token("b"));
+
+        let (entered, slow_end_started) = mpsc::channel();
+        let (release, held_up) = mpsc::channel::<()>();
+        let (entered, held_up) = (Mutex::new(entered), Mutex::new(held_up));
+        let live = Arc::new(AtomicBool::new(true));
+        let cleared = Arc::clone(&live);
+        let slow = Arc::new(Offer::new(live, move || {
+            entered.lock().unwrap().send(()).unwrap();
+            held_up.lock().unwrap().recv().unwrap();
+            cleared.store(false, Ordering::SeqCst);
+        }));
+        let quick = Arc::new(Offer::detached());
+        assert!(rig.copies.record("a", &a, &slow));
+        assert!(rig.copies.record("b", &b, &quick));
+
+        thread::scope(|scope| {
+            let first = scope.spawn(|| rig.copies.locked(&rig.databases, "a", &a));
+            if slow_end_started
+                .recv_timeout(Duration::from_secs(5))
+                .is_err()
+            {
+                let _ = release.send(());
+                panic!("the first lock began ending its offer");
+            }
+
+            let (done, second_done) = mpsc::channel();
+            let (rig, b) = (&rig, &b);
+            scope.spawn(move || {
+                rig.copies.locked(&rig.databases, "b", b);
+                let _ = done.send(());
+            });
+            let finished = second_done.recv_timeout(Duration::from_secs(5));
+            release.send(()).unwrap();
+            first.join().unwrap();
+            finished.expect("the second lock finished while the first was still ending");
+        });
+
+        assert!(!quick.is_live());
+        assert!(!slow.is_live());
     }
 
     #[test]
