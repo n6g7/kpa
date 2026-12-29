@@ -460,7 +460,7 @@ for a channel and G-4 for anything persistent:
   and every attachment are derive-only), and applies
   no rule about what a front end may show.
 
-  **Known gap (keepass 0.15.0).** The `ProtectInMemory="True"` marker is
+  **Known gap (keepass 0.18.9).** The `ProtectInMemory="True"` marker is
   part of A-2, but the pinned `keepass` crate cannot see it. Its XML
   string-value deserializer (`src/format/xml_db/entry.rs`, `StringValue`)
   reads only `@Protected`, so a value marked only with `ProtectInMemory`
@@ -1223,7 +1223,8 @@ lane passes. In
 scope, by severity: memory corruption or code execution; one database's
 file affecting another database's state; a tampered file that opens with
 altered content (KDBX3's header is authenticated only by `Meta/HeaderHash`,
-which `keepass` does not check); unbounded memory or time from header or
+which `keepass` does not check); a file nobody altered that opens with
+other content than it holds; unbounded memory or time from header or
 KDF parameters (these are read before any keyed check, so ACT-3 controls
 them); hangs or panics.
 
@@ -1981,10 +1982,12 @@ scope, or at most hardening.
   shows other users' command lines; on a Mac, System Integrity Protection
   turned off, a debugger authorised for the user's processes, FileVault off.
 - **NG-4 Plaintext inside dependencies' memory.** `keepass` does not
-  zeroize its decrypted payload buffers, KDF intermediates, or keyfile
-  parser copies, and keeps the unprotected values of an entry's old
-  versions as plain strings, out of reach of kpa's wipe; these can survive
-  a lock. So can whatever `ssh-key` allocates while it decodes a private
+  zeroize its decrypted payload buffers, KDF intermediates, keyfile
+  parser copies, or the buffers in which it decodes a protected value (the
+  value as plain bytes, and since 0.18 as base64 too), and keeps the
+  unprotected values of an entry's old versions as plain strings, out of
+  reach of kpa's wipe; these can survive a lock. So can
+  whatever `ssh-key` allocates while it decodes a private
   key or signs with it, whatever `rsa`, `p256` and `ed25519-dalek` allocate
   while they decode a passkey's or sign with it (`rsa` leaves copies of the
   primes it precomputes with, for an SSH key's signatures too), and

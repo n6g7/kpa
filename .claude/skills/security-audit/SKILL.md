@@ -490,10 +490,9 @@ on the box: its rules are for a machine with nothing of the user's on it.
      in `tests/common/mod.rs` writes the tests' logins. Turning that
      feature on in the harness would unify it into the audited `kpa` build
      and change the thing under test. The script's `pykeepass` writes each
-     new `<String>` after `<Binary>` and `<AutoType>`, which `keepass`
-     rejects: add custom strings before attachments and move `<AutoType>`
-     last, so no fixture has the element order that other clients write:
-     make one that has it, from the separate crate (W3). Its `add_entry` fails on a title or username holding a double
+     new `<String>` after `<Binary>` and `<AutoType>`, and an edited entry's
+     `<History>` before its strings, orders that other clients write too
+     and that `keepass` reads: keep them in the fixtures. Its `add_entry` fails on a title or username holding a double
      quote (it builds an XPath query): add the entry with a placeholder and
      assign `.title` after. It refuses `Password` as a custom field's key,
      and its XML library refuses the C0 controls but tab, CR and LF, which

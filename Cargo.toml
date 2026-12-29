@@ -7,7 +7,7 @@ description = "A small read-only KeePass agent"
 default-run = "kpa"
 
 [dependencies]
-keepass = { version = "0.15.0", default-features = false, features = ["totp"] }
+keepass = { version = "0.18.9", default-features = false, features = ["totp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1"
@@ -62,7 +62,7 @@ block2 = "0.6"
 
 [dev-dependencies]
 # Tests write real databases (`databases::testing`); kpa itself never saves.
-keepass = { version = "0.15.0", default-features = false, features = ["totp", "save_kdbx4"] }
+keepass = { version = "0.18.9", default-features = false, features = ["totp", "save_kdbx4"] }
 tempfile = "3"
 rustix = { version = "1", features = ["stdio", "pty"] }
 # `passkeys::testing` writes throwaway keys as PKCS#8, which these crates encode

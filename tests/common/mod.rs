@@ -156,6 +156,19 @@ pub fn icons_db() -> PathBuf {
     ensure_fixtures().join("fixture-icons.kdbx")
 }
 
+/// A database for the order of an entry's elements (`tests/fixture.sh`): entry
+/// `"Bank"` stands as pykeepass writes one that was edited, its `<History>`
+/// before its strings, and `"Next"` follows it. In the first database every
+/// string of `"Bank"` was set again, in the second only its password.
+pub fn order_all_db() -> PathBuf {
+    ensure_fixtures().join("fixture-order-all.kdbx")
+}
+
+/// See [`order_all_db`].
+pub fn order_one_db() -> PathBuf {
+    ensure_fixtures().join("fixture-order-one.kdbx")
+}
+
 /// A `Databases` holding the one fixture at `path`, named `"fixture"`,
 /// unlocked with the fixtures' password.
 pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {

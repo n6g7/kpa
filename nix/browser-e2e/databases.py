@@ -74,21 +74,7 @@ work = create_database(f"{directory}/work.kdbx", password=password)
 work.add_entry(work.root_group, "Work shop", "carol", "pw-work", url="http://work.localhost")
 add_passkey(work, "Lock site", "lock.localhost", "carol")
 
-
-def keep_strings_together(database):
-    """pykeepass appends a <String> added after an entry's creation behind its
-    <AutoType>, and kpa's reader takes only a run of consecutive <String>s as
-    an entry's fields, as a KeePass client writes them. Moving <AutoType> back
-    to the end of each entry keeps them one run."""
-    for entry in database.entries:
-        auto_type = entry._element.find("AutoType")
-        if auto_type is not None:
-            entry._element.remove(auto_type)
-            entry._element.append(auto_type)
-
-
 for database in (personal, work):
-    keep_strings_together(database)
     database.save()
 
 with open(f"{directory}/passkeys.json", "w") as out:

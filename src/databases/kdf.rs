@@ -227,10 +227,13 @@ fn check_dictionary(buffer: &[u8]) -> Result<(), KdfCeiling> {
 /// The entries of a variant dictionary, read as `keepass` reads them, as
 /// `key -> (value type, value bytes)`. `None` where it can't be read.
 fn dictionary(buffer: &[u8]) -> Option<HashMap<String, (u8, &[u8])>> {
-    const VERSION: u16 = 0x100;
+    // The high byte is the major version, which must be 1; `keepass` ignores
+    // the minor one, so a dictionary of any minor version is read, and checked.
+    const MAJOR_MASK: u16 = 0xff00;
+    const MAJOR_VERSION: u16 = 0x100;
     const KNOWN_TYPES: [u8; 7] = [0x04, 0x05, 0x08, 0x0c, 0x0d, 0x18, 0x42];
 
-    if u16::from_le_bytes(buffer.get(..2)?.try_into().ok()?) != VERSION {
+    if u16::from_le_bytes(buffer.get(..2)?.try_into().ok()?) & MAJOR_MASK != MAJOR_VERSION {
         return None;
     }
     let mut entries = HashMap::new();
@@ -279,7 +282,11 @@ mod tests {
     }
 
     fn kdbx4(parameters: &[Vec<u8>]) -> Vec<u8> {
-        let mut dictionary = 0x100u16.to_le_bytes().to_vec();
+        kdbx4_versioned(0x100, parameters)
+    }
+
+    fn kdbx4_versioned(version: u16, parameters: &[Vec<u8>]) -> Vec<u8> {
+        let mut dictionary = version.to_le_bytes().to_vec();
         for parameter in parameters {
             dictionary.extend(parameter);
         }
@@ -315,6 +322,26 @@ mod tests {
 
     fn check4(data: &[u8]) -> Result<(), KdfCeiling> {
         check(data, &DatabaseVersion::KDB4(1))
+    }
+
+    /// `keepass` reads a dictionary of any minor version, so the ceiling has to.
+    #[test]
+    fn a_dictionary_of_another_minor_version_is_checked_too() {
+        let parameters = [
+            entry(0x42, "$UUID", &KDF_ARGON2D),
+            entry(0x05, "M", &u64::MAX.to_le_bytes()),
+            entry(0x05, "I", &2u64.to_le_bytes()),
+            entry(0x04, "P", &2u32.to_le_bytes()),
+        ];
+        for version in [0x100, 0x101, 0x1ff] {
+            assert_eq!(
+                check4(&kdbx4_versioned(version, &parameters)),
+                Err(KdfCeiling::Argon2Memory),
+                "version {version:#x}"
+            );
+        }
+        // Another major version is refused by `keepass` itself.
+        assert_eq!(check4(&kdbx4_versioned(0x200, &parameters)), Ok(()));
     }
 
     #[test]

@@ -37,7 +37,7 @@ version = "0.0.0"
 edition = "2021"
 [dependencies]
 kpa = { path = "<repo>" }
-keepass = { version = "0.15.0", default-features = false }
+keepass = { version = "0.18.9", default-features = false }
 [profile.release]
 debug = true
 EOF

@@ -280,7 +280,7 @@ protected `Title`, `UserName` or `URL` is omitted, not de-protected —
 protection is a property of the field, not of which field name it happens to
 be. An empty `Title`, `UserName` or `URL` is omitted like an absent one. A
 field counts as protected when its XML carries `Protected="True"` or
-`ProtectInMemory="True"`. The pinned `keepass` crate (0.15.0) reads only
+`ProtectInMemory="True"`. The pinned `keepass` crate (0.18.9) reads only
 `Protected`, so until it reads `ProtectInMemory` too, `list` can return a
 field that carries only that marker; the threat model (A-2, G-3) records this
 as a known gap. The launcher does its own fuzzy matching; kpa stays dumb and
