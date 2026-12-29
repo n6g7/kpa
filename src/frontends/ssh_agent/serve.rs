@@ -7,7 +7,7 @@
 //! What a request may do is the agent's decision, not this module's: a
 //! forwarded `SIGN_REQUEST` reaches [`Agent::sign`] with its connection's
 //! class like any other. A signature that asks the user something is told
-//! when its requester leaves ([`Departure`]), by peeking at the connection,
+//! when its requester leaves ([`Departure`]), by watching the connection without reading it,
 //! so the next frame is never consumed.
 
 use std::io::{Read, Write};
@@ -145,8 +145,8 @@ fn serve_connection(agent: &Agent, mut stream: UnixStream, requester: &Requester
                 Ok(Frame::Complete { message, consumed }) => {
                     let request = wire::decode_request(message);
                     // Watched only if the request asks the user something,
-                    // and by peeking: the next frame stays unread.
-                    let departure = Departure::peeking(&stream);
+                    // and without reading: the next frame stays unread.
+                    let departure = Departure::keeping_unread(&stream);
                     let response = dispatch(agent, &mut bindings, &request, requester, &departure);
                     drop(departure);
                     buf.drain(..consumed);
@@ -295,7 +295,7 @@ mod tests {
                 &mut SessionBindState::new(),
                 &AgentRequest::RequestIdentities,
                 requester,
-                &Departure::peeking(&connection),
+                &Departure::keeping_unread(&connection),
             );
             let AgentResponse::IdentitiesAnswer(listed) = response else {
                 panic!("expected an identities answer");
@@ -327,7 +327,7 @@ mod tests {
                 &mut state,
                 request,
                 &requester(),
-                &Departure::peeking(&connection),
+                &Departure::keeping_unread(&connection),
             )
         };
 
@@ -354,7 +354,7 @@ mod tests {
             &mut state,
             &AgentRequest::SessionBind(forged),
             &requester(),
-            &Departure::peeking(&connection),
+            &Departure::keeping_unread(&connection),
         );
         assert!(matches!(response, AgentResponse::ExtensionFailure));
     }
@@ -369,7 +369,7 @@ mod tests {
             &mut state,
             &AgentRequest::ExtensionQuery,
             &requester(),
-            &Departure::peeking(&connection),
+            &Departure::keeping_unread(&connection),
         );
         assert!(matches!(
             query,
@@ -380,7 +380,7 @@ mod tests {
             &mut state,
             &AgentRequest::Unsupported,
             &requester(),
-            &Departure::peeking(&connection),
+            &Departure::keeping_unread(&connection),
         );
         assert!(matches!(unsupported, AgentResponse::Failure));
     }

@@ -504,8 +504,10 @@ confirm prompt after `ssh_agent.confirm_prompt_timeout` if that is set,
 and a lock kills an open prompt ([`headless.md`](./headless.md) § 6). A
 requester that leaves ends the confirm prompt, and the Touch ID sheet of a
 quick unlock, which takes no typing: the connection is watched while a prompt
-is up, by peeking, so the start of the requester's next request is never
-read or taken for a departure. A prompt that ends so signs nothing, grants
+is up, without reading it, so the start of the requester's next request is
+never read or taken for a departure, and a requester that closes the
+connection or its end for writing is seen to leave with such bytes unread
+as well. A prompt that ends so signs nothing, grants
 nothing and counts no use, and it isn't a backoff. It does not end the unlock's
 password prompt once that is up, only a lock of the database and
 `password_prompt_timeout` do: what the user types into it is the master
