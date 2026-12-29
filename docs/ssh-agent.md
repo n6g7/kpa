@@ -499,11 +499,20 @@ reads the variable itself avoids that (threat model T-24).
 **Timeouts and cancels.** Prompts time out after `password_prompt_timeout`, the
 confirm prompt after `ssh_agent.confirm_prompt_timeout` if that is set,
 and a lock kills an open prompt ([`headless.md`](./headless.md) § 6). A
-requester that leaves ends the agent's prompts too, the unlock and the
-confirm prompt alike: the connection is watched while a prompt is up, by
-peeking, so the start of the requester's next request is never read or taken
-for a departure. A prompt that ends so signs nothing, grants nothing and
-counts no use, and it isn't a backoff. On top of
+requester that leaves ends the confirm prompt, and the Touch ID sheet of a
+quick unlock, which takes no typing: the connection is watched while a prompt
+is up, by peeking, so the start of the requester's next request is never
+read or taken for a departure. A prompt that ends so signs nothing, grants
+nothing and counts no use, and it isn't a backoff. It does not end the unlock's
+password prompt once that is up, only a lock of the database and
+`password_prompt_timeout` do: what the user types into it is the master
+password, and a requester that could take the prompt away would choose where
+the rest of the typing goes, which is the window behind it, a terminal of the
+requester's `ssh -A` session perhaps. A requester that left before the prompt
+was raised raises none, and one that left while it is up has no say: the
+password typed then unlocks the database, no approval prompt follows it and
+nothing is signed. Dismissing or leaving unanswered such a prompt is a cancel
+like any other. On top of
 that, cancelling or timing out an unlock or confirm prompt raised by a
 signature puts that database in backoff for `ssh_agent.backoff` (default
 2 minutes). A deny, a prompt that fails to run and a lock that ends the

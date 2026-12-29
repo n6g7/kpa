@@ -288,10 +288,11 @@ impl Api {
     }
 
     /// Unlocks the database `db` on screen to sign in to `site`, as the popup's
-    /// unlock does, and with the prompt ended by the requester leaving too. A
-    /// requester that has left is told so, whatever came of the unlock: a
-    /// password typed as it left does unlock the database, and nothing more is
-    /// done. `lone` says that the unlock prompt was the first thing the user
+    /// unlock does. The requester leaving ends the fingerprint's sheet and keeps
+    /// the password prompt from being raised, and doesn't end it once it is up
+    /// (`docs/browser.md` § 7.5). A requester that has left is told so,
+    /// whatever came of the unlock: a password typed after it left does unlock
+    /// the database, and nothing more is done. `lone` says that the unlock prompt was the first thing the user
     /// was asked.
     fn unlock_to_sign_in(
         &self,
@@ -306,7 +307,7 @@ impl Api {
             requester,
             &unlock_question(db, site),
             &format!("unlock \"{db}\" to sign in to {site}"),
-            std::slice::from_ref(left),
+            Some(left),
         );
         if left.is_cancelled() {
             return Err(NotSigned::RequesterLeft);
@@ -1847,15 +1848,48 @@ mod tests {
         assert!(fx.prompts.shown().is_empty());
     }
 
-    /// A requester that leaves while the unlock prompt is up ends it, as it
-    /// ends an approval: the database stays locked and nothing is asked next.
+    /// A requester that leaves while the unlock prompt is up leaves it up
+    /// (`docs/browser.md` § 7.5): what the user types goes to it, and the
+    /// requester has no say in where. The password unlocks, and nothing is
+    /// asked or signed after it.
     #[test]
-    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_ends_it() {
+    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_leaves_it_up() {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         let requester = CancelSource::new();
         let left = requester.token();
-        fx.prompts
-            .push(answer(PASSWORD).while_up(move || drop(requester)));
+        let seen = left.clone();
+        fx.prompts.push(answer(PASSWORD).while_up(move || {
+            drop(requester);
+            assert!(seen.is_cancelled(), "the requester left");
+            // The answer comes after the departure.
+            std::thread::sleep(Duration::from_millis(50));
+        }));
+
+        let outcome = fx
+            .api
+            .passkey_sign_in(&request(), &requester_in(true), || left);
+
+        assert_eq!(outcome.err(), Some(Error::Refused));
+        assert!(!is_locked(&fx, "work"), "the password unlocked");
+        assert!(fx.passkey_prompts.shown().is_empty());
+        assert!(!fx.databases.unlock_in_progress("work"));
+    }
+
+    /// A prompt up is ended by the lock of its database, as before.
+    #[test]
+    fn a_lock_ends_the_unlock_prompt_of_a_requester_that_left() {
+        let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
+        let requester = CancelSource::new();
+        let left = requester.token();
+        let databases = Arc::clone(&fx.databases);
+        fx.prompts.push(
+            answer(PASSWORD)
+                .while_up(move || {
+                    drop(requester);
+                    databases.lock_all(LockCause::UserRequest);
+                })
+                .until_cancelled(),
+        );
 
         let outcome = fx
             .api
@@ -1863,8 +1897,6 @@ mod tests {
 
         assert_eq!(outcome.err(), Some(Error::Refused));
         assert!(is_locked(&fx, "work"));
-        assert!(fx.passkey_prompts.shown().is_empty());
-        assert!(!fx.databases.unlock_in_progress("work"));
     }
 
     /// A password typed as the requester leaves does unlock: the user typed

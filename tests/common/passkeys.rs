@@ -522,6 +522,16 @@ impl Setup {
         }
     }
 
+    /// Whether the unlock program that was up still runs.
+    pub fn unlock_program_runs(&self) -> bool {
+        use rustix::process::{Pid, test_kill_process};
+
+        let pid =
+            std::fs::read_to_string(self.unlock_file("pid")).expect("the program wrote its pid");
+        let pid = Pid::from_raw(pid.trim().parse().expect("a pid")).expect("a pid");
+        test_kill_process(pid).is_ok()
+    }
+
     /// Waits for the unlock program that was up to be gone: killed, or ended.
     /// Panics instead of hanging.
     pub fn wait_until_unlock_program_gone(&self) {

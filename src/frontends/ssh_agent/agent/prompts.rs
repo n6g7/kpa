@@ -21,7 +21,7 @@ use crate::authz::may_prompt_on_screen;
 use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
-use crate::prompt::{Declined, Surfaces};
+use crate::prompt::Declined;
 use crate::ssh::approvals::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 use crate::transport::Departure;
@@ -89,9 +89,12 @@ impl Agent {
 
     /// Asks the user for what the request lacks in `key`'s database: the
     /// unlock if the database is locked, then the confirmation of the
-    /// approval if it is still lacking. Both end when the requester leaves. What they allowed, if they were asked
-    /// for an approval, and `None` where nothing is lacking any more or the
-    /// answer to the unlock was all that was left.
+    /// approval if it is still lacking. The confirmation ends when the
+    /// requester leaves; the unlock's password prompt doesn't once it is up,
+    /// and a password typed after the requester left unlocks the database and
+    /// asks nothing more, so the signature is refused. What they allowed, if
+    /// they were asked for an approval, and `None` where nothing is lacking
+    /// any more or the answer to the unlock was all that was left.
     pub(super) fn prompt_for_what_is_lacking(
         &self,
         key: &ServedKey,
@@ -103,6 +106,12 @@ impl Agent {
         let mut lacking = self.check_may_prompt(key, request, requester, needed)?;
         if matches!(lacking, Some(Lacking::Unlock)) {
             self.prompt_to_unlock(key, request, requester, departure)?;
+            // A password typed after the requester left unlocked the
+            // database, and that is all: no approval is asked and nothing is
+            // signed, whatever the key needs.
+            if departure.token().is_cancelled() {
+                return Err(Refused::UnlockDeclined(Declined::Interrupted));
+            }
             // Looks again once: an unlock that left the database unlocked
             // but not yet scanned ends the flow here, and the signature is
             // refused as locked.
@@ -151,9 +160,12 @@ impl Agent {
     }
 
     /// Unlocks `key`'s database with a prompt that says why the signature
-    /// needs it. An unlock already in progress (a `kpa unlock` prompting for
-    /// it) refuses the signature, and one that finds the database unlocked
-    /// already prompts for nothing.
+    /// needs it. The requester leaving ends the quick unlock's sheet, and the
+    /// prompt if it isn't up yet; once it is up, only the database's lock and
+    /// the prompt's timeout end it ([`password_unlock::Target`]). An unlock
+    /// already in progress (a `kpa unlock` prompting for it) refuses the
+    /// signature, and one that finds the database unlocked already prompts for
+    /// nothing.
     fn prompt_to_unlock(
         &self,
         key: &ServedKey,
@@ -187,21 +199,21 @@ impl Agent {
                 request.destination.as_ref(),
                 &request.forwarding_chain,
             );
-            // The unlock's own lock ends the prompt, and so does the requester
-            // leaving.
-            let claim = CancelToken::any(&[unlocking.unlock_token().clone(), departure.token()]);
+            // The requester leaving ends the sheet and keeps the prompt from
+            // being raised, and not the prompt once it is up: only the
+            // unlock's own lock does (`docs/ssh-agent.md` § 6.6).
+            let left = departure.token();
+            let lock = unlocking.unlock_token().clone();
             password_unlock::run(
                 Target {
                     cache: &self.password_cache,
                     db: &key.database,
                     reason: &reason,
-                    unlock_token: &claim,
+                    unlock_token: &lock,
+                    requester_left: Some(&left),
                 },
                 fingerprint,
-                || {
-                    self.screen_unlock
-                        .secret(&question, Surfaces::screen(), &claim)
-                },
+                |ends| self.screen_unlock.secret_kept_up(&question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
                         UnlockFailure::Vault(err) => Refused::UnlockFailed(err),

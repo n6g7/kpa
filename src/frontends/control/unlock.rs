@@ -51,9 +51,10 @@ impl Api {
                     db: name,
                     reason: &format!("unlock \"{name}\""),
                     unlock_token: &claim,
+                    requester_left: None,
                 },
                 fingerprint && surfaces.on_screen(),
-                || self.unlock.secret(&question, surfaces, &claim),
+                |ends| self.unlock.secret(&question, surfaces, ends.lock()),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
                         UnlockFailure::Vault(err) => unlock_error(name, err),

@@ -43,9 +43,10 @@ pub(super) fn unlock(
                 db: name,
                 reason: &format!("unlock \"{name}\""),
                 unlock_token: &claim,
+                requester_left: None,
             },
             fingerprint,
-            || prompt.secret(&question, Surfaces::screen(), &claim),
+            |ends| prompt.secret(&question, Surfaces::screen(), ends.lock()),
             |password| unlocking.finish(password).map_err(failure_label),
             |label| *label == WRONG_CREDENTIALS,
         )

@@ -104,8 +104,10 @@ impl Api {
     /// as `copy`'s is; an `unlock` reads it once it has its token, which is
     /// its own business, and so does the unlock a `passkey_sign_in` raises.
     ///
-    /// A `passkey_sign_in` ends when its requester leaves. An `unlock` doesn't:
-    /// it outlives the popup that asked.
+    /// A `passkey_sign_in`'s approval and Touch ID sheet end when its requester
+    /// leaves, and its unlock's password prompt doesn't once it is up
+    /// (`docs/browser.md` § 7.5), nor does an `unlock`'s: it outlives the popup
+    /// that asked.
     fn handle(
         &self,
         request: &Request,
