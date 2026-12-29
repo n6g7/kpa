@@ -278,7 +278,8 @@ that says what it derives. It hands the text to `passkeys::key`, which
 parses a key from it.
 
 kpa parses the key for each signature and zeroizes the parsed copy
-afterwards. The scan at unlock and `kpa passkeys` parse every passkey's key,
+afterwards, and clears the stack the parse and the signature used
+(`stack_wipe`, T-22). The scan at unlock and `kpa passkeys` parse every passkey's key,
 to know its algorithm and that it signs, and drop each at once. The crates
 wipe a key as far as they go: `rsa` leaves copies of the primes it
 precomputes with (`passkeys/key.rs`, T-22, NG-4). Nothing about a passkey is

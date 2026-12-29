@@ -11,6 +11,7 @@ use super::Passkey;
 use super::find;
 use super::key::PrivateKey;
 use crate::databases::Open;
+use crate::stack_wipe;
 
 /// The authenticator data's flags (WebAuthn § 6.1): the user is present, the
 /// user is verified, and the credential can be backed up and is.
@@ -65,8 +66,12 @@ impl Assertion {
         passkey: &Passkey,
         client_data_hash: &[u8; 32],
     ) -> Option<Assertion> {
-        let key = find::private_key(&open.entry(passkey.entry)?)?;
-        Assertion::signed(passkey, &key, client_data_hash)
+        // Parsing the key and signing leave it on this thread's stack:
+        // cleared before this returns (`stack_wipe`).
+        stack_wipe::clearing(|| {
+            let key = find::private_key(&open.entry(passkey.entry)?)?;
+            Assertion::signed(passkey, &key, client_data_hash)
+        })
     }
 
     fn signed(
@@ -129,6 +134,7 @@ mod tests {
     use crate::databases::Databases;
     use crate::passkeys::testing::{self, Armour, CREDENTIAL_ID, USER_HANDLE, passkey_entry};
     use crate::passkeys::{Algorithm, answering, key};
+    use crate::stack_wipe::probe;
 
     const HASH: [u8; 32] = [0x5a; 32];
 
@@ -282,6 +288,78 @@ mod tests {
                 Sha256::digest(b"example.org")[..]
             );
         }
+    }
+
+    /// A 32-byte secret no other test or constant holds.
+    fn secret(salt: u8) -> [u8; 32] {
+        std::array::from_fn(|i| 0x11 + salt + (i as u8) * 3)
+    }
+
+    /// Neither reading a passkey's key nor a signature with it leaves a copy
+    /// of the key on the thread's stack (`stack_wipe`).
+    #[test]
+    fn no_copy_of_a_passkeys_key_is_left_on_the_stack() {
+        use p256::pkcs8::EncodePrivateKey as _;
+
+        let scalar = secret(1);
+        let seed = secret(2);
+        let keys = [
+            (
+                p256::SecretKey::from_slice(&scalar)
+                    .expect("a scalar")
+                    .to_pkcs8_der()
+                    .expect("encodes")
+                    .as_bytes()
+                    .to_vec(),
+                scalar,
+            ),
+            (
+                ed25519_dalek::SigningKey::from_bytes(&seed)
+                    .to_pkcs8_der()
+                    .expect("encodes")
+                    .as_bytes()
+                    .to_vec(),
+                seed,
+            ),
+        ];
+        let mut unwiped_keys_seen = 0;
+        for (der, secret) in keys {
+            let mut low_limbs = secret[8..].to_vec();
+            low_limbs.reverse();
+            let forms = [secret[..24].to_vec(), low_limbs];
+            let found_on_stack = || forms.iter().any(|form| probe::holds(form));
+
+            let entry = passkey_entry("Site", "example.org", &testing::pem(&der, Armour::Lines));
+            let databases = Databases::with_entries_for_test(vec![entry]);
+            let open = databases.open("personal").expect("unlocked");
+            let passkey = answering(&open, "example.org", &[]).remove(0);
+
+            // The same reading and signing without the clearing may leave a
+            // key, depending on the build.
+            probe::blank();
+            unwiped_sign(&open, &passkey);
+            unwiped_keys_seen += usize::from(found_on_stack());
+
+            probe::blank();
+            Assertion::sign(&open, &passkey, &HASH).expect("signs");
+            assert!(!found_on_stack(), "a signature");
+
+            probe::blank();
+            assert_eq!(answering(&open, "example.org", &[]).len(), 1);
+            assert!(!found_on_stack(), "a request for the site's passkeys");
+
+            probe::blank();
+            assert_eq!(crate::passkeys::scan(&open).found.len(), 1);
+            assert!(!found_on_stack(), "the scan");
+        }
+        assert!(unwiped_keys_seen > 0, "the probe finds an unwiped key");
+    }
+
+    /// `Assertion::sign` without the clearing.
+    #[inline(never)]
+    fn unwiped_sign(open: &Open<'_>, passkey: &Passkey) {
+        let key = find::private_key(&open.entry(passkey.entry).expect("entry")).expect("key");
+        Assertion::signed(passkey, &key, &HASH).expect("signs");
     }
 
     #[test]

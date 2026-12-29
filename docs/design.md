@@ -897,7 +897,9 @@ reload all do; a protected value is wiped by its own `SecretBox`. Not cleared,
 upstream: the unprotected values of an entry's old versions, which `keepass`
 gives no mutable access to, `keepass`'s decrypted payload buffers, its
 key-derivation intermediates and its XML keyfile parser's working copies persist
-in freed heap pages until the allocator reuses them. Lock stops serving the
+in freed heap pages until the allocator reuses them. Decoding a private key and
+signing with it leave the key on the thread's stack, which kpa clears after each
+(`stack_wipe`), so that no later call moves it into a heap block. Lock stops serving the
 database and clears what kpa owns; it does not promise that no trace of the
 plaintext remains in the process's memory.
 

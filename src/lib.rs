@@ -33,6 +33,7 @@ mod prompt;
 pub mod socket;
 mod spawn_gate;
 pub mod ssh;
+mod stack_wipe;
 pub mod transport;
 
 /// The crate version alone (e.g. `0.1.0`) when built from an exact release

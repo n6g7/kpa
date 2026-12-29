@@ -13,6 +13,7 @@ use super::sign::Refused;
 use crate::frontends::ssh_agent::wire::SignFlags;
 use crate::ssh::keys;
 use crate::ssh::wiped::WipedBox;
+use crate::stack_wipe;
 
 /// Decodes a raw public-key blob off the wire (`SIGN_REQUEST`'s
 /// `key_blob`), refusing trailing bytes.
@@ -46,15 +47,21 @@ pub(super) fn sign(
     data: &[u8],
     flags: SignFlags,
 ) -> Result<Vec<u8>, Refused> {
-    let entry_uuid = hold.served(fingerprint)?.entry_uuid;
-    let (open, scanned) = hold.unlocked_mut().ok_or(Refused::Locked)?;
-    let private_key = match scanned.private_keys.entry(fingerprint) {
-        Entry::Occupied(cached) => cached.into_mut(),
-        Entry::Vacant(vacant) => vacant.insert(WipedBox::new(
-            keys::read_private_key(open, entry_uuid, fingerprint).ok_or(Refused::SigningFailed)?,
-        )),
-    };
-    sign_with(private_key, data, flags).ok_or(Refused::SigningFailed)
+    // The decode and the signature leave the key on this thread's stack:
+    // cleared before this returns, so no later call carries it to the heap
+    // (`docs/ssh-agent.md` § 6.4).
+    stack_wipe::clearing(|| {
+        let entry_uuid = hold.served(fingerprint)?.entry_uuid;
+        let (open, scanned) = hold.unlocked_mut().ok_or(Refused::Locked)?;
+        let private_key = match scanned.private_keys.entry(fingerprint) {
+            Entry::Occupied(cached) => cached.into_mut(),
+            Entry::Vacant(vacant) => vacant.insert(WipedBox::new(
+                keys::read_private_key(open, entry_uuid, fingerprint)
+                    .ok_or(Refused::SigningFailed)?,
+            )),
+        };
+        sign_with(private_key, data, flags).ok_or(Refused::SigningFailed)
+    })
 }
 
 /// The hash an RSA signature uses: `rsa-sha2-512` or `rsa-sha2-256`,
@@ -94,7 +101,8 @@ mod tests {
     use super::*;
     use crate::config::Confirm;
     use crate::frontends::ssh_agent::testing::Fixture;
-    use crate::ssh::testing::{RSA_3072, test_key};
+    use crate::ssh::testing::{RSA_3072, test_key, test_key_of};
+    use crate::stack_wipe::probe;
 
     fn fingerprint(key: &PrivateKey) -> Fingerprint {
         key.public_key().fingerprint(HashAlg::Sha256)
@@ -229,6 +237,85 @@ mod tests {
             .lock("personal", LockCause::UserRequest)
             .expect("locks");
         assert!(state.inner().scanned.is_empty());
+    }
+
+    /// What the key's secret looks like on a stack: its first bytes as they
+    /// are written, and as the integer's low-order limbs of a bignum.
+    fn secret_forms(key: &PrivateKey) -> Vec<Vec<u8>> {
+        use ssh_key::private::{EcdsaKeypair, KeypairData};
+        let secret: Vec<u8> = match key.key_data() {
+            KeypairData::Ed25519(pair) => pair.private.to_bytes().to_vec(),
+            KeypairData::Ecdsa(EcdsaKeypair::NistP256 { private, .. }) => {
+                private.as_slice().to_vec()
+            }
+            KeypairData::Rsa(pair) => pair.private().d().as_bytes().to_vec(),
+            _ => unreachable!("a key of another kind"),
+        };
+        let first = secret[..24].to_vec();
+        let mut low_limbs = secret[secret.len() - 24..].to_vec();
+        low_limbs.reverse();
+        vec![first, low_limbs]
+    }
+
+    fn on_the_stack(forms: &[Vec<u8>]) -> bool {
+        forms.iter().any(|form| probe::holds(form))
+    }
+
+    /// The decode and the signing as `sign` does them, without clearing what
+    /// they leave: shows that the probe sees a key, and that these keys leave
+    /// one.
+    #[inline(never)]
+    fn sign_leaving_the_stack(fx: &Fixture, fingerprint: Fingerprint, flags: SignFlags) {
+        let mut hold = fx.agent.hold("personal").expect("held");
+        let entry_uuid = hold.served(fingerprint).expect("served").entry_uuid;
+        let (open, _) = hold.unlocked_mut().expect("unlocked");
+        let key = keys::read_private_key(open, entry_uuid, fingerprint).expect("reads");
+        sign_with(&key, b"data", flags).expect("signs");
+    }
+
+    /// Neither the decode at a key's first signature nor a signature leaves
+    /// a copy of the key on the thread's stack (`stack_wipe`).
+    #[test]
+    fn no_copy_of_a_key_is_left_on_the_stack_after_signing() {
+        let keys = [
+            (test_key(1), 0, true),
+            (
+                test_key_of(
+                    2,
+                    Algorithm::Ecdsa {
+                        curve: ssh_key::EcdsaCurve::NistP256,
+                    },
+                ),
+                0,
+                true,
+            ),
+            // `rsa` keeps an RSA key's integers on the heap, where the probe
+            // doesn't look: it has no key to find unwiped.
+            (
+                PrivateKey::from_openssh(RSA_3072).expect("test vector"),
+                4,
+                false,
+            ),
+        ];
+        for (key, flags, leaves_a_copy) in keys {
+            let forms = secret_forms(&key);
+            let fx = Fixture::unlocked(&key, Confirm::Never);
+            let name = key.algorithm();
+
+            probe::blank();
+            sign_leaving_the_stack(&fx, fingerprint(&key), SignFlags::new(flags));
+            assert_eq!(
+                on_the_stack(&forms),
+                leaves_a_copy,
+                "{name}: the probe finds an unwiped key"
+            );
+
+            probe::blank();
+            sign_in(&fx, fingerprint(&key), flags).expect("the first signature reads the key");
+            assert!(!on_the_stack(&forms), "{name}: the first signature");
+            sign_in(&fx, fingerprint(&key), flags).expect("the second uses the kept key");
+            assert!(!on_the_stack(&forms), "{name}: the second signature");
+        }
     }
 
     #[test]

@@ -20,6 +20,7 @@ use crate::cache_file;
 use crate::config::{Confirm, DatabaseConfig};
 use crate::databases::{Attachment, Entry, Open, Value, fields};
 use crate::paths::Paths;
+use crate::stack_wipe;
 
 /// Marks the one private-key format kpa reads (`docs/ssh-agent.md` § 6.4).
 const OPENSSH_MARKER: &[u8] = b"-----BEGIN OPENSSH PRIVATE KEY-----";
@@ -110,6 +111,12 @@ pub struct ScanResult {
 /// and is silently ignored, rather than reported skipped: most attachments in
 /// a vault are not SSH keys.
 pub fn scan(open: &Open) -> ScanResult {
+    // Decoding a key leaves it on this thread's stack: cleared before this
+    // returns (`stack_wipe`).
+    stack_wipe::clearing(|| scan_attachments(open))
+}
+
+fn scan_attachments(open: &Open) -> ScanResult {
     let mut result = ScanResult::default();
     for entry in open.entries() {
         let mut attachments = entry.attachments().peekable();
@@ -374,7 +381,9 @@ pub fn read_private_key(
 
 /// The private key in an OpenSSH attachment `scan` found, read at its first
 /// signature. `None` if it doesn't parse or is encrypted. The key material
-/// zeroizes when the returned key drops.
+/// zeroizes when the returned key drops. Reading leaves the key on the
+/// thread's stack, so a caller runs it inside `stack_wipe::clearing`, with
+/// the signature.
 pub fn parse_private_key(attachment: &[u8]) -> Option<PrivateKey> {
     PrivateKey::from_openssh(attachment)
         .ok()
@@ -601,6 +610,34 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
         let other = test_public_fingerprint();
         assert!(read_private_key(&open, entry_uuid, other).is_none());
         assert!(read_private_key(&open, Uuid::new_v4(), other).is_none());
+    }
+
+    /// Decoding the keys of a database at unlock leaves no copy of one on the
+    /// thread's stack (`stack_wipe`).
+    #[test]
+    fn a_scan_leaves_no_copy_of_a_key_on_the_stack() {
+        use crate::databases::Databases;
+        use crate::databases::testing::TestEntry;
+        use crate::stack_wipe::probe;
+
+        let key = PrivateKey::from_openssh(ED25519).expect("test vector");
+        let ssh_key::private::KeypairData::Ed25519(pair) = key.key_data() else {
+            unreachable!("an Ed25519 key")
+        };
+        let seed = pair.private.to_bytes();
+        let databases = Databases::with_entries_for_test(vec![
+            TestEntry::new("keys").attachment("id_ed25519", ED25519),
+        ]);
+        let open = databases.open("personal").expect("unlocked");
+
+        // Decoding without the clearing leaves the seed, so the probe sees one.
+        probe::blank();
+        scan_attachments(&open);
+        assert!(probe::holds(&seed[..24]), "the probe finds an unwiped key");
+
+        probe::blank();
+        assert_eq!(super::scan(&open).found.len(), 1);
+        assert!(!probe::holds(&seed[..24]));
     }
 
     /// The fingerprint of a key no entry holds.
