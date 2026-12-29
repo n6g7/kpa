@@ -288,6 +288,13 @@
     return reading ? [reading] : [];
   }
 
+  // Whether a form's words read as a sign-up: a sign-in page may offer to
+  // create an account in a heading, so sign-up words count only if the words
+  // don't also read as a sign-in.
+  function readsAsSignUp(words) {
+    return SIGNUP.test(words) && !SIGNIN.test(words);
+  }
+
   function nearestBefore(candidates, inputs, password) {
     const before = candidates.filter((input) => inputs.indexOf(input) < inputs.indexOf(password));
     return before.at(-1);
@@ -303,7 +310,7 @@
 
     const signup = newMarked.length === passwords.length
       || (noneMarked && passwords.length === 2 && !readsChange)
-      || (currentMarked.length === 0 && SIGNUP.test(words) && !SIGNIN.test(words));
+      || (currentMarked.length === 0 && readsAsSignUp(words));
     if (signup) {
       return { signup: true };
     }
@@ -331,9 +338,10 @@
       return { totp };
     }
     const names = inputs.filter((input) => ['text', 'email'].includes(input.type));
+    const formSignsUp = readsAsSignUp(words);
     const allowed = (input) => {
       const own = `${words} ${fieldWords(input)}`;
-      return !SEARCH.test(own) && !NEWSLETTER.test(own) && !SIGNUP.test(own);
+      return !SEARCH.test(own) && !NEWSLETTER.test(own) && !formSignsUp && !SIGNUP.test(fieldWords(input));
     };
     const marked = names.find((input) => (isMarked(input, 'username') || isMarked(input, 'email')) && allowed(input));
     if (marked) {

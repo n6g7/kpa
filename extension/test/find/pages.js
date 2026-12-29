@@ -210,6 +210,23 @@ const pages = {
     expect: {},
   },
 
+  // A sign-in that offers a sign-up in a heading and keeps its password field
+  // out of sight until the account is known.
+  'username-step-with-a-sign-up-heading': {
+    body: form('method="POST"', `<h1>Enter your info to sign in</h1><h2>Or get started with a new account.</h2>
+      <label for="mail">Email or mobile number</label>
+      <input type="text" id="mail" name="userLoginId" autocomplete="email">
+      <div style="height:0;overflow:hidden"><label for="pass">Password</label>${password('pass', 'autocomplete="password"')}</div>
+      <button type="submit">Continue</button>`),
+    expect: { username: 'mail' },
+  },
+  'username-step-of-a-sign-up': {
+    body: form('', `<h1>Create account</h1><label for="mail">Email</label>
+      <input type="text" id="mail" name="userLoginId" autocomplete="email">
+      <button type="submit">Continue</button>`),
+    expect: {},
+  },
+
   // Forms that aren't a sign-in.
   'search-box': {
     body: form('role="search"', text('q', 'name="user_search" placeholder="Search"')),

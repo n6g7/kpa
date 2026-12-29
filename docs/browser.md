@@ -476,7 +476,10 @@ otherwise a username page, whose field is the one marked
 whose name, id, label, placeholder or `aria-label` reads as a login
 (`user`, `login`, `email`, …), in a form that doesn't read as a search, a
 newsletter, a subscription or a sign-up, the field's own words counting
-as well as the form's. Words are matched in English only.
+as well as the form's. A form's sign-up words count only if its words don't
+also read as a sign-in, as for a form with a password: a sign-in page may
+offer to create an account in a heading ("Or get started with a new
+account"). Words are matched in English only.
 
 What larger password managers add on top, kpa leaves out: predictions
 from a server or a trained model, tables of per-site exceptions, and word
