@@ -195,7 +195,7 @@ ordinary fields.
 {"ok":false,"v":3,"error":"no_prompt","detail":"no screen or terminal to prompt on"}
 {"ok":false,"v":3,"error":"no_display","detail":"no active, unlocked display session for the requester to paste into"}
 
-{"ok":false,"v":3,"error":"version_mismatch","detail":"client sent v1; restart the daemon or upgrade the client"}
+{"ok":false,"v":3,"error":"version_mismatch","detail":"client sent v1; this daemon speaks v3"}
 ```
 
 The last one is the version-skew rejection: the client sent `"v":1`, the

@@ -577,7 +577,7 @@ smaller one. Give each this prompt, filled in:
 | W2 | Secret flow and persistence | G-3, G-4, G-6 | T-4, T-5, T-9, T-22, T-24 | TB-5, TB-7 |
 | W3 | File input and vault integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
 | W4 | Lock lifecycle and prompt routing | G-5, G-12, G-18 | T-8, T-10, T-19, T-30 | TB-6 |
-| W5 | Clipboard and entry content | G-7, G-10, G-4.8 | T-6, T-7, T-13, T-16, T-31 | TB-3, TB-4 |
+| W5 | Clipboard and entry content | G-7, G-10, G-4.8, G-19 | T-6, T-7, T-13, T-16, T-31 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-18, anything unassigned | all |
 | W7 | SSH agent policy | G-13, G-14, G-15 | T-20, T-23, T-25 | TB-8 |
 | W8 | Browser surface | G-16.1 to G-16.4, G-3.7, G-4.6, G-5.9, G-12.6 | T-26, T-27, T-28 | TB-9, TB-10 |
@@ -1092,7 +1092,7 @@ which the Rules keep the audit from driving.
   host certificate's principal: put the same hostile strings in each.
   Entry icons need a vault whose entries keep their `IconID` and `Times`:
   one cut down to `UUID`, `CustomIconUUID` and `String` is `corrupt`.
-- **Notifications** (G-4.8, T-16, T-31, ASM-13; `src/notify/`, and the notice
+- **Notifications** (G-4.8, G-19, T-16, T-31, ASM-13; `src/notify/`, and the notice
   each front end hands it beside its log line). Never post on the user's
   screen: use a private session bus, phase 0's mock server and a daemon
   under `env -i`.

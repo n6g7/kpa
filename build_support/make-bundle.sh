@@ -5,7 +5,8 @@
 # (`codesign-adhoc.sh`).
 #
 # macOS gives a program a notification centre only if it is in a bundle
-# (docs/design.md § Secrets, Hardening, and `docs/portability.md`). The bundle
+# (docs/design.md § How it is put together and § Notifications, and
+# `docs/portability.md`). The bundle
 # is never opened as an app: the launch agent and the CLI run
 # `Contents/MacOS/kpa` itself. `LSUIElement` keeps it out of the Dock, and the
 # keys below are the ones macOS wants of a bundle that asks it for
