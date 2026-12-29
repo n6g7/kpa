@@ -6,15 +6,17 @@
 //! handler that is waiting on the user for it has nothing left to wait for.
 //!
 //! Only end of file or a hang-up counts, not a byte: a requester that sends
-//! more is not leaving. On a connection that carries one request the bytes
+//! more is not leaving, and one that closes behind bytes nobody has read has
+//! left all the same. On a connection that carries one request the bytes
 //! are dropped ([`Departure::new`]); on one that carries many they are left
-//! where they are, for the next frame to be read from ([`Departure::peeking`]).
+//! where they are, for the next frame to be read from ([`Departure::keeping_unread`]).
 //! (The terminal prompt of a `control` request counts any readable byte,
 //! since that connection carries nothing after its request.)
 
 use std::cell::OnceCell;
 use std::io;
 use std::net::Shutdown;
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::thread::{self, JoinHandle};
 
@@ -24,6 +26,24 @@ use rustix::net::{RecvFlags, recv};
 
 use crate::cancel::{CancelSource, CancelToken};
 use crate::log;
+
+#[cfg(target_os = "linux")]
+#[path = "departure/linux.rs"]
+mod imp;
+#[cfg(target_os = "macos")]
+#[path = "departure/macos.rs"]
+mod imp;
+
+use imp::HangUp;
+
+/// What ended a wait of [`HangUp`].
+#[derive(Debug, PartialEq, Eq)]
+enum Wake {
+    /// The requester closed the connection or its end for writing.
+    HungUp,
+    /// The stop signal arrived.
+    Stopped,
+}
 
 /// Whether the requester of the request being answered has left. A handler
 /// that works long enough for that to matter asks for [`Departure::token`].
@@ -49,10 +69,10 @@ impl<'a> Departure<'a> {
     /// As [`Departure::new`], for a connection that carries several requests:
     /// what the requester sends after the one being answered, the start of
     /// its next, is not read, and doesn't make it a requester that has left.
-    /// A requester that closes behind such bytes is not seen on every OS
-    /// (macOS reports no hang-up for a socket with unread data unless asked
-    /// to read it), only once the handler has read them.
-    pub fn peeking(connection: &'a UnixStream) -> Departure<'a> {
+    /// A requester that closes the connection, or its end for writing, is
+    /// seen with such bytes unread too, and the watcher sleeps while they
+    /// wait.
+    pub fn keeping_unread(connection: &'a UnixStream) -> Departure<'a> {
         Departure {
             peek: true,
             ..Departure::new(connection)
@@ -66,9 +86,9 @@ impl<'a> Departure<'a> {
     /// The connection is watched from the first call on, by a thread that
     /// ends with this `Departure`, so a handler that never asks costs
     /// nothing. Bytes the requester sends after its request are read and
-    /// dropped, or left unread for a [`Departure::peeking`] one. A requester that can't be watched, for want of a descriptor
-    /// or a thread, is taken to have left: the token is cancelled, so what
-    /// waits on it doesn't run.
+    /// dropped, or left unread for a [`Departure::keeping_unread`] one. A requester
+    /// that can't be watched, for want of a descriptor or a thread, is taken
+    /// to have left: the token is cancelled, so what waits on it doesn't run.
     pub fn token(&self) -> CancelToken {
         self.watch
             .get_or_init(|| Watch::start(self.connection, self.peek))
@@ -129,51 +149,58 @@ impl Watcher {
 /// Waits until the requester has left or `stopped` reaches end of file, and
 /// ends by dropping `gone`, which cancels its token.
 fn watch(connection: &UnixStream, stopped: &UnixStream, gone: CancelSource, peek: bool) {
-    // Set once a peeking watch finds bytes waiting: they stay, so it stops
-    // asking to be woken for them, and a hang-up is still reported.
-    let mut waiting = false;
+    if peek {
+        watch_without_reading(connection, stopped);
+    } else {
+        watch_reading(connection, stopped);
+    }
+    drop(gone);
+}
+
+/// The watch of a connection that carries several requests: the OS says when
+/// the requester has closed the connection or its end for writing, whatever
+/// is waiting unread, and nothing is read.
+fn watch_without_reading(connection: &UnixStream, stopped: &UnixStream) {
+    let hang_up = match HangUp::new(connection.as_fd(), stopped.as_fd()) {
+        Ok(hang_up) => hang_up,
+        Err(err) => return log_unwatched(&err),
+    };
+    // A requester that has left, or a stop, ends the watch; so does a failure.
+    if let Err(err) = hang_up.wait() {
+        log_unwatched(&err);
+    }
+}
+
+fn log_unwatched(err: &io::Error) {
+    log::warn(format_args!(
+        "could not keep watching a requester, which is taken to have left: {err}"
+    ));
+}
+
+/// The watch of a connection that carries one request: what the requester
+/// sends after it is read and dropped.
+fn watch_reading(connection: &UnixStream, stopped: &UnixStream) {
     loop {
         let mut fds = [
-            PollFd::new(
-                connection,
-                if waiting {
-                    PollFlags::empty()
-                } else {
-                    PollFlags::IN
-                },
-            ),
+            PollFd::new(connection, PollFlags::IN),
             PollFd::new(stopped, PollFlags::IN),
         ];
         match poll(&mut fds, None) {
             Ok(_) => {}
             Err(Errno::INTR) => continue,
-            Err(err) => {
-                log::warn(format_args!(
-                    "could not keep watching a requester, which is taken to have left: {err}"
-                ));
-                break;
-            }
+            Err(err) => return log_unwatched(&err.into()),
         }
         if !fds[1].revents().is_empty() {
-            break;
+            return;
         }
         let ready = fds[0].revents();
         if ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
-            break;
+            return;
         }
-        if ready.contains(PollFlags::IN) {
-            if peek {
-                match requester_is_gone_peeking(connection) {
-                    Some(true) => break,
-                    Some(false) => waiting = true,
-                    None => {}
-                }
-            } else if requester_is_gone(connection) {
-                break;
-            }
+        if ready.contains(PollFlags::IN) && requester_is_gone(connection) {
+            return;
         }
     }
-    drop(gone);
 }
 
 /// Whether the requester is gone: it has closed its end for writing, or the
@@ -191,24 +218,6 @@ fn requester_is_gone(connection: &UnixStream) -> bool {
                 "could not read from a requester, which is taken to have left: {err}"
             ));
             true
-        }
-    }
-}
-
-/// As [`requester_is_gone`], without reading anything: `Some(false)` where
-/// bytes are waiting, which stay, and `None` where the wake-up was for
-/// nothing.
-fn requester_is_gone_peeking(connection: &UnixStream) -> Option<bool> {
-    let mut seen = [0u8; 1];
-    match recv(connection, &mut seen, RecvFlags::PEEK | RecvFlags::DONTWAIT) {
-        Ok((0, _)) | Err(Errno::CONNRESET) => Some(true),
-        Ok(_) => Some(false),
-        Err(Errno::AGAIN | Errno::INTR) => None,
-        Err(err) => {
-            log::warn(format_args!(
-                "could not read from a requester, which is taken to have left: {err}"
-            ));
-            Some(true)
         }
     }
 }
@@ -308,9 +317,9 @@ mod tests {
     /// What a requester sends after its request is not read, and is not a
     /// departure.
     #[test]
-    fn a_peeking_watch_leaves_what_the_requester_sent_unread() {
+    fn a_keeping_unread_watch_leaves_what_the_requester_sent_unread() {
         let (mut requester, connection) = UnixStream::pair().expect("socket pair");
-        let departure = Departure::peeking(&connection);
+        let departure = Departure::keeping_unread(&connection);
         let token = departure.token();
 
         requester.write_all(&[7u8; 3]).expect("send");
@@ -323,15 +332,105 @@ mod tests {
     }
 
     #[test]
-    fn a_peeking_watch_sees_a_requester_close_with_nothing_waiting() {
+    fn a_keeping_unread_watch_sees_a_requester_close_with_nothing_waiting() {
         let (requester, connection) = UnixStream::pair().expect("socket pair");
-        let departure = Departure::peeking(&connection);
+        let departure = Departure::keeping_unread(&connection);
         let token = departure.token();
         assert!(stays_uncancelled(&token));
 
         drop(requester);
 
         assert!(cancelled_soon(&token));
+    }
+
+    /// The bytes of a next request wait unread, and the requester closes.
+    #[test]
+    fn a_keeping_unread_watch_sees_a_requester_close_behind_unread_bytes() {
+        let (mut requester, connection) = UnixStream::pair().expect("socket pair");
+        let departure = Departure::keeping_unread(&connection);
+        let token = departure.token();
+        requester.write_all(&[7u8; 3]).expect("send");
+        assert!(stays_uncancelled(&token));
+
+        drop(requester);
+
+        assert!(cancelled_soon(&token));
+    }
+
+    #[test]
+    fn a_keeping_unread_watch_sees_a_requester_close_its_end_for_writing_behind_unread_bytes() {
+        let (mut requester, connection) = UnixStream::pair().expect("socket pair");
+        let departure = Departure::keeping_unread(&connection);
+        let token = departure.token();
+        requester.write_all(&[7u8; 3]).expect("send");
+        assert!(stays_uncancelled(&token));
+
+        requester.shutdown(Shutdown::Write).expect("shutdown");
+
+        assert!(cancelled_soon(&token));
+        let mut next = [0u8; 3];
+        std::io::Read::read_exact(&mut &connection, &mut next).expect("still unread");
+        assert_eq!(next, [7u8; 3]);
+    }
+
+    /// Bytes that arrive in pieces, before and after the watcher first looks,
+    /// are no departure, and the watcher is asleep, not looping, meanwhile.
+    #[test]
+    fn a_keeping_unread_watch_with_bytes_waiting_sleeps_until_the_requester_leaves() {
+        let (mut requester, connection) = UnixStream::pair().expect("socket pair");
+        let (stop, stopped) = UnixStream::pair().expect("socket pair");
+        requester.write_all(&[7u8; 3]).expect("send");
+        let waiter = thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let hang_up = HangUp::new(connection.as_fd(), stopped.as_fd()).expect("watch");
+                let started = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+                let wake = hang_up.wait().expect("wait");
+                let ended = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+                (
+                    wake,
+                    (ended.tv_sec - started.tv_sec) as f64
+                        + (ended.tv_nsec - started.tv_nsec) as f64 / 1e9,
+                )
+            });
+            for _ in 0..5 {
+                thread::sleep(Duration::from_millis(100));
+                requester.write_all(&[8u8]).expect("send");
+                assert!(!waiter.is_finished(), "bytes are not a departure");
+            }
+            requester.shutdown(Shutdown::Write).expect("shutdown");
+            waiter.join().expect("watcher")
+        });
+        drop(stop);
+        assert_eq!(waiter.0, Wake::HungUp);
+        assert!(
+            waiter.1 < 0.05,
+            "the watcher used {}s of CPU in 0.5 s",
+            waiter.1
+        );
+    }
+
+    /// A close that lands before, during or after the watcher's first wait is
+    /// seen all the same.
+    #[test]
+    fn a_hang_up_is_seen_whenever_it_lands_against_the_first_wait() {
+        for round in 0..500 {
+            let (requester, connection) = UnixStream::pair().expect("socket pair");
+            let (_stop, stopped) = UnixStream::pair().expect("socket pair");
+            let wake = thread::scope(|scope| {
+                let watcher = scope.spawn(|| {
+                    HangUp::new(connection.as_fd(), stopped.as_fd())
+                        .expect("watch")
+                        .wait()
+                        .expect("wait")
+                });
+                if round % 2 == 0 {
+                    thread::yield_now();
+                }
+                drop(requester);
+                watcher.join().expect("watcher")
+            });
+            assert_eq!(wake, Wake::HungUp, "round {round}");
+        }
     }
 
     #[test]
