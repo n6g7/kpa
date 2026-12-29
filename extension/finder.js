@@ -93,8 +93,25 @@
     return elements;
   }
 
+  // The slot an element is shown in, closed shadow roots included: the
+  // `assignedSlot` of an element in a closed one is null, so the root of its
+  // parent, if it has one, is asked.
+  function slotOf(element) {
+    if (element.assignedSlot) {
+      return element.assignedSlot;
+    }
+    const host = element.parentElement;
+    const root = host && shadowRootOf(host);
+    if (!root) {
+      return null;
+    }
+    return [...root.querySelectorAll('slot')].find((slot) => slot.assignedNodes().includes(element)) || null;
+  }
+
+  // The element a browser draws an element inside: the slot it is assigned to,
+  // else its parent, else the host of its shadow root.
   function composedParent(element) {
-    return element.parentElement || element.getRootNode().host || null;
+    return slotOf(element) || element.parentElement || element.getRootNode().host || null;
   }
 
   function windowOf(element) {
@@ -117,26 +134,85 @@
     return Boolean(label) && label.control === field;
   }
 
-  // Whether the user can see the element: not hidden, big enough, and the
-  // topmost element at its centre is it or its label. A field in a frame
-  // counts only if the frame does.
+  // Whether a frame's content is drawn only moved and scaled, which is what
+  // `pointInParent` can map: no rotation, skew, mirroring, 3D, `zoom` or
+  // `offset-path` on the frame or the elements around it in its own document.
+  // A browser that lacks `zoom` or `offset-path` has none of either, which
+  // reads as their initial values.
+  function isMovedAndScaled(frame) {
+    for (let node = frame; node; node = composedParent(node)) {
+      const style = windowOf(node).getComputedStyle(node);
+      const unzoomed = style.zoom === undefined || ['1', 'normal', '100%'].includes(style.zoom);
+      if (!unzoomed || (style.offsetPath || 'none') !== 'none') {
+        return false;
+      }
+      const scales = style.scale === 'none'
+        || (style.scale.split(' ').length <= 2 && style.scale.split(' ').every((value) => parseFloat(value) > 0));
+      const flat = style.translate.split(' ').length <= 2 && style.perspective === 'none';
+      if (!scales || !flat || style.rotate !== 'none') {
+        return false;
+      }
+      if (style.transform !== 'none') {
+        const matrix = new DOMMatrixReadOnly(style.transform);
+        const plain = matrix.is2D && Math.abs(matrix.b) < 1e-6 && Math.abs(matrix.c) < 1e-6
+          && matrix.a > 0 && matrix.d > 0;
+        if (!plain) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Where a point of a frame's viewport is in the viewport of the document
+  // that holds the frame, or null where that can't be told.
+  function pointInParent(frame, x, y) {
+    if (!isMovedAndScaled(frame) || frame.offsetWidth === 0 || frame.offsetHeight === 0) {
+      return null;
+    }
+    const rect = frame.getBoundingClientRect();
+    const style = windowOf(frame).getComputedStyle(frame);
+    const inset = (side) => parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]);
+    const scaleX = rect.width / frame.offsetWidth;
+    const scaleY = rect.height / frame.offsetHeight;
+    return {
+      x: rect.left + (inset('Left') + x) * scaleX,
+      y: rect.top + (inset('Top') + y) * scaleY,
+    };
+  }
+
+  // Whether an element is drawn at a size the user can see: not hidden, and at
+  // least MIN_SIZE wide and high.
+  function isShown(element) {
+    const rect = element.getBoundingClientRect();
+    return !hiddenByStyle(element) && rect.width >= MIN_SIZE && rect.height >= MIN_SIZE;
+  }
+
+  // Whether the user can see the element: it is shown, and the topmost element
+  // at its centre is it or its label. The same goes for each frame around it,
+  // at the place in the frame's parent that the centre is drawn at: the frame
+  // must be shown and the topmost element there.
   function isSeen(element) {
-    if (hiddenByStyle(element)) {
+    if (!isShown(element)) {
       return false;
     }
     const rect = element.getBoundingClientRect();
-    if (rect.width < MIN_SIZE || rect.height < MIN_SIZE) {
-      return false;
+    let point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    for (let node = element; ;) {
+      const top = node.getRootNode().elementFromPoint(point.x, point.y);
+      if (top !== node && !(node === element && isItsLabel(top, element))) {
+        return false;
+      }
+      const frame = windowOf(node).frameElement;
+      if (frame === null) {
+        return true;
+      }
+      point = isShown(frame) ? pointInParent(frame, point.x, point.y) : null;
+      if (point === null) {
+        return false;
+      }
+      node = frame;
     }
-    const top = element.getRootNode().elementFromPoint(
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
-    );
-    if (top !== element && !isItsLabel(top, element)) {
-      return false;
-    }
-    const frame = windowOf(element).frameElement;
-    return frame === null || isSeen(frame);
   }
 
   function isUsable(input) {

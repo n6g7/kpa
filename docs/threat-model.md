@@ -831,9 +831,11 @@ for a channel and G-4 for anything persistent:
      a login.
   3. A page gets only the values a pick on its own tab fills into it. A
      value goes only into a field the popup showed before the pick, in a
-     frame of the origin kpa matched, that the user can see and type into,
-     and the form is never submitted: the field written last keeps the
-     focus, for the user's Enter. The origin is the browser's report of
+     frame of the origin kpa matched, that passes kpa's visibility check and
+     that the user can type into, and the form is never submitted: the
+     field written last keeps the focus, for the user's Enter. The check is
+     there for an honest page's hidden fields; against a page that hides a
+     field on purpose it is a best effort (T-26). The origin is the browser's report of
      the tab's URL, never the page's word. Where the browser names
      documents (Chromium 106 and later, Firefox 153 and later), a tab that
      has moved on to another origin since the logins were listed gets
@@ -1738,7 +1740,9 @@ another origin or another page, or after history back and forward. The
 extension checks the document the first injection, which carries no values,
 landed in, and sends no values unless it is the listed one. Residual: the page can see
 the highlight, so it can tell the popup is open on its tab, and it can
-remove it; with the badge on, it can make the extension ask kpa about its
+remove it; a page can hide a field in ways the check can't tell from an
+honest page's styling (a `filter`, a `mask`, a label drawn over it), and
+gets the value the user picked for its own origin; with the badge on, it can make the extension ask kpa about its
 own origin, at most about twice a second, by adding and removing a login
 form, and the answer goes to the icon, never to the page; with passkeys
 on, it can tell the extension is installed, since the `get` it calls isn't
@@ -1766,8 +1770,9 @@ starts a fill or reads a login before a pick; that, with passkeys on, reaches
 kpa by anything but a passkey request its own origin could make, makes the
 extension send kpa an origin that isn't the browser's report, or reads the
 origin or an account name out of the events it can see; that reads values out of
-the fill script's world; a value written into a field the user couldn't see or
-the popup didn't show, or into a frame of another origin; a value written into
+the fill script's world; a value written into a field the popup didn't show, or into
+one that `docs/browser.md` § 5.2 says the check refuses, or into a frame of
+another origin; a value written into
 a document of another origin than the one listed, or, on Firefox 153 and
 later, that reaches one; a form that is submitted.
 
@@ -2045,7 +2050,8 @@ Severity follows the asset and the actor's reach, not CVSS:
   G-11).
 - **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a login
   filled into a page its entry doesn't name other than by the user's pick
-  from a search, or a value written where the user wasn't shown it (G-16); a lock that
+  from a search, or a value written into a field of a kind the popup didn't show, or that
+  the visibility check should have refused (G-16); a lock that
   doesn't happen, doesn't hold, or comes after the machine sleeps (G-5), a
   signature from a locked database included; a signature without the approval its key's policy asks for
   (G-13, G-14), or a passkey assertion made without the approval its site's
