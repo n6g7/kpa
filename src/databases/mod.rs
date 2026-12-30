@@ -17,6 +17,7 @@
 //!   (`during_lock`), and after the lock is released, which unlock it ended
 //!   (`locked`).
 
+mod attachments;
 mod decrypted;
 mod entry;
 mod freshness;
