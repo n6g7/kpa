@@ -63,7 +63,7 @@ where
 }
 
 /// `quick unlock until 14:32`: the time of day, with the weekday if it is not
-/// today.
+/// today, or the date from a week away, where the weekday comes round again.
 fn quick_until<Tz>(now: &DateTime<Tz>, expires_in: Duration) -> String
 where
     Tz: TimeZone,
@@ -75,10 +75,11 @@ where
     let Some(end) = end else {
         return "quick unlock".to_string();
     };
-    let shown = if end.date_naive() == now.date_naive() {
-        end.format("%H:%M")
-    } else {
-        end.format("%a %H:%M")
+    let days = end.date_naive() - now.date_naive();
+    let shown = match days.num_days() {
+        0 => end.format("%H:%M"),
+        1..=6 => end.format("%a %H:%M"),
+        _ => end.format("%-d %b %H:%M"),
     };
     format!("quick unlock until {shown}")
 }
@@ -193,6 +194,15 @@ mod tests {
              home  ○ locked  quick unlock until Wed 06:30\n\
              far   ○ locked  quick unlock\n"
         );
+    }
+
+    /// From a week away the weekday alone would name the wrong day.
+    #[test]
+    fn a_quick_unlock_that_ends_a_week_away_names_the_date() {
+        let ends_in = |days: u64| quick_until(&now(), Duration::from_secs(days * 24 * 3600));
+        assert_eq!(ends_in(6), "quick unlock until Mon 22:30");
+        assert_eq!(ends_in(7), "quick unlock until 29 Dec 22:30");
+        assert_eq!(ends_in(12), "quick unlock until 3 Jan 22:30");
     }
 
     #[test]

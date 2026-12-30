@@ -43,7 +43,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>
   <string>$version</string>
   <key>LSMinimumSystemVersion</key>
-  <string>11.0</string>
+  <string>15.0</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

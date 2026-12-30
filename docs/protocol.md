@@ -415,15 +415,17 @@ response line.
 
 The protocol is what the CLI speaks; what it prints is a separate choice. A
 subcommand with a text output (`kpa status`, `kpa ssh keys`, `kpa ssh
-pending`, `kpa passkeys`) renders the response for a person, with every string the vault or
-the requester supplied escaped (threat model T-13). `kpa status` colours its
-lines where stdout is a terminal that can show it (not with `NO_COLOR` set,
-nor `TERM=dumb`); the colour codes are the only escape sequences it prints. A database with a quick unlock says so on its line, as `quick unlock until 14:32`, or with the weekday when the end is not today.
-`--json`, a flag every client subcommand takes,
-prints the daemon's response line instead, so a script keeps a stable shape
-whatever text a command grows. The subcommands without a text output yet
-print the response line with or without it. Because the protocol is plain
-lines, it stays hand-debuggable with `socat`:
+pending`, `kpa passkeys`) renders the response for a person, with every string
+the vault or the requester supplied escaped (threat model T-13). `kpa status`
+colours its lines where stdout is a terminal that can show it (not with
+`NO_COLOR` set, nor `TERM=dumb`); the colour codes are the only escape
+sequences it prints. A database with a quick unlock says so on its line, as
+`quick unlock until 14:32`, with the weekday when the end is not today, and
+with the date from a week away (`29 Dec 14:32`). `--json`, a flag every client
+subcommand takes, prints the daemon's response line instead, so a script keeps
+a stable shape whatever text a command grows. The subcommands without a text
+output yet print the response line with or without it. Because the protocol is
+plain lines, it stays hand-debuggable with `socat`:
 
 ```sh
 echo '{"v":3,"op":"status"}' | socat - UNIX-CONNECT:"$XDG_RUNTIME_DIR/kpa/sock"
