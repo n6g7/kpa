@@ -164,9 +164,11 @@ told through an observer (§ Locking), and a front end prompts, never the core
 (§ Unlocking). `daemon` is the one place that wires it together and lists what
 reacts to a lock.
 
-`daemon::build` registers the observers in this order: what holds a secret or
-an approval (the clipboard offers, the SSH approvals, the passkey approvals, the
-agent's keys), then the sleep hold, then the passkey cache's and the tray's,
+`daemon::build` registers the observers in this order: the sealed password of a
+quick unlock, which a lock whose cause says so discards before anything else is
+told, then what
+holds a secret or an approval (the clipboard offers, the SSH approvals, the
+passkey approvals, the agent's keys), then the sleep hold, then the passkey cache's and the tray's,
 which hold nothing. The order is the
 point: when a suspend's `lock_all` has let the sleep delay go, every offer has
 ended and every private key is gone. The
@@ -398,8 +400,10 @@ password.
   database, since `finish` takes the old one. A front end calls `retrying` once
   with its attempt (its claim and gate, then `run`) and matches on its answer.
 - **The policy** (`password_cache/policy.rs`, pure) is the TTL, absolute from the
-  last typed unlock, which a recall does not move; the cooldown; and three
-  fingerprints in a row that don't match, which discard. `macos.rs` maps
+  last typed unlock, which a recall does not move; the cooldown, which a typed
+  password ends; and three sheets that end with a finger that doesn't match,
+  which discard, where a match starts the count again and a Cancel or a
+  lockout counts as none. `macos.rs` maps
   LocalAuthentication's and the Secure Enclave's errors to its verdicts. A
   sheet the system closes itself (`LAErrorSystemCancel`, -4) counts as a reader
   that can't be used: the password is kept and the password prompt asks. If
@@ -459,14 +463,15 @@ unlock here too.
 | TTL | no longer offered, dropped at the next recall or unlock of that database |
 | enrolled fingers change | discarded: the key no longer opens |
 | restart, reboot | gone, never persisted |
-| screen lock, sleep, idle timeout | kept |
+| screen lock, sleep, lost watch, idle timeout | kept |
 | `kpa lock`, the tray's Lock and Lock all | discarded |
 | switch to another user | discarded |
 | the file changes | kept; discarded if the password no longer opens it |
-| Cancel | kept, a 30 s cooldown |
-| three fingerprints in a row that don't match | discarded |
+| Cancel | kept, a 30 s cooldown that a typed password ends |
+| three sheets that end with a finger that doesn't match | discarded; a match starts the count again, and a Cancel or a lockout keeps it and counts as none, so a lockout can come first |
 | reader locked out or unavailable | kept |
 | the sheet ended by a lock of its database, the prompt timeout or a requester that leaves | discarded |
+| any other error from the sheet or the key | discarded |
 
 ```rust
 pub trait Observer: Send + Sync {
@@ -499,7 +504,7 @@ Triggers:
 | Switching to another user | A switch to another VT locks nothing | The workspace's session-resigned notification, and the same read, lock every database: the Mac is in someone else's hands. The lock notification comes first, then `com.apple.screenIsUnlocked` as the other user takes over, with the session already off the console, then the resignation |
 | Suspend | logind `PrepareForSleep(true)`: lock everything, then release the `delay` sleep inhibitor, which kpa holds while anything is unlocked. Logind allows `InhibitDelayMaxUSec` (5 s default) before sleeping regardless | IOKit's will-sleep message: lock everything, then acknowledge it. A lid close sends the will-sleep message first, and the lock notification about 170 ms later |
 | Lost watch | the connection to the bus drops, or logind's name changes owner (a restart): every database locks, and the subscription is re-established with backoff, resolving the new owner | No connection to lose: the read either answers or says there is no session, which locks every database and leaves no display session |
-| Idle | per database: no successful `list` or `icons` of it (a `list` or `icons` of all counts for each database it reads), and no `copy`, `ssh keys`, local signature, passkey sign-in the user approved on screen or unlock that installed it, for `idle_timeout` (default 30m); `status`, `lock` and `passkeys` don't count. The timer runs on a clock that counts the time the machine sleeps (`CLOCK_BOOTTIME`; on a Mac `CLOCK_MONOTONIC_RAW`, since `Instant` doesn't count it there), so a suspend kpa wasn't told of still counts toward it | The same |
+| Idle | per database: no successful `list` or `icons` of it (a `list` or `icons` of all counts for each database it reads), and no `copy`, `fill`, `ssh keys`, local signature, passkey sign-in the user approved on screen or unlock that installed it, for `idle_timeout` (default 30m); `status`, `lock` and `passkeys` don't count. The timer runs on a clock that counts the time the machine sleeps (`CLOCK_BOOTTIME`; on a Mac `CLOCK_MONOTONIC_RAW`, since `Instant` doesn't count it there), so a suspend kpa wasn't told of still counts toward it | The same |
 | Explicit | `kpa lock`, or the tray menu | The same |
 | File changed | the freshness guard, at the next request that reads the database, `status` included (§ Files and freshness) | The same |
 
@@ -635,8 +640,8 @@ asked). They are different protocols with different refusals.
 
 Each time kpa uses a secret on someone's behalf, it tells the user with a
 desktop notification, so a use they didn't make gets noticed (threat model
-T-16). Four places use one: an SSH signature (`ssh_agent`), a passkey sign-in
-and a `fill` (`browser`), and a `copy` (`control`, which `kpa copy` and
+G-19, T-16). Four places use one: an SSH signature (`ssh_agent`), a passkey
+sign-in and a `fill` (`browser`), and a `copy` (`control`, which `kpa copy` and
 `kpa pick` send). Each front end hands the `notify` subsystem a finished
 `Notice` in its own words, beside its log line, once it has let go of the
 database. `notify` decides whether it is shown and posts it, and knows
