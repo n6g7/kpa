@@ -116,7 +116,7 @@ kpa becomes a Cargo workspace of three crates:
 
 | Crate | Is | Uses |
 | --- | --- | --- |
-| `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys`, `logins` and `password_cache` (§ 3.4), and below them `web_origin`, `lock_cause`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
+| `kpa-core` | what both apps serve from: `databases`, `otp`, `passkeys`, `logins` and `password_cache` (§ 3.4), and below them `web_origin`, `lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | — |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem | `kpa-core` |
 | `kpa-android` | a `cdylib`: the Android front ends (§ 3.1), the document source (§ 4.2), and the API UniFFI exports | `kpa-core` |
 
@@ -138,7 +138,10 @@ subsystem rules of [`module-structure.md`](./module-structure.md) hold
 within each crate. The test helpers other subsystems use
 (`Databases::for_test`, `databases::testing`, `passkeys::testing`) move
 behind a `testing` feature of `kpa-core`, which the other two crates turn
-on for their tests.
+on for their tests. `stack_wipe` moves with `passkeys`, which clears with
+it the stack a passkey's key was parsed or signed on (T-22). It clears
+64 KiB below its caller, a small part of the stack of the threads Kotlin
+calls the core from, as it is of a desktop thread's.
 
 **Settings, not `config`.** Two subsystems of `kpa-core` read `config`'s
 types: `databases` holds each database's `DatabaseConfig` and hands it to
@@ -327,14 +330,23 @@ with the master password, a fingerprint unlocks the database.
   before the password field, as the desktop's `password_unlock` offers its
   sheet before the prompt: a `BiometricPrompt` bound to the private key,
   with Cancel the one other way out. The password it opens goes to Rust as
-  a typed one does.
-- **The policy** is the desktop's, in `kpa-core`'s `password_cache`. The
-  time runs from the last unlock with the password, and a recall doesn't
-  move it. Cancel falls to the password field and starts a 30 second
-  cooldown with no fingerprint offered. A lockout, or no strong biometric
-  enrolled, falls to the password field too. Three fingerprints in a row
-  that don't match discard the password, and so does a password the
-  database rejects, after which the password field asks.
+  a typed one does. The sheet doesn't end on a finger that doesn't match:
+  it asks again, until Android locks the sensor out.
+- **The policy** is the desktop's, in `kpa-core`'s `password_cache`, and
+  `enclave.rs` maps each way the sheet ends onto it. The time runs from
+  the last unlock with the password, which seals the password anew, and a
+  recall doesn't move it. Cancel falls to the password field and starts a
+  30 second cooldown with no fingerprint offered, which a typed password
+  ends. A lockout, no strong biometric enrolled, or the system ending the
+  sheet falls to the password field too, and keeps the password. A key
+  Android invalidated, a password the database rejects, and any other
+  error of the sheet or the key discard it, after which the password field
+  asks. A lock of the database while the sheet is up discards it too, and
+  ends the request, as the desktop's policy rules, although here the key
+  outlasts the sheet. The desktop's count of sheets that end with a finger
+  that doesn't match, three of which discard, never moves: Android's sheet
+  doesn't end that way, and its lockout, which counts as none, bounds the
+  tries in its place.
 
 What happens to the sealed password is G-5.12's table, with the phone's
 events, decided by the cause each lock names (§ 5.3):
@@ -345,12 +357,14 @@ events, decided by the cause each lock names (§ 5.3):
 | A fingerprint or face enrolled, the screen lock removed | discarded: Android invalidates the key |
 | The process ending | kept |
 | A reboot | discarded |
-| The screen turning off, the idle timeout | kept |
+| The screen turning off, the idle timeout, with no fingerprint sheet up | kept |
+| A lock of the database while its fingerprint sheet is up | discarded |
 | The app's Lock, for one database or all | discarded |
 | The database file changes | kept; discarded if the password no longer opens it |
-| The user cancels the fingerprint | kept; no fingerprint for 30 seconds |
-| Three fingerprints in a row that don't match | discarded |
-| A lockout, no strong biometric enrolled | kept |
+| The user cancels the fingerprint | kept; no fingerprint for 30 seconds, or until the password is typed |
+| A finger that doesn't match | kept: the sheet asks again |
+| A lockout, no strong biometric enrolled, the system ending the sheet | kept |
+| Any other error of the sheet or the key | discarded |
 | Quick unlock turned off for the database | discarded |
 
 This is the one way A-1 is persisted on Android (G-4): sealed to a key
@@ -556,8 +570,12 @@ Its window is secure.
 
 It shows only what a request needs: an unlock (a quick unlock's
 fingerprint, or the password), the search list, or the device check. A pick that needs no question is answered without drawing
-anything. It ends when its database locks, when the system cancels the
-request, or when the user backs out, and the request then fails.
+anything. It ends when its database locks or when the user backs out, and
+the request then fails. kpa ends it for nothing else: it has no connection
+to the app that asked, only the system's request, and watches no
+requester. So kpa never takes a password field from the user as they type,
+as on the desktop, where an unlock prompt outlives a requester that leaves
+(G-5.10).
 
 It opens only from the user's pick in the system's own UI, on an unlocked
 phone. Nothing in kpa opens a screen by itself (G-12).
@@ -603,9 +621,14 @@ phone. Nothing in kpa opens a screen by itself (G-12).
   (§ 7).
 - **CI.** A job builds the three and runs the emulator tests (§ 11). Like
   the other slow jobs, it runs only for a change to what it builds from.
-- **The release.** CI signs the APK with kpa's release key and attaches it
-  to the GitHub release, beside the Linux and macOS binaries and the
-  extension's packages, so the app's version is kpa's. It is not in Google
+  Like every job, it can only read the repository, keeps no token after
+  the checkout, and uses actions pinned to a commit.
+- **The release.** A job of the release workflow builds the APK and signs
+  it with kpa's release key, the one secret it is given, and hands it over
+  as a workflow artifact. It can only read the repository, as the jobs
+  that build the Linux and macOS binaries and the extension's packages
+  can. The `publish` job, which builds nothing, attaches it to the GitHub
+  release beside them, so the app's version is kpa's. It is not in Google
   Play.
 - **The dev shell.** `nix develop .#android`, kept apart from the default
   shell as `.#fuzz` is: Rust with the Android targets and `cargo-ndk`,
@@ -670,10 +693,13 @@ and a compromised secure element are NG-2.
   a quick unlock's sealed password (§ 5.2), which, unlike G-4.7's,
   outlasts the process but not a reboot. No keyfile. None of it is in a
   backup.
-- **Bounded exposure** (G-5, G-6): § 5.3.
+- **Bounded exposure** (G-5, G-6): § 5.3. The stack a passkey's key was
+  parsed or signed on is cleared after, as on the desktop (`stack_wipe`,
+  T-22, § 3.3).
 - **Freshness, file input and entry content** hold as on the desktop (G-8,
   G-9, G-10), with the document's metadata in place of `stat`.
-- **No screen where nobody can see it** (G-12): § 6.4.
+- **No screen where nobody can see it** (G-12), **and no password field
+  taken from the user as they type** (G-5.10): § 6.4.
 - **A quick unlock never skips a fingerprint, and unlocks only what the
   password does** (G-18). It holds as on a Mac, with a Keystore key that
   opens once per strong biometric in place of the Secure Enclave's
@@ -681,8 +707,11 @@ and a compromised secure element are NG-2.
   differ: the sealed password outlasts the process ending, but not a reboot
   (G-18.2), and the fingerprint is offered only on kpa's own screens, which
   open from the user's pick on an unlocked phone (G-18.3, § 6.4). What
-  discards it is § 5.2's table, G-5.12's with the phone's events.
-- **No notifications** (G-4.8). The desktop posts one for each use of a
+  discards it is § 5.2's table, G-5.12's with the phone's events. A
+  cancel, a lockout and every error fall to the password field of the same
+  request (G-18.4), and Android's lockout bounds the fingers tried in place
+  of G-18.4's count of three.
+- **No notifications** (G-19). The desktop posts one for each use of a
   secret, so that a use the user didn't make gets noticed (T-16). On
   Android every fill and sign-in follows the user's own pick, in
   suggestions or a sheet the system draws, so kpa posts none. The log has
@@ -738,7 +767,8 @@ crates/
     passkeys/           as now, with the origin check, the candidates and the locked
                         databases; its cache also hashes the packages an entry names
     password_cache/     quick unlock's store and policy, over an Enclave; macos.rs, linux.rs
-    web_origin.rs  lock_cause.rs  otp.rs  host_name.rs  cache_file.rs  cancel.rs
+    web_origin.rs  lock_cause.rs  stack_wipe.rs  otp.rs  host_name.rs
+    cache_file.rs  cancel.rs
     clock/              linux.rs, macos.rs, android.rs
     log/                stderr on Linux and macOS, logcat on Android
   kpa/                  kpa serve, the CLI and kpa-browser-host: the root's src/, tests/
@@ -792,7 +822,9 @@ The four front ends don't use each other. What they share is in
   that app's certificate; assertions checked against the public key, with
   the throwaway keys of `passkeys::testing`; a request past the idle
   timeout that no tick has seen, as after a frozen process, finding its
-  database locked;
+  database locked; `enclave.rs`'s reading of each way the fingerprint
+  sheet ends (a cancel, a lockout, the system's close, an invalidated key,
+  an error it doesn't know) as the policy's outcome;
   and the races: a lock between the pick and the answer, and a file that
   changes between two reads.
 - **The Kotlin side on the JVM**: Gradle's unit tests load the host's
