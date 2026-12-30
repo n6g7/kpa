@@ -263,6 +263,14 @@ impl Databases {
         self.slots().iter().any(|slot| slot.loaded.is_some())
     }
 
+    /// A token that the next lock of `name` cancels, a lock that finds it
+    /// already locked included: for a prompt that offers the database, whether
+    /// or not it is unlocked, and ends with a lock of it.
+    pub fn until_locked(&self, name: &str) -> Result<CancelToken, UnknownDb> {
+        let index = self.index(name).ok_or(UnknownDb)?;
+        Ok(self.slots()[index].source.token())
+    }
+
     /// Locks one database for `cause`, a locked one included (that ends a
     /// prompt waiting on it), then tells observers.
     pub fn lock(&self, name: &str, cause: LockCause) -> Result<(), UnknownDb> {
