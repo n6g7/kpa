@@ -1,5 +1,5 @@
-//! Desktop notifications for a use of a secret (`docs/design.md` § Secrets,
-//! `docs/threat-model.md` T-16).
+//! Desktop notifications for a use of a secret (`docs/design.md`
+//! § Notifications, `docs/threat-model.md` G-19, T-16).
 //!
 //! A front end that has used a secret on someone's behalf hands
 //! [`Notifier::notice`] a finished [`Notice`], in its own words. This
