@@ -182,6 +182,9 @@ impl Serialize for Response {
             Response::Icons(Ok(report)) => {
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("icons", &report.icons)?;
+                if !report.left_out.is_empty() {
+                    map.serialize_entry("left_out", &report.left_out)?;
+                }
             }
             Response::Icons(Err(err)) => serialize_error(&mut map, &err.fields())?,
             Response::Protocol(err) => serialize_error(&mut map, &err.fields())?,
@@ -305,6 +308,27 @@ mod tests {
                     "id": "00000000-0000-0000-0000-000000000000",
                     "mime": "image/png",
                     "data": "iVBORw0KGgo=",
+                }],
+            })
+        );
+
+        // An icon the budget left out is named beside those that fit.
+        let icons = Response::Icons(Ok(IconsReport {
+            icons: Vec::new(),
+            left_out: vec![IconRef {
+                db: "personal".to_string(),
+                id: uuid::Uuid::nil(),
+            }],
+        }));
+        assert_eq!(
+            serde_json::to_value(&icons).expect("icons should serialize"),
+            json!({
+                "v": 3,
+                "ok": true,
+                "icons": [],
+                "left_out": [{
+                    "db": "personal",
+                    "id": "00000000-0000-0000-0000-000000000000",
                 }],
             })
         );
