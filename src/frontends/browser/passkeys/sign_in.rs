@@ -83,6 +83,8 @@ enum NotSigned {
     NotUnlocked(NotUnlocked),
     #[error("the requester left")]
     RequesterLeft,
+    #[error("the screen is locked, or the requester is not on the desktop")]
+    NoDisplay,
     #[error("the database was locked or changed, or unlocked again, meanwhile")]
     Locked,
     #[error("the database holds no passkey for the site once unlocked")]
@@ -97,6 +99,7 @@ impl From<NotSigned> for Error {
             NotSigned::AnotherAuthenticator | NotSigned::UnlockDismissed => {
                 Error::AnotherAuthenticator
             }
+            NotSigned::NoDisplay => Error::NoDisplay,
             NotSigned::NotApproved(_)
             | NotSigned::PromptFailed(_)
             | NotSigned::NotUnlocked(_)
@@ -229,6 +232,8 @@ impl Api {
             None => self.asked(
                 &menu(site, candidates, unlockable, *waiting),
                 candidates,
+                unlockable,
+                requester,
                 &left,
             )?,
         };
@@ -246,23 +251,40 @@ impl Api {
         if let Some(only) = without_asking(&alone, &[]) {
             return Ok(Approved::unasked(only));
         }
-        let second = self.asked(&menu(site, &alone, &[], *waiting), &alone, &left)?;
+        let second = self.asked(
+            &menu(site, &alone, &[], *waiting),
+            &alone,
+            &[],
+            requester,
+            &left,
+        )?;
         approved_by(second)
     }
 
     /// Asks the user `menu` and brings back what they picked, or why they
-    /// picked nothing. The prompt ends with a lock of any database `candidates`
-    /// are in, and when the requester leaves. A requester that has left is
-    /// never given an approval, whatever the prompt came to: an answer that
-    /// came as it left is not taken.
+    /// picked nothing. The prompt ends with a lock of any database a
+    /// candidate is in or `unlockable` names, whether it is on screen or waits its
+    /// turn, and when the requester leaves. The gate is read once those tokens
+    /// are taken, so that a screen lock either shows in that read, which
+    /// refuses, or cancels a token: no prompt is raised behind a locker. A
+    /// requester that has left is never given an approval, whatever the prompt
+    /// came to: an answer that came as it left is not taken.
     fn asked<'a>(
         &self,
         menu: &Menu<'a>,
         candidates: &[Candidate],
+        unlockable: &[String],
+        requester: &Requester,
         left: &CancelToken,
     ) -> Result<Pick<'a>, NotSigned> {
         let mut cancels_prompt = unlocks_of(candidates);
+        cancels_prompt.extend(
+            unlockable
+                .iter()
+                .filter_map(|db| self.databases.until_locked(db).ok()),
+        );
         cancels_prompt.push(left.clone());
+        self.gate(requester).map_err(|_| NotSigned::NoDisplay)?;
         let token = CancelToken::any(&cancels_prompt);
         let asked = match &menu.ask {
             Ask::Approval(approval) => {
@@ -437,6 +459,9 @@ fn log_not_signed(site: &str, databases: &[String], not_signed: &NotSigned) {
         NotSigned::RequesterLeft => {
             log::debug(format_args!("passkey sign-in ended: its requester left"))
         }
+        NotSigned::NoDisplay => log::debug(format_args!(
+            "passkey sign-in ended: the screen is locked or the requester is off the desktop"
+        )),
         refused => log::warn(format_args!(
             "passkey sign-in refused: {site} in {}, {refused}",
             named(databases)

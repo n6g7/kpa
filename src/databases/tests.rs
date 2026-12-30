@@ -209,6 +209,22 @@ fn a_lock_replaces_the_source_even_for_a_locked_database() {
 }
 
 #[test]
+fn until_locked_is_cancelled_by_the_next_lock_of_that_database_only() {
+    let databases = databases(&["work", "home"]);
+    let locked = databases.until_locked("work").unwrap();
+    let other = databases.until_locked("home").unwrap();
+
+    databases.lock("home", LockCause::UserRequest).unwrap();
+    assert!(!locked.is_cancelled());
+    assert!(other.is_cancelled());
+
+    databases.lock_all(LockCause::ScreenLock);
+    assert!(locked.is_cancelled());
+    assert!(!databases.until_locked("work").unwrap().is_cancelled());
+    assert_eq!(databases.until_locked("nope"), Err(UnknownDb));
+}
+
+#[test]
 fn one_unlock_at_a_time_and_every_way_out_clears_the_claim() {
     let databases = databases(&["work"]);
     fn begin(databases: &Databases) -> Result<Begin<'_>, BeginError> {

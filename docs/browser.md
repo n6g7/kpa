@@ -1617,10 +1617,15 @@ this order:
    which tells a client to leave the request to the browser, as if kpa had no
    passkey for the site. The prompt shares the queue of every other
    prompt, ends after `passkeys.confirm_prompt_timeout`, and ends with a lock
-   of any database a candidate is in, and when the requester leaves (§ 7.3):
-   no one is left to take an answer, and nothing is typed into it. An approval that comes as the requester
-   leaves isn't taken. An account picked is signed with as step 8 says, and
-   the databases on offer stay locked.
+   of any database a candidate is in or an `Unlock` line is for (a lock of
+   everything included), whether it is on screen or waits its turn, and when
+   the requester leaves (§ 7.3): no one is left to take an answer, and nothing
+   is typed into it. The gate is read once the prompt has its tokens, so a
+   screen lock either shows in that read, which refuses, or cancels a token:
+   no program is started for the prompt once kpa knows the screen is locked,
+   and the answer is `no_display`, as at the request's own gate. An approval
+   that comes as the requester leaves isn't taken. An account picked is
+   signed with as step 8 says, and the databases on offer stay locked.
 6. **The unlock**, when the user picked an `Unlock` line or it was the one
    thing to ask: the unlock's four steps (§ 5.6), asking on screen with
    `password_prompt`: `Unlock database work to sign in to github.com?`, with

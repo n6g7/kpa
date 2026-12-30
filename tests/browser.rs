@@ -1872,6 +1872,73 @@ mod passkeys {
         assert!(setup.daemon.databases.open("work").is_ok());
     }
 
+    /// `personal` and `work` hold a passkey for `github.com` each, and `private`
+    /// something else; all are locked, so the sign-in's choice is of unlocks
+    /// alone and holds the one place on screen for a prompt until released.
+    fn locked_choice() -> Setup {
+        let setup = Setup::start(
+            &[passkey("alice", "github.com", "id-alice")],
+            &[passkey("a.martin", "github.com", "id-martin")],
+            &[passkey("secret", "private.example", "id-private")],
+        );
+        setup.lock("personal");
+        setup.lock("work");
+        setup.lock("private");
+        setup.hold();
+        setup
+    }
+
+    /// The display session locking, then every database, as the lock trigger
+    /// does it.
+    fn lock_the_screen(setup: &Setup) {
+        setup.daemon.set_display(DisplaySession::Locked {
+            id: "test".into(),
+            active: true,
+        });
+        setup.daemon.databases.lock_all(LockCause::ScreenLock);
+    }
+
+    /// A choice that offers locked databases only, with no passkey to sign
+    /// with, ends with a lock of any of them: the program is killed, as an
+    /// approval's is.
+    #[test]
+    fn a_screen_lock_ends_a_choice_of_locked_databases() {
+        let setup = locked_choice();
+        let _page = setup.start_sign_in(&https("github.com"), "github.com");
+        setup.wait_until_asked();
+
+        lock_the_screen(&setup);
+
+        setup.wait_until_approval_program_gone();
+    }
+
+    /// A choice waiting its turn behind another prompt is not raised once the
+    /// screen has locked.
+    #[test]
+    fn a_choice_waiting_its_turn_is_not_raised_behind_a_locked_screen() {
+        let setup = locked_choice();
+        setup.unlock_hold();
+        std::thread::scope(|scope| {
+            // `kpa unlock` holds the one place on screen for a prompt.
+            let unlocking = scope.spawn(|| setup.daemon.run(&["unlock", "private"]));
+            setup.wait_until_unlock_asked();
+            let _page = setup.start_sign_in(&https("github.com"), "github.com");
+            std::thread::sleep(Duration::from_millis(500));
+
+            lock_the_screen(&setup);
+            setup.wait_until_unlock_program_gone();
+            std::thread::sleep(Duration::from_secs(2));
+
+            assert!(
+                !setup.asked(),
+                "raised while the screen is locked: {:?}",
+                setup.question()
+            );
+            setup.unlock_release();
+            let _ = unlocking.join();
+        });
+    }
+
     /// A database never unlocked has no cache, and nothing is known of it: no
     /// unlock is offered, and the browser handles the request.
     #[test]
