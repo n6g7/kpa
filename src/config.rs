@@ -20,10 +20,11 @@ use crate::paths::Paths;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Lock each database after this much time with no successful `list`
-    /// of it and no unlock that installed it (`list` of all databases counts
-    /// for each one it reads). `status`, `lock` and refused requests don't
-    /// count (`docs/threat-model.md` G-5). Each database has its own timer:
+    /// Lock each database after this much time with no activity on it: a
+    /// successful `list`, `icons`, `ssh_keys`, `copy` or `fill` of it, a local
+    /// signature, an approved passkey sign-in or the unlock that installed it
+    /// (`list` of all databases counts for each one it reads). `status`,
+    /// `lock` and refused requests don't count (`docs/threat-model.md` G-5.2). Each database has its own timer:
     /// using one does not keep another unlocked. Defaults to 30 minutes,
     /// matching `docs/design.md`'s settled decision #7 — logind's
     /// `Lock` signal already covers screen-lock, this only catches walking
