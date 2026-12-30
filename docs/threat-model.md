@@ -705,7 +705,8 @@ for a channel and G-4 for anything persistent:
   line of the list, and the entry and field copied are those of the line the user
   chose. Nor can entry content crash or hang a request or an unlock, or
   make an unlock take memory out of proportion to its file, a compressed
-  payload's inflated size excepted (T-13). The same holds
+  payload's inflated size, and in a KDBX4 file that of a compressed
+  attachment inside it, excepted (T-13). The same holds
   for the text a request carries (a database name, a login's user, a
   signature's namespace, a command name, a page's host, a passkey
   request's site and origin) and for the name a
@@ -1254,7 +1255,9 @@ about 40 s of wall time on a 12-core machine, and the memory-pass
 ceiling's about 30 s. The settings clients write are far below it: KeePass
 defaults to 2 iterations on 2 lanes, another common client to 10 on up to 4,
 and a one-second benchmark of 64 MiB on 32 lanes measures about 2000
-lane passes. In
+lane passes. A KDBX 3.1 file whose compressed attachments inflate to more
+than 128 MiB in all is refused as too large before `keepass` inflates them
+(T-13). In
 scope, by severity: memory corruption or code execution; one database's
 file affecting another database's state; a tampered file that opens with
 altered content (KDBX3's header is authenticated only by `Meta/HeaderHash`,
@@ -1368,7 +1371,22 @@ residual: `keepass` decompresses without a limit, so a compressed vault's
 inflated size is bounded only by the file ceiling (T-11) times its
 compression ratio, about 1000:1 for gzip: a file of a few megabytes can ask
 for gigabytes, and an allocation that fails aborts the daemon, which takes
-every unlocked database with it.
+every unlocked database with it. A KDBX 3.1 file's attachments are the
+exception to that, which kpa bounds: they sit in the XML, each in a gzip
+stream of its own under the payload's, so their ratios would multiply. kpa
+reads that XML once before `keepass` parses the file (`verify_kdbx3_header`)
+and refuses, as too large, a file whose compressed attachments inflate to more
+than 128 MiB in all, counting them as they inflate and holding none of it but
+the 32 KiB window of the inflater, which isn't wiped (NG-4). It reads the
+`<Binary>` elements the way `keepass` does, so it counts the same ones. An
+attachment with `Protected="True"` can't be inflated there, its stream being
+enciphered, and is counted at the greatest ratio gzip has (1100 to 1), so a
+protected one of more than about 120 KB of gzip is refused though it may
+inflate to less. The payload's own layer stays unbounded, and so does a second
+one in a KDBX4 file, whose format has no `<Binaries>` in its XML but whose
+`keepass` reads one: a file of some tens of kilobytes can ask for gigabytes
+there. Bounding it means decrypting the file a second time, a second key
+derivation of up to a minute, which kpa doesn't pay.
 
 **T-14 · Socket abuse** (D) — ACT-5 · TB-1, TB-9 · — → G-11  
 Response: 64 KiB line cap, 5 s total deadline per request and per

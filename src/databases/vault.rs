@@ -18,6 +18,7 @@ use keepass::db::DatabaseOpenError;
 use keepass::error::{CryptographyError, DatabaseKeyError};
 use keepass::{Database, DatabaseKey};
 
+use super::attachments;
 use super::decrypted::Decrypted;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -58,7 +59,9 @@ pub enum VaultError {
     NotRegular(VaultFile),
 
     /// The file is larger than kpa reads (see [`VaultFile::limit`]). Refused
-    /// as soon as that is known, so no more than the limit is ever held.
+    /// as soon as that is known, so no more than the limit is ever held. A
+    /// KDBX3 database whose compressed attachments inflate to more than the
+    /// limit in all is refused the same way, before `keepass` inflates them.
     #[error("{} is larger than {} MiB", .0, .0.limit() >> 20)]
     TooLarge(VaultFile),
     /// The header asks for more key derivation than kpa runs: AES rounds,
@@ -317,7 +320,7 @@ impl From<DatabaseOpenError> for VaultError {
 /// iterations), and the threads Argon2 spawns (lanes times iterations,
 /// whatever the memory).
 ///
-/// One more gap in `keepass` 0.18.9 that `open` closes:
+/// Two more gaps in `keepass` 0.18.9 that `open` closes:
 ///
 /// - **KDBX3's header hash is checked here, not by `keepass`.** KDBX3
 ///   authenticates its outer header only through `Meta/HeaderHash` inside
@@ -328,6 +331,11 @@ impl From<DatabaseOpenError> for VaultError {
 ///   run twice for a KDBX3 file (once to decrypt the payload for the hash,
 ///   once more inside `keepass` to get the entries), so KDBX3 unlocks cost
 ///   about twice as much as they did.
+/// - **A KDBX3 file's compressed attachments are bounded here too.** They
+///   sit in the XML, each in a gzip stream under the payload's, and `keepass`
+///   inflates both without a limit. The same decrypted XML is read for them
+///   (`attachments`) and a file whose attachments inflate to more than
+///   [`VaultFile::limit`] in all is refused as `TooLarge`.
 pub fn open(
     path: &Path,
     password: Option<&Zeroizing<String>>,
@@ -422,7 +430,10 @@ pub fn open(
 /// they sit in the file (from offset 0 through the end-of-header entry, not
 /// a re-serialization). The hash is stored inside the encrypted payload, so
 /// the payload has to be decrypted first. The check is the gate: nothing
-/// from the decrypted file is served unless it returns `Ok`.
+/// from the decrypted file is served unless it returns `Ok`. The XML it
+/// decrypts is also the one place before `keepass` where a KDBX3 file's
+/// attachments can be bounded (`attachments`), so a file over that bound
+/// fails here too, as `TooLarge`.
 fn verify_kdbx3_header(data: &[u8], key: DatabaseKey) -> Result<(), VaultError> {
     let header_len = kdbx3_outer_header_len(data)
         .ok_or_else(|| VaultError::Corrupt("KDBX3 outer header is truncated".to_string()))?;
@@ -441,6 +452,12 @@ fn verify_kdbx3_header(data: &[u8], key: DatabaseKey) -> Result<(), VaultError> 
         return Err(VaultError::Corrupt(
             "KDBX3 header hash mismatch".to_string(),
         ));
+    }
+
+    // The attachments `keepass` is about to inflate: the XML is decrypted
+    // and read already, and nothing of it is held past this call.
+    if !attachments::within(&xml, VaultFile::Database.limit()) {
+        return Err(VaultError::TooLarge(VaultFile::Database));
     }
     Ok(())
 }
