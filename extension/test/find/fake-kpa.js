@@ -12,7 +12,8 @@
 // refuse its own request for). A request that accepts the credential `deny` is
 // answered `refused`, as a user's Deny is. It tells the server at BASE of each
 // request (`/passkey-asked`) and of each held request whose connection the
-// background closes (`/passkey-ended`).
+// background closes (`/passkey-ended`). An answer waits until the server has
+// heard of its request, so a page's result never gets there before it.
 (() => {
   const BASE = '__BASE__';
   const connect = chrome.runtime.connectNative.bind(chrome.runtime);
@@ -40,6 +41,7 @@
     const disconnectListeners = [];
     let real = null;
     let held = false;
+    let closed = false;
     const port = {
       name,
       onMessage: { addListener: (fn) => messageListeners.push(fn) },
@@ -55,15 +57,20 @@
           real.postMessage(request);
           return;
         }
-        note(`/passkey-asked?request=${encodeURIComponent(JSON.stringify(request))}`);
+        const noted = note(`/passkey-asked?request=${encodeURIComponent(JSON.stringify(request))}`);
         if (request.site === 'hold' || accepts(request, 'hold')) {
           held = true;
           return;
         }
         const answer = accepts(request, 'deny') ? { v: 3, ok: false, error: 'refused' } : assertionFor(request);
-        setTimeout(() => messageListeners.forEach((fn) => fn(answer)), 0);
+        noted.then(() => {
+          if (!closed) {
+            messageListeners.forEach((fn) => fn(answer));
+          }
+        });
       },
       disconnect() {
+        closed = true;
         if (real) {
           real.disconnect();
         } else if (held) {
