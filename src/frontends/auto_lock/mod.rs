@@ -352,7 +352,7 @@ mod tests {
             let notifier = Notifier::new(Settings::default(), Box::new(recorder), display);
             notifier.notice(Notice {
                 kind: Kind::Copy,
-                headline: "kpa: secret copied".to_string(),
+                headline: "Secret copied".to_string(),
                 detail: String::new(),
                 approval: Approval::NotAsked,
             });
@@ -390,7 +390,7 @@ mod tests {
         use crate::notify::{Approval, Kind, Notice};
         Notice {
             kind: Kind::Copy,
-            headline: "kpa: secret copied".to_string(),
+            headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
             approval: Approval::NotAsked,
         }

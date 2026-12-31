@@ -490,7 +490,7 @@ fn log_signed(site: &str, approved: &Approved, outcome: &Result<SignedIn, NotSig
 fn signed_notice(site: &str, approved: &Approved) -> Notice {
     Notice {
         kind: Kind::Passkey,
-        headline: "kpa: passkey used".to_string(),
+        headline: "Passkey used".to_string(),
         detail: format!(
             "Signed in to {} with a passkey in \"{}\", {}",
             shown_host(site, MAX_NOTIFIED_SITE_LEN),
@@ -3326,7 +3326,7 @@ mod tests {
 
         let notified = fx.notified();
         assert_eq!(notified.len(), 1);
-        assert_eq!(notified[0].headline, "kpa: passkey used");
+        assert_eq!(notified[0].headline, "Passkey used");
         assert_eq!(
             notified[0].detail,
             "Signed in to github.com with a passkey in \"personal\", not asked (confirm = \"never\")"

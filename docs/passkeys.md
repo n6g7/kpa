@@ -506,7 +506,7 @@ anything. KeePass clients set them the same way.
   doesn't, and neither does a refusal: nothing that can reach the socket
   keeps a database unlocked without a person answering.
 - **The notification.** A sign-in that was signed notifies the user
-  (`kpa: passkey used`: the site's id, the database and how it was
+  (`Passkey used`: the site's id, the database and how it was
   approved, never the account, the entry's title or the credential id),
   unless the user answered the approval or picked an account on screen or
   with Touch ID and the config says `when = "unasked"`, its default. A site

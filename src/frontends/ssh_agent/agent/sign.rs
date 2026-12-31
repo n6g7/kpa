@@ -2288,7 +2288,7 @@ mod tests {
             details,
             ["Signed with key \"github\", asked by \"git \\\"x\\\"\""]
         );
-        assert_eq!(fx.notified()[0].headline, "kpa: SSH key used");
+        assert_eq!(fx.notified()[0].headline, "SSH key used");
     }
 
     #[test]
@@ -2362,7 +2362,7 @@ mod tests {
         )));
         assert_eq!(
             fx.notified()[0].headline,
-            "kpa: SSH key used on a forwarded connection"
+            "SSH key used on a forwarded connection"
         );
     }
 }

@@ -93,7 +93,7 @@ const MAX_NOTIFIED_LEN: usize = 48;
 fn fill_notice(fields: &[&str], title: &str, database: &str) -> Notice {
     Notice {
         kind: Kind::Fill,
-        headline: "kpa: login filled".to_string(),
+        headline: "Login filled".to_string(),
         detail: format!(
             "Filled {} of \"{}\" from \"{}\"",
             fields.join(", "),
@@ -565,7 +565,7 @@ mod tests {
 
         let notified = fx.notified();
         assert_eq!(notified.len(), 1);
-        assert_eq!(notified[0].headline, "kpa: login filled");
+        assert_eq!(notified[0].headline, "Login filled");
         assert_eq!(
             notified[0].detail,
             "Filled username, password of \"Git\\\"Hub\\u000a\" from \"personal\""

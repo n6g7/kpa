@@ -248,7 +248,7 @@ fn rig(capabilities: &[&str]) -> Rig {
 fn notice() -> Notice {
     Notice {
         kind: Kind::Ssh,
-        headline: "kpa: SSH key used".to_string(),
+        headline: "SSH key used".to_string(),
         detail: "Signed with key <b>\"github\"</b> & more".to_string(),
         approval: Approval::NotAsked,
     }
@@ -274,7 +274,7 @@ fn a_post_reaches_the_server_with_its_detail_escaped_where_it_reads_markup() {
     assert_eq!(
         *rig.calls.lock().unwrap(),
         [Call::Notify {
-            summary: "kpa: SSH key used".to_string(),
+            summary: "SSH key used".to_string(),
             body: "Signed with key &lt;b&gt;\"github\"&lt;/b&gt; &amp; more".to_string(),
         }]
     );
