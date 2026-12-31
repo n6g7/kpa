@@ -1,9 +1,9 @@
 //! Linux: what the daemon wires in that only Linux has, and what the main
 //! thread does.
 //!
-//! The tray is a status item over D-Bus: [`observe`] registers the observer
+//! The tray is a StatusNotifierItem over D-Bus: [`observe`] registers the observer
 //! that tells it of every lock and unlock, [`wire`] builds it, and
-//! [`Wiring::start`] runs it on a thread of its own. The lock triggers come
+//! [`Wiring::start`] runs it on a thread of its own. Auto-lock's events come
 //! from logind ([`watch`]). The main thread has no event loop of its own to
 //! run, so it does the daemon's own work: `serve_control` accepts on kpa's
 //! socket for the daemon's life.
@@ -16,7 +16,7 @@ use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -40,12 +40,12 @@ pub(super) struct Wiring {
 }
 
 /// Builds the tray, which asks for an unlock on screen through `unlock`, after
-/// `password_cache` has offered a fingerprint.
+/// `password_cache` has offered Touch ID.
 pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
-    unlock: &Arc<SecretAsker>,
+    unlock: &Arc<PasswordAsker>,
     password_cache: &Arc<PasswordCache>,
 ) -> Wiring {
     let tray = Tray::new(

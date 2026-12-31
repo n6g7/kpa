@@ -10,7 +10,7 @@
 /.direnv
 
 # A local config, e.g. `cp config.example.toml config.toml` pointed at a
-# real vault. The example is committed; anything naming an actual database
+# real database. The example is committed; anything naming an actual database
 # path is not.
 /config.toml
 

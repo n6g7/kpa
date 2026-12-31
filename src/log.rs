@@ -4,7 +4,7 @@
 //! one place to audit for what may reach a log. The rule (`docs/design.md`
 //! § Secrets): a line names the operation, the database and the error kind,
 //! never what was in a database. No level is exempt, `debug` included: a log
-//! outlives the unlocked session that produced it and lands somewhere far
+//! outlives the unlock that produced it and lands somewhere far
 //! less guarded than the socket (`docs/threat-model.md` TB-7).
 //!
 //! A line to a terminal or file starts with a local-time RFC 3339 timestamp. Under journald

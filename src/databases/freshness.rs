@@ -3,7 +3,7 @@
 //! T-12).
 //!
 //! A file is checked by its `stat` first and then by a second read of its
-//! bytes, compared with the digest taken at unlock (`vault::is_unchanged`):
+//! bytes, compared with the digest taken at unlock (`file::is_unchanged`):
 //! a store through a shared writable mapping moves no timestamp.
 //!
 //! The check runs without the core's lock. A `stat` or a read can stall for
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
-use super::vault::{self, Stamp};
+use super::file::{self, Stamp};
 use super::{Covered, Databases, Slot};
 use crate::cancel::CancelToken;
 use crate::config::DatabaseConfig;
@@ -31,7 +31,7 @@ use crate::log;
 /// cache when it is warm). A file that hasn't answered by then counts as
 /// changed, which locks its database: the fail-safe answer.
 ///
-/// A healthy mount answers a `stat` in milliseconds and a vault's read in
+/// A healthy mount answers a `stat` in milliseconds and a database's read in
 /// a few more, so this only bounds how long the caller of `open`,
 /// `begin_unlock` or `drop_stale` waits; the locks don't wait behind a check
 /// at all. A thread per file, rather than one worker
@@ -115,7 +115,7 @@ impl Databases {
         #[cfg(test)]
         self.freshness_checks
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.checked_slots_with(index, vault::is_unchanged, STAT_DEADLINE)
+        self.checked_slots_with(index, file::is_unchanged, STAT_DEADLINE)
     }
 
     /// [`Databases::checked_slots`] with the `stat` and its deadline given,
@@ -159,7 +159,7 @@ impl Databases {
     /// changed, or did not answer in time, then tells the observers. One
     /// deadline covers all the files.
     pub fn drop_stale<'a>(&self, names: impl IntoIterator<Item = &'a str>) {
-        self.drop_stale_with(names, vault::is_unchanged, STAT_DEADLINE);
+        self.drop_stale_with(names, file::is_unchanged, STAT_DEADLINE);
     }
 
     /// [`Databases::drop_stale`] with the `stat` and its deadline given.

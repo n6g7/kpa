@@ -1,10 +1,10 @@
-//! The device check: an approval answered by the machine's own check of the
-//! user, a fingerprint, where macOS draws the sheet and kpa runs no program
+//! The device check: a confirmation answered by the machine's own check of the
+//! user, Touch ID, where macOS draws the sheet and kpa runs no program
 //! (`docs/portability.md`, "Prompts").
 //!
 //! - [`Checker`]: the OS's side, one check at a time. macOS has one
 //!   (`macos.rs`, LocalAuthentication); Linux has none (`linux.rs`).
-//! - `approve`: what the approval askers call. It puts an approval to the
+//! - `approve`: what the confirmation askers call. It puts a confirmation to the
 //!   [`Checker`] where it can, and to the prompt program otherwise.
 //! - `route`: which of the two answers, a pure decision.
 
@@ -20,7 +20,7 @@ mod route;
 use std::io;
 use std::time::Instant;
 
-use super::Approval;
+use super::Confirmation;
 use crate::cancel::CancelToken;
 
 pub(super) use approve::approve;
@@ -57,13 +57,13 @@ pub(super) trait Checker: Send + Sync {
     /// and a user in front of it.
     fn can_check(&self) -> bool;
 
-    /// Shows the check for `approval`, whose reason is the sheet's reason and
+    /// Shows the check for `confirmation`, whose reason is the sheet's reason and
     /// whose second way out, if it has one, is the sheet's second button, and
     /// waits for it. It ends as [`Verdict::TimedOut`] at `until` (`None`:
     /// never) and as [`Verdict::Interrupted`] once `cancel` is cancelled.
     fn check(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<Verdict>;

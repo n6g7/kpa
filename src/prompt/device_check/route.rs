@@ -1,6 +1,6 @@
-//! Who answers an approval: a pure decision.
+//! Who answers a confirmation: a pure decision.
 
-/// Who answers an approval.
+/// Who answers a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Route {
     /// The device check.
@@ -11,7 +11,7 @@ pub(super) enum Route {
     Nobody,
 }
 
-/// The device check answers an approval it can be made for, and the prompt
+/// The device check answers a confirmation it can be made for, and the prompt
 /// program the rest; with no program there is no way to ask where no check
 /// can be made.
 pub(super) fn route(can_check: bool, has_program: bool) -> Route {

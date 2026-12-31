@@ -21,7 +21,7 @@ use keepass::db::{
 use uuid::Uuid;
 
 use super::fields;
-use super::secret::{Secret, Value};
+use super::secret::{Opaque, Value};
 
 /// The custom data key with which a KeePass client marks an entry, or a group
 /// and everything in it, as kept out of browsers.
@@ -154,7 +154,7 @@ impl<'a> Entry<'a> {
                 return None;
             }
             let value = if fields::DERIVE_ONLY.contains(&key.as_str()) {
-                Value::DeriveOnly(Secret::new(text))
+                Value::DeriveOnly(Opaque::new(text))
             } else {
                 Value::Shareable(text)
             };
@@ -183,7 +183,7 @@ impl<'a> Entry<'a> {
         };
         attachments.iter().map(|(name, attachment)| Attachment {
             name,
-            value: Value::DeriveOnly(Secret::new(attachment.data.get().as_slice())),
+            value: Value::DeriveOnly(Opaque::new(attachment.data.get().as_slice())),
         })
     }
 }
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(secret.reveal(), "PKCS8");
     }
 
-    /// A seed read through its `Secret` is the field's text.
+    /// A seed read through its `Opaque` is the field's text.
     #[test]
     #[allow(clippy::disallowed_methods)] // The test reads the seed it just stored.
     fn a_seed_reveals_the_text_of_its_field() {

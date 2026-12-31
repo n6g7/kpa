@@ -13,7 +13,7 @@ use crate::databases::testing::LockCauses;
 use crate::databases::{BeginError, Databases, Snapshot};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::password_cache::PasswordCache;
-use crate::prompt::{PromptOutcome, PromptQueue, Scripted, SecretAsker, Step};
+use crate::prompt::{PasswordAsker, PromptOutcome, PromptQueue, Scripted, Step};
 
 /// The display session the tests' display sessions name.
 pub(super) const SESSION: &str = "1";
@@ -73,7 +73,7 @@ pub(super) fn fixture_with_quick(names: &[&str], password_cache: PasswordCache) 
     let (display, handle) = display_session::channel();
     display.set(display_session(false));
     let prompts = Scripted::new();
-    let unlock = Arc::new(SecretAsker::new(
+    let unlock = Arc::new(PasswordAsker::new(
         Arc::new(PromptQueue::new()),
         Arc::new(prompts.clone()),
         Duration::from_secs(60),

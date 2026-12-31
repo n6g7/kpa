@@ -485,7 +485,7 @@ mod tests {
         );
     }
 
-    /// Text from a vault can't drive the terminal or leave its line, in a cell
+    /// Text from a database can't drive the terminal or leave its line, in a cell
     /// or in the sentence of locked databases.
     #[test]
     fn hostile_text_is_escaped_and_cannot_leave_its_line() {

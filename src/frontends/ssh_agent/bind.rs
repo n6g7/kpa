@@ -272,7 +272,7 @@ impl SessionBindState {
         BindOutcome::Accepted
     }
 
-    /// The session identifier an SSH login signed over this connection must
+    /// The session identifier an SSH session signed over this connection must
     /// equal (`docs/ssh-agent.md` § 6.3): the recorded binding's — the one
     /// binding, for `LocalBound`, or the last one, for `Forwarded` (which,
     /// since an authentication binding blocks every binding after it, is

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Builds throwaway .kdbx fixtures for the test suite using keepassxc-cli
 # (expected on PATH — not a Cargo dependency). Every test runs against these
-# fixtures, never a real vault.
+# fixtures, never a real database.
 #
 # Idempotent-ish: if $OUT already has the fixtures, does nothing, so
 # `cargo test` re-runs stay fast. Delete $OUT (or just `/tests/fixtures`)
@@ -53,7 +53,7 @@ keepassxc-cli db-create -q --set-key-file "$KEYFILE" "$KEYFILE_DB" </dev/null
 
 # A genuine KDBX4 database (pykeepass writes KDBX4 unconditionally, unlike
 # keepassxc-cli here), with the same shape as the password-only fixture
-# above, so databases/vault.rs is exercised against both formats `keepass` claims to
+# above, so databases/file.rs is exercised against both formats `keepass` claims to
 # support rather than just the one keepassxc-cli happens to default to.
 python3 - "$KDBX4_DB" <<'PYEOF'
 import sys

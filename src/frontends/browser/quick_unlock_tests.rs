@@ -1,4 +1,4 @@
-//! The popup's unlock with a fingerprint.
+//! The popup's unlock with Touch ID.
 
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ fn unlock(fx: &Fixture) -> Result<(), super::proto::Error> {
 }
 
 #[test]
-fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint_that_names_the_site() {
+fn the_first_unlock_asks_the_password_and_a_later_one_touch_id_that_names_the_site() {
     let (fx, fake, _quick) = fixture();
     fx.prompts.push(typed());
 
@@ -61,7 +61,7 @@ fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint_that_names_t
 }
 
 #[test]
-fn a_rejected_fingerprint_password_falls_to_the_password_prompt() {
+fn a_rejected_touch_id_password_falls_to_the_password_prompt() {
     let (fx, fake, quick) = fixture();
     let source = crate::cancel::CancelSource::new();
     quick.remember(

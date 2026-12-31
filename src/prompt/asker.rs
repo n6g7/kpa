@@ -1,4 +1,4 @@
-//! The askers: [`SecretAsker`], [`ApprovalAsker`] and [`MenuAsker`], each a way
+//! The askers: [`PasswordAsker`], [`ConfirmAsker`] and [`MenuAsker`], each a way
 //! of asking the user that a front end is handed, with its own program and
 //! timeout, asked through the shared [`PromptQueue`]. A front end can ask only
 //! what its asker offers.
@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 use super::device_check::{self, Checker};
 use super::surface::{Surface, pick};
 use super::{
-    Approval, Choice, Decision, Program, PromptOutcome, PromptQueue, Question, SecretTerminal,
-    Surfaces,
+    Choice, Confirmation, Decision, PasswordTerminal, Program, PromptOutcome, PromptQueue,
+    Question, Surfaces,
 };
 use crate::cancel::CancelToken;
 
@@ -56,7 +56,7 @@ impl Turns {
 /// choose where the rest of the typing goes. It ends the Touch ID sheet that
 /// may come first, which takes no typing, the same way.
 ///
-/// Only [`SecretAsker::secret_kept_up`] reads the two tokens apart.
+/// Only [`PasswordAsker::password_kept_up`] reads the two tokens apart.
 pub struct PromptEnds {
     before: CancelToken,
     lock: CancelToken,
@@ -88,25 +88,25 @@ impl PromptEnds {
     }
 }
 
-/// Asks for a secret, such as a master password: `unlock`'s prompt.
+/// Asks for a master password: `unlock`'s prompt.
 ///
 /// What is asked is sanitized for display before anything shows it.
-pub struct SecretAsker {
+pub struct PasswordAsker {
     turns: Turns,
     program: Arc<dyn Program<Question>>,
     /// Called each time the user answers a prompt shown on screen.
     on_screen_answer: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-impl SecretAsker {
+impl PasswordAsker {
     /// An asker whose prompts `program` shows on screen, each given `timeout`
     /// from the moment its turn comes.
     pub fn new(
         queue: Arc<PromptQueue>,
         program: Arc<dyn Program<Question>>,
         timeout: Duration,
-    ) -> SecretAsker {
-        SecretAsker {
+    ) -> PasswordAsker {
+        PasswordAsker {
             turns: Turns { queue, timeout },
             program,
             on_screen_answer: None,
@@ -116,7 +116,10 @@ impl SecretAsker {
     /// Calls `answered` each time a prompt this asker shows on screen is
     /// answered: someone is at the screen. A prompt on a terminal, one that
     /// is cancelled, times out or is ended by a lock doesn't call it.
-    pub fn on_screen_answer(mut self, answered: impl Fn() + Send + Sync + 'static) -> SecretAsker {
+    pub fn on_screen_answer(
+        mut self,
+        answered: impl Fn() + Send + Sync + 'static,
+    ) -> PasswordAsker {
         self.on_screen_answer = Some(Arc::new(answered));
         self
     }
@@ -137,10 +140,10 @@ impl SecretAsker {
         outcome
     }
 
-    /// As [`SecretAsker::secret`] on screen, for an unlock's password prompt:
+    /// As [`PasswordAsker::password`] on screen, for an unlock's password prompt:
     /// `ends` keeps it from being shown once the requester left, and once it
     /// is up only the lock ends it.
-    pub fn secret_kept_up(
+    pub fn password_kept_up(
         &self,
         question: &Question,
         ends: &PromptEnds,
@@ -154,7 +157,7 @@ impl SecretAsker {
         )
     }
 
-    /// Asks for a secret on one of `on`'s surfaces, and brings back what the
+    /// Asks for a password on one of `on`'s surfaces, and brings back what the
     /// user gave: the one the request names if it does, else the screen where
     /// it may appear, else the terminal the requester passed. The prompt on
     /// screen waits its turn in the queue and the one on a terminal doesn't;
@@ -163,7 +166,7 @@ impl SecretAsker {
     ///
     /// It ends as [`PromptOutcome::Interrupted`] once `cancel` is cancelled:
     /// killed if it is on screen, never shown if it is still queued.
-    pub fn secret(
+    pub fn password(
         &self,
         question: &Question,
         on: Surfaces<'_>,
@@ -182,7 +185,7 @@ impl SecretAsker {
             ),
             (Some(Surface::Terminal), Some(terminal)) => {
                 self.turns.in_turn(cancel, false, |until| {
-                    SecretTerminal::new(terminal.clone()).ask(&question, until, cancel)
+                    PasswordTerminal::new(terminal.clone()).ask(&question, until, cancel)
                 })
             }
             _ => Ok(PromptOutcome::Unavailable),
@@ -190,27 +193,27 @@ impl SecretAsker {
     }
 }
 
-/// Asks the user to allow or deny: the SSH agent's approvals. Where
-/// `device_check = true`, and the asker is given the check, an approval is
+/// Asks the user to allow or deny: the SSH agent's confirmations. Where
+/// `device_check = true`, and the asker is given the check, a confirmation is
 /// answered by the check where one can be made, and by the program otherwise.
 ///
 /// What is asked is sanitized for display before anything shows it.
-pub struct ApprovalAsker {
+pub struct ConfirmAsker {
     turns: Turns,
     device: Option<Box<dyn Checker>>,
-    program: Option<Arc<dyn Program<Approval>>>,
+    program: Option<Arc<dyn Program<Confirmation>>>,
 }
 
-impl ApprovalAsker {
-    /// An asker whose approvals `program` shows, as [`SecretAsker::new`]. With
-    /// no program, an approval no check can be made for has no way to be asked
+impl ConfirmAsker {
+    /// An asker whose confirmations `program` shows, as [`PasswordAsker::new`]. With
+    /// no program, a confirmation no check can be made for has no way to be asked
     /// ([`PromptOutcome::Unavailable`]).
     pub fn new(
         queue: Arc<PromptQueue>,
-        program: Option<Arc<dyn Program<Approval>>>,
+        program: Option<Arc<dyn Program<Confirmation>>>,
         timeout: Duration,
-    ) -> ApprovalAsker {
-        ApprovalAsker {
+    ) -> ConfirmAsker {
+        ConfirmAsker {
             turns: Turns { queue, timeout },
             device: None,
             program,
@@ -219,24 +222,24 @@ impl ApprovalAsker {
 
     /// This asker, answering with the machine's device check where it has one
     /// and one can be made.
-    pub fn with_device_check(mut self) -> ApprovalAsker {
+    pub fn with_device_check(mut self) -> ConfirmAsker {
         self.device = device_check::system();
         self
     }
 
-    /// Asks the user to allow or deny `approval`, ended as
-    /// [`SecretAsker::secret`] is.
+    /// Asks the user to allow or deny `confirmation`, ended as
+    /// [`PasswordAsker::password`] is.
     pub fn approve(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let approval = approval.sanitized();
+        let confirmation = confirmation.sanitized();
         self.turns.in_turn(cancel, true, |until| {
             device_check::approve(
                 self.device.as_deref(),
                 self.program.as_deref(),
-                &approval,
+                &confirmation,
                 until,
                 cancel,
             )
@@ -245,54 +248,54 @@ impl ApprovalAsker {
 }
 
 /// Asks the user to allow or deny, or to pick one of several lines: the
-/// passkeys' approvals and menus. An approval is answered as an
-/// [`ApprovalAsker`]'s is; a choice is always the program's.
+/// passkeys' confirmations and menus. A confirmation is answered as an
+/// [`ConfirmAsker`]'s is; a choice is always the program's.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct MenuAsker {
     turns: Turns,
     device: Option<Box<dyn Checker>>,
-    approvals: Option<Arc<dyn Program<Approval>>>,
+    confirmations: Option<Arc<dyn Program<Confirmation>>>,
     choices: Option<Arc<dyn Program<Choice>>>,
 }
 
 impl MenuAsker {
-    /// An asker whose approvals `approvals` shows and whose choices `choices`
-    /// shows, as [`ApprovalAsker::new`].
+    /// An asker whose confirmations `confirmations` shows and whose choices `choices`
+    /// shows, as [`ConfirmAsker::new`].
     pub fn new(
         queue: Arc<PromptQueue>,
-        approvals: Option<Arc<dyn Program<Approval>>>,
+        confirmations: Option<Arc<dyn Program<Confirmation>>>,
         choices: Option<Arc<dyn Program<Choice>>>,
         timeout: Duration,
     ) -> MenuAsker {
         MenuAsker {
             turns: Turns { queue, timeout },
             device: None,
-            approvals,
+            confirmations,
             choices,
         }
     }
 
-    /// This asker, answering approvals with the machine's device check where
+    /// This asker, answering confirmations with the machine's device check where
     /// it has one and one can be made.
     pub fn with_device_check(mut self) -> MenuAsker {
         self.device = device_check::system();
         self
     }
 
-    /// Asks the user to allow or deny `approval`, ended as
-    /// [`SecretAsker::secret`] is.
+    /// Asks the user to allow or deny `confirmation`, ended as
+    /// [`PasswordAsker::password`] is.
     pub fn approve(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let approval = approval.sanitized();
+        let confirmation = confirmation.sanitized();
         self.turns.in_turn(cancel, true, |until| {
             device_check::approve(
                 self.device.as_deref(),
-                self.approvals.as_deref(),
-                &approval,
+                self.confirmations.as_deref(),
+                &confirmation,
                 until,
                 cancel,
             )
@@ -300,7 +303,7 @@ impl MenuAsker {
     }
 
     /// Asks the user to pick one of `choice`'s lines, and brings back its
-    /// index, ended as [`SecretAsker::secret`] is.
+    /// index, ended as [`PasswordAsker::password`] is.
     pub fn choose(
         &self,
         choice: &Choice,
@@ -322,9 +325,9 @@ mod tests {
     use crate::cancel::CancelSource;
     use crate::prompt::testing::question;
 
-    fn asker() -> (SecretAsker, Scripted<Zeroizing<String>>) {
+    fn asker() -> (PasswordAsker, Scripted<Zeroizing<String>>) {
         let script = Scripted::new();
-        let asker = SecretAsker::new(
+        let asker = PasswordAsker::new(
             Arc::new(PromptQueue::new()),
             Arc::new(script.clone()),
             Duration::from_secs(60),
@@ -345,7 +348,7 @@ mod tests {
         let hostile = question("Unlock personal\u{202e}evil")
             .with("name", "per\u{202e}sonal")
             .with("nested", serde_json::json!({"deep": ["a\nb"]}));
-        let outcome = asker.secret(&hostile, Surfaces::screen(), &source.token());
+        let outcome = asker.password(&hostile, Surfaces::screen(), &source.token());
 
         assert!(matches!(outcome, Ok(PromptOutcome::Answer(a)) if a.as_str() == "hunter2"));
         assert_eq!(script.shown(), ["Unlock personal\\u202eevil"]);
@@ -355,29 +358,34 @@ mod tests {
         );
     }
 
-    /// An approval and a choice are sanitized too: the reason, the second
+    /// A confirmation and a choice are sanitized too: the reason, the second
     /// way out and every line.
     #[test]
-    fn an_approval_and_a_choice_are_sanitized_before_they_are_shown() {
+    fn a_confirmation_and_a_choice_are_sanitized_before_they_are_shown() {
         let source = CancelSource::new();
-        let approvals = Scripted::new();
-        approvals.push(Step::allow());
+        let confirmations = Scripted::new();
+        confirmations.push(Step::allow());
         let choices = Scripted::new();
         choices.push(Step::new(PromptOutcome::Answer(1usize)));
         let asker = MenuAsker::new(
             Arc::new(PromptQueue::new()),
-            Some(Arc::new(approvals.clone())),
+            Some(Arc::new(confirmations.clone())),
             Some(Arc::new(choices.clone())),
             Duration::from_secs(60),
         );
-        let approval =
-            Approval::new(question("Approve?"), "use\u{202e} key").with_another("Use\nanother");
+        let confirmation =
+            Confirmation::new(question("Approve?"), "use\u{202e} key").with_another("Use\nanother");
 
-        asker.approve(&approval, &source.token()).expect("shown");
+        asker
+            .approve(&confirmation, &source.token())
+            .expect("shown");
 
-        assert_eq!(approvals.shown_approvals()[0].reason, "use\\u202e key");
         assert_eq!(
-            approvals.shown_approvals()[0].another.as_deref(),
+            confirmations.shown_confirmations()[0].reason,
+            "use\\u202e key"
+        );
+        assert_eq!(
+            confirmations.shown_confirmations()[0].another.as_deref(),
             Some("Use\\u000aanother")
         );
 
@@ -396,7 +404,7 @@ mod tests {
         let token = CancelSource::new().token();
 
         assert!(matches!(
-            asker.secret(&question("Unlock personal"), Surfaces::screen(), &token),
+            asker.password(&question("Unlock personal"), Surfaces::screen(), &token),
             Ok(PromptOutcome::Interrupted)
         ));
         assert!(script.shown().is_empty());
@@ -404,7 +412,7 @@ mod tests {
 
     /// With nowhere to ask there is no prompt.
     #[test]
-    fn a_secret_with_no_surface_to_ask_on_is_unavailable() {
+    fn a_password_with_no_surface_to_ask_on_is_unavailable() {
         let (asker, script) = asker();
         let none = Surfaces {
             screen: false,
@@ -413,7 +421,7 @@ mod tests {
         };
 
         assert!(matches!(
-            asker.secret(
+            asker.password(
                 &question("Unlock personal"),
                 none,
                 &CancelSource::new().token()
@@ -437,7 +445,7 @@ mod tests {
         });
         let source = CancelSource::new();
         let token = source.token();
-        let ask = |surfaces| asker.secret(&question("Unlock personal"), surfaces, &token);
+        let ask = |surfaces| asker.password(&question("Unlock personal"), surfaces, &token);
 
         for outcome in [
             PromptOutcome::Cancelled,
@@ -464,7 +472,7 @@ mod tests {
             "pw".to_string(),
         ))));
         let ends = PromptEnds::new(&token, None);
-        let _ = asker.secret_kept_up(&question("Unlock personal"), &ends);
+        let _ = asker.password_kept_up(&question("Unlock personal"), &ends);
         assert_eq!(heard.load(Ordering::SeqCst), 2);
     }
 
@@ -474,12 +482,12 @@ mod tests {
     fn two_askers_take_turns_in_one_queue() {
         let queue = Arc::new(PromptQueue::new());
         let (first, second) = (Scripted::<Zeroizing<String>>::new(), Scripted::new());
-        let unlock = SecretAsker::new(
+        let unlock = PasswordAsker::new(
             Arc::clone(&queue),
             Arc::new(first.clone()),
             Duration::from_secs(60),
         );
-        let other = ApprovalAsker::new(
+        let other = ConfirmAsker::new(
             Arc::clone(&queue),
             Some(Arc::new(second.clone())),
             Duration::from_secs(60),
@@ -491,10 +499,14 @@ mod tests {
         first.push(Step::new(PromptOutcome::Cancelled));
         second.push(Step::allow());
         std::thread::scope(|scope| {
-            let unlocking = scope
-                .spawn(|| unlock.secret(&question("Unlock personal"), Surfaces::screen(), &token));
+            let unlocking = scope.spawn(|| {
+                unlock.password(&question("Unlock personal"), Surfaces::screen(), &token)
+            });
             let asking = scope.spawn(|| {
-                other.approve(&Approval::new(question("Something else"), "do it"), &token)
+                other.approve(
+                    &Confirmation::new(question("Something else"), "do it"),
+                    &token,
+                )
             });
             std::thread::sleep(Duration::from_millis(50));
             assert!(first.shown().is_empty() && second.shown().is_empty());

@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 // whose values are what the fuzzer makes of them, saved as a real database,
 // unlocked, and read through its guard. The text of the private key, the ids
 // and the site's id are all read from there, so the input reaches the parsers
-// by the one way a vault's text can: through the XML of a database, which
+// by the one way a database's text can: through the XML of a database, which
 // holds no control characters.
 //
 // Whatever the bytes are, the answer is a passkey, a reason the entry is

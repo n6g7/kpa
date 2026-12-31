@@ -34,14 +34,14 @@ pub struct DatabaseStatus {
     /// database is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<usize>,
-    /// Present while a fingerprint would unlock the database now
+    /// Present while Touch ID would unlock the database now
     /// (`quick_unlock_ttl`, `docs/protocol.md` § Responses). A daemon that
     /// predates it sends none, which reads as no quick unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quick_unlock: Option<QuickUnlockStatus>,
 }
 
-/// How long a fingerprint can still unlock a database.
+/// How long Touch ID can still unlock a database.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QuickUnlockStatus {
     /// Seconds from now.
@@ -56,7 +56,7 @@ mod tests {
 
     /// `entries` being *absent* is what means "locked" — so an unlocked
     /// database with nothing in it has to report `0`, not omit the field.
-    /// Otherwise an empty vault would be indistinguishable from a locked
+    /// Otherwise an empty database would be indistinguishable from a locked
     /// one, which are very different things to show in a tray icon.
     #[test]
     fn an_empty_unlocked_database_is_not_a_locked_one() {

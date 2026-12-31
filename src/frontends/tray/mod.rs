@@ -1,10 +1,10 @@
-//! The tray icon: a status item in the OS's status area, with a menu to lock
+//! The tray: kpa's icon in the OS's status area, with a menu to lock
 //! and unlock.
 //!
 //! A front end like the others: it calls the core ([`Databases`]) directly,
 //! and asks for an unlock password on screen through the screen unlock
 //! prompt the daemon shares. It has no requester: a click can't be traced to
-//! a caller (a same-user process with session-bus access can trigger a menu
+//! a requester (a same-user process with session-bus access can trigger a menu
 //! entry, `docs/threat-model.md` T-15), so a requester's origin would decide
 //! nothing real. Its one gate is [`display_allows_prompt`](crate::authz::display_allows_prompt); lock needs none.
 //!
@@ -50,7 +50,7 @@ use crate::display_session::DisplayHandle;
 use crate::lock_cause::LockCause;
 use crate::log;
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -85,12 +85,12 @@ pub struct Tray {
 
 impl Tray {
     /// `unlock` asks for passwords on screen, after `password_cache` has offered a
-    /// fingerprint; `wake` is the receiving end of
+    /// Touch ID; `wake` is the receiving end of
     /// the [`Changed`] registered with `databases`.
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        unlock: Arc<SecretAsker>,
+        unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         wake: Receiver<()>,
     ) -> Tray {
@@ -145,8 +145,8 @@ struct Controls {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How an unlock asks for the password.
-    unlock: Arc<SecretAsker>,
-    /// The sealed passwords a fingerprint can unlock with.
+    unlock: Arc<PasswordAsker>,
+    /// The sealed passwords Touch ID can unlock with.
     password_cache: Arc<PasswordCache>,
 }
 

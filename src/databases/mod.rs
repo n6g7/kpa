@@ -20,6 +20,7 @@
 mod attachments;
 mod decrypted;
 mod entry;
+mod file;
 mod freshness;
 mod kdf;
 mod observer;
@@ -29,7 +30,6 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod unlock;
-mod vault;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -42,11 +42,11 @@ use crate::config::DatabaseConfig;
 use crate::lock_cause::LockCause;
 use crate::log;
 use decrypted::Decrypted;
-use vault::Stamp;
+use file::Stamp;
 
 pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
-pub use secret::{Secret, Value};
+pub use secret::{Opaque, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can
@@ -118,8 +118,8 @@ pub mod fields {
         PASSKEY_PRIVATE_KEY_PEM,
     ];
 }
+pub use file::{FileError, FileKind};
 pub use kdf::KdfCeiling;
-pub use vault::{VaultError, VaultFile};
 
 /// Every configured database and the lifecycle around it. `Send + Sync`,
 /// built once, shared as an `Arc`.

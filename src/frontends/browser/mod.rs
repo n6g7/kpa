@@ -30,7 +30,7 @@ mod search;
 mod testing;
 mod unlock;
 
-pub use passkeys::PasskeyApprovals;
+pub use passkeys::PasskeyGrants;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,7 +44,7 @@ use crate::log;
 use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
-use crate::prompt::{MenuAsker, SecretAsker};
+use crate::prompt::{MenuAsker, PasswordAsker};
 use crate::transport::{Departure, Handler, PassedDescriptor};
 
 /// Where the browser socket is, under the user's runtime directory. The path
@@ -57,9 +57,9 @@ pub fn socket_path(runtime_dir: &Path) -> PathBuf {
 pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
-    /// How the unlock prompt asks on screen.
-    screen_unlock: Arc<SecretAsker>,
-    /// The sealed passwords a fingerprint can unlock with.
+    /// How the password prompt asks on screen.
+    screen_unlock: Arc<PasswordAsker>,
+    /// The sealed passwords Touch ID can unlock with.
     password_cache: Arc<PasswordCache>,
     /// How a passkey sign-in is approved on screen: the answer is the index of
     /// the line the user picked.
@@ -68,7 +68,7 @@ pub struct Api {
     passkey_cache: Arc<HashCache>,
     /// The passkeys the user approved under `confirm = "once"`, which `daemon`
     /// registers to hear of every lock.
-    passkey_approvals: Arc<PasskeyApprovals>,
+    passkey_grants: Arc<PasskeyGrants>,
     /// Tells the user of a fill and of a passkey sign-in.
     notifier: Arc<Notifier>,
 }
@@ -80,11 +80,11 @@ impl Api {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        screen_unlock: Arc<SecretAsker>,
+        screen_unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         passkey_prompt: Arc<MenuAsker>,
         passkey_cache: Arc<HashCache>,
-        passkey_approvals: Arc<PasskeyApprovals>,
+        passkey_grants: Arc<PasskeyGrants>,
         notifier: Arc<Notifier>,
     ) -> Api {
         Api {
@@ -94,7 +94,7 @@ impl Api {
             password_cache,
             passkey_prompt,
             passkey_cache,
-            passkey_approvals,
+            passkey_grants,
             notifier,
         }
     }
@@ -271,7 +271,7 @@ mod tests {
     }
 
     /// A fixture with one unlocked database that serves logins and passkeys,
-    /// holding a login and a passkey, and the uuid of the login. The approval
+    /// holding a login and a passkey, and the uuid of the login. The confirm
     /// prompt has one step to take: another authenticator.
     fn unlocked() -> (testing::Fixture, Uuid) {
         let fx = passkey_fixture(&[("personal", true)]);

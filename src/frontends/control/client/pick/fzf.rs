@@ -65,7 +65,7 @@ pub(super) fn entry_args(query: &str, locked: &[&str]) -> Vec<String> {
 
 /// The arguments for choosing one of the fields of an entry. Its title heads
 /// the list as the first line, which fzf shows and never lets be chosen
-/// ([`super::lines::field_lines`]): the title is vault text, so it travels on the
+/// ([`super::lines::field_lines`]): the title is database text, so it travels on the
 /// pipe and never on the command line.
 pub(super) fn field_args() -> Vec<String> {
     let mut args = common_args("field> ");

@@ -1,10 +1,10 @@
 //! The password cache: what lets a later unlock of a database be answered with
-//! a fingerprint, the OS's way of holding a password for a while
+//! Touch ID, the OS's way of holding a password for a while
 //! (`docs/design.md` § Unlocking, `docs/threat-model.md` G-18). The feature is
 //! called quick unlock, after its `quick_unlock_ttl` setting.
 //!
 //! The daemon keeps the master password beyond one unlock only as a
-//! ciphertext sealed to a key that opens for the user's fingerprint alone, one
+//! ciphertext sealed to a key that opens for the user's Touch ID alone, one
 //! key for each database that sets the TTL. The key is the OS's, made for the
 //! purpose and never stored (`macos.rs`: a Secure Enclave key, opened through
 //! LocalAuthentication); nothing is written to disk, so nothing survives the
@@ -15,7 +15,7 @@
 //! knows nothing of prompts' answers or of unlocking a database: that is
 //! `password_unlock`'s and the front ends'.
 //!
-//! - [`PasswordCache`]: [`recall`] a password with a fingerprint,
+//! - [`PasswordCache`]: [`recall`] a password with Touch ID,
 //!   [`remember`] one a typed password unlocked with, [`forget`] a
 //!   password the database rejected, and [`on_lock`] for a lock, which
 //!   forgets when its cause says to.
@@ -57,9 +57,9 @@ use crate::prompt::{PromptQueue, sanitize_message};
 /// where it does.
 pub const SUPPORTED: bool = imp::SUPPORTED;
 
-/// The OS's way to seal a password to the user's fingerprint.
+/// The OS's way to seal a password to the user's Touch ID.
 trait Enclave: Send + Sync {
-    /// Seals `password` to a new key. Needs no fingerprint.
+    /// Seals `password` to a new key. Needs no Touch ID.
     fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>>;
 }
 
@@ -69,7 +69,7 @@ trait Sealed: Send {
     /// [`Verdict::TimedOut`] at `until` (`None`: never) and as
     /// [`Verdict::Interrupted`] once `cancel` is cancelled, with the sheet
     /// gone. On a match, it seals the password again, to a new key, before
-    /// it returns, so that one fingerprint opens one recall.
+    /// it returns, so that one Touch ID opens one recall.
     fn open(
         &mut self,
         reason: &str,
@@ -115,15 +115,15 @@ struct Held {
     sealed: Option<Box<dyn Sealed>>,
 }
 
-/// What a fingerprint brought, when a recall was offered. It has no `Debug`:
+/// What Touch ID brought, when a recall was offered. It has no `Debug`:
 /// it can hold the password.
 pub enum Recalled {
-    /// The fingerprint matched: the password. The caller unlocks with it, and
+    /// Touch ID matched: the password. The caller unlocks with it, and
     /// tells [`PasswordCache::forget`] if the database rejects it.
     Password(Zeroizing<String>),
     /// No password came, and the caller asks the user to type it: nothing is
     /// sealed for the database, or its TTL has run out, or a cancel has it
-    /// cooling for a while, or the fingerprint didn't match or can't be read.
+    /// cooling for a while, or Touch ID didn't match or can't be read.
     AskPassword,
     /// The unlock's token was cancelled: a lock ended the sheet, or ended
     /// the wait for its turn.
@@ -134,7 +134,7 @@ pub enum Recalled {
 }
 
 /// The master passwords of the databases that set a TTL, kept in memory only,
-/// sealed to a key the OS opens for a fingerprint alone.
+/// sealed to a key the OS opens for Touch ID alone.
 pub struct PasswordCache {
     /// `None` where there is no way to seal.
     enclave: Option<Box<dyn Enclave>>,
@@ -142,17 +142,17 @@ pub struct PasswordCache {
     /// How long the sheet may stay up from the moment its turn comes.
     timeout: Duration,
     slots: Mutex<HashMap<String, Slot>>,
-    /// Called each time a fingerprint on the sheet opens a recall.
-    on_fingerprint: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Called each time Touch ID on the sheet opens a recall.
+    on_touch_id: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl PasswordCache {
-    /// Calls `matched` each time a fingerprint on the sheet opens a recall,
+    /// Calls `matched` each time Touch ID on the sheet opens a recall,
     /// unless a lock has ended the unlock meanwhile: someone is at the
     /// screen. A failed, cancelled or expired sheet doesn't call it.
     /// Set once: a second call changes nothing.
-    pub fn on_fingerprint(&self, matched: impl Fn() + Send + Sync + 'static) {
-        let _ = self.on_fingerprint.set(Box::new(matched));
+    pub fn on_touch_id(&self, matched: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_touch_id.set(Box::new(matched));
     }
 
     /// The quick unlock of the databases that have a TTL (`ttls`: a database's
@@ -192,7 +192,7 @@ impl PasswordCache {
             queue,
             timeout,
             slots: Mutex::new(slots),
-            on_fingerprint: std::sync::OnceLock::new(),
+            on_touch_id: std::sync::OnceLock::new(),
         }
     }
 
@@ -236,7 +236,7 @@ impl PasswordCache {
         });
     }
 
-    /// Asks for a fingerprint to unlock `db`, in the prompt queue's turn, if
+    /// Asks for Touch ID to unlock `db`, in the prompt queue's turn, if
     /// one is offered: `db` has material within its TTL and no cooldown from
     /// a cancel. The caller decides the sheet may be shown (the request is
     /// on the desktop, the display session is unlocked and it doesn't prefer
@@ -285,7 +285,7 @@ impl PasswordCache {
             (Then::Unlock, Some(password)) => {
                 // A match that a lock overtook says nothing of who is there.
                 if let (Some(matched), false) =
-                    (self.on_fingerprint.get(), unlock_token.is_cancelled())
+                    (self.on_touch_id.get(), unlock_token.is_cancelled())
                 {
                     matched();
                 }
@@ -297,7 +297,7 @@ impl PasswordCache {
         }
     }
 
-    /// Takes `db`'s sealed password out for a recall, if a fingerprint is
+    /// Takes `db`'s sealed password out for a recall, if Touch ID is
     /// offered for it.
     fn check_out(&self, db: &str) -> Option<(Box<dyn Sealed>, Record, u64, Duration)> {
         let mut slots = self.slots();
@@ -358,7 +358,7 @@ impl PasswordCache {
         }
     }
 
-    /// How long a fingerprint would still be offered for `db`, if one would be
+    /// How long Touch ID would still be offered for `db`, if one would be
     /// now: `None` for a database with no TTL, nothing sealed, a TTL that has
     /// run out, or a sheet the user just cancelled.
     pub fn expires_in(&self, db: &str) -> Option<Duration> {

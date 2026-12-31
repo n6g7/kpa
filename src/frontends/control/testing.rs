@@ -17,8 +17,8 @@ use crate::notify::{Notifier, Recorder, Shown, ShownHandle};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{PromptQueue, Scripted, SecretAsker};
-use crate::ssh::approvals::Approvals;
+use crate::prompt::{PasswordAsker, PromptQueue, Scripted};
+use crate::ssh::grants::Grants;
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.
@@ -85,7 +85,7 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         handle.clone(),
     ));
     let copies = Arc::new(CopyState::new(Some(Box::new(backend))));
-    let approvals = Arc::new(Approvals::new());
+    let grants = Arc::new(Grants::new());
     let cache_dir = tempfile::tempdir().expect("temp dir");
     let passkey_cache = Arc::new(HashCache::new(&Paths {
         cache_dir: Some(cache_dir.path().to_path_buf()),
@@ -96,15 +96,15 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
     let causes = Arc::new(LockCauses::default());
     core.observe(causes.clone());
     core.observe(copies.clone());
-    core.observe(approvals.clone());
+    core.observe(grants.clone());
     core.observe(passkey_cache.clone());
     let databases = Arc::new(core);
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         handle,
-        approvals,
+        grants,
         copies,
-        Arc::new(SecretAsker::new(
+        Arc::new(PasswordAsker::new(
             Arc::new(PromptQueue::new()),
             Arc::new(prompts.clone()),
             config.password_prompt_timeout,

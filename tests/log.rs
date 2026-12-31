@@ -15,7 +15,7 @@ use kpa::log::Level;
 /// database holds — at the most verbose level too (`docs/design.md`
 /// § Secrets).
 #[test]
-fn the_log_never_carries_vault_contents_or_the_password() {
+fn the_log_never_carries_database_contents_or_the_password() {
     let daemon = InProcessDaemon::start(&config_toml(
         &format!("printf %s '{}'", common::PASSWORD),
         &common::password_db().display().to_string(),
@@ -159,7 +159,7 @@ fn the_log_never_carries_what_ssh_keys_returns() {
 
 /// An `[[database.ssh_key]]` override that matches no SSH key kpa can sign with
 /// is a warning at each unlock of its database: the fingerprint the config
-/// names and the database, nothing of the vault. One that matches isn't, and
+/// names and the database, nothing of the database. One that matches isn't, and
 /// neither is one for a key marked `serve = false`.
 #[test]
 fn an_ssh_override_that_matches_no_key_is_a_warning_at_each_unlock() {
@@ -390,7 +390,7 @@ fn a_passkey_sign_in_is_logged_without_the_account_the_title_or_the_credential_i
         algorithm: Algorithm::Es256,
         flags: None,
     }];
-    // What the vault stores of the passkey and what the wire carries are the
+    // What the database stores of the passkey and what the wire carries are the
     // ids as base64url, and the key as base64.
     let encoded_id = URL_SAFE_NO_PAD.encode(passkeys[0].id);
     let encoded_handle = URL_SAFE_NO_PAD.encode(passkeys[0].user_handle());
@@ -672,7 +672,7 @@ fn a_passkey_sign_in_for_a_page_that_waits_is_logged_as_a_button_is() {
 
 /// An override that matches no passkey kpa can sign with is a warning at each
 /// unlock of its database: the site as the config names it and the database,
-/// nothing of the vault. One that matches isn't, and neither is a database that
+/// nothing of the database. One that matches isn't, and neither is a database that
 /// has none.
 #[test]
 fn an_override_that_matches_no_passkey_is_a_warning_at_each_unlock() {
@@ -839,7 +839,7 @@ fn a_passkey_sign_in_whose_requester_left_is_logged_without_the_site() {
 
         drop(requester);
 
-        setup.wait_until_approval_program_gone();
+        setup.wait_until_prompt_program_gone();
         // The line follows the prompt's end, on the request's own thread.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !logged_so_far().contains("passkey sign-in ended") {
@@ -869,10 +869,10 @@ fn a_passkey_sign_in_whose_requester_left_is_logged_without_the_site() {
 /// What a database that serves passkeys leaves at its unlock, and a sign-in
 /// that unlocks one, say in the log: the skipped entry by its uuid and why, a
 /// signed sign-in by its site and database, a refusal with how the unlock
-/// ended, and a request handed back with no site. Never what the vault holds,
+/// ended, and a request handed back with no site. Never what the database holds,
 /// or what the cache of hashes holds of it.
 #[test]
-fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_vault_or_the_cache_holds() {
+fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_database_or_the_cache_holds() {
     use common::passkeys::{Algorithm, Passkey, Setup};
     use sha2::{Digest, Sha256};
 
@@ -965,7 +965,7 @@ fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_vault_or_the_cac
         "{log}"
     );
     assert!(
-        handed_back[0].ends_with("passkey sign-in handed back: the unlock prompt was dismissed"),
+        handed_back[0].ends_with("passkey sign-in handed back: the password prompt was dismissed"),
         "{log}"
     );
     for secret in [

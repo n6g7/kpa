@@ -75,7 +75,7 @@ impl<'a> ErrorFields<'a> {
     }
 
     /// Free text for a human. Never derived from file contents — see the
-    /// note on `vault::VaultError::Corrupt` for why parser text must not
+    /// note on `file::FileError::Corrupt` for why parser text must not
     /// reach a client.
     pub(super) fn detail(mut self, detail: impl Into<Cow<'a, str>>) -> ErrorFields<'a> {
         self.detail = Some(detail.into());

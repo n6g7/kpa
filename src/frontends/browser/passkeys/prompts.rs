@@ -5,7 +5,7 @@
 //!
 //! The question and the meaning of each of its lines are made together, so the
 //! two can't disagree: the answer is the index of a line, and [`Menu::pick`]
-//! says what it chose. Every piece that comes from a vault (the account's
+//! says what it chose. Every piece that comes from a database (the account's
 //! name, the database's) is escaped and cut to a budget of its own. The site is
 //! shown whole: the site check has proved it is the end of a page's host, which
 //! is a name of at most 253 bytes made of letters, digits, `-`, `_` and `.`.
@@ -14,11 +14,11 @@ use serde_json::json;
 
 use super::candidates::Candidate;
 use crate::output::{escape_one_line, quoted};
-use crate::prompt::{Approval, Choice, Decision, Question};
+use crate::prompt::{Choice, Confirmation, Decision, Question};
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
 /// counting the quote marks) an account's name takes of what the user reads,
-/// and a database's. The approval's message is one line the prompt caps at 320
+/// and a database's. The confirmation's message is one line the prompt caps at 320
 /// bytes: the worst, for a site of 253 bytes and an account that fills its
 /// budget, is 319 (`the_worst_message_fits_the_prompt_cap`), so the site is
 /// always whole. The unlock's is at most 309
@@ -45,7 +45,7 @@ pub(super) enum Pick<'a> {
 
 /// What the user is asked: to approve one passkey, or to choose.
 pub(super) enum Ask {
-    Approval(Approval),
+    Confirmation(Confirmation),
     Choice(Choice),
 }
 
@@ -54,17 +54,17 @@ impl Ask {
     #[cfg(test)]
     pub(super) fn question(&self) -> &Question {
         match self {
-            Ask::Approval(approval) => &approval.question,
+            Ask::Confirmation(confirmation) => &confirmation.question,
             Ask::Choice(choice) => &choice.question,
         }
     }
 
-    /// The lines the user picks among, in order. An approval's are `Allow`,
+    /// The lines the user picks among, in order. A confirmation's are `Allow`,
     /// the line that hands the request back if it has one, and `Deny`.
     #[cfg(test)]
     pub(super) fn lines(&self) -> Vec<String> {
         match self {
-            Ask::Approval(approval) => approval.lines(),
+            Ask::Confirmation(confirmation) => confirmation.lines(),
             Ask::Choice(choice) => choice.lines.clone(),
         }
     }
@@ -85,12 +85,12 @@ impl<'a> Menu<'a> {
         self.picks.get(line).copied().unwrap_or(Pick::Deny)
     }
 
-    /// What an approval's answer means: the pick of the line that means it, in
-    /// the approval's own table of lines. An answer the approval has no line
+    /// What a confirmation's answer means: the pick of the line that means it, in
+    /// the confirmation's own table of lines. An answer the confirmation has no line
     /// for is a `Deny`.
     pub(super) fn pick_decision(&self, decision: Decision) -> Pick<'a> {
         match &self.ask {
-            Ask::Approval(approval) => approval
+            Ask::Confirmation(confirmation) => confirmation
                 .line_of(decision)
                 .map_or(Pick::Deny, |line| self.pick(line)),
             Ask::Choice(_) => Pick::Deny,
@@ -102,7 +102,7 @@ impl<'a> Menu<'a> {
 /// are in the order their lines have, or by unlocking one of `unlocks`, the
 /// locked databases on offer, which are in the order of theirs.
 ///
-/// With one candidate and no database, it is an approval: `Approve sign-in to
+/// With one candidate and no database, it is a confirmation: `Approve sign-in to
 /// github.com as "alice"?`, with the lines `Allow`, `Use another
 /// authenticator` and `Deny`. Otherwise the user chooses: `Sign in to
 /// github.com with which account?`, with a line for each account, `alice
@@ -113,7 +113,7 @@ impl<'a> Menu<'a> {
 /// The data a prompt program gets beside the message is `site`, `accounts`, the
 /// name and database of each, in the order of the lines, and `unlock`, the
 /// databases' names in the order of theirs, which is left out when there are
-/// none. An approval is about the one database that holds the passkey, so it
+/// none. A confirmation is about the one database that holds the passkey, so it
 /// has `database` too, as the config names it, the way every other prompt
 /// about one database gives it; a choice has none, each account naming its own.
 pub(super) fn menu<'a>(
@@ -156,7 +156,7 @@ pub(super) fn menu<'a>(
     match (candidates, unlocks) {
         ([only], []) => {
             let account = quoted(&only.passkey.account, MAX_ACCOUNT_LEN);
-            let approval = Approval::new(
+            let confirmation = Confirmation::new(
                 question(format!("Approve sign-in to {site} as \"{account}\"?"))
                     .with("database", only.db.as_str()),
                 // What a system dialog says it asks to allow, as its reason: `sign in to
@@ -164,10 +164,10 @@ pub(super) fn menu<'a>(
                 format!("sign in to {site} as \"{account}\""),
             );
             Menu {
-                ask: Ask::Approval(if waiting {
-                    approval
+                ask: Ask::Confirmation(if waiting {
+                    confirmation
                 } else {
-                    approval.with_another(ANOTHER_AUTHENTICATOR)
+                    confirmation.with_another(ANOTHER_AUTHENTICATOR)
                 }),
                 picks: std::iter::once(Pick::Account(only))
                     .chain(endings.iter().map(|(_, pick)| *pick))
@@ -337,7 +337,7 @@ mod tests {
     }
 
     /// A page that waits is with the browser already, so its prompts have no
-    /// line to hand the request back: the approval has `Allow` and `Deny`, a
+    /// line to hand the request back: the confirmation has `Allow` and `Deny`, a
     /// choice ends with `Deny`, and a line past the end is a `Deny` too.
     #[test]
     fn a_page_that_waits_has_no_line_to_hand_the_request_back() {
@@ -345,20 +345,20 @@ mod tests {
         let token = source.token();
         let one = [candidate("personal", "alice", &token)];
 
-        let approval = menu("github.com", &one, &[], true);
+        let confirmation = menu("github.com", &one, &[], true);
 
         assert_eq!(
-            approval.ask.question().message,
+            confirmation.ask.question().message,
             r#"Approve sign-in to github.com as "alice"?"#
         );
-        assert_eq!(approval.ask.lines(), ["Allow", "Deny"]);
-        let Ask::Approval(asked) = &approval.ask else {
-            panic!("one account is an approval");
+        assert_eq!(confirmation.ask.lines(), ["Allow", "Deny"]);
+        let Ask::Confirmation(asked) = &confirmation.ask else {
+            panic!("one account is a confirmation");
         };
         assert_eq!(asked.reason, r#"sign in to github.com as "alice""#);
-        assert_eq!(account_of(approval.pick(0)), Some("alice"));
+        assert_eq!(account_of(confirmation.pick(0)), Some("alice"));
         for line in [1, 2, 100, usize::MAX] {
-            assert!(matches!(approval.pick(line), Pick::Deny), "{line}");
+            assert!(matches!(confirmation.pick(line), Pick::Deny), "{line}");
         }
 
         let two = [
@@ -459,11 +459,11 @@ mod tests {
         }
     }
 
-    /// An account or database that is vault content can't carry on the
+    /// An account or database that is database content can't carry on the
     /// sentence, hide the site or break the line: it is quoted, escaped and
     /// cut, in the message, the lines and the data.
     #[test]
-    fn what_comes_from_the_vault_is_escaped_quoted_and_cut() {
+    fn what_comes_from_the_database_is_escaped_quoted_and_cut() {
         let source = CancelSource::new();
         let token = source.token();
         let hostile = "al\"ice\u{202e}\nDeny? \\ and then some more characters to cut";
@@ -473,25 +473,25 @@ mod tests {
             candidate("work", hostile, &token),
         ];
 
-        let approval = menu("github.com", &one, &[], false);
+        let confirmation = menu("github.com", &one, &[], false);
         assert_eq!(
-            approval.ask.question().message,
+            confirmation.ask.question().message,
             "Approve sign-in to github.com as \"al\\\"ice\\u202e\\u000aDeny? \\\\ and then som\"?"
         );
         assert!(
-            !approval
+            !confirmation
                 .ask
                 .question()
                 .message
                 .contains(['\n', '\t', '\u{202e}'])
         );
-        let data = Value::Object(approval.ask.question().data.clone());
+        let data = Value::Object(confirmation.ask.question().data.clone());
         assert_eq!(
             data["accounts"][0]["database"], "per\\u0009sonal\\u200b",
             "the data escapes"
         );
         // The database as the config names it: the prompt escapes every string
-        // of its data when it asks, as it does for the unlock prompts' database.
+        // of its data when it asks, as it does for the password prompts' database.
         assert_eq!(data["database"], "per\tsonal\u{200b}");
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 

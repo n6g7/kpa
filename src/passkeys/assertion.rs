@@ -34,7 +34,7 @@ pub struct Assertion {
 }
 
 /// Shows how long each part is, and nothing of what it holds: a credential id
-/// and a user handle are vault content a test failure or a log line must not
+/// and a user handle are database content a test failure or a log line must not
 /// carry.
 impl fmt::Debug for Assertion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -221,7 +221,7 @@ mod tests {
         }
     }
 
-    /// The credential id and the user handle are vault content kpa wipes: an
+    /// The credential id and the user handle are database content kpa wipes: an
     /// assertion holds both in buffers that are wiped when dropped, so that a
     /// sign-in frees no plain copy of either.
     #[test]

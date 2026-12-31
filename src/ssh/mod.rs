@@ -1,4 +1,4 @@
-pub mod approvals;
+pub mod grants;
 pub mod keys;
 pub mod known_hosts;
 #[cfg(test)]

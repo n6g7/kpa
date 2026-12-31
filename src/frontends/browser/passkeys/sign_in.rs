@@ -29,7 +29,7 @@ use crate::frontends::browser::Api;
 use crate::frontends::browser::proto::{Error, SignInRequest, SignedIn};
 use crate::frontends::browser::unlock::NotUnlocked;
 use crate::log;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::output::{quoted, shown_host};
 use crate::passkeys::Assertion;
 use crate::prompt::Declined;
@@ -67,17 +67,17 @@ impl Approved {
 
 /// Why a request that had passkeys to answer it was not signed, as the log
 /// line says it. The user's choice of another authenticator and a dismissed
-/// unlock prompt that was the first question hand the request back to the
+/// password prompt that was the first question hand the request back to the
 /// browser; all the others are a refusal.
 #[derive(Debug, thiserror::Error)]
 enum NotSigned {
     #[error("the user chose another authenticator")]
     AnotherAuthenticator,
-    #[error("the unlock prompt was dismissed")]
+    #[error("the password prompt was dismissed")]
     UnlockDismissed,
     #[error("approval {0}")]
     NotApproved(Declined),
-    #[error("the approval prompt failed: {0}")]
+    #[error("the confirm prompt failed: {0}")]
     PromptFailed(io::Error),
     #[error("{0}")]
     NotUnlocked(NotUnlocked),
@@ -287,15 +287,14 @@ impl Api {
         self.gate(requester).map_err(|_| NotSigned::NoDisplay)?;
         let token = CancelToken::any(&cancels_prompt);
         let asked = match &menu.ask {
-            Ask::Approval(approval) => {
-                self.passkey_prompt
-                    .approve(approval, &token)
-                    .map(|outcome| {
-                        outcome
-                            .answered()
-                            .map(|decision| menu.pick_decision(decision))
-                    })
-            }
+            Ask::Confirmation(confirmation) => self
+                .passkey_prompt
+                .approve(confirmation, &token)
+                .map(|outcome| {
+                    outcome
+                        .answered()
+                        .map(|decision| menu.pick_decision(decision))
+                }),
             Ask::Choice(choice) => self
                 .passkey_prompt
                 .choose(choice, &token)
@@ -310,11 +309,11 @@ impl Api {
     }
 
     /// Unlocks the database `db` on screen to sign in to `site`, as the popup's
-    /// unlock does. The requester leaving ends the fingerprint's sheet and keeps
+    /// unlock does. The requester leaving ends the Touch ID sheet and keeps
     /// the password prompt from being raised, and doesn't end it once it is up
     /// (`docs/browser.md` § 7.5). A requester that has left is told so,
     /// whatever came of the unlock: a password typed after it left does unlock
-    /// the database, and nothing more is done. `lone` says that the unlock prompt was the first thing the user
+    /// the database, and nothing more is done. `lone` says that the password prompt was the first thing the user
     /// was asked.
     fn unlock_to_sign_in(
         &self,
@@ -379,8 +378,7 @@ impl Api {
         }
         open.touch();
         if approved.candidate.confirm == Confirm::Once {
-            self.passkey_approvals
-                .grant(open, &approved.candidate.passkey);
+            self.passkey_grants.grant(open, &approved.candidate.passkey);
         }
     }
 }
@@ -442,7 +440,7 @@ fn databases_of(candidates: &[Candidate], unlockable: &[String]) -> Vec<String> 
 
 /// The line for a request that had passkeys to answer it and was not signed:
 /// `warn` for one that was refused, and `debug`, without the site, for the
-/// user's choice of another authenticator and for a dismissed unlock prompt,
+/// user's choice of another authenticator and for a dismissed password prompt,
 /// which hand the request back to the browser, and for a requester that left,
 /// which nobody decided. Never the account, the entry's title or the credential
 /// id. `databases` are the ones
@@ -454,7 +452,7 @@ fn log_not_signed(site: &str, databases: &[String], not_signed: &NotSigned) {
             "passkey sign-in handed back: the user chose another authenticator"
         )),
         NotSigned::UnlockDismissed => log::debug(format_args!(
-            "passkey sign-in handed back: the unlock prompt was dismissed"
+            "passkey sign-in handed back: the password prompt was dismissed"
         )),
         NotSigned::RequesterLeft => {
             log::debug(format_args!("passkey sign-in ended: its requester left"))
@@ -497,10 +495,10 @@ fn signed_notice(site: &str, approved: &Approved) -> Notice {
             quoted(&approved.candidate.db, MAX_NOTIFIED_DATABASE_LEN),
             approved.words()
         ),
-        approval: if approved.on_screen {
-            Approval::Asked
+        asking: if approved.on_screen {
+            Asking::Asked
         } else {
-            Approval::NotAsked
+            Asking::NotAsked
         },
     }
 }
@@ -1077,7 +1075,7 @@ mod tests {
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         // The gate, with the session still locked, and then the database
-        // after an unlock behind a locked screen: nothing is asked either way.
+        // after an unlock behind a screen lock: nothing is asked either way.
         let (_requester, connection) = UnixStream::pair().expect("a pair");
         let departure = Departure::new(&connection);
         let next = fx.api.handle(
@@ -1301,7 +1299,7 @@ mod tests {
         assert!(idle_left(&fx, at) > before);
     }
 
-    /// What a vault holds can't make the prompt say something else: an
+    /// What a database holds can't make the prompt say something else: an
     /// account's quote and newline are escaped.
     #[test]
     fn a_hostile_account_name_cannot_carry_on_the_question() {
@@ -1317,7 +1315,7 @@ mod tests {
     }
 
     /// Only the user's choice of another authenticator and a dismissed lone
-    /// unlock prompt are not a refusal to the browser, and each reason says why
+    /// password prompt are not a refusal to the browser, and each reason says why
     /// in words of kpa's own.
     #[test]
     fn why_a_request_was_not_signed_is_said_in_words_of_kpas() {
@@ -1355,7 +1353,7 @@ mod tests {
         );
         assert_eq!(
             NotSigned::UnlockDismissed.to_string(),
-            "the unlock prompt was dismissed"
+            "the password prompt was dismissed"
         );
         for handed_back in [NotSigned::AnotherAuthenticator, NotSigned::UnlockDismissed] {
             assert_eq!(Error::from(handed_back), Error::AnotherAuthenticator);
@@ -1448,7 +1446,7 @@ mod tests {
 
     /// A locked database beside an unlocked candidate is one choice: a line
     /// for the account and one to unlock. The account is signed with, and the
-    /// database stays locked, with no unlock prompt.
+    /// database stays locked, with no password prompt.
     #[test]
     fn a_locked_database_beside_a_candidate_is_one_choice_and_an_account_picked_signs() {
         let fx = with_work_locked(vec![github("alice", "id")], vec![github("bob", "work-id")]);
@@ -1484,7 +1482,7 @@ mod tests {
         assert!(is_locked(&fx, "work"));
     }
 
-    /// The line that unlocks the database raises its unlock prompt, and the
+    /// The line that unlocks the database raises its password prompt, and the
     /// request goes on with that database's passkeys alone: the account the
     /// first prompt listed is dropped, since the user said it is in the other
     /// database.
@@ -1608,7 +1606,7 @@ mod tests {
     /// other end of it is a refusal, and the database stays locked, with no
     /// approval asked.
     #[test]
-    fn a_dismissed_lone_unlock_prompt_hands_the_request_back_and_any_other_end_refuses() {
+    fn a_dismissed_lone_password_prompt_hands_the_request_back_and_any_other_end_refuses() {
         let ends = [
             (
                 Step::new(PromptOutcome::Cancelled),
@@ -1686,9 +1684,9 @@ mod tests {
         assert!(fx.passkey_prompts.shown().is_empty());
     }
 
-    /// A lock of the database while its unlock prompt is up ends the prompt.
+    /// A lock of the database while its password prompt is up ends the prompt.
     #[test]
-    fn a_lock_while_the_unlock_prompt_is_up_ends_it() {
+    fn a_lock_while_the_password_prompt_is_up_ends_it() {
         let fx = with_work_locked(vec![], vec![github("alice", "id")]);
         let databases = Arc::clone(&fx.databases);
         fx.prompts.push(answer(PASSWORD).while_up(move || {
@@ -1745,7 +1743,7 @@ mod tests {
     /// A requester outside the desktop is turned away by the unlock's own read
     /// of the gate as well as the request's, whatever it was asked first.
     #[test]
-    fn a_requester_off_the_desktop_gets_no_unlock_prompt() {
+    fn a_requester_off_the_desktop_gets_no_password_prompt() {
         let fx = with_work_locked(vec![], vec![github("alice", "id")]);
 
         let outcome = fx
@@ -1873,12 +1871,12 @@ mod tests {
         assert!(fx.prompts.shown().is_empty());
     }
 
-    /// A requester that leaves while the unlock prompt is up leaves it up
+    /// A requester that leaves while the password prompt is up leaves it up
     /// (`docs/browser.md` § 7.5): what the user types goes to it, and the
     /// requester has no say in where. The password unlocks, and nothing is
     /// asked or signed after it.
     #[test]
-    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_leaves_it_up() {
+    fn a_requester_that_leaves_while_the_password_prompt_is_up_leaves_it_up() {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         let requester = CancelSource::new();
         let left = requester.token();
@@ -1902,7 +1900,7 @@ mod tests {
 
     /// A prompt up is ended by the lock of its database, as before.
     #[test]
-    fn a_lock_ends_the_unlock_prompt_of_a_requester_that_left() {
+    fn a_lock_ends_the_password_prompt_of_a_requester_that_left() {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
         let requester = CancelSource::new();
         let left = requester.token();
@@ -1926,7 +1924,7 @@ mod tests {
 
     /// A password typed as the requester leaves does unlock: the user typed
     /// it, and the key derivation can't be undone. The sign-in stops there,
-    /// with no approval prompt and nothing signed.
+    /// with no confirm prompt and nothing signed.
     #[test]
     fn a_password_typed_as_the_requester_leaves_unlocks_and_nothing_more() {
         let fx = with_work_locked(vec![], vec![github("alice", "work-id")]);
@@ -1943,7 +1941,7 @@ mod tests {
         assert!(fx.passkey_prompts.shown().is_empty());
     }
 
-    /// A requester that has left before its turn comes never gets the unlock
+    /// A requester that has left before its turn comes never gets the password
     /// prompt on screen, and gives its claim back.
     #[test]
     fn a_requester_that_has_left_is_not_asked_for_a_password() {
@@ -2082,7 +2080,7 @@ mod tests {
         assert_eq!(fx.passkey_prompts.shown().len(), 1);
     }
 
-    /// A requester that leaves while the unlock prompt is up is said to have
+    /// A requester that leaves while the password prompt is up is said to have
     /// left, not to have had the unlock interrupted by a lock, which is what
     /// the prompt came to; and one that leaves as a lone prompt is dismissed is
     /// said to have left, not to have handed the request back: nobody is left
@@ -2125,7 +2123,7 @@ mod tests {
     /// the request back: every other end, and any end of an unlock the user
     /// chose, is a refusal.
     #[test]
-    fn only_a_dismissed_lone_unlock_prompt_is_another_authenticator() {
+    fn only_a_dismissed_lone_password_prompt_is_another_authenticator() {
         let cancelled = || NotUnlocked::Declined(Declined::Cancelled);
         assert!(matches!(
             unlock_ended(cancelled(), true),
@@ -2272,7 +2270,7 @@ mod tests {
         assert_eq!(fx.passkey_prompts.shown().len(), 5);
     }
 
-    /// An approval is for the passkey approved, not for the site's others, and
+    /// A grant is for the passkey approved, not for the site's others, and
     /// not for another site.
     #[test]
     fn an_approval_under_once_is_for_one_passkey_of_one_site() {
@@ -2611,7 +2609,7 @@ mod tests {
         assert_eq!(fx.passkey_prompts.shown().len(), 1);
     }
 
-    /// A dismissed unlock prompt that was the first question is still
+    /// A dismissed password prompt that was the first question is still
     /// `another_authenticator` whatever the site's `confirm` says, and one
     /// dismissed after the user picked its line is still a refusal.
     #[test]
@@ -2787,7 +2785,7 @@ mod tests {
     fn is_kept(fx: &Fixture, approved: &Approved) -> bool {
         let open = fx.databases.open("personal").expect("unlocked");
         fx.api
-            .passkey_approvals
+            .passkey_grants
             .holds(&open, &approved.candidate.passkey)
     }
 
@@ -2837,7 +2835,7 @@ mod tests {
     }
 
     /// The log says how a sign-in was approved, in words that are the config's
-    /// and nothing of the vault's.
+    /// and nothing of the database's.
     #[test]
     fn the_log_says_how_a_sign_in_was_approved() {
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);
@@ -3150,7 +3148,7 @@ mod tests {
     /// `another_authenticator` as a button's is, and every other end is a
     /// refusal. The client leaves the page to the browser for either.
     #[test]
-    fn a_dismissed_lone_unlock_prompt_of_a_page_that_waits_is_another_authenticator() {
+    fn a_dismissed_lone_password_prompt_of_a_page_that_waits_is_another_authenticator() {
         for (step, expected) in [
             (
                 Step::new(PromptOutcome::Cancelled),

@@ -184,12 +184,12 @@ impl Answer {
     }
 }
 
-/// What the approval program does: it writes what it was asked (the lines on
+/// What the prompt program does: it writes what it was asked (the lines on
 /// its stdin, the message and the data) and its process id to files in `$D`,
 /// says it is up, waits for as long as `$D/wait` exists, and prints the first
 /// line of `$D/queue` and removes it, or what `$D/answer` holds once the queue
 /// is empty.
-const APPROVAL_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; if [ -s "$D/queue" ]; then head -n 1 "$D/queue" | tr -d '\n'; tail -n +2 "$D/queue" > "$D/queue.next"; mv "$D/queue.next" "$D/queue"; else cat "$D/answer"; fi"#;
+const PROMPT_PROGRAM: &str = r#"cat > "$D/lines"; printf %s "$KPA_PROMPT_MESSAGE" > "$D/message"; printf %s "$KPA_PROMPT_DATA" > "$D/data"; printf %s "$$" > "$D/pid"; : > "$D/up"; while [ -e "$D/wait" ]; do sleep 0.05; done; if [ -s "$D/queue" ]; then head -n 1 "$D/queue" | tr -d '\n'; tail -n +2 "$D/queue" > "$D/queue.next"; mv "$D/queue.next" "$D/queue"; else cat "$D/answer"; fi"#;
 
 /// What the unlock program does: the same, then it exits with a failure if
 /// `$D/dismiss` exists, as a prompt the user dismisses does, and otherwise
@@ -207,7 +207,7 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// A daemon whose approval program answers what a test writes with
+    /// A daemon whose prompt program answers what a test writes with
     /// [`Setup::answer`], whose connections come from the desktop, with every
     /// database unlocked.
     pub fn start(personal: &[Passkey<'_>], work: &[Passkey<'_>], private: &[Passkey<'_>]) -> Setup {
@@ -215,7 +215,7 @@ impl Setup {
     }
 
     /// Like `start`, with `settings` as more of the `[passkeys]` table (an
-    /// approval program of its own, if it sets one) and connections that come
+    /// prompt program of its own, if it sets one) and connections that come
     /// from the desktop only if `on_desktop`.
     pub fn configured(
         personal: &[Passkey<'_>],
@@ -243,7 +243,7 @@ impl Setup {
     }
 
     /// Like `locked`, with `top_level` as more of the config's top level, where
-    /// the unlock prompt's timeout is.
+    /// the password prompt's timeout is.
     pub fn locked_with(
         top_level: &str,
         personal: &[Passkey<'_>],
@@ -328,7 +328,7 @@ impl Setup {
         autofilling: &[&str],
     ) -> Setup {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir(dir.path().join("prompt")).expect("the approval program's directory");
+        std::fs::create_dir(dir.path().join("prompt")).expect("the prompt program's directory");
         std::fs::create_dir(dir.path().join("unlock")).expect("the unlock program's directory");
         std::fs::write(dir.path().join("unlock/answer"), super::PASSWORD).expect("the password");
         let path = |name: &str| dir.path().join(format!("{name}.kdbx"));
@@ -336,7 +336,7 @@ impl Setup {
         write_passkeys_db(&path("work"), work);
         write_passkeys_db(&path("private"), private);
         let program = format!(
-            "D={}; {APPROVAL_PROGRAM}",
+            "D={}; {PROMPT_PROGRAM}",
             dir.path().join("prompt").display()
         );
         let unlock_program = format!(
@@ -398,20 +398,20 @@ impl Setup {
         self.dir.path().join("prompt").join(name)
     }
 
-    /// What the approval program prints when it is asked: a line it was
+    /// What the prompt program prints when it is asked: a line it was
     /// offered, or anything else.
     pub fn answer(&self, text: &str) {
         std::fs::write(self.file("answer"), text).expect("write the answer");
     }
 
-    /// What the approval program prints for its next prompts, one line for
+    /// What the prompt program prints for its next prompts, one line for
     /// each, before it goes back to what [`Setup::answer`] says: for a request
     /// that asks more than once.
     pub fn answers(&self, lines: &[&str]) {
         std::fs::write(self.file("queue"), lines.join("\n")).expect("write the queue");
     }
 
-    /// Makes the approval program wait, with its prompt up, until
+    /// Makes the prompt program wait, with its prompt up, until
     /// [`Setup::release`].
     pub fn hold(&self) {
         std::fs::write(self.file("wait"), "").expect("write the marker");
@@ -421,19 +421,19 @@ impl Setup {
         let _ = std::fs::remove_file(self.file("wait"));
     }
 
-    /// Whether the approval program has been asked since the last
+    /// Whether the prompt program has been asked since the last
     /// [`Setup::forget`].
     pub fn asked(&self) -> bool {
         self.file("up").exists()
     }
 
-    /// Waits for the approval program to be up. Panics instead of hanging.
+    /// Waits for the prompt program to be up. Panics instead of hanging.
     pub fn wait_until_asked(&self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !self.asked() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "the approval program was never started"
+                "the prompt program was never started"
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -443,9 +443,9 @@ impl Setup {
         let _ = std::fs::remove_file(self.file("up"));
     }
 
-    /// Waits for the approval program that was up to be gone: killed, or
+    /// Waits for the prompt program that was up to be gone: killed, or
     /// ended. Panics instead of hanging.
-    pub fn wait_until_approval_program_gone(&self) {
+    pub fn wait_until_prompt_program_gone(&self) {
         use rustix::process::{Pid, test_kill_process};
 
         let pid = std::fs::read_to_string(self.file("pid")).expect("the program wrote its pid");
@@ -454,13 +454,13 @@ impl Setup {
         while test_kill_process(pid).is_ok() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "the approval program was never ended"
+                "the prompt program was never ended"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
-    /// The question the approval program was asked last: its message, the
+    /// The question the prompt program was asked last: its message, the
     /// lines on its stdin, and the JSON data.
     pub fn question(&self) -> (String, Vec<String>, Value) {
         let read = |name: &str| std::fs::read_to_string(self.file(name)).expect("asked");

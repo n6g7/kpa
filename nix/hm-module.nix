@@ -133,7 +133,7 @@ in
         Settings written to kpa's config file, in the shape documented by
         `config.example.toml` in the kpa repository (`idle_timeout`,
         `clipboard_timeout`, `password_prompt`, `password_prompt_timeout`, and one
-        `[[database]]` table per vault).
+        `[[database]]` table per database).
       '';
       example = lib.literalExpression ''
         {
@@ -327,7 +327,7 @@ in
           # the per-user `/run/user/<uid>` read-only, which breaks kpa's own
           # socket (`$XDG_RUNTIME_DIR/kpa/sock`) and any prompt program that
           # keeps a lock file or cache there — not a safe default even
-          # though the vault itself is only ever read.
+          # though the database itself is only ever read.
           #
           # `ProtectSystem = "strict"` leaves nothing writable that the unit
           # doesn't name, and an unlock writes the SSH keys' public halves,
@@ -437,7 +437,7 @@ in
     # says).
     (lib.mkIf (cfg.enable && cfg.sshAgent.enable) {
       # A fallback for sessions the desktop's environment doesn't reach (an
-      # SSH login, a terminal-server shell): a forwarded agent that lists
+      # SSH session, a terminal-server shell): a forwarded agent that lists
       # keys wins, kpa answers otherwise. `programs.ssh.enable` is left
       # alone — a caller who manages `~/.ssh/config` some other way gets
       # no block, rather than having home-manager start managing that

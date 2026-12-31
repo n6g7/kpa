@@ -30,7 +30,7 @@ pub enum GrantSource {
     Cli,
 }
 
-/// One approval the user gave: what it covers, how long, and what it has
+/// One grant the user gave: what it covers, how long, and what it has
 /// been used for since.
 #[derive(Debug, Clone)]
 pub struct Grant {
@@ -43,7 +43,7 @@ pub struct Grant {
     /// first, so it never lists any.
     pub uses: u64,
     /// When it last covered a signature, by the wall clock. A user who sees
-    /// a forwarding session's approval stop being used knows the session is
+    /// a forwarding session's grant stop being used knows the session is
     /// over: kpa sees no session end.
     pub last_used_at: Option<SystemTime>,
 }
@@ -73,10 +73,10 @@ impl Grant {
 
 /// The grants since the last lock, oldest first.
 #[derive(Debug, Default)]
-pub struct GrantedApprovals(Vec<Grant>);
+pub struct GrantList(Vec<Grant>);
 
-impl GrantedApprovals {
-    /// Whether an approval covers `scope` at `now`.
+impl GrantList {
+    /// Whether a grant covers `scope` at `now`.
     pub fn covers(&self, scope: &Scope, now: Instant) -> bool {
         self.0.iter().any(|grant| grant.covers(scope, now))
     }
@@ -171,88 +171,85 @@ mod tests {
 
     const WINDOW: Duration = Duration::from_secs(60);
 
-    fn grant(approvals: &mut GrantedApprovals, scope: Scope) {
-        approvals.grant(scope, GrantSource::OnScreen, SystemTime::now());
+    fn grant(grants: &mut GrantList, scope: Scope) {
+        grants.grant(scope, GrantSource::OnScreen, SystemTime::now());
     }
 
-    fn approve(approvals: &mut GrantedApprovals, ask: SignatureApproval, now: Instant) {
-        approvals.approve(ask, now, SystemTime::now(), WINDOW);
+    fn approve(grants: &mut GrantList, ask: SignatureApproval, now: Instant) {
+        grants.approve(ask, now, SystemTime::now(), WINDOW);
     }
 
     #[test]
     fn nothing_is_covered_before_a_grant() {
-        assert!(
-            !GrantedApprovals::default()
-                .covers(&Scope::local(&served_key(1), None), Instant::now())
-        );
+        assert!(!GrantList::default().covers(&Scope::local(&served_key(1), None), Instant::now()));
     }
 
     #[test]
-    fn an_approval_covers_its_key_and_destination_only() {
+    fn a_grant_covers_its_key_and_destination_only() {
         let (dest, other) = (host_key(2), host_key(3));
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let now = Instant::now();
-        grant(&mut approvals, Scope::local(&served_key(1), Some(&dest)));
+        grant(&mut grants, Scope::local(&served_key(1), Some(&dest)));
 
-        assert!(approvals.covers(&Scope::local(&served_key(1), Some(&dest)), now));
-        assert!(!approvals.covers(&Scope::local(&served_key(1), Some(&other)), now));
-        assert!(!approvals.covers(&Scope::local(&served_key(1), None), now));
-        assert!(!approvals.covers(&Scope::local(&served_key(4), Some(&dest)), now));
+        assert!(grants.covers(&Scope::local(&served_key(1), Some(&dest)), now));
+        assert!(!grants.covers(&Scope::local(&served_key(1), Some(&other)), now));
+        assert!(!grants.covers(&Scope::local(&served_key(1), None), now));
+        assert!(!grants.covers(&Scope::local(&served_key(4), Some(&dest)), now));
     }
 
     #[test]
-    fn an_unbound_approval_does_not_cover_bound_use() {
-        let mut approvals = GrantedApprovals::default();
+    fn an_unbound_grant_does_not_cover_bound_use() {
+        let mut grants = GrantList::default();
         let now = Instant::now();
-        grant(&mut approvals, Scope::local(&served_key(1), None));
+        grant(&mut grants, Scope::local(&served_key(1), None));
 
-        assert!(approvals.covers(&Scope::local(&served_key(1), None), now));
-        assert!(!approvals.covers(&Scope::local(&served_key(1), Some(&host_key(2))), now));
+        assert!(grants.covers(&Scope::local(&served_key(1), None), now));
+        assert!(!grants.covers(&Scope::local(&served_key(1), Some(&host_key(2))), now));
     }
 
     #[test]
     fn approving_a_remembered_ask_lasts_until_lock() {
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let now = Instant::now();
         let ask = approval(1, None, true);
-        approve(&mut approvals, ask.clone(), now);
+        approve(&mut grants, ask.clone(), now);
 
-        assert!(approvals.covers(&ask.scope, now + WINDOW * 100));
-        approvals.used(&ask.scope, SystemTime::now());
-        assert!(approvals.covers(&ask.scope, now));
+        assert!(grants.covers(&ask.scope, now + WINDOW * 100));
+        grants.used(&ask.scope, SystemTime::now());
+        assert!(grants.covers(&ask.scope, now));
     }
 
     #[test]
     fn approving_a_one_signature_ask_covers_the_window_and_one_use() {
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let now = Instant::now();
         let ask = approval(1, None, false);
-        approve(&mut approvals, ask.clone(), now);
+        approve(&mut grants, ask.clone(), now);
 
-        assert!(approvals.covers(&ask.scope, now + WINDOW - Duration::from_millis(1)));
-        assert!(!approvals.covers(&ask.scope, now + WINDOW));
-        assert!(approvals.covers(&ask.scope, now));
-        approvals.used(&ask.scope, SystemTime::now());
-        assert!(!approvals.covers(&ask.scope, now));
-        assert_eq!(approvals.list(now).count(), 0);
+        assert!(grants.covers(&ask.scope, now + WINDOW - Duration::from_millis(1)));
+        assert!(!grants.covers(&ask.scope, now + WINDOW));
+        assert!(grants.covers(&ask.scope, now));
+        grants.used(&ask.scope, SystemTime::now());
+        assert!(!grants.covers(&ask.scope, now));
+        assert_eq!(grants.list(now).count(), 0);
     }
 
     #[test]
     fn a_grant_remembers_its_source_its_time_and_its_uses() {
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let scope = Scope::local(&served_key(1), None);
-        approvals.grant(scope.clone(), GrantSource::OnScreen, wall);
-        approvals.used(&scope, SystemTime::now());
-        approvals.used(&scope, SystemTime::now());
+        grants.grant(scope.clone(), GrantSource::OnScreen, wall);
+        grants.used(&scope, SystemTime::now());
+        grants.used(&scope, SystemTime::now());
         // Granting again keeps the first grant, its time and its count.
-        approvals.grant(
+        grants.grant(
             scope.clone(),
             GrantSource::Cli,
             wall + Duration::from_secs(5),
         );
 
-        let [granted] = approvals.list(now).collect::<Vec<_>>()[..] else {
+        let [granted] = grants.list(now).collect::<Vec<_>>()[..] else {
             panic!("one grant");
         };
         assert_eq!(granted.scope, scope);
@@ -264,34 +261,34 @@ mod tests {
 
     #[test]
     fn a_grant_remembers_when_it_last_covered_a_signature() {
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let scope = Scope::local(&served_key(1), None);
-        grant(&mut approvals, scope.clone());
-        assert_eq!(approvals.list(now).next().unwrap().last_used_at, None);
+        grant(&mut grants, scope.clone());
+        assert_eq!(grants.list(now).next().unwrap().last_used_at, None);
 
-        approvals.used(&scope, wall);
-        approvals.used(&scope, wall + Duration::from_secs(9));
+        grants.used(&scope, wall);
+        grants.used(&scope, wall + Duration::from_secs(9));
 
-        let used = approvals.list(now).next().unwrap().last_used_at;
+        let used = grants.list(now).next().unwrap().last_used_at;
         assert_eq!(used, Some(wall + Duration::from_secs(9)));
     }
 
     #[test]
     fn a_one_signature_grant_lists_the_time_left_until_it_expires() {
-        let mut approvals = GrantedApprovals::default();
+        let mut grants = GrantList::default();
         let now = Instant::now();
-        approve(&mut approvals, approval(1, None, false), now);
+        approve(&mut grants, approval(1, None, false), now);
 
         let later = now + Duration::from_secs(15);
-        let listed: Vec<_> = approvals.list(later).collect();
+        let listed: Vec<_> = grants.list(later).collect();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].by, GrantSource::Cli);
         assert_eq!(
             listed[0].time_left(later),
             Some(WINDOW - Duration::from_secs(15))
         );
-        assert_eq!(approvals.list(now + WINDOW).count(), 0);
+        assert_eq!(grants.list(now + WINDOW).count(), 0);
     }
 
     fn forwarded(session: u8) -> Scope {
@@ -299,33 +296,33 @@ mod tests {
     }
 
     #[test]
-    fn a_forwarded_approval_covers_its_forwarding_session_only() {
-        let mut approvals = GrantedApprovals::default();
+    fn a_forwarded_grant_covers_its_forwarding_session_only() {
+        let mut grants = GrantList::default();
         let now = Instant::now();
-        grant(&mut approvals, forwarded(1));
+        grant(&mut grants, forwarded(1));
 
-        assert!(approvals.covers(&forwarded(1), now));
-        assert!(!approvals.covers(&forwarded(2), now));
-        assert!(!approvals.covers(&Scope::local(&served_key(1), Some(&host_key(3))), now));
+        assert!(grants.covers(&forwarded(1), now));
+        assert!(!grants.covers(&forwarded(2), now));
+        assert!(!grants.covers(&Scope::local(&served_key(1), Some(&host_key(3))), now));
         let other_host = Scope::forwarded(&served_key(1), &[1], &host_key(4), &host_key(3));
-        assert!(!approvals.covers(&other_host, now));
+        assert!(!grants.covers(&other_host, now));
     }
 
     #[test]
-    fn past_the_cap_the_oldest_forwarded_approval_goes() {
-        let mut approvals = GrantedApprovals::default();
+    fn past_the_cap_the_oldest_forwarded_grant_goes() {
+        let mut grants = GrantList::default();
         let now = Instant::now();
         let local = Scope::local(&served_key(1), None);
-        grant(&mut approvals, local.clone());
+        grant(&mut grants, local.clone());
         for session in 0..=MAX_FORWARDED as u8 {
-            grant(&mut approvals, forwarded(session));
-            grant(&mut approvals, forwarded(session));
+            grant(&mut grants, forwarded(session));
+            grant(&mut grants, forwarded(session));
         }
 
-        assert!(!approvals.covers(&forwarded(0), now));
+        assert!(!grants.covers(&forwarded(0), now));
         for session in 1..=MAX_FORWARDED as u8 {
-            assert!(approvals.covers(&forwarded(session), now));
+            assert!(grants.covers(&forwarded(session), now));
         }
-        assert!(approvals.covers(&local, now));
+        assert!(grants.covers(&local, now));
     }
 }

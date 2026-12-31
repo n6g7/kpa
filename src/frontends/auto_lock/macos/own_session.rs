@@ -1,6 +1,6 @@
 //! The audit session this process runs in, and whether it has graphic
 //! access: the one macOS made at login, where the Dock, the terminals and the
-//! browsers run. An SSH login's has none. The id is the one a peer's audit
+//! browsers run. An SSH session's has none. The id is the one a peer's audit
 //! token carries (`authn`), as decimal text.
 
 use std::ffi::c_int;

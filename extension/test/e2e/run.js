@@ -1,4 +1,4 @@
-// The end-to-end test of browser autofill, run in a machine with a real
+// The end-to-end test of the browser extension, run in a machine with a real
 // `kpa serve`, the native messaging host and the host manifests the package
 // carries, in headless Chromium and Firefox. nix/browser-e2e-check.nix sets the
 // machine up and says what stands in for what.
@@ -9,8 +9,8 @@
 //     ships;
 //   KPA_BIN: the `kpa` client, to list the databases' entries and lock one
 //     again;
-//   KPA_E2E_ASKED: where the unlock prompt's program writes what it was asked;
-//   KPA_E2E_PASSKEY_PROMPT: the start of the names of the files of the approval
+//   KPA_E2E_ASKED: where the password prompt's program writes what it was asked;
+//   KPA_E2E_PASSKEY_PROMPT: the start of the names of the files of the confirm
 //     prompt's program: what it was asked (`-asked`, `-asked.data`), what it is
 //     to answer (`-mode`: `allow`, `deny` or `hold`, which waits to be killed)
 //     and, when it holds, its process id (`-pid`);
@@ -144,7 +144,7 @@ function lastAsked() {
   return { message: lines(asked).at(-1), data: JSON.parse(lines(`${asked}.data`).at(-1)) };
 }
 
-// The approval prompt of passkeys: the files its program writes and reads, and
+// The confirm prompt of passkeys: the files its program writes and reads, and
 // what it was asked, as the question and its data.
 const passkeyPromptFile = (name) => `${required('KPA_E2E_PASSKEY_PROMPT')}-${name}`;
 const answerPasskeysWith = (mode) => fs.writeFileSync(passkeyPromptFile('mode'), mode);
@@ -620,8 +620,8 @@ const scenarios = {
   // The passkey is in `work`, which is locked. The unlock that left kpa knowing
   // `work` holds a passkey for the site is done here, from the CLI, as it was
   // done at the desk; once `work` is locked again, the button's request is kpa's:
-  // it asks for `work`'s password on screen, the unlock prompt's script answers
-  // it, the approval prompt's script allows the sign-in, and the site checks the
+  // it asks for `work`'s password on screen, the password prompt's script answers
+  // it, the confirm prompt's script allows the sign-in, and the site checks the
   // assertion as it does for a database that was unlocked. The prompts are asked
   // in that order, each once.
   async 'a passkey sign-in with a database unlocked on demand'({ browser, server, url, withTab }) {

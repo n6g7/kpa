@@ -5,7 +5,7 @@
 use super::message;
 use super::request::Request;
 use crate::authn::Requester;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::output::quoted;
 use crate::ssh::keys::ServedKey;
 
@@ -41,10 +41,10 @@ pub(super) fn signed(
         kind: Kind::Ssh,
         headline: headline.to_string(),
         detail,
-        approval: if asked {
-            Approval::Asked
+        asking: if asked {
+            Asking::Asked
         } else {
-            Approval::NotAsked
+            Asking::NotAsked
         },
     }
 }

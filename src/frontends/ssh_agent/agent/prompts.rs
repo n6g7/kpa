@@ -19,10 +19,10 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::cancel::CancelToken;
-use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::databases::{Begin, BeginError, FileError, UnlockFailure};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::Declined;
-use crate::ssh::approvals::SignatureApproval;
+use crate::ssh::grants::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 use crate::transport::Departure;
 
@@ -58,14 +58,14 @@ impl Agent {
         // The unlock a missing approval is lacking in is taken here, before
         // the display session is read: a screen lock either shows in that
         // read, or cancels the token and ends the prompt it raised.
-        let Some(lacking) = hold.lacking(&self.approvals, needed) else {
+        let Some(lacking) = hold.lacking(&self.grants, needed) else {
             return Ok(None);
         };
         if !may_prompt_on_screen(requester, &self.display.get()) {
             if let Lacking::Approval(asked) = &lacking
                 && let Some(open) = hold.open()
             {
-                self.approvals.record(
+                self.grants.record(
                     open,
                     asked.approval.clone(),
                     request.requested(requester),
@@ -143,15 +143,15 @@ impl Agent {
         asked: &Asked,
         departure: &Departure<'_>,
     ) -> Result<(), Refused> {
-        let approval = message::approval(
+        let confirmation = message::confirmation(
             asked.approval.scope.key(),
             &request.purpose,
             request.destination.as_ref(),
             &request.forwarding_chain,
         );
-        self.approval_prompt
+        self.confirm_prompt
             .approve(
-                &approval,
+                &confirmation,
                 &CancelToken::any(&[asked.unlock.clone(), departure.token()]),
             )
             .map_err(Refused::PromptFailed)?
@@ -213,14 +213,14 @@ impl Agent {
                     requester_left: Some(&left),
                 },
                 fingerprint,
-                |ends| self.screen_unlock.secret_kept_up(&question, ends),
+                |ends| self.screen_unlock.password_kept_up(&question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
-                        UnlockFailure::Vault(err) => Refused::UnlockFailed(err),
+                        UnlockFailure::File(err) => Refused::UnlockFailed(err),
                         UnlockFailure::LockedMeanwhile => Refused::Locked,
                     })
                 },
-                |failure| matches!(failure, Refused::UnlockFailed(VaultError::WrongCredentials)),
+                |failure| matches!(failure, Refused::UnlockFailed(FileError::WrongCredentials)),
             )
         });
         match unlocked {

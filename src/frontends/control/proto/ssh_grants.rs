@@ -1,4 +1,4 @@
-//! `ssh_grants`: the signature approvals currently granted, for a client to
+//! `ssh_grants`: the signature grants in force, for a client to
 //! list (`docs/ssh-agent.md` § 6.8). It reads state the daemon holds in
 //! memory, so like `status` it has no failure, and it is never logged.
 
@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::WireScope;
 
-/// One approval the user gave. The key's name and title come from the vault:
-/// the caller escapes them before a terminal sees them
+/// One grant the user gave. The key's name and title come from the database:
+/// whoever shows them escapes them before a terminal sees them
 /// (`output::escape_one_line`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WireGrant {

@@ -57,7 +57,7 @@ use super::Passkey;
 use super::decode;
 use super::key::{self, Algorithm, PrivateKey};
 use super::reason::SkipReason;
-use crate::databases::{Entry, Open, Secret, Value, fields};
+use crate::databases::{Entry, Opaque, Open, Value, fields};
 use crate::host_name;
 use crate::stack_wipe;
 
@@ -97,7 +97,7 @@ pub struct Found {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub entry: Uuid,
-    /// The entry's title, vault content that is never logged. `None` when it
+    /// The entry's title, database content that is never logged. `None` when it
     /// has none, or the user marked it protected.
     pub title: Option<String>,
     pub reason: SkipReason,
@@ -193,7 +193,7 @@ pub(super) fn private_key(entry: &Entry<'_>) -> Option<PrivateKey> {
 }
 
 /// The current entries that may hold a passkey: not in the recycle bin, and
-/// with a site's id. Most entries of a vault hold no passkey: they are left
+/// with a site's id. Most entries of a database hold no passkey: they are left
 /// before anything is collected from them.
 fn entries_to_read<'a>(open: &'a Open<'_>) -> impl Iterator<Item = Entry<'a>> {
     open.entries()
@@ -207,7 +207,7 @@ fn entries_to_read<'a>(open: &'a Open<'_>) -> impl Iterator<Item = Entry<'a>> {
 
 /// The entry's string fields that may be shared, for [`read`], and its private
 /// key, which only derives and is not yet revealed.
-fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Secret<'a, str>>) {
+fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Opaque<'a, str>>) {
     let mut attributes = Vec::new();
     let mut private_key = None;
     for field in entry.fields() {
@@ -229,7 +229,7 @@ fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Secret<'a,
 /// The private key, parsed as a signature needs it, or why it can't be used.
 /// Reading a key is deriving from it: its text is parsed into the key that
 /// signs, which the caller drops, wiped, when it is done with it.
-fn read_key(private_key: &Secret<'_, str>) -> Result<PrivateKey, SkipReason> {
+fn read_key(private_key: &Opaque<'_, str>) -> Result<PrivateKey, SkipReason> {
     #[allow(clippy::disallowed_methods)]
     let text = private_key.reveal();
     key::parse(text)
@@ -606,7 +606,7 @@ mod tests {
     }
 
     /// An entry is a passkey only if it has all four attributes, with a value.
-    /// One that doesn't isn't reported: most entries of a vault are not
+    /// One that doesn't isn't reported: most entries of a database are not
     /// passkeys.
     #[test]
     fn an_entry_missing_an_attribute_is_not_a_passkey() {

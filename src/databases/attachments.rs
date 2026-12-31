@@ -234,7 +234,7 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::*;
-    use crate::databases::vault::{self, VaultError, VaultFile};
+    use crate::databases::file::{self, FileError, FileKind};
 
     const PASSWORD: &str = "pw";
 
@@ -670,12 +670,12 @@ mod tests {
     /// inflated each, one at a time.
     static BIG: Mutex<()> = Mutex::new(());
 
-    fn open_file(file: &[u8]) -> Result<usize, VaultError> {
+    fn open_file(file: &[u8]) -> Result<usize, FileError> {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("vault.kdbx");
+        let path = dir.path().join("database.kdbx");
         std::fs::write(&path, file).expect("write the file");
         let password = Zeroizing::new(PASSWORD.to_string());
-        let (db, _stamp) = vault::open(&path, Some(&password), None)?;
+        let (db, _stamp) = file::open(&path, Some(&password), None)?;
         Ok(pool_of(&db).iter().map(|(_, size)| size).sum())
     }
 
@@ -692,19 +692,19 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_whose_attachments_inflate_past_the_ceiling_is_refused() {
+    fn a_database_whose_attachments_inflate_past_the_ceiling_is_refused() {
         let _one_at_a_time = BIG.lock().unwrap_or_else(|e| e.into_inner());
-        let each = (VaultFile::Database.limit() >> 1) + (1 << 20);
+        let each = (FileKind::Database.limit() >> 1) + (1 << 20);
         let file = two_attachments(each);
         assert!(file.len() < 1 << 20, "a small file: {}", file.len());
         assert!(matches!(
             open_file(&file),
-            Err(VaultError::TooLarge(VaultFile::Database))
+            Err(FileError::TooLarge(FileKind::Database))
         ));
     }
 
     #[test]
-    fn a_vault_with_large_attachments_under_the_ceiling_opens() {
+    fn a_database_with_large_attachments_under_the_ceiling_opens() {
         let _one_at_a_time = BIG.lock().unwrap_or_else(|e| e.into_inner());
         let each = 40 << 20;
         let file = two_attachments(each);
@@ -712,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_with_a_malformed_attachment_gets_the_error_it_got() {
+    fn a_database_with_a_malformed_attachment_gets_the_error_it_got() {
         for text in ["AAAAAAAA", "not base64!", ""] {
             let meta = format!(
                 "<Binaries>{}</Binaries>",
@@ -722,7 +722,7 @@ mod tests {
             if text.is_empty() {
                 assert_eq!(result.expect("an empty one opens"), 0);
             } else {
-                assert!(matches!(result, Err(VaultError::Corrupt(_))), "{text}");
+                assert!(matches!(result, Err(FileError::Corrupt(_))), "{text}");
             }
         }
     }

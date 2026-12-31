@@ -1,4 +1,4 @@
-//! `unlock` with a fingerprint: what is offered, and what happens to the
+//! `unlock` with Touch ID: what is offered, and what happens to the
 //! sealed password around an unlock and a lock.
 
 use std::io::Write;
@@ -20,7 +20,7 @@ use crate::prompt::{PromptOn, PromptOutcome, Step, Terminal};
 
 const REASON: &str = "unlock \"personal\"";
 
-/// `personal`, a real database that `hunter2` opens, whose fingerprint
+/// `personal`, a real database that `hunter2` opens, whose Touch ID
 /// unlock has a TTL of an hour.
 fn fixture() -> (Fixture, Fake) {
     let fake = Fake::new();
@@ -68,12 +68,12 @@ fn the_first_unlock_of_a_process_asks_the_password() {
     assert_eq!(unlock(&fx, &desktop()), personal());
 
     assert_eq!(fx.prompts.shown(), ["Unlock personal"]);
-    assert!(fake.reasons().is_empty(), "no fingerprint was asked for");
+    assert!(fake.reasons().is_empty(), "no Touch ID was asked for");
     assert_eq!(fake.sealed(), ["hunter2"]);
 }
 
 #[test]
-fn a_later_unlock_is_answered_with_a_fingerprint_and_no_password_prompt() {
+fn a_later_unlock_is_answered_with_touch_id_and_no_password_prompt() {
     let (fx, fake) = fixture();
     unlocked_once_and_locked(&fx);
 
@@ -131,7 +131,7 @@ fn a_recalled_password_the_database_rejects_is_discarded_and_the_prompt_asks() {
 }
 
 #[test]
-fn a_request_outside_the_desktop_is_never_offered_a_fingerprint() {
+fn a_request_outside_the_desktop_is_never_offered_touch_id() {
     let (fx, fake) = fixture();
     unlocked_once_and_locked(&fx);
 
@@ -141,7 +141,7 @@ fn a_request_outside_the_desktop_is_never_offered_a_fingerprint() {
 }
 
 #[test]
-fn a_request_preferring_the_terminal_is_never_offered_a_fingerprint() {
+fn a_request_preferring_the_terminal_is_never_offered_touch_id() {
     let (fx, fake) = fixture();
     unlocked_once_and_locked(&fx);
     let (mut master, slave) = pty();

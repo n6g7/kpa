@@ -71,10 +71,10 @@ impl Handler for Api {
 ///
 /// **Reads are deliberately silent.** `status` and `list` change nothing,
 /// and `list` in particular carries entry titles and usernames — a log is
-/// the last place that should accumulate, since it outlives the unlocked
-/// session that produced it and lands somewhere far less guarded than the
+/// the last place that should accumulate, since it outlives the unlock
+/// that produced it and lands somewhere far less guarded than the
 /// socket did. What gets logged is that an operation happened and to which
-/// database. The one piece of vault content that does appear is the title
+/// database. The one piece of database content that does appear is the title
 /// of the entry a `copy` took a field from: a record of which secret left
 /// is the point of logging a copy. Never a secret, and never a title the
 /// user marked protected.

@@ -34,7 +34,7 @@ SSH signature or a passkey sign-in is approved by its prompt program, or with
 Touch ID where the Mac has it if you set `device_check = true`. A database
 that sets `quick_unlock_ttl` unlocks with Touch ID, for that long after you
 last typed its password. Safari and the password fields of native apps aren't served, and
-an SSH login to the Mac has no desktop, so kpa asks there on the terminal
+an SSH session to the Mac has no desktop, so kpa asks there on the terminal
 ([`docs/design.md`](./docs/design.md) § Where kpa runs).
 
 ## Install
@@ -181,7 +181,7 @@ on a request line: a UTF-8 check, then
 `kpa::frontends::control::proto::decode_request`. The
 property it checks is that every input returns `Ok` or `Err` — a panic, a
 hang, or a timeout/out-of-memory kill is a failure. It does not check that
-*valid* requests get handled correctly (no daemon, no vaults involved), and
+*valid* requests get handled correctly (no daemon, no databases involved), and
 it doesn't exercise the socket's own request-size cap.
 
 Reading the output: a `#N NEW cov: ... ft: ... corp: ...` line means input
@@ -196,7 +196,7 @@ command with that path appended to reproduce it outside libFuzzer's loop.
 ## Try it
 
 [`config.example.toml`](./config.example.toml) points at the throwaway test
-fixtures instead of a real vault, and its password prompt is a scripted
+fixtures instead of a real database, and its password prompt is a scripted
 one-liner, so this needs no GUI and nothing to type. Build the fixtures
 first — they're generated, not committed:
 
@@ -241,7 +241,7 @@ cargo run -- ssh pending       # SSH requests from outside the desktop that
                                 # wait for an approval, each with its id
 cargo run -- ssh approve <id>  # approve one; the refused command then signs
                                 # on its next try
-cargo run -- ssh grants        # the signature approvals currently granted, how
+cargo run -- ssh grants        # the signature grants in force, how
                                 # long each lasts and how often it was used
                                 # (--full for every column)
 cargo run -- passkeys          # the passkeys every unlocked database holds, by

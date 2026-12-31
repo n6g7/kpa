@@ -1,7 +1,7 @@
 //! What a `SIGN_REQUEST`'s data actually is (`docs/ssh-agent.md` § 6.3).
 //!
 //! kpa parses it exactly the way OpenSSH's `ssh-agent` does in
-//! `parse_userauth_request` (`ssh-agent.c`): try reading it as an SSH login
+//! `parse_userauth_request` (`ssh-agent.c`): try reading it as an SSH session
 //! first, then as an `SSHSIG` blob, and call it [`Purpose::Other`] if
 //! neither fits. Both parses reject trailing bytes — a login or a
 //! signature request is the *whole* of what was asked to be signed, never
@@ -32,7 +32,7 @@ const SSHSIG_MAGIC: &[u8; 6] = b"SSHSIG";
 /// looked at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
-    /// An SSH login: `data` is a well-formed `SSH2_MSG_USERAUTH_REQUEST`
+    /// An SSH session's sign-in: `data` is a well-formed `SSH2_MSG_USERAUTH_REQUEST`
     /// `publickey` (or `publickey-hostbound-v00@openssh.com`) signing
     /// request, naming the key [`classify`] was asked about.
     Login(LoginRequest),

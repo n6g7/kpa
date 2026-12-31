@@ -8,7 +8,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use super::origin::Origin;
-use super::{Api, PasskeyApprovals};
+use super::{Api, PasskeyGrants};
 use crate::authn::{self, Requester};
 use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
 use crate::databases::fields;
@@ -21,7 +21,7 @@ use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{MenuAsker, PromptQueue, Scripted, SecretAsker};
+use crate::prompt::{MenuAsker, PasswordAsker, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.
@@ -31,9 +31,9 @@ pub(super) struct Fixture {
     pub api: Api,
     pub databases: Arc<Databases>,
     pub display: Arc<DisplayWriter>,
-    /// The unlock prompt: what it was asked, and how it answers.
+    /// The password prompt: what it was asked, and how it answers.
     pub prompts: Scripted<Zeroizing<String>>,
-    /// The passkey approval prompt: the same, and its answer is the index of
+    /// The passkey confirm prompt: the same, and its answer is the index of
     /// the line it picked.
     pub passkey_prompts: Scripted<usize>,
     /// The notifications the front end asked for.
@@ -208,8 +208,8 @@ pub(super) fn fixture_with_quick(
         ..Paths::default()
     }));
     let mut databases = Databases::for_test(configs, Duration::from_secs(3600));
-    let approvals = Arc::new(PasskeyApprovals::new());
-    databases.observe(approvals.clone());
+    let grants = Arc::new(PasskeyGrants::new());
+    databases.observe(grants.clone());
     databases.observe(cache.clone());
     let databases = Arc::new(databases);
     let (display, handle) = display_session::channel();
@@ -219,7 +219,7 @@ pub(super) fn fixture_with_quick(
     });
     let queue = Arc::new(PromptQueue::new());
     let prompts = Scripted::new();
-    let screen_unlock = Arc::new(SecretAsker::new(
+    let screen_unlock = Arc::new(PasswordAsker::new(
         Arc::clone(&queue),
         Arc::new(prompts.clone()),
         Duration::from_secs(60),
@@ -245,7 +245,7 @@ pub(super) fn fixture_with_quick(
             password_cache,
             passkey_prompt,
             cache,
-            approvals,
+            grants,
             Arc::clone(&notifier),
         ),
         databases,

@@ -1,4 +1,4 @@
-//! Linux: no built-in program. No program that asks for a secret is on every
+//! Linux: no built-in program. No program that asks for a password is on every
 //! desktop (`zenity` is GNOME's, `kdialog` KDE's, a dmenu-style launcher the
 //! user's own), so `password_prompt` is required and the config load says so
 //! when it is missing.

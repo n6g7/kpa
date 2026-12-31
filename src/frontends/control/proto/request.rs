@@ -72,7 +72,7 @@ pub enum Op {
 
 /// Why `decode_request` gave up. Deliberately one bucket for every JSON/shape
 /// problem: none of them give a client anything more actionable than "fix
-/// the request", and (matching the policy on `vault::VaultError::Corrupt`)
+/// the request", and (matching the policy on `file::FileError::Corrupt`)
 /// `serde_json`'s own error text is never forwarded to the client.
 #[derive(Debug)]
 pub enum DecodeError {

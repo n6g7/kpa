@@ -160,7 +160,7 @@ enum SshCommand {
     /// takes (`docs/ssh-agent.md` § 6.8). A request nobody approves expires
     /// after 5 minutes.
     Pending,
-    /// List the signature approvals currently granted, with how long each
+    /// List the signature grants in force, with how long each
     /// lasts, how it was given and how often it has been used
     /// (`docs/ssh-agent.md` § 6.8). `kpa lock <database>` drops a database's.
     Grants {

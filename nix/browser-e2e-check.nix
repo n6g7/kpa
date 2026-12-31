@@ -15,7 +15,7 @@
   extension,
 }:
 
-# The end-to-end test of browser autofill: a machine with a real `kpa serve`,
+# The end-to-end test of the browser extension: a machine with a real `kpa serve`,
 # the native messaging host and the host manifests the package carries, and
 # the extension in headless Chromium and Firefox, filling pages served in the
 # machine. extension/test/e2e/run.js is the test; this sets the machine up.
@@ -34,11 +34,11 @@
 #   its host permissions stand in for the tab access a click grants and for
 #   the user allowing the badge's hosts in the settings page, which a browser
 #   asks in a prompt this test can't answer.
-# - The unlock prompt and the approval prompt of passkeys. Each is a script that
+# - The password prompt and the confirm prompt of passkeys. Each is a script that
 #   writes down what it was asked, and answers with the throwaway password or, as
 #   the test says, with the line that allows, the line that denies, the line that
 #   hands the request to another authenticator, or none until it is killed.
-#   Neither draws a window. The unlock prompt answers the unlock a popup asks
+#   Neither draws a window. The password prompt answers the unlock a popup asks
 #   for, and the one a passkey sign-in asks for.
 # - The sites. Pages on `*.localhost` names, which a browser resolves to the
 #   machine itself, over plain HTTP.
@@ -74,7 +74,7 @@ let
     printf %s ${password}
   '';
 
-  # The approval prompt of passkeys: it writes down what it was asked, and
+  # The confirm prompt of passkeys: it writes down what it was asked, and
   # answers as the test says in a file. `allow`, `deny` and `another` choose that
   # line; `hold` writes its process id and waits to be killed, as a prompt does
   # while a user is deciding.

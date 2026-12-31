@@ -1,4 +1,4 @@
-//! The key-derivation settings a vault's header asks for, checked against
+//! The key-derivation settings a database's header asks for, checked against
 //! ceilings before any key derivation runs.
 //!
 //! The settings sit in the outer header, which whoever can write the file
@@ -18,12 +18,12 @@ use std::collections::HashMap;
 
 use keepass::config::DatabaseVersion;
 
-/// Most AES-KDF rounds a header may ask for. A vault sets its rounds for an
+/// Most AES-KDF rounds a header may ask for. A database sets its rounds for an
 /// unlock of about a second, which on current hardware is a few million to a
 /// few tens of millions of rounds; this is about 20 seconds of one fast core.
 const MAX_AES_ROUNDS: u64 = 1 << 30;
 
-/// Most memory Argon2 may be asked for, in bytes. A vault that needs more
+/// Most memory Argon2 may be asked for, in bytes. A database that needs more
 /// is for a machine with more than this to spare, and an allocation that
 /// fails aborts the daemon.
 const MAX_ARGON2_MEMORY: u64 = 1 << 30;
@@ -84,7 +84,7 @@ impl std::fmt::Display for KdfCeiling {
     }
 }
 
-/// Fails if the header of `data`, a vault of `version`, asks for key
+/// Fails if the header of `data`, a database of `version`, asks for key
 /// derivation above a ceiling.
 pub(super) fn check(data: &[u8], version: &DatabaseVersion) -> Result<(), KdfCeiling> {
     match version {
@@ -398,7 +398,7 @@ mod tests {
     /// The memory ceiling doesn't bound the threads `keepass` spawns, one
     /// per lane for each slice of each iteration: with the least memory a
     /// lane may have (8 KiB) it allows 16384 iterations of 256 lanes, a
-    /// vault that takes an hour to open. The iterations times the lanes are
+    /// database that takes an hour to open. The iterations times the lanes are
     /// capped as well, and the settings clients write are far below it.
     #[test]
     fn argon2_lane_passes_are_capped() {

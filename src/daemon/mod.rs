@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock;
-use crate::frontends::browser::{self, PasskeyApprovals};
+use crate::frontends::browser::{self, PasskeyGrants};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::lock_cause::LockCause;
@@ -37,10 +37,10 @@ use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
-    SecretAsker, SecretProgram,
+    ChoiceProgram, ConfirmAsker, ConfirmProgram, MenuAsker, PasswordAsker, PasswordProgram,
+    Program, PromptQueue, Question,
 };
-use crate::ssh::approvals::Approvals;
+use crate::ssh::grants::Grants;
 use crate::ssh::keys;
 use crate::transport;
 
@@ -62,7 +62,7 @@ impl Backends {
         Backends {
             clipboard: clipboard::system_backend(),
             notifier,
-            unlock: Arc::new(SecretProgram::new(config.password_prompt.clone())),
+            unlock: Arc::new(PasswordProgram::new(config.password_prompt.clone())),
         }
     }
 }
@@ -97,7 +97,7 @@ impl Observer for ForgetOnLock {
 /// Builds the core with its observers registered, in this order: the sealed
 /// password of a quick unlock, which a lock discards before anything else is
 /// told, then what holds a secret or an approval (the clipboard offer, the SSH
-/// approvals, the passkey approvals, the agent's keys), then `sleep_hold`, so
+/// grants, the passkey grants, the agent's keys), then `sleep_hold`, so
 /// that when a suspend's lock has let the sleep delay go, every offer has
 /// ended and every private key is gone, then the passkey cache's and the
 /// tray's, which hold nothing.
@@ -111,7 +111,7 @@ pub fn build(
     display: DisplayHandle,
     sleep_hold: Arc<dyn Observer>,
 ) -> Daemon {
-    // One prompt on screen at a time, whoever asks. The fingerprint sheet takes
+    // One prompt on screen at a time, whoever asks. The Touch ID sheet takes
     // its turn in the same queue. Nothing is sealed until a typed password has
     // unlocked in this process.
     let prompts = Arc::new(PromptQueue::new());
@@ -148,18 +148,18 @@ fn build_with(
     let notifier = backends.notifier;
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
-    let approvals = Arc::new(Approvals::new());
+    let grants = Arc::new(Grants::new());
     let ssh = Arc::new(SshState::new(
         keys::cache_dir(&paths),
         config.ssh_agent.backoff,
     ));
     let passkey_cache = Arc::new(HashCache::new(&paths));
-    let passkey_approvals = Arc::new(PasskeyApprovals::new());
+    let passkey_grants = Arc::new(PasskeyGrants::new());
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(Arc::new(ForgetOnLock(Arc::clone(&password_cache))));
     databases.observe(copies.clone());
-    databases.observe(approvals.clone());
-    databases.observe(passkey_approvals.clone());
+    databases.observe(grants.clone());
+    databases.observe(passkey_grants.clone());
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
     databases.observe(passkey_cache.clone());
@@ -167,15 +167,15 @@ fn build_with(
     let databases = Arc::new(databases);
 
     // A password typed into a prompt on screen shows the user at it, and so
-    // does a fingerprint on the quick unlock's sheet: that is what lets
+    // does Touch ID on the quick unlock's sheet: that is what lets
     // notifications show their detail again after a lock that left the display
     // session unmarked.
-    password_cache.on_fingerprint({
+    password_cache.on_touch_id({
         let notifier = Arc::clone(&notifier);
         move || notifier.user_back()
     });
     let unlock = Arc::new(
-        SecretAsker::new(
+        PasswordAsker::new(
             Arc::clone(&prompts),
             backends.unlock,
             config.password_prompt_timeout,
@@ -187,12 +187,12 @@ fn build_with(
     );
     // A kind whose `confirm_prompt` is empty has no program, and is left to the
     // device check, where `device_check` is on.
-    let mut ssh_approval = ApprovalAsker::new(
+    let mut ssh_approval = ConfirmAsker::new(
         Arc::clone(&prompts),
-        program(&config.ssh_agent.confirm_prompt, ApprovalProgram::new).map(|program| program as _),
+        program(&config.ssh_agent.confirm_prompt, ConfirmProgram::new).map(|program| program as _),
         config.ssh_agent_confirm_prompt_timeout(),
     );
-    // One program asks both the passkeys' approvals and their menus.
+    // One program asks both the passkeys' confirm prompts and their menus.
     let menus = program(&config.passkeys.confirm_prompt, ChoiceProgram::new);
     let mut passkeys = MenuAsker::new(
         prompts,
@@ -209,7 +209,7 @@ fn build_with(
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
-        Arc::clone(&approvals),
+        Arc::clone(&grants),
         copies,
         Arc::clone(&unlock),
         Arc::clone(&password_cache),
@@ -224,13 +224,13 @@ fn build_with(
         Arc::clone(&password_cache),
         passkeys,
         passkey_cache,
-        passkey_approvals,
+        passkey_grants,
         Arc::clone(&notifier),
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
         ssh,
-        approvals,
+        grants,
         display,
         unlock,
         Arc::clone(&password_cache),
@@ -264,7 +264,7 @@ impl Daemon {
     }
 }
 
-/// Runs the daemon: the lock triggers, the tray, and the SSH agent's and the
+/// Runs the daemon: auto-lock, the tray, and the SSH agent's and the
 /// browser's sockets if there are any, on threads of their own, kpa's own
 /// socket on this one.
 pub fn serve(

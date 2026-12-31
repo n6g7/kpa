@@ -20,7 +20,7 @@ use crate::lock_cause::LockCause;
 /// Observers are told in the order they were registered, each told of every
 /// database a lock covered before the next is told anything, so what holds a
 /// secret is registered before what releases the sleep delay. Lock order: the
-/// core's lock, then the agent's state, then approvals. `locked` takes only
+/// core's lock, then the agent's state, then grants. `locked` takes only
 /// its observer's own lock; `unlocked` may take the core's lock first
 /// (the agent's state does, to scan under it) and its own second. Nothing
 /// takes them the other way round, and a guard from `open` must not outlive a

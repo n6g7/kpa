@@ -11,7 +11,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 1.0.0
 
 - [ ] List the browser extension on the Chrome Web Store and addons.mozilla.org, so it installs and updates from there
-- [ ] Document example prompt integrations (unlock and confirm prompts) for Linux and macOS
+- [ ] Document example prompt integrations (password and confirm prompts) for Linux and macOS
 - [ ] Support multiple languages in prompts
 
 ### Unscheduled
@@ -20,8 +20,8 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] Notifications: fold repeats of one use into one notification with a summary, if one per use proves too noisy
 - [ ] A recent-uses view in the tray's menu, and `kpa recent`, beside the notifications
-- [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
-- [ ] A browser autofill menu under a page's login fields, defended against clickjacking (`docs/browser.md` § 3)
+- [ ] YubiKey challenge-response as a database credential, without reusing the key's PIN as one
+- [ ] A fill menu under a page's login fields, defended against clickjacking (`docs/browser.md` § 3)
 - [ ] Filling login forms in frames of another origin than the page's, which needs a host permission per site
 - [ ] Choosing the fields by hand on a page the browser extension reads wrong, remembered per site (`docs/browser.md` § 5.2)
 - [ ] Flatpak and Snap browsers: Firefox 157 and later start a host outside the sandbox through `xdg-native-messaging-proxy`; another route is a static host copied into the browser's sandbox, with a grant of the browser socket alone

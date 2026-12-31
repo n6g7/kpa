@@ -29,26 +29,26 @@ rows list the non-test uses.
 | `lock_cause` | `LockCause`: why a database was locked (an explicit request, a user switch, a screen lock, a sleep, the idle timeout, a lost watch, a changed file). A leaf below `databases`, which carries it to its observers, and `password_cache`, which decides on it: neither may use the other (`databases` uses `config`, which uses `password_cache`) | nothing |
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `notify` | the notification of a use of a secret: `Notice` (a front end's finished words), `Notifier` (which kinds and uses it posts, the flood cap, the gate that says whether a detail may be shown, the worker thread, the withdrawal), and its OS backend inside (`linux.rs`, `macos.rs`) | `display_session` (read-only) |
-| `prompt` | the askers (a secret, an approval, a choice), the one prompt queue they share, the programs that answer a question, where a secret is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
-| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by a fingerprint: `PasswordCache` (`remember`, `recall`, `forget`, `on_lock`), the TTL, cooldown and strike policy and the one table of which lock causes discard (`policy`, pure), and the OS's side inside (`macos.rs`: a Secure Enclave key; `linux.rs` has none). It seals, recalls and forgets, and knows nothing of unlocking a database or of `databases` | `prompt` (the queue, display sanitizing), `clock`, `lock_cause` |
-| `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: the fingerprint or the prompt, the front end's own `finish`, and what the result means for the cache (`retrying`, `run`, `Unlock`). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
+| `prompt` | the askers (a password, a confirmation, a choice), the one prompt queue they share, the programs that answer a question, where a password is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
+| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by Touch ID: `PasswordCache` (`remember`, `recall`, `forget`, `on_lock`), the TTL, cooldown and strike policy and the one table of which lock causes discard (`policy`, pure), and the OS's side inside (`macos.rs`: a Secure Enclave key; `linux.rs` has none). It seals, recalls and forgets, and knows nothing of unlocking a database or of `databases` | `prompt` (the queue, display sanitizing), `clock`, `lock_cause` |
+| `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: Touch ID or the prompt, the front end's own `finish`, and what the result means for the cache (`retrying`, `run`, `Unlock`). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
 | `authn` | `Requester`: who is on the other end of a socket, where it runs (`Origin`, opaque) and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
 | `socket` | the owner-only bind, the socket directory check, a request with a file descriptor attached | `authn`, `paths` (the socket path's length), `spawn_gate` (the lock a received descriptor takes on macOS) |
 | `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler`, which can ask a `Departure` whether its requester has closed the connection | `authn`, `authz`, `socket` |
 | `main_thread` | macOS only: running a closure on the process's first thread, where AppKit's event loop runs, and waiting for its result | nothing |
 | `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session`, `main_thread` (macOS) |
-| `databases` | the databases and their lifecycle (every lock names its `LockCause`), `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config`, `lock_cause` |
+| `databases` | the databases and their lifecycle (every lock names its `LockCause`), `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Opaque`, which say what may be done with one); `database` (reading a `.kdbx`) inside | `config`, `lock_cause` |
 | `stack_wipe` | clearing the stack a private key's decode or signature used; a leaf that uses no other subsystem | none |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, the format, size and dimension checks on a custom image, and the budget of image data an answer carries | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths`, `stack_wipe` |
-| `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
+| `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `grants` (grants and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `lock_cause`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `notify`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the grants it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (`Departure`, to end a prompt when the requester leaves), `stack_wipe`, `config` |
-| `frontends::tray` | the status icon and its menu | `databases`, `lock_cause`, `authz`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `main_thread` (macOS) |
-| `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session notifications and the power messages on macOS), the sleep hold, the idle tick, `SleepHold`, and the cause of each lock it makes (`lock_cause`: a user switch, a screen lock, a sleep, a lost watch), and, wherever it locks everything, the notifier's `user_away` (details off, what is shown taken down), and its `user_back` when a locked screen unlocks | `databases`, `authn`, `display_session`, `lock_cause`, `notify` |
+| `frontends::tray` | the tray and its menu | `databases`, `lock_cause`, `authz`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `main_thread` (macOS) |
+| `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session events and the power messages on macOS), the sleep hold, the idle tick, `SleepHold`, and the cause of each lock it makes (`lock_cause`: a user switch, a screen lock, a sleep, a lost watch), and, wherever it locks everything, the notifier's `user_away` (details off, what is shown taken down), and its `user_back` when a screen lock ends | `databases`, `authn`, `display_session`, `lock_cause`, `notify` |
 | `daemon` | wiring: builds the core, registers its observers in order (the first, `ForgetOnLock`, discards a quick unlock's sealed password for each lock whose cause says so), starts the threads | everything above it |
 | `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `cli`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
@@ -62,7 +62,7 @@ rows list the non-test uses.
 - **Front ends don't use each other.** `control/`, `ssh_agent/`, `tray` and
   `auto_lock/` share what they need through the subsystems below them, such
   as `ssh/` for what `control/` and `ssh_agent/` both know about SSH keys
-  and approvals. Only `main` and the daemon's wiring import `frontends::`.
+  and grants. Only `main` and the daemon's wiring import `frontends::`.
 - **Only front ends drive the core.** Only a front end unlocks or locks a
   `databases` database. `ssh/` may read it through a guard a front end hands
   it and hear of a lock, `passkeys` reads through a guard too and hears of an
@@ -119,9 +119,9 @@ goes to `daemon::serve`, and every client subcommand goes to `control`'s client.
 src/
   main.rs, bin/kpa-browser-host.rs   the two binaries
   daemon/        wiring: builds everything, starts the threads
-  databases/     the core: databases, their lifecycle, entries, `vault` (reading a .kdbx)
+  databases/     the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
   passkeys/      finding and signing with passkeys; the cache of hashes
-  ssh/           what control and ssh_agent share about SSH: keys, approvals
+  ssh/           what control and ssh_agent share about SSH: keys, grants
   otp.rs         the code of the moment from an entry's seed
   stack_wipe.rs  clears the stack after a private key's decode or signature
   icons/         the icon an entry shows, and the checks on a custom image
@@ -129,10 +129,10 @@ src/
     control/     kpa's own socket, its handlers, wire types (`proto/`) and the CLI's client
     browser/     the browser socket, the native messaging host (`host.rs`) and its manifests (`register.rs`)
     ssh_agent/   the SSH agent's socket: wire, policy, the sign flow
-    tray/        the status icon and its menu
+    tray/        the tray and its menu
     auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
   prompt/        the askers, the prompt queue, the programs and outcomes
-  password_cache/   the master password sealed by the OS for a TTL, and the fingerprint that opens it
+  password_cache/   the master password sealed by the OS for a TTL, and Touch ID that opens it
   password_unlock/  the steps of unlocking with a password that the front ends share
   clipboard/     the clipboard: `Backend`, `Offer`
   notify/        the notification of a use of a secret: `Notice`, `Notifier`, `Backend`
@@ -167,7 +167,7 @@ test-support crate.
   `install_for_test`, a real KDBX4 file written by `write_for_test` where a test
   unlocks, and observers that record what they are told and call back into the
   core.
-- **No front-end test uses a mock of `Databases`.** A mock needs a trait in
+- **No front end test uses a mock of `Databases`.** A mock needs a trait in
   front of the core and a second implementation of its lock and token
   semantics, which can drift from the real one. The stand-in sits at the
   lowest seam, the file: the real core holding an in-memory database, or reading
@@ -175,7 +175,7 @@ test-support crate.
   Likewise the prompts are `prompt::Scripted`, the clipboard is
   `clipboard::RecordingBackend`, the notifications are `notify::Recorder`, and
   the display session is a writer the test sets.
-- **`ssh::approvals`, `ssh_agent`, `control` and `tray`** are tested against a
+- **`ssh::grants`, `ssh_agent`, `control` and `tray`** are tested against a
   real `Databases` with their own state registered as observers. The races each
   has to survive are tests: a lock while a prompt is up, a lock and a fresh
   unlock after the answer, a file that changes between two reads, two concurrent
@@ -188,8 +188,8 @@ test-support crate.
   `tests/log.rs` and `tests/control.rs` ([`browser.md`](./browser.md) § 11
   lists the tests).
 - **`notify`** is tested with the `Recorder`: which kinds and uses post, the
-  cap (its `Limiter` takes the time as an argument), the headline alone on a
-  locked screen, a withdrawal, hostile text, and a backend that hangs or
+  cap (its `Limiter` takes the time as an argument), the headline alone under a
+  screen lock, a withdrawal, hostile text, and a backend that hangs or
   fails. Each front end tests its own words: the entry, key and requester a
   notice names, and that a refused or failed use posts nothing. The Linux
   escape of markup is a pure function; the macOS backend's refusal without a
@@ -201,7 +201,7 @@ test-support crate.
   under the system bus's stock default policy. On macOS the dictionary's
   reading is a pure function (`session.rs`) tested over a dictionary the test
   builds, and the shared watch (`watch.rs`) over a fake read; the
-  notifications and power messages are checked by hand.
+  OS events and power messages are checked by hand.
 - **`password_cache`** is tested by `policy.rs`'s pure table, and by
   `PasswordCache` against a fake `Enclave` (`password_cache/testing.rs`): a
   fresh process has nothing to recall, the TTL, the cooldown, the strikes, and

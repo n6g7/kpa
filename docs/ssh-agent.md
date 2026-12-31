@@ -1,9 +1,9 @@
 # kpa — SSH agent
 
 kpa serves the SSH keys stored in its databases, replacing a KeePass
-client's SSH agent integration. The client remains a vault editor if
+client's SSH agent integration. The client remains a database editor if
 wanted, but stops handling SSH. It runs on Linux and on macOS: a machine kpa
-doesn't run on keeps its own KeePass client's agent over the same synced vault
+doesn't run on keeps its own KeePass client's agent over the same synced database
 (§ 2).
 
 [`design.md`](./design.md) § Scope covers it: kpa serves SSH keys under the
@@ -30,17 +30,17 @@ unlocking from a terminal.
   config, matched by fingerprint, override the defaults.
 - **Each key's first use for a given destination, after an unlock, is
   approved.** The approval holds until the database locks. When a
-  signature has to unlock the database first, the unlock prompt names the
+  signature has to unlock the database first, the password prompt names the
   key and destination, and the confirm prompt follows it. A key can
   instead ask on every use, or never.
 - **Forwarded use is approved the same way, per forwarding session.** OpenSSH's
   `session-bind@openssh.com` tells kpa when a request arrives through
   `ssh -A`. The first forwarded signature per key, forwarding session,
   forwarding host and destination asks on this machine's screen. Over a
-  forwarded connection kpa signs SSH logins only, never arbitrary data. A
+  forwarded connection kpa signs SSH sessions only, never arbitrary data. A
   key can be kept off forwarding entirely.
 - **No prompt where nobody can see it.** A request from outside the desktop
-  (an SSH login, a terminal-server shell), or while the screen is locked,
+  (an SSH session, a terminal-server shell), or while the screen is locked,
   never raises a prompt on screen. If it only lacks an approval, kpa
   refuses it and remembers it, and `kpa ssh pending` and `kpa ssh approve`
   in that shell approve it. If its database is locked, `kpa unlock` asks for
@@ -54,22 +54,22 @@ unlocking from a terminal.
 
 What the agent has to serve, and what it leaves to something else.
 
-**Served, with keys from the vault**
+**Served, with keys from the database**
 
-- SSH logins and git over SSH from the desktop: `ssh`, `git pull`,
+- SSH sessions and git over SSH from the desktop: `ssh`, `git pull`,
   `git push`, an IDE's background fetch.
-- The same commands from a session outside the desktop: an SSH login into
+- The same commands from a session outside the desktop: an SSH session into
   this machine, or a terminal server's shell. A client-managed agent fails
   here. The client locks on its own, its GUI can't be reached from that
   session to unlock it, and the session usually doesn't even have the
   agent socket in its environment (§ 8).
-- Headless hosts with no vault of their own. They borrow keys through agent
+- Headless hosts with no database of their own. They borrow keys through agent
   forwarding (S3).
 
 **Not served**
 
-- **Keys outside the vault.** A key file on disk keeps working through
-  `IdentityFile`: `ssh` reads it directly and needs no agent. A vault-only
+- **Keys outside the database.** A key file on disk keeps working through
+  `IdentityFile`: `ssh` reads it directly and needs no agent. A database-only
   agent can't take such a key through `ssh-add`, so it can't forward it
   either. The same goes for a hardware token's keys and another agent's:
   kpa relays nothing to another agent.
@@ -89,8 +89,8 @@ What the agent has to serve, and what it leaves to something else.
 
 **Machines without kpa.** kpa runs on Linux and on macOS. A machine it
 doesn't run on, such as a Windows PC, keeps the SSH agent of its own KeePass
-client over the same synced vault, and kpa changes nothing there. So every
-machine with a screen runs an agent backed by the vault, and headless hosts
+client over the same synced database, and kpa changes nothing there. So every
+machine with a screen runs an agent backed by the database, and headless hosts
 borrow one by forwarding (§ 5). Such a machine also keeps its client's limits:
 a remote shell into it gets keys only while the client is unlocked on that
 machine's screen.
@@ -117,7 +117,7 @@ protocol itself instead:
 | ---------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Private key leaves kpa | Yes, into the agent's memory                                                                   | No, only signatures                                |
 | Lock revokes the key   | Only if the `REMOVE` arrives. A crash or an agent restart leaves keys until their lifetime runs out | Always: a locked database has nothing to sign with |
-| Use before unlock      | Impossible: the agent has no key yet                                                           | Unlock prompt at the first signature               |
+| Use before unlock      | Impossible: the agent has no key yet                                                           | Password prompt at the first signature               |
 | Sees each use          | No. Cannot log, approve by context, or apply per-request policy                                | Yes                                                |
 | Local vs forwarded     | Only via destination constraints, fixed when the key is added                                  | Decided per request                                |
 | Idle timer             | kpa cannot see SSH use, so the idle lock removes keys mid-session                              | kpa decides what counts as activity (§ 6.9)        |
@@ -133,7 +133,7 @@ Passphrase-protected key files on disk, with OpenSSH's `ssh-agent` and
 `AddKeysToAgent`, need no kpa at all and work in any session. But the keys
 become a second store with its own passphrase, copied to each machine
 separately and not tied to any lock. They remain the answer for keys that
-can't live in the vault (§ 2).
+can't live in the database (§ 2).
 
 ## 5. Situations
 
@@ -143,12 +143,12 @@ once per key and destination until lock by default.
 
 | #   | Situation                                                    | Recognized by                                                           | Database locked                                                          | Database unlocked                                                                          |
 | --- | ------------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| S1  | At the desk: `ssh`, `git push`, an IDE                       | No binding, or an authentication binding from the local `ssh`           | Unlock prompt naming the key and destination, then the confirm prompt for a key that needs one | Sign if the key is approved for that destination. Otherwise a confirm prompt first                          |
+| S1  | At the desk: `ssh`, `git push`, an IDE                       | No binding, or an authentication binding from the local `ssh`           | Password prompt naming the key and destination, then the confirm prompt for a key that needs one | Sign if the key is approved for that destination. Otherwise a confirm prompt first                          |
 | S2  | Commit or tag signing (`ssh-keygen -Y sign`)                 | `SSHSIG` data, no binding                                               | As S1                                                                    | As S1                                                                                      |
-| S3  | `ssh -A` from here; the remote host uses the key | First binding has `is_forwarding` (§ 6.2)                               | Unlock prompt naming the forwarding host and destination, then the confirm prompt for the forwarding session | Sign if this forwarding session is approved for the key and destination. Otherwise a confirm prompt first. SSH logins only. A key with `forwarded = false` is neither listed nor used |
-| S4  | Working on this machine from elsewhere, with no agent forwarded: an SSH login, a terminal-server shell | The requester runs outside the desktop (§ 6.8) | Refused, no prompt. `kpa unlock` in that shell asks on the terminal (§ 6.10) | Sign if approved for that destination. Otherwise refused and remembered; `kpa ssh pending` lists it and `kpa ssh approve <id>` approves it, and the retry signs (§ 6.8). An `ssh -A` started from that shell works the same way |
+| S3  | `ssh -A` from here; the remote host uses the key | First binding has `is_forwarding` (§ 6.2)                               | Password prompt naming the forwarding host and destination, then the confirm prompt for the forwarding session | Sign if this forwarding session is approved for the key and destination. Otherwise a confirm prompt first. SSH sessions only. A key with `forwarded = false` is neither listed nor used |
+| S4  | Working on this machine from elsewhere, with no agent forwarded: an SSH session, a terminal-server shell | The requester runs outside the desktop (§ 6.8) | Refused, no prompt. `kpa unlock` in that shell asks on the terminal (§ 6.10) | Sign if approved for that destination. Otherwise refused and remembered; `kpa ssh pending` lists it and `kpa ssh approve <id>` approves it, and the retry signs (§ 6.8). An `ssh -A` started from that shell works the same way |
 | S5  | Screen locked or machine suspended                           | logind, or the Mac's lock and sleep (existing lock policy)              | Everything is already locked. No prompt                                  | Not possible: a screen lock locks every database                                           |
-| S6  | Background jobs: user timers, IDE auto-fetch                 | Indistinguishable from S1. Jobs outside the user manager (cron, system services) fall under S4 | Unlock prompt, with backoff after a cancel (§ 6.6)    | As S1: one confirm prompt per key per destination per unlock, with backoff after a cancel |
+| S6  | Background jobs: user timers, IDE auto-fetch                 | Indistinguishable from S1. Jobs outside the user manager (cron, system services) fall under S4 | Password prompt, with backoff after a cancel (§ 6.6)    | As S1: one confirm prompt per key per destination per unlock, with backoff after a cancel |
 | S7  | Sandboxed app, container                                     | No socket unless granted. The agent socket alone only by a grant of its file, or of a directory that holds only it: the three sockets share `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`) unless `ssh_agent.socket` moves the agent's, and a grant of that directory is a grant of the control and browser sockets too (T-15) | —                                                                        | —                                                                                          |
 | S8  | `ssh -A` from here to another machine that runs kpa          | As S3                                                                    | As S3                                                                   | As S3. On the remote, the forwarded agent answers for every key it lists, and the remote's own kpa answers for the rest (§ 8) |
 
@@ -171,12 +171,12 @@ another machine: its root, or anything there that can reach the forwarded
 socket. That is a real boundary, unlike the uid boundary above. The prompt
 also appears on the screen of the person who typed `ssh -A`. Bitwarden
 reportedly makes the same call, prompting for forwarded requests even when
-approvals are otherwise off. An approval covers one forwarding session, so
+approvals are otherwise off. a grant covers one forwarding session, so
 a later `ssh -A` to the same host asks again rather than letting that
 host's root sign silently for as long as the database stays unlocked.
 
 The design favours **the agent lives where you sit**: the machine with the
-screen runs the agent over the synced vault, and remote hops reach it by
+screen runs the agent over the synced database, and remote hops reach it by
 forwarding. ProxyJump (`ssh -J`) is better still where it fits, because the
 key never needs forwarding: each hop authenticates from the local `ssh`.
 
@@ -236,7 +236,7 @@ connection already bound for authentication.
 A binding's host key may be a certificate: `ssh` passes on the server's host
 certificate when the server presents one. kpa identifies the host by the key
 the certificate certifies, and verifies the signature against that key, so
-the scope, the approvals and the grants know the host by that key's
+the scope and the grants know the host by that key's
 fingerprint, which a plain `known_hosts` entry for it matches. The signature
 still has to be the certified key's. The certificate is kept next to the key
 (up to 4 KiB of it), to name the host by.
@@ -316,7 +316,7 @@ this is a threat-model note (ASM-8, NG-9), not a blocker.
 kpa parses the data to be signed the way `ssh-agent`'s
 `parse_userauth_request` does:
 
-- **SSH login**: session identifier, `SSH2_MSG_USERAUTH_REQUEST`, user,
+- **SSH session**: session identifier, `SSH2_MSG_USERAUTH_REQUEST`, user,
   `ssh-connection`, `publickey` (or `publickey-hostbound-v00@openssh.com`
   plus a host key), the signature flag, the algorithm, and a key blob equal
   to the signing key. Trailing bytes are rejected.
@@ -326,7 +326,7 @@ kpa parses the data to be signed the way `ssh-agent`'s
 
 Rules:
 
-- **Forwarded**: SSH logins only, and none on a connection with no
+- **Forwarded**: SSH sessions only, and none on a connection with no
   forwarding host (§ 6.2). The session identifier must equal the
   last binding's, and that binding must name a destination, and the login
   must be a hostbound one naming that destination's host key, so the
@@ -340,7 +340,7 @@ Rules:
   destination-constrained key. A remote `ssh` older than 8.9 cannot use a
   forwarded key either. Current distributions ship newer, so this rarely
   bites.
-- **Local, bound**: an SSH login must match the last binding's session
+- **Local, bound**: an SSH session must match the last binding's session
   identifier, and a hostbound login must name the destination's host key,
   as on a forwarded connection: the prompt and the approval name the
   destination, and a server accepts a hostbound login only if the host key
@@ -384,13 +384,13 @@ config name, mode 0600. The file holds public keys only: no entry titles
 and no key comments, so G-4 holds as written. While a database is locked,
 its keys are listed from this file.
 
-- A key removed from the vault stays listed until the next unlock rewrites
+- A key removed from the database stays listed until the next unlock rewrites
   the file. Signing with it then fails.
-- A key added to the vault is listed from the next unlock on.
+- A key added to the database is listed from the next unlock on.
 - With no cache file yet, as on a fresh machine, a locked database lists
   nothing until its first unlock.
 - Tampering with the file needs the user's uid. The most it does is list a
-  key: signing still needs the private key from the vault.
+  key: signing still needs the private key from the database.
 
 **Names.** A key goes by its override's `name` if it has one. Otherwise it
 is the entry's title while the database is unlocked, and `<database>
@@ -404,15 +404,15 @@ key. A forwarded connection lists only keys with `forwarded = true`,
 the default. So a remote host that also runs kpa uses its own agent for
 the keys the desk keeps off forwarding (S8).
 
-**Authorization lives in config, not in the vault.**
+**Authorization lives in config, not in the database.**
 
-- **Config is trusted, vault content is not.** Config is ASM-3. Entry
+- **Config is trusted, database content is not.** Config is ASM-3. Entry
   content is authored by ACT-4. A database's content decides which keys
   exist. Config decides whether that database is served at all, and every
-  policy setting: approvals, forwarding, `serve = false`. No vault content
+  policy setting: approvals, forwarding, `serve = false`. No database content
   can make a key forwardable or exempt from approval.
 - **No XML parser.** Per-entry agent settings that KeePass clients store
-  in the vault, such as a `KeeAgent.settings` attachment, are ignored. A
+  in the database, such as a `KeeAgent.settings` attachment, are ignored. A
   key switched off for a client's agent is still served by kpa unless an
   override says `serve = false`.
 
@@ -474,7 +474,7 @@ A signature that needs both asks for them one after the other: the unlock,
 and when it is answered, the approval (§ 6.7).
 
 The unlock is the one `kpa unlock` runs: the same `password_prompt`, in the same
-queue. A `kpa unlock` typed while a signature's unlock prompt is up gets
+queue. A `kpa unlock` typed while a signature's password prompt is up gets
 `unlock_in_progress`, as it does for any unlock already prompting.
 
 **What the prompt says.** It asks to unlock, and says what for in the
@@ -482,7 +482,7 @@ confirm prompt's words (§ 6.7): "Unlock database personal to use key
 "github" to log in as git?" for a connection with no binding, and "Unlock
 database personal to use key "github" to log in to git@github.com?" for
 one bound to a destination. A key without a `name` override is named
-`<database> <fingerprint>` there, since the vault is locked and its entry
+`<database> <fingerprint>` there, since the database is locked and its entry
 titles are unknown. Answering it approves nothing: the confirm prompt follows
 it for a key that needs one (§ 6.7). `password_prompt` runs exactly as configured; kpa
 sets `KPA_PROMPT_MESSAGE` in its environment instead, so a prompt program that
@@ -515,10 +515,10 @@ password, and a requester that could take the prompt away would choose where
 the rest of the typing goes, which is the window behind it, a terminal of the
 requester's `ssh -A` session perhaps. A requester that left before the prompt
 was raised raises none, and one that left while it is up has no say: the
-password typed then unlocks the database, no approval prompt follows it and
+password typed then unlocks the database, no confirm prompt follows it and
 nothing is signed. Dismissing or leaving unanswered such a prompt is a cancel
 like any other. On top of
-that, cancelling or timing out an unlock or confirm prompt raised by a
+that, cancelling or timing out a password or confirm prompt raised by a
 signature puts that database in backoff for `ssh_agent.backoff` (default
 2 minutes). A deny, a prompt that fails to run and a lock that ends the
 prompt don't. Backoff only suppresses prompts: during it, a signature that
@@ -543,13 +543,13 @@ Two per-key settings decide when a signature needs approval:
   - `true` (default): the first signature per (key, forwarding session,
     forwarding host, destination) asks. The approval holds until the
     database locks; a later `ssh -A` session never reuses it. At most 64
-    forwarded approvals are kept per database unlock, and past that the
+    forwarded grants are kept per database unlock, and past that the
     oldest is dropped. Forwarded use always needs an approval: `confirm =
     "never"` doesn't exempt it.
   - `false`: the key is neither listed nor used over a forwarded
     connection.
 
-An unlock prompt raised by a signature is not an approval: when the key
+A password prompt raised by a signature is not an approval: when the key
 needs one, the confirm prompt follows the unlock (§ 6.6).
 
 **The confirm prompt.** `ssh_agent.confirm_prompt` is an argv with the same
@@ -571,7 +571,7 @@ contract as `password_prompt`, in dmenu style:
   `kpa serve` refuses to start. On a Mac with `device_check = true` it is
   optional, since Touch ID answers (below).
 
-**On a Mac with `device_check = true` the approval is a fingerprint** where
+**On a Mac with `device_check = true` the approval is Touch ID** where
 the Mac can make one: the system's Touch ID sheet, drawn by macOS, which names
 the program and goes on with the reason, `"kpa" wants to use key "github" to log in to git@github.com`
 (the message above, as a verb phrase). A fingerprint is `Allow`, and no
@@ -602,7 +602,7 @@ the pieces it is made of in `KPA_PROMPT_DATA`, see
 The destination is the connection's last binding's host, named as § 6.2
 ("Naming a host") names it, else by its fingerprint. On a forwarded
 connection the forwarding host, the first binding's host key, is named the
-same way after the key, and the unlock prompt (§ 6.6) says the same: `Unlock
+same way after the key, and the password prompt (§ 6.6) says the same: `Unlock
 database personal to use key "github" on build-box to log in to
 git@github.com?`. Every piece that comes from outside kpa's own text (the key
 name, the database name, the remote user, the namespace, the host name)
@@ -650,7 +650,7 @@ signature, but the forwarding host decides what it relays, so the chain is
 what that host says about the rest of the path (T-25). The approval, the log
 line and the tables know the forwarding host only.
 
-Approvals live in memory only and are dropped on lock. A forwarded
+Grants live in memory only and are dropped on lock. A forwarded
 approval is remembered under (key, forwarding session identifier,
 forwarding host key, destination host key). The forwarding session is
 bound by the local `ssh` before the remote side can send anything, so a
@@ -661,14 +661,14 @@ kpa numbers the forwarding sessions it sees after an unlock, 1, 2, … in the
 order a grant or a pending request first refers to them, per database
 (`kpa ssh pending` and `kpa ssh grants` show the number as SESSION). The
 number is made up by kpa and never derived from the session identifier, which
-is never shown, and it is no part of what an approval covers. kpa forgets a
+is never shown, and it is no part of what a grant covers. kpa forgets a
 session's number once no grant and no pending request refers to it, which
 bounds the numbering by what they hold; a session that comes back after that
 gets a new number, and a number is never used twice in an unlock. Nothing
 tells kpa a session has ended, so an approval stays until the database locks
 (§ 6.8, "Listing what is approved", shows when it last covered a signature).
 
-Only one prompt is on screen at a time: unlock and confirm prompts share a
+Only one prompt is on screen at a time: password and confirm prompts share a
 queue.
 
 **What notifies.** A signature that was made notifies the user
@@ -682,7 +682,7 @@ prompt's own words about what was done, with the same escaping and budgets
 (`Signed with key "github" on build-box to log in to git@github.com`), then
 `, asked by "ssh"`, the requester's command name, quoted. The notification
 is posted after the signature is made and the database is let go, and it
-never delays one. A refused request notifies nothing. The unlock prompt
+never delays one. A refused request notifies nothing. The password prompt
 that a signature may raise first isn't an approval of it, and doesn't count
 as asking: only the confirm prompt does.
 
@@ -694,7 +694,7 @@ Two points are specific to the agent:
 
 - **For a forwarded request the peer is the local `ssh`**, so the check is
   about where that `ssh` runs. `ssh -A` typed in a desktop terminal prompts
-  here. The same command typed in an SSH login or a terminal-server shell
+  here. The same command typed in an SSH session or a terminal-server shell
   does not.
 - **User services such as timers and Syncthing count as desktop.** That is
   S6.
@@ -809,7 +809,7 @@ can't hide it or drive the terminal.
 
 kpa also logs each refusal.
 
-**Listing what is approved.** `kpa ssh grants` lists the approvals now in
+**Listing what is approved.** `kpa ssh grants` lists the grants now in
 force, without changing any: `ssh_grants` reads them, is never logged, and
 needs no terminal. Like every request on the JSON socket it is for the same
 uid (NG-1). Each grant, oldest first within its database, is:
@@ -856,7 +856,7 @@ uid (NG-1). Each grant, oldest first within its database, is:
 SESSION, AGE, GRANTED BY (`screen` or `cli`), LAST USED (an age, `-` if
 never) and IDLE LOCK, between them in that order. The JSON always has
 everything. A locked database lists nothing, since a lock drops its
-approvals. There is no way to revoke one: `kpa lock <database>` drops a
+grants. There is no way to revoke one: `kpa lock <database>` drops a
 database's.
 
 **Host names in the tables.** `kpa ssh grants` and `kpa ssh pending` show a
@@ -878,7 +878,7 @@ names.
 - **Local signatures are activity; forwarded ones never are.** A
   successful local signature resets its database's idle timer, like a
   `list` or `copy`. A forwarded signature doesn't, so a remote host's root
-  cannot keep the vault unlocked by signing. Refused signatures never
+  cannot keep the database unlocked by signing. Refused signatures never
   count.
 - **The cost of counting local signatures.** Local automation (an IDE's
   auto-fetch, a timer pulling over SSH) keeps an approved database
@@ -892,7 +892,7 @@ S4 unlocks with `kpa unlock` on the terminal, as
 [`headless.md`](./headless.md) § 4 describes: `kpa unlock` passes its
 terminal along with the request, and the daemon asks for the password on it,
 so the password never crosses the socket or passes through the CLI. The
-usual case is an SSH login or a terminal-server shell into the machine that
+usual case is an SSH session or a terminal-server shell into the machine that
 runs kpa, with no agent forwarded, used to pull a git repository over SSH.
 
 The agent socket takes no terminal. A signature's unlock on demand (§ 6.6)
@@ -910,7 +910,7 @@ failed to recognize would make it a remote password-guessing oracle.
 | --- | --- | --- | --- |
 | `serve_ssh_keys` | `[[database]]` | `false` | Serve this database's SSH keys (§ 6.4) |
 | `socket` | `[ssh_agent]` | `$XDG_RUNTIME_DIR/kpa/ssh-agent`; on a Mac `~/Library/Application Support/kpa/ssh-agent` | The agent socket |
-| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in, except on a Mac with `device_check = true` | The approval program, dmenu style (§ 6.7) |
+| `confirm_prompt` | `[ssh_agent]` | none; required once a database opts in, except on a Mac with `device_check = true` | The prompt program, dmenu style (§ 6.7) |
 | `confirm_prompt_timeout` | `[ssh_agent]` | `password_prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the signature refused |
 | `backoff` | `[ssh_agent]` | `"2m"` | How long a cancelled prompt holds back prompts for its database (§ 6.6) |
 | `retry_window` | `[ssh_agent]` | `"1m"` | How long an approval of a `confirm = "always"` key from `ssh_approve` stays usable for the retry (§ 6.8) |
@@ -946,7 +946,7 @@ confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAG
 
 [[database]]
 name = "personal"
-path = "~/vaults/personal.kdbx"
+path = "~/databases/personal.kdbx"
 serve_ssh_keys = true
 
   # A key that signs into production: ask on every use, and never forward it.
@@ -956,14 +956,14 @@ serve_ssh_keys = true
   confirm = "always"
   forwarded = false
 
-  # An old key that is kept in the vault but no longer used.
+  # An old key that is kept in the database but no longer used.
   [[database.ssh_key]]
   fingerprint = "SHA256:9aQwLm…"
   serve = false
 
 [[database]]
 name = "work"
-path = "~/vaults/work.kdbx"
+path = "~/databases/work.kdbx"
 # No `serve_ssh_keys`: this database's keys are never served.
 ```
 
@@ -992,14 +992,14 @@ services.kpa = {
     database = [
       {
         name = "personal";
-        path = "/home/you/vaults/personal.kdbx";
+        path = "/home/you/databases/personal.kdbx";
         serve_ssh_keys = true;
         ssh_key = [
           { fingerprint = "SHA256:Jk2rVx…"; name = "prod-root"; confirm = "always"; forwarded = false; }
           { fingerprint = "SHA256:9aQwLm…"; serve = false; }
         ];
       }
-      { name = "work"; path = "/home/you/vaults/work.kdbx"; }
+      { name = "work"; path = "/home/you/databases/work.kdbx"; }
     ];
   };
 };
@@ -1024,7 +1024,7 @@ The setup kpa replaces, on a typical NixOS desktop with a KeePass client:
   client adds its keys to whatever `SSH_AUTH_SOCK` points at when a
   database unlocks, and removes them on lock. It is a client of the agent,
   not the agent.
-- **Sessions outside the desktop get nothing.** An SSH login or a
+- **Sessions outside the desktop get nothing.** An SSH session or a
   terminal-server shell doesn't read the user manager's environment, so
   `SSH_AUTH_SOCK` is unset there. Even with it set, the agent is empty
   whenever the client is locked, and the client can't be unlocked without
@@ -1094,12 +1094,12 @@ programs' settings.
 
 | Action                                                     | What happens                                                                                                                                         |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git push` at the desk, vault locked                       | The unlock prompt asks "Unlock database personal to use key "github" to log in to git@github.com?", then a confirm prompt asks for the key. Once approved, the destination doesn't ask until lock    |
-| `git push` at the desk, vault unlocked, key not yet used   | A confirm prompt names the key and destination. Later uses of that destination don't ask until lock                                                |
-| `ssh -A` to a headless host, then `git pull` there         | The login is local use. The pull is forwarded, and the desktop asks once, naming the host, the destination, the key and the remote user. The approval covers the rest of that SSH session |
+| `git push` at the desk, database locked                       | The password prompt asks "Unlock database personal to use key "github" to log in to git@github.com?", then a confirm prompt asks for the key. Once approved, the destination doesn't ask until lock    |
+| `git push` at the desk, database unlocked, key not yet used   | A confirm prompt names the key and destination. Later uses of that destination don't ask until lock                                                |
+| `ssh -A` to a headless host, then `git pull` there         | The login is local use. The pull is forwarded, and the desktop asks once, naming the host, the destination, the key and the remote user. The grant covers the rest of that SSH session |
 | IDE remote session to a headless host, then a fetch        | The same: one approval per destination per connection                                                                                                |
 | From a laptop: `ssh -A` into the desktop, then `git pull`  | The laptop's forwarded agent answers. kpa on the desktop is not involved                                                                             |
-| From elsewhere, a terminal-server shell on the desktop: `git pull` | No agent is forwarded, so kpa answers. If the vault is locked, the request is refused and `ssh`'s error names `kpa unlock personal`. If the key isn't approved yet, the error names `kpa ssh pending`; run it, approve the request it lists with `kpa ssh approve <id>`, then retry |
+| From elsewhere, a terminal-server shell on the desktop: `git pull` | No agent is forwarded, so kpa answers. If the database is locked, the request is refused and `ssh`'s error names `kpa unlock personal`. If the key isn't approved yet, the error names `kpa ssh pending`; run it, approve the request it lists with `kpa ssh approve <id>`, then retry |
 | Screen locks                                               | kpa has locked everything. Nothing signs until the next unlock                                                                                       |
 
 **Notes**
@@ -1108,7 +1108,7 @@ programs' settings.
   `loginctl lock-session`. Some lockers don't set `LockedHint`. With one of
   those, a prompt raised while the screen is locked waits out its timeout
   ([`headless.md`](./headless.md) § 6). On a Mac kpa reads the screen's state
-  as well as hearing the lock notification, so every screen lock is seen.
-- **The approval program has to return a choice.** Tray menus and
+  as well as hearing the lock event, so every screen lock is seen.
+- **The prompt program has to return a choice.** Tray menus and
   notification actions only work where the desktop renders them, so a
   dmenu-style program is the portable choice.

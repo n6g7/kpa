@@ -1,4 +1,4 @@
-//! Answering an approval with the device check where one can be made, and
+//! Answering a confirmation with the device check where one can be made, and
 //! with the prompt program otherwise.
 
 use std::io;
@@ -7,22 +7,22 @@ use std::time::Instant;
 use super::route::{Route, route};
 use super::{Checker, Verdict};
 use crate::cancel::CancelToken;
-use crate::prompt::{Approval, Decision, Program, PromptOutcome};
+use crate::prompt::{Confirmation, Decision, Program, PromptOutcome};
 
-/// Answers `approval`: the device check where `checker` is there and can make
+/// Answers `confirmation`: the device check where `checker` is there and can make
 /// one, else `program`, if there is one; with neither there is no way to ask
 /// ([`PromptOutcome::Unavailable`]). A check that turns out unavailable once
 /// started is left to the program as well, and a lock that comes in as the
 /// user passes the check wins.
 pub(in crate::prompt) fn approve(
     checker: Option<&dyn Checker>,
-    program: Option<&dyn Program<Approval>>,
-    approval: &Approval,
+    program: Option<&dyn Program<Confirmation>>,
+    confirmation: &Confirmation,
     until: Option<Instant>,
     cancel: &CancelToken,
 ) -> io::Result<PromptOutcome<Decision>> {
     let by_program = || match program {
-        Some(program) => program.ask(approval, until, cancel),
+        Some(program) => program.ask(confirmation, until, cancel),
         None => Ok(PromptOutcome::Unavailable),
     };
     let can_check = checker.is_some_and(|checker| checker.can_check());
@@ -30,7 +30,7 @@ pub(in crate::prompt) fn approve(
         // The program, or no way to ask where there is none.
         return by_program();
     };
-    let verdict = checker.check(approval, until, cancel)?;
+    let verdict = checker.check(confirmation, until, cancel)?;
     if cancel.is_cancelled() {
         return Ok(PromptOutcome::Interrupted);
     }
@@ -85,7 +85,7 @@ mod tests {
 
         fn check(
             &self,
-            approval: &Approval,
+            confirmation: &Confirmation,
             _until: Option<Instant>,
             _cancel: &CancelToken,
         ) -> io::Result<Verdict> {
@@ -93,21 +93,21 @@ mod tests {
             self.asked
                 .lock()
                 .expect("asked")
-                .push((approval.reason.clone(), approval.another.clone()));
+                .push((confirmation.reason.clone(), confirmation.another.clone()));
             self.lock.lock().expect("lock").take();
             Ok(self.verdict)
         }
     }
 
-    fn ssh() -> Approval {
-        Approval::new(
+    fn ssh() -> Confirmation {
+        Confirmation::new(
             Question::new("Approve use of key \"github\"?"),
             "use key \"github\"",
         )
     }
 
-    fn passkey() -> Approval {
-        Approval::new(
+    fn passkey() -> Confirmation {
+        Confirmation::new(
             Question::new("Approve sign-in?"),
             "sign in to github.com as \"alice\"",
         )
@@ -117,19 +117,19 @@ mod tests {
     fn ask(
         fake: &Fake,
         program: Option<&Scripted<Decision>>,
-        approval: &Approval,
+        confirmation: &Confirmation,
     ) -> io::Result<PromptOutcome<Decision>> {
         approve(
             Some(fake),
-            program.map(|program| program as &dyn Program<Approval>),
-            approval,
+            program.map(|program| program as &dyn Program<Confirmation>),
+            confirmation,
             None,
             &CancelSource::new().token(),
         )
     }
 
     /// Each verdict is a decision, with no program run, and the sheet is asked
-    /// the approval's reason and its second way out.
+    /// the confirmation's reason and its second way out.
     #[test]
     fn each_verdict_of_the_check_is_a_decision() {
         let program = Scripted::<Decision>::new();
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(fake.checks.load(Ordering::SeqCst), 0);
     }
 
-    /// A reader that goes away after `can_check` leaves the approval to the
+    /// A reader that goes away after `can_check` leaves the confirmation to the
     /// program as well.
     #[test]
     fn a_check_that_turns_out_unavailable_goes_to_the_program() {
@@ -229,7 +229,7 @@ mod tests {
     }
 
     /// With no device check, as on Linux or with `device_check` unset or
-    /// `false`, the program answers everything, an approval too.
+    /// `false`, the program answers everything, a confirmation too.
     #[test]
     fn with_no_check_the_program_answers_everything() {
         let program = Arc::new(Scripted::<Decision>::new());
@@ -237,7 +237,7 @@ mod tests {
 
         let outcome = approve(
             None,
-            Some(program.as_ref() as &dyn Program<Approval>),
+            Some(program.as_ref() as &dyn Program<Confirmation>),
             &ssh(),
             None,
             &CancelSource::new().token(),

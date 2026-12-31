@@ -76,7 +76,7 @@ impl<'a> Hold<'a> {
         self.wall
     }
 
-    /// The core's guard, for the approvals' calls: `None` where the
+    /// The core's guard, for the grants' calls: `None` where the
     /// database is locked, or unlocked and not yet scanned.
     pub(super) fn open(&self) -> Option<&Open<'a>> {
         self.open.as_ref()

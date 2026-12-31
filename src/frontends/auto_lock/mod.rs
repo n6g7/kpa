@@ -110,7 +110,7 @@ pub struct AutoLock {
     hold: Option<Box<dyn Fn(AfterEvent) + Send>>,
     sleep: SleepState,
     /// Told that the user may be away wherever the loop locks every database,
-    /// and that they are back when a locked screen unlocks.
+    /// and that they are back when a screen lock ends.
     notifier: Arc<Notifier>,
 }
 
@@ -212,7 +212,7 @@ fn lock_cause(event: &Event) -> Option<LockCause> {
 }
 
 /// Whether the display session going from `before` to `after` shows the user
-/// back at the screen: a locked screen that is now unlocked and in front. A
+/// back at the screen: a screen lock that has ended with the user in front. A
 /// session that is unlocked when the watch (re)starts, or that comes back
 /// from a lost watch, shows nothing: the user may be away, and a locker that
 /// never marks the session would look the same. Pure.
@@ -337,7 +337,7 @@ mod tests {
     /// with it, and a screen that unlocks leaves it alone.
     #[test]
     fn every_lock_of_everything_takes_down_what_was_notified() {
-        use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+        use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
         for (event, withdrawn) in [
             (Event::LockRequested, true),
             (Event::DisplayChanged(session(true)), true),
@@ -354,7 +354,7 @@ mod tests {
                 kind: Kind::Copy,
                 headline: "Secret copied".to_string(),
                 detail: String::new(),
-                approval: Approval::NotAsked,
+                asking: Asking::NotAsked,
             });
             notifier.settle();
 
@@ -387,12 +387,12 @@ mod tests {
     }
 
     fn secret_copied() -> crate::notify::Notice {
-        use crate::notify::{Approval, Kind, Notice};
+        use crate::notify::{Asking, Kind, Notice};
         Notice {
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         }
     }
 
@@ -431,10 +431,10 @@ mod tests {
 
     /// What is used behind a lock that logind was only asked for, or a
     /// suspend, shows no detail, though the display session says unlocked;
-    /// and what brings the details back is a locked screen that unlocks, and
+    /// and what brings the details back is a screen lock that ends, and
     /// nothing else of what `auto_lock` hears.
     #[test]
-    fn details_return_when_a_locked_screen_unlocks_and_not_for_the_other_events() {
+    fn details_return_when_a_screen_lock_ends_and_not_for_the_other_events() {
         for away in [Event::LockRequested, Event::Sleeping, Event::WatchLost] {
             let databases = databases(HOUR);
             let (notifier, shown, latch, writer) = held_notifier();
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(seen, ["", "", ""]);
     }
 
-    /// Sleep, then the lock notification, then the unlock: back.
+    /// Sleep, then the lock event, then the unlock: back.
     #[test]
     fn a_sleep_then_a_lock_then_an_unlock_brings_the_details_back() {
         let seen = details_after(&[
@@ -516,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_locked_screen_that_unlocks_in_front_shows_the_user_back() {
+    fn only_a_screen_lock_that_ends_in_front_shows_the_user_back() {
         let inactive = DisplaySession::new("31", false, false);
         for (before, after, back) in [
             (session(true), session(false), true),
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_request_a_locked_screen_a_suspend_and_a_lost_watch_each_lock_everything() {
+    fn a_lock_request_a_screen_lock_a_suspend_and_a_lost_watch_each_lock_everything() {
         for event in [
             Event::LockRequested,
             Event::DisplayChanged(session(true)),

@@ -1,10 +1,10 @@
 //! macOS: what the daemon wires in that only macOS has, and what the main
 //! thread does.
 //!
-//! The tray is a status item in the menu bar: [`observe`] registers the
+//! The tray sits in the menu bar: [`observe`] registers the
 //! observer that tells it of every lock and unlock, [`wire`] builds it, and
 //! [`Wiring::start`] runs it on a thread of its own, which has the main thread
-//! draw it. The lock triggers are the display session's (`auto_lock`). The
+//! draw it. Auto-lock is the display session's (`auto_lock`). The
 //! main thread is AppKit's: it runs the event loop that delivers the lock
 //! notifications, the power messages, the main thread's queue and the menu
 //! bar's events, as an accessory (no Dock icon, no menu), for the daemon's
@@ -27,7 +27,7 @@ use crate::frontends::auto_lock::{self, AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
 use crate::log;
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -51,12 +51,12 @@ pub(super) struct Wiring {
 }
 
 /// Builds the tray, which asks for an unlock on screen through `unlock`, after
-/// `password_cache` has offered a fingerprint.
+/// `password_cache` has offered Touch ID.
 pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
-    unlock: &Arc<SecretAsker>,
+    unlock: &Arc<PasswordAsker>,
     password_cache: &Arc<PasswordCache>,
 ) -> Wiring {
     let tray = Tray::new(

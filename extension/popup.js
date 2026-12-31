@@ -279,9 +279,9 @@ function failureText(answer, db) {
     case 'version_mismatch':
       return versionMismatch(answer);
     case 'unlock_in_progress':
-      return `The unlock prompt for ${db} is already open.`;
+      return `The password prompt for ${db} is already open.`;
     case 'prompt_cancelled':
-      return `The unlock prompt for ${db} was dismissed.`;
+      return `The password prompt for ${db} was dismissed.`;
     case 'wrong_credentials':
       return `${db} did not open with what was entered.`;
     case 'unlock_failed':
@@ -466,7 +466,7 @@ function refresh() {
 // be gone by then: the background keeps the request open either way. A popup
 // still there lists the database's logins.
 async function unlock(db) {
-  setStatus(`Waiting for the unlock prompt for ${db}.`, 'busy');
+  setStatus(`Waiting for the password prompt for ${db}.`, 'busy');
   const answer = await chrome.runtime.sendMessage({ type: 'unlock', tabId, db });
   if (answer.ok) {
     await listLogins();

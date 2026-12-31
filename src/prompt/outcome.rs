@@ -1,6 +1,6 @@
 //! What a prompt comes back with: [`PromptOutcome`], generic over the
-//! answer; [`Decision`], the answer an approval gives; and [`Declined`], how an
-//! approval ended when it didn't allow.
+//! answer; [`Decision`], the answer a confirmation gives; and [`Declined`], how an
+//! confirmation ended when it didn't allow.
 
 use std::io;
 
@@ -96,11 +96,11 @@ impl<T> std::fmt::Debug for PromptOutcome<T> {
     }
 }
 
-/// The answer to an approval.
+/// The answer to a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
-    /// The second way out an [`Approval`](super::Approval) offered, if it did.
+    /// The second way out a [`Confirmation`](super::Confirmation) offered, if it did.
     Another,
     Deny,
 }
@@ -121,7 +121,7 @@ pub enum Declined {
 }
 
 impl PromptOutcome<Decision> {
-    /// `Ok` for an `Allow`, and how the prompt declined otherwise. An approval
+    /// `Ok` for an `Allow`, and how the prompt declined otherwise. A confirmation
     /// that offers a second way out is read by its caller, so here that way
     /// is a deny.
     pub fn allowed(self) -> Result<(), Declined> {

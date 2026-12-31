@@ -1,5 +1,5 @@
 //! What a prompt asks: [`Question`], its one-line message and the data behind
-//! it, and the two kinds of question that add to it: an [`Approval`], which
+//! it, and the two kinds of question that add to it: a [`Confirmation`], which
 //! the user allows or denies, and a [`Choice`], which picks one of several
 //! lines. A prompt program gets the message in `KPA_PROMPT_MESSAGE` and the
 //! data as JSON in `KPA_PROMPT_DATA` (`docs/design.md`, "Configuration and
@@ -18,9 +18,9 @@ use super::Decision;
 use super::message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 use crate::output::escape_one_line;
 
-/// The first line of an approval, as a prompt program is offered it.
+/// The first line of a confirmation, as a prompt program is offered it.
 pub(super) const ALLOW: &str = "Allow";
-/// The last line of an approval.
+/// The last line of a confirmation.
 pub(super) const DENY: &str = "Deny";
 
 /// A prompt's message, shown to the user in one line, and the data behind
@@ -67,7 +67,7 @@ impl Question {
 /// A question the user allows or denies: an SSH signature, a passkey sign-in
 /// with one account.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Approval {
+pub struct Confirmation {
     pub question: Question,
     /// What the user is asked to allow, as the words a system dialog puts after
     /// the program's name: `use key "github" to log in to git@github.com`.
@@ -83,18 +83,18 @@ pub struct Approval {
     pub another: Option<String>,
 }
 
-impl Approval {
-    /// An approval of `reason`, asked as `question`, with no second way out.
-    pub fn new(question: Question, reason: impl Into<String>) -> Approval {
-        Approval {
+impl Confirmation {
+    /// A confirmation of `reason`, asked as `question`, with no second way out.
+    pub fn new(question: Question, reason: impl Into<String>) -> Confirmation {
+        Confirmation {
             question,
             reason: reason.into(),
             another: None,
         }
     }
 
-    /// This approval offering `title` as a second way out.
-    pub fn with_another(mut self, title: impl Into<String>) -> Approval {
+    /// This confirmation offering `title` as a second way out.
+    pub fn with_another(mut self, title: impl Into<String>) -> Confirmation {
         self.another = Some(title.into());
         self
     }
@@ -129,9 +129,9 @@ impl Approval {
             .position(|(_, meant)| *meant == decision)
     }
 
-    /// This approval, made safe to display.
-    pub(super) fn sanitized(&self) -> Approval {
-        Approval {
+    /// This confirmation, made safe to display.
+    pub(super) fn sanitized(&self) -> Confirmation {
+        Confirmation {
             question: self.question.sanitized(),
             reason: sanitize_message(&self.reason),
             another: self.another.as_deref().map(sanitize_message),
@@ -234,33 +234,37 @@ mod tests {
 
     /// The reason and the second way out are sanitized as the message is.
     #[test]
-    fn an_approval_is_sanitized_like_the_message() {
-        let approval = Approval::new(Question::new("Allow?"), "use key \u{202e}evil\nnow")
+    fn a_confirmation_is_sanitized_like_the_message() {
+        let confirmation = Confirmation::new(Question::new("Allow?"), "use key \u{202e}evil\nnow")
             .with_another("Use\u{202e} another");
 
-        let safe = approval.sanitized();
+        let safe = confirmation.sanitized();
 
         assert_eq!(safe.reason, "use key \\u202eevil\\u000anow");
         assert_eq!(safe.another.as_deref(), Some("Use\\u202e another"));
         assert_eq!(
-            Approval::new(Question::new("x"), "y").sanitized().another,
+            Confirmation::new(Question::new("x"), "y")
+                .sanitized()
+                .another,
             None
         );
     }
 
-    /// An approval's lines are `Allow`, its second way out if it has one, and
+    /// A confirmation's lines are `Allow`, its second way out if it has one, and
     /// `Deny`.
     #[test]
-    fn an_approvals_lines_are_allow_the_second_way_out_and_deny() {
-        let approval = Approval::new(Question::new("Allow?"), "do it");
+    fn a_confirmation_lines_are_allow_the_second_way_out_and_deny() {
+        let confirmation = Confirmation::new(Question::new("Allow?"), "do it");
 
-        assert_eq!(approval.lines(), ["Allow", "Deny"]);
-        assert_eq!(approval.decision_of(0), Some(Decision::Allow));
-        assert_eq!(approval.decision_of(1), Some(Decision::Deny));
-        assert_eq!(approval.decision_of(2), None);
-        assert_eq!(approval.line_of(Decision::Another), None);
+        assert_eq!(confirmation.lines(), ["Allow", "Deny"]);
+        assert_eq!(confirmation.decision_of(0), Some(Decision::Allow));
+        assert_eq!(confirmation.decision_of(1), Some(Decision::Deny));
+        assert_eq!(confirmation.decision_of(2), None);
+        assert_eq!(confirmation.line_of(Decision::Another), None);
         assert_eq!(
-            approval.with_another("Use another authenticator").lines(),
+            confirmation
+                .with_another("Use another authenticator")
+                .lines(),
             ["Allow", "Use another authenticator", "Deny"]
         );
     }

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{Approval, Choice, Decision, PromptOutcome, Question};
+use super::{Choice, Confirmation, Decision, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 /// A kind of question and what answers it.
@@ -13,13 +13,13 @@ pub trait Request {
     type Answer;
 }
 
-/// A secret, such as a master password: what the user typed.
+/// A master password: what the user typed.
 impl Request for Question {
     type Answer = Zeroizing<String>;
 }
 
-/// An approval: allowed, denied, or taken the other way it offers.
-impl Request for Approval {
+/// A confirmation: allowed, denied, or taken the other way it offers.
+impl Request for Confirmation {
     type Answer = Decision;
 }
 

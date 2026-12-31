@@ -44,12 +44,12 @@ fn config_of(dir: &Path, names: &[&str]) -> Config {
     Config::parse(&databases).expect("valid config")
 }
 
-fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandles) {
+fn backends(password_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandles) {
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
         clipboard: Some(Box::new(backend)),
         notifier: Arc::new(Notifier::off()),
-        unlock: Arc::new(unlock_prompt),
+        unlock: Arc::new(password_prompt),
     };
     (backends, offers)
 }
@@ -154,7 +154,7 @@ mod tray {
     impl Observer for NoSleepHold {}
 
     /// The tray and kpa's own socket ask through one prompt queue: while the
-    /// tray's unlock prompt is on screen, an unlock over the socket waits
+    /// tray's password prompt is on screen, an unlock over the socket waits
     /// for its turn.
     #[test]
     fn an_unlock_from_the_tray_and_one_from_control_take_turns_on_screen() {
@@ -211,12 +211,12 @@ struct NoHold;
 
 impl Observer for NoHold {}
 
-/// A fingerprint that opens the quick unlock's sheet shows the user back, as
+/// Touch ID that opens the quick unlock's sheet shows the user back, as
 /// a password typed on screen does; a sheet that fails doesn't.
 #[test]
-fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again() {
+fn a_touch_id_that_opens_the_sheet_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
-    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
     use crate::password_cache::testing::Touch;
     use crate::prompt::{PromptOutcome, Step};
     let dir = tempfile::tempdir().expect("temp dir");
@@ -261,7 +261,7 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         });
         notifier.settle();
     };
@@ -283,12 +283,12 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
     assert_eq!(details, ["", "", "password of \"Bank\""]);
 }
 
-/// A password typed into the unlock prompt on screen shows the user back at
+/// A password typed into the password prompt on screen shows the user back at
 /// it, for the notifier; a prompt that is cancelled does not.
 #[test]
-fn an_unlock_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
+fn a_password_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
-    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
     use crate::prompt::{PromptOutcome, Step};
     let dir = tempfile::tempdir().expect("temp dir");
     let config = config_of(dir.path(), &["personal"]);
@@ -323,7 +323,7 @@ fn an_unlock_prompt_answered_on_screen_has_notifications_show_their_detail_again
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         });
         notifier.settle();
     };
@@ -464,7 +464,7 @@ fn a_changed_file_keeps_the_sealed_password() {
     assert!(sealed(&cache, "personal"));
 }
 
-/// An explicit lock that comes while the fingerprint sheet is up leaves
+/// An explicit lock that comes while the Touch ID sheet is up leaves
 /// nothing sealed: the recall that is out puts nothing back, and the next
 /// unlock asks for the password.
 #[test]

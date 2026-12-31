@@ -1,5 +1,5 @@
 //! Asking on a terminal a requester passed with its request: [`Terminal`] is
-//! that terminal, and [`SecretTerminal`] asks for a secret on it, with echo
+//! that terminal, and [`PasswordTerminal`] asks for a password on it, with echo
 //! off, as `ssh` and `sudo` do on their own (`docs/headless.md` § 4).
 //!
 //! The daemon is not the terminal's owner and the requester may be
@@ -73,21 +73,21 @@ impl PartialEq for Terminal {
 
 impl Eq for Terminal {}
 
-/// Asks for a secret on a terminal a requester passed
+/// Asks for a password on a terminal a requester passed
 /// ([`Requester::terminal`](crate::authn::Requester::terminal)). It shows the
 /// message, reads one line and returns it. It doesn't take the screen, so it
 /// doesn't wait for its turn in the queue.
-pub struct SecretTerminal {
+pub struct PasswordTerminal {
     terminal: Terminal,
 }
 
-impl SecretTerminal {
-    pub fn new(terminal: Terminal) -> SecretTerminal {
-        SecretTerminal { terminal }
+impl PasswordTerminal {
+    pub fn new(terminal: Terminal) -> PasswordTerminal {
+        PasswordTerminal { terminal }
     }
 }
 
-impl Program<Question> for SecretTerminal {
+impl Program<Question> for PasswordTerminal {
     fn ask(
         &self,
         question: &Question,
@@ -480,7 +480,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::{PromptQueue, Scripted, SecretAsker, Surfaces};
+    use super::super::{PasswordAsker, PromptQueue, Scripted, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::{ClientTty, echoing, pty, question, read_until};
@@ -495,7 +495,7 @@ mod tests {
     struct Rig {
         master: File,
         client: UnixStream,
-        backend: SecretTerminal,
+        backend: PasswordTerminal,
     }
 
     fn rig() -> Rig {
@@ -505,14 +505,14 @@ mod tests {
         Rig {
             master,
             client,
-            backend: SecretTerminal::new(terminal),
+            backend: PasswordTerminal::new(terminal),
         }
     }
 
     /// An asker whose screen program is never reached: these tests ask on the
     /// terminal.
-    fn screen_asker(queue: Arc<PromptQueue>) -> SecretAsker {
-        SecretAsker::new(
+    fn screen_asker(queue: Arc<PromptQueue>) -> PasswordAsker {
+        PasswordAsker::new(
             queue,
             Arc::new(Scripted::<Zeroizing<String>>::new()),
             Duration::from_secs(60),
@@ -563,11 +563,11 @@ mod tests {
         let (mut master, slave) = pty();
         let (first_client, first_connection) = UnixStream::pair().expect("connection");
         let (_second_client, second_connection) = UnixStream::pair().expect("connection");
-        let first = SecretTerminal::new(
+        let first = PasswordTerminal::new(
             Terminal::new(slave.try_clone().expect("dup"), &first_connection).expect("a terminal"),
         );
         let second =
-            SecretTerminal::new(Terminal::new(slave, &second_connection).expect("a terminal"));
+            PasswordTerminal::new(Terminal::new(slave, &second_connection).expect("a terminal"));
         let source = CancelSource::new();
         let token = source.token();
         // So that a failed assertion ends the prompts instead of hanging.
@@ -625,10 +625,10 @@ mod tests {
         );
         let (leaves_1, connection_1) = UnixStream::pair().expect("connection");
         let (leaves_2, connection_2) = UnixStream::pair().expect("connection");
-        let prompt_1 = SecretTerminal::new(
+        let prompt_1 = PasswordTerminal::new(
             Terminal::new(client_1.fd.try_clone().expect("dup"), &connection_1).expect("terminal"),
         );
-        let prompt_2 = SecretTerminal::new(
+        let prompt_2 = PasswordTerminal::new(
             Terminal::new(client_2.fd.try_clone().expect("dup"), &connection_2).expect("terminal"),
         );
         let source = CancelSource::new();
@@ -1322,11 +1322,11 @@ mod tests {
         fill_output(slave.as_fd());
         let (_first_client, first_connection) = UnixStream::pair().expect("connection");
         let (_second_client, second_connection) = UnixStream::pair().expect("connection");
-        let first = SecretTerminal::new(
+        let first = PasswordTerminal::new(
             Terminal::new(slave.try_clone().expect("dup"), &first_connection).expect("terminal"),
         );
         let second =
-            SecretTerminal::new(Terminal::new(slave, &second_connection).expect("terminal"));
+            PasswordTerminal::new(Terminal::new(slave, &second_connection).expect("terminal"));
         let source = CancelSource::new();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         for (name, backend, millis) in [("first", first, 300), ("second", second, 600)] {
@@ -1362,7 +1362,7 @@ mod tests {
         fill_output(slave.as_fd());
         let peers = slave.try_clone().expect("dup");
         let (_client, connection) = UnixStream::pair().expect("connection");
-        let backend = SecretTerminal::new(Terminal::new(slave, &connection).expect("terminal"));
+        let backend = PasswordTerminal::new(Terminal::new(slave, &connection).expect("terminal"));
         let source = CancelSource::new();
         let token = source.token();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -1398,11 +1398,11 @@ mod tests {
         fill_output(slave.as_fd());
         let (_first_client, first_connection) = UnixStream::pair().expect("connection");
         let (_second_client, second_connection) = UnixStream::pair().expect("connection");
-        let first = SecretTerminal::new(
+        let first = PasswordTerminal::new(
             Terminal::new(slave.try_clone().expect("dup"), &first_connection).expect("terminal"),
         );
         let second =
-            SecretTerminal::new(Terminal::new(slave, &second_connection).expect("terminal"));
+            PasswordTerminal::new(Terminal::new(slave, &second_connection).expect("terminal"));
         let source = CancelSource::new();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         for (name, backend) in [("first", first), ("second", second)] {
@@ -1557,7 +1557,7 @@ mod tests {
         };
 
         let outcome = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| prompt.secret(&question(MESSAGE), on, &token));
+            let asking = scope.spawn(|| prompt.password(&question(MESSAGE), on, &token));
             read_until(&mut master, "Unlock personal: ");
             type_line(&mut master, "hunter2\n");
             asking.join().expect("prompt thread")
@@ -1585,7 +1585,7 @@ mod tests {
 
         std::thread::scope(|scope| {
             let asking =
-                scope.spawn(|| prompt.secret(&question("Unlock\u{1b}[2Jevil"), on, &token));
+                scope.spawn(|| prompt.password(&question("Unlock\u{1b}[2Jevil"), on, &token));
             let screen = read_until(&mut master, "evil: ");
             assert!(!screen.contains('\u{1b}'), "{screen:?}");
             assert!(screen.contains("\\u001b"), "{screen:?}");

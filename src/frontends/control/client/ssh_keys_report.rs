@@ -151,7 +151,7 @@ mod tests {
              confirm_prompt = [\"true\"]\n\n\
              [[database]]\n\
              name = \"personal\"\n\
-             path = \"/vaults/personal.kdbx\"\n\
+             path = \"/databases/personal.kdbx\"\n\
              serve_ssh_keys = true\n\n\
              {blocks}"
         ))

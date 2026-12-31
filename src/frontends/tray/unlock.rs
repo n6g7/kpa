@@ -2,12 +2,12 @@
 //! the item that draws the click is the OS's.
 
 use crate::authz::display_allows_prompt;
-use crate::databases::{Begin, BeginError, Databases, UnlockFailure, VaultError};
+use crate::databases::{Begin, BeginError, Databases, FileError, UnlockFailure};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::password_cache::PasswordCache;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
-use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
+use crate::prompt::{Declined, PasswordAsker, Question, Surfaces};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -20,11 +20,11 @@ use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
 pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
-    prompt: &SecretAsker,
+    prompt: &PasswordAsker,
     cache: &PasswordCache,
     name: &str,
 ) -> Result<(), &'static str> {
-    let unlocked = password_unlock::retrying(|fingerprint| {
+    let unlocked = password_unlock::retrying(|touch_id| {
         let unlocking = match databases.begin_unlock(name) {
             Err(BeginError::UnknownDb) => return Attempt::failed("unknown_db"),
             Err(BeginError::InProgress) => return Attempt::failed("unlock_in_progress"),
@@ -45,8 +45,8 @@ pub(super) fn unlock(
                 unlock_token: &claim,
                 requester_left: None,
             },
-            fingerprint,
-            |ends| prompt.secret(&question, Surfaces::screen(), ends.lock()),
+            touch_id,
+            |ends| prompt.password(&question, Surfaces::screen(), ends.lock()),
             |password| unlocking.finish(password).map_err(failure_label),
             |label| *label == WRONG_CREDENTIALS,
         )
@@ -69,7 +69,7 @@ pub(super) fn unlock(
     }
 }
 
-/// The label of a password the vault rejected, which `unlock` also tells a
+/// The label of a password the database rejected, which `unlock` also tells a
 /// recalled one by.
 const WRONG_CREDENTIALS: &str = "wrong_credentials";
 
@@ -77,19 +77,17 @@ const WRONG_CREDENTIALS: &str = "wrong_credentials";
 /// out of the database file.
 fn failure_label(failure: UnlockFailure) -> &'static str {
     match failure {
-        UnlockFailure::Vault(VaultError::NotFound(_) | VaultError::KeyfileNotFound(_)) => {
-            "not_found"
-        }
-        UnlockFailure::Vault(VaultError::WrongCredentials) => WRONG_CREDENTIALS,
-        UnlockFailure::Vault(
-            VaultError::Corrupt(_)
-            | VaultError::UnsupportedFormat
-            | VaultError::NotRegular(_)
-            | VaultError::TooLarge(_)
-            | VaultError::KdfAboveCeiling(_),
+        UnlockFailure::File(FileError::NotFound(_) | FileError::KeyfileNotFound(_)) => "not_found",
+        UnlockFailure::File(FileError::WrongCredentials) => WRONG_CREDENTIALS,
+        UnlockFailure::File(
+            FileError::Corrupt(_)
+            | FileError::UnsupportedFormat
+            | FileError::NotRegular(_)
+            | FileError::TooLarge(_)
+            | FileError::KdfAboveCeiling(_),
         ) => "corrupt",
-        UnlockFailure::Vault(VaultError::Io(_)) => "io",
-        UnlockFailure::Vault(VaultError::Changed) => "stale",
+        UnlockFailure::File(FileError::Io(_)) => "io",
+        UnlockFailure::File(FileError::Changed) => "stale",
         UnlockFailure::LockedMeanwhile => "locked",
     }
 }
@@ -189,7 +187,7 @@ mod tests {
         assert!(!fx.claimed());
     }
 
-    /// The vault is where an answered prompt ends up in these tests, and the
+    /// The database is where an answered prompt ends up in these tests, and the
     /// file the core is configured with is no database.
     #[test]
     fn an_answered_prompt_goes_on_to_read_the_database() {
@@ -265,47 +263,44 @@ mod tests {
 
     #[test]
     fn every_failure_has_a_short_label_and_never_its_text() {
-        use crate::databases::{KdfCeiling, VaultFile};
+        use crate::databases::{FileKind, KdfCeiling};
 
         let path = || std::path::PathBuf::from("/secret/path");
         let cases: [(UnlockFailure, &str); 11] = [
             (
-                UnlockFailure::Vault(VaultError::NotFound(path())),
+                UnlockFailure::File(FileError::NotFound(path())),
                 "not_found",
             ),
             (
-                UnlockFailure::Vault(VaultError::KeyfileNotFound(path())),
+                UnlockFailure::File(FileError::KeyfileNotFound(path())),
                 "not_found",
             ),
             (
-                UnlockFailure::Vault(VaultError::WrongCredentials),
+                UnlockFailure::File(FileError::WrongCredentials),
                 "wrong_credentials",
             ),
             (
-                UnlockFailure::Vault(VaultError::Corrupt("secret stuff".to_string())),
+                UnlockFailure::File(FileError::Corrupt("secret stuff".to_string())),
+                "corrupt",
+            ),
+            (UnlockFailure::File(FileError::UnsupportedFormat), "corrupt"),
+            (
+                UnlockFailure::File(FileError::NotRegular(FileKind::Database)),
                 "corrupt",
             ),
             (
-                UnlockFailure::Vault(VaultError::UnsupportedFormat),
+                UnlockFailure::File(FileError::TooLarge(FileKind::Keyfile)),
                 "corrupt",
             ),
             (
-                UnlockFailure::Vault(VaultError::NotRegular(VaultFile::Database)),
+                UnlockFailure::File(FileError::KdfAboveCeiling(KdfCeiling::AesRounds)),
                 "corrupt",
             ),
             (
-                UnlockFailure::Vault(VaultError::TooLarge(VaultFile::Keyfile)),
-                "corrupt",
-            ),
-            (
-                UnlockFailure::Vault(VaultError::KdfAboveCeiling(KdfCeiling::AesRounds)),
-                "corrupt",
-            ),
-            (
-                UnlockFailure::Vault(VaultError::Io(std::io::Error::other("secret stuff"))),
+                UnlockFailure::File(FileError::Io(std::io::Error::other("secret stuff"))),
                 "io",
             ),
-            (UnlockFailure::Vault(VaultError::Changed), "stale"),
+            (UnlockFailure::File(FileError::Changed), "stale"),
             (UnlockFailure::LockedMeanwhile, "locked"),
         ];
         for (failure, label) in cases {

@@ -1,5 +1,5 @@
 //! Linux: there is no device check, and the prompt programs answer every
-//! approval.
+//! confirmation.
 
 use super::Checker;
 

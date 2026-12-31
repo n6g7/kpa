@@ -1,9 +1,9 @@
 //! What `kpa ssh grants` prints (`docs/ssh-agent.md` § 6.8): the signature
-//! approvals currently granted, one per line.
+//! grants in force, one per line.
 //!
 //! Pure: the grants and the time now in, text out. Cells go through
 //! `output::Table`, which escapes them (`docs/threat-model.md` T-13): key
-//! names come from the vault. The key is shown by its name, as `kpa ssh
+//! names come from the database. The key is shown by its name, as `kpa ssh
 //! pending` shows it.
 
 use std::time::SystemTime;
@@ -14,7 +14,7 @@ use super::ssh_requests_report::{age, host, session, span};
 use crate::frontends::control::proto::WireGrant;
 use crate::output::Table;
 
-/// What `ssh_grants` answers: the approvals, grouped by database in config
+/// What `ssh_grants` answers: the grants, grouped by database in config
 /// order and oldest first within each.
 #[derive(Deserialize)]
 pub struct Grants {
@@ -40,12 +40,12 @@ const HEADER: [&str; 11] = [
 ];
 const BRIEF: [usize; 5] = [0, 2, 3, 5, 8];
 
-/// The table of `answer`, with each approval's age at `now` and its hosts by
+/// The table of `answer`, with each grant's age at `now` and its hosts by
 /// the name the daemon gave them, if it did. Without `full` it keeps to the columns that
 /// say what is approved.
 pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
     if answer.grants.is_empty() {
-        return "No SSH approval is granted.\n".to_string();
+        return "No SSH grants are in force.\n".to_string();
     }
     let rows: Vec<[String; 11]> = answer
         .grants
@@ -59,7 +59,7 @@ pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
         }
         (
             table.render(),
-            "`kpa lock <database>` drops a database's approvals. IDLE LOCK is when the database \
+            "`kpa lock <database>` drops a database's grants. IDLE LOCK is when the database \
              locks if nothing uses it.",
         )
     } else {
@@ -69,13 +69,13 @@ pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
         }
         (
             table.render(),
-            "`kpa lock <database>` drops a database's approvals. `--full` shows more columns.",
+            "`kpa lock <database>` drops a database's grants. `--full` shows more columns.",
         )
     };
     format!("{table}\n{footer}\n")
 }
 
-/// One approval's cells, one per [`HEADER`] column.
+/// One grant's cells, one per [`HEADER`] column.
 fn cells(grant: &WireGrant, now: SystemTime) -> [String; 11] {
     [
         grant.scope.key.name.clone(),
@@ -98,7 +98,7 @@ fn cells(grant: &WireGrant, now: SystemTime) -> [String; 11] {
     ]
 }
 
-/// How long the approval covers: until its database locks, or one signature
+/// How long the grant covers: until its database locks, or one signature
 /// for as long as it still waits for it.
 fn lasts(grant: &WireGrant) -> String {
     match grant.expires_in {
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn approvals_are_listed_in_aligned_columns() {
+    fn grants_are_listed_in_aligned_columns() {
         let mut once = grant("deploy-key");
         once.scope.destination = None;
         once.scope.forwarding_host = Some(WireHost {
@@ -186,7 +186,7 @@ KEY         DATABASE  DESTINATION                                         FORWAR
 github      personal  {DESTINATION}  -                                                   -        until lock             1m   screen      3     30s        in 29m
 deploy-key  personal  -                                                   {KEY}  2        1 signature, 42s left  4s   cli         0     -          in 29m
 
-`kpa lock <database>` drops a database's approvals. IDLE LOCK is when the database locks if nothing uses it.
+`kpa lock <database>` drops a database's grants. IDLE LOCK is when the database locks if nothing uses it.
 "
             )
         );
@@ -196,7 +196,7 @@ deploy-key  personal  -                                                   {KEY} 
     fn nothing_granted_says_so() {
         assert_eq!(
             render(&Grants { grants: vec![] }, at_now(), false),
-            "No SSH approval is granted.\n"
+            "No SSH grants are in force.\n"
         );
     }
 
@@ -224,7 +224,7 @@ KEY         DESTINATION                                         FORWARDING HOST 
 github      {DESTINATION}  -                until lock             3
 deploy-key  {DESTINATION}  -                1 signature, 42s left  0
 
-`kpa lock <database>` drops a database's approvals. `--full` shows more columns.
+`kpa lock <database>` drops a database's grants. `--full` shows more columns.
 "
             )
         );

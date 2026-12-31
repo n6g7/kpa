@@ -108,17 +108,17 @@ impl Default for Settings {
 impl Settings {
     fn wants(&self, notice: &Notice) -> bool {
         self.kinds.contains(&notice.kind)
-            && (notice.approval == Approval::NotAsked || self.when == When::Always)
+            && (notice.asking == Asking::NotAsked || self.when == When::Always)
     }
 }
 
 /// Whether the user was asked about a use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Approval {
+pub enum Asking {
     /// The user answered a prompt about this very use, on screen or with
     /// Touch ID. [`Settings::when`] decides whether it is notified.
     Asked,
-    /// Nobody was asked: an earlier approval covers it, the key or site says
+    /// Nobody was asked: an earlier grant covers it, the key or site says
     /// none is needed, or the kind is never asked about (a fill, a copy).
     NotAsked,
 }
@@ -127,13 +127,13 @@ pub enum Approval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub kind: Kind,
-    /// What happened, with no vault fact in it (no key, host, entry or site):
+    /// What happened, with no database fact in it (no key, host, entry or site):
     /// all that is posted while the screen is locked.
     pub headline: String,
     /// The facts, shown under the headline. Plain text: it is escaped again
     /// here, but not quoted.
     pub detail: String,
-    pub approval: Approval,
+    pub asking: Asking,
 }
 
 /// Posts [`Notice`]s, and takes them down. One is shared by every front end.

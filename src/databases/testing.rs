@@ -10,7 +10,7 @@ use keepass::config::KdfConfig;
 use keepass::db::{Value, fields};
 
 use super::decrypted::Decrypted;
-use super::vault;
+use super::file;
 use super::{Databases, Observer, Slot};
 use crate::config::DatabaseConfig;
 use crate::lock_cause::LockCause;
@@ -226,7 +226,7 @@ impl Databases {
     /// Installs an in-memory database through the same path as `finish`.
     pub(crate) fn install_for_test(&self, name: &str, entries: Vec<TestEntry>) {
         let index = self.index(name).expect("a configured database");
-        let stamp = vault::Stamp::from_file(&self.configs[index].path)
+        let stamp = file::Stamp::from_file(&self.configs[index].path)
             .expect("`for_test` made the placeholder file");
         let token = {
             let mut slots = self.slots();

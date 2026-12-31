@@ -25,12 +25,12 @@ fn typed(text: &str) -> io::Result<PromptOutcome<Zeroizing<String>>> {
     Ok(PromptOutcome::Answer(password(text)))
 }
 
-/// One attempt of `run` for `personal`, against a vault that accepts `opens`
+/// One attempt of `run` for `personal`, against a database that accepts `opens`
 /// only: what it answers, and what `finish` was given. `prompt` is what the
 /// password prompt answers, or none if it is not to be asked.
 fn attempt(
     cache: &PasswordCache,
-    fingerprint: bool,
+    touch_id: bool,
     prompt: Option<&str>,
     opens: &str,
 ) -> (Attempt<&'static str>, Vec<Option<String>>) {
@@ -43,7 +43,7 @@ fn attempt(
             unlock_token: &token(),
             requester_left: None,
         },
-        fingerprint,
+        touch_id,
         |_| match prompt {
             Some(text) => typed(text),
             None => panic!("the prompt was asked"),
@@ -68,7 +68,7 @@ fn finished(answered: Attempt<&'static str>) -> Result<(), &'static str> {
 }
 
 #[test]
-fn a_fingerprint_is_offered_before_the_prompt_and_only_where_told() {
+fn touch_id_is_offered_before_the_prompt_and_only_where_told() {
     let (fake, cache) = setup();
     cache.remember("personal", &password("sealed"), &token());
 
@@ -193,15 +193,15 @@ fn a_cancelled_sheet_falls_to_the_password_prompt() {
 }
 
 /// A rejected recalled password costs the user one password prompt, in a
-/// second attempt that offers no fingerprint.
+/// second attempt that offers no Touch ID.
 #[test]
 fn retrying_runs_a_second_attempt_with_the_password_alone_after_type_again() {
     let (_fake, cache) = setup();
     cache.remember("personal", &password("old"), &token());
-    let mut fingerprints = Vec::new();
+    let mut touch_ids = Vec::new();
 
-    let unlocked = retrying(|fingerprint| {
-        fingerprints.push(fingerprint);
+    let unlocked = retrying(|touch_id| {
+        touch_ids.push(touch_id);
         run(
             Target {
                 cache: &cache,
@@ -210,7 +210,7 @@ fn retrying_runs_a_second_attempt_with_the_password_alone_after_type_again() {
                 unlock_token: &token(),
                 requester_left: None,
             },
-            fingerprint,
+            touch_id,
             |_| typed("new"),
             |password| match password {
                 Some(p) if p.as_str() == "new" => Ok(()),
@@ -221,7 +221,7 @@ fn retrying_runs_a_second_attempt_with_the_password_alone_after_type_again() {
     });
 
     assert!(matches!(unlocked, Unlock::Finished(Ok(()))));
-    assert_eq!(fingerprints, [true, false]);
+    assert_eq!(touch_ids, [true, false]);
 }
 
 #[test]

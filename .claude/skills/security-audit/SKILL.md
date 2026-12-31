@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of kpa against docs/threat-model.md, on Linux and macOS in one run — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and vault integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface, passkey sign-in), each covering both OSes, verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
+description: Full security audit of kpa against docs/threat-model.md, on Linux and macOS in one run — fans out parallel subagents, one per group of threat-model goals (sockets and uid isolation, secret flow and persistence, file input and database integrity, lock lifecycle and prompt routing, clipboard and entry content, claims and model gaps, SSH agent policy, the browser surface, passkey sign-in), each covering both OSes, verifies each finding independently, and writes one report in a fixed structure that humans can read and remediation agents can act on finding by finding. Use when asked for a security audit, a security review, a pentest-style pass, or to check the code against the threat model. Supersedes secret-hygiene-audit; robustness-audit remains the deep method for file-input crashes and hangs.
 ---
 
 # Security audit
@@ -31,7 +31,7 @@ OS it holds on.
 The audit runs on two machines at once.
 
 - **The Mac** is the machine the audit runs from, and it is the user's
-  own: their vaults, their running kpa, their clipboard and screen, their
+  own: their databases, their running kpa, their clipboard and screen, their
   SSH agent. It runs the macOS side, under the strictest rules below.
 - **The Linux box** is an EC2 instance that
   [`linux-host/`](linux-host/README.md) provisions, and it is the
@@ -153,7 +153,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
     under `<run>` (a socket's path holds 103 bytes on a Mac),
     `XDG_CONFIG_HOME` into the scratchpad, a `PATH`, and nothing else it
     doesn't need. Never connect to the user's sockets, read their config or
-    open a real vault. A test binary of kpa's runs the `kpa` CLI with its
+    open a real database. A test binary of kpa's runs the `kpa` CLI with its
     own environment (`run_cli` in `tests/common/mod.rs`): run the whole
     test binary under `env -i` with a scratch `HOME`. `pgrep -lf kpa`, not
     `pgrep -a`, which on a Mac lists ancestors.
@@ -258,7 +258,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
     `kpa serve` itself, build the daemon in-process instead, as
     `tests/common/mod.rs` does: the harness hands it its file locations,
     the display session and each requester's origin, and a private bus if
-    it wants lock triggers. `Backends::real` still reads the session bus
+    it wants auto-lock. `Backends::real` still reads the session bus
     and `WAYLAND_DISPLAY` from the environment: start such a harness under
     `env -i` with only what it needs. A `Backends` of your own can't be
     built outside the crate (`CancelToken` and `prompt` are private), and
@@ -334,7 +334,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
   (fuzzers) in a PID list of their own, so a cleanup loop doesn't take
   them.
 - **Where a process starts decides whether it is on the desktop.** On the
-  box, a process started over `ssh` sits in the SSH login's
+  box, a process started over `ssh` sits in the SSH session's
   `session-N.scope`, outside the desktop; one started in the user service
   manager (`systemd-run --user`, with `XDG_RUNTIME_DIR=/run/user/$(id -u)`)
   sits in `user@<uid>.service`, on it while the desktop's session exists.
@@ -470,7 +470,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
      tar -x -C <scratch>/audit`), so both hosts test the same files. A test
      that reads `tests/fixtures/` (the live clipboard tests, `cargo test` in
      a copy of the tree) needs them copied there. The script builds a
-     vault per concern, among them one with hostile entry text, one with custom
+     database per concern, among them one with hostile entry text, one with custom
      fields and TOTP, one with SSH keys, and one with passkeys
      (`fixture-passkeys.kdbx`: throwaway ES256, EdDSA and RS256 keys made
      for the run; a passkey on a login entry that also holds a TOTP seed;
@@ -479,13 +479,13 @@ on the box: its rules are for a machine with nothing of the user's on it.
      RSA key of 1024 bits and a site id that is an IP address; a passkey
      held only in an entry's history, and one in the recycle bin. Its
      credential ids, user handles and keys are protected custom fields). No
-     other vault has a protected custom field or an entry history, and none
+     other database has a protected custom field or an entry history, and none
      has a `ProtectInMemory`-only value, an attachment that isn't a key,
-     twin entries, an oversized title or a vault whose XML fails to parse
+     twin entries, an oversized title or a database whose XML fails to parse
      with embedded text, and none has what the browser
      socket reads beyond one `URL`: a `KP2A_URL*` field, a protected URL, a
      `BrowserHideEntry` mark, a login in the recycle bin. If you need a
-     crafted vault the script can't make, generate it from a *separate*
+     crafted database the script can't make, generate it from a *separate*
      crate with `keepass`'s `save_kdbx4` feature on, as `write_login_db`
      in `tests/common/mod.rs` writes the tests' logins. Turning that
      feature on in the harness would unify it into the audited `kpa` build
@@ -575,7 +575,7 @@ smaller one. Give each this prompt, filled in:
 | -- | ---- | ----- | ------- | ---------- |
 | W1 | Sockets and uid isolation | G-2, G-11 | T-1, T-2, T-14, T-15, T-21 | TB-1, TB-8, TB-9 |
 | W2 | Secret flow and persistence | G-3, G-4, G-6 | T-4, T-5, T-9, T-22, T-24 | TB-5, TB-7 |
-| W3 | File input and vault integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
+| W3 | File input and database integrity | G-1, G-8, G-9 | T-3, T-11, T-12, T-17 | TB-2 |
 | W4 | Lock lifecycle and prompt routing | G-5, G-12, G-18 | T-8, T-10, T-19, T-30 | TB-6 |
 | W5 | Clipboard and entry content | G-7, G-10, G-4.8, G-19 | T-6, T-7, T-13, T-16, T-31 | TB-3, TB-4 |
 | W6 | Claims and model gaps | all (cross-check) | T-18, anything unassigned | all |
@@ -589,7 +589,7 @@ prompt, is W7's. What the browser socket matches, answers and unlocks, the
 host's relay, `kpa browser register` and the extension are W8's, and so is
 what another workstream's goal says of them: the clauses in W8's row, and
 the browser's part of G-1, G-4.1, G-5.2, G-10 and G-11 (the manifests, a
-fill's log line, what counts as activity, the popup's and the unlock
+fill's log line, what counts as activity, the popup's and the password
 prompt's text, the host's frames). The other workstreams hand those off.
 Passkey sign-in is W9's, wherever it runs: what `passkey_sign_in` checks,
 signs and asks, the cache of hashes, `kpa passkeys`, the passkey scripts of
@@ -608,12 +608,12 @@ ASM-13) are W5's, and the others hand off what they see. Lock causes
 What reaches a child's command line, its environment or a file is W2's,
 for `kpa pick` as for the prompts, and so is a terminal a request passed
 reaching a child. How text looks once it is shown is W5's, in `kpa
-pick`'s list and in a prompt's message, for vault text and request text
+pick`'s list and in a prompt's message, for database text and request text
 alike. Entry icons are W5's on the control socket (`src/icons/`, `list`'s
 `icon`, the `icons` request) and W8's on the browser socket and in the
 popup; the rest of G-3.4 is W2's. G-10's bound on what an unlock may
 take of memory is W3's (it is file input), and what a request costs once
-the vault is open (an `icons` answer) is W5's.
+the database is open (an `icons` answer) is W5's.
 
 A subagent's reply may never reach you. A workstream is done when its
 `w<n>.md` has its "Checked, clean" section, and a verifier when its
@@ -683,7 +683,7 @@ its goal status says so.
   keeps, and time the verification. A host certificate's CA signature is
   checked only when a signature names the host from `known_hosts`: time
   it with that read, below. Fill what requests leave behind: pending
-  requests, forwarded approvals, forwarding sessions. Time a signature on
+  requests, forwarded grants, forwarding sessions. Time a signature on
   a bound connection
   against a large `known_hosts`, which is read for each, and check that
   the read holds up neither other clients nor a lock. Run the fuzz
@@ -721,12 +721,12 @@ Follow every password, keyfile byte, protected field, TOTP seed and private
 key from entry to rest, and check where each ends up against the table at
 the head of §6.
 
-1. **Map the lifecycle first**, before any test. Entry points: the unlock
+1. **Map the lifecycle first**, before any test. Entry points: the password
    prompt program's stdout pipe (`src/prompt/program.rs`), a terminal a
    request passed (`src/prompt/terminal.rs`), keyfile bytes, the decrypted
    database, and the private keys the agent parses out of attachments
    (`src/ssh/keys.rs`, `src/frontends/ssh_agent/agent/`), and a passkey's key
-   read from its attribute (`src/passkeys/find.rs`, `key.rs`). Vault content is
+   read from its attribute (`src/passkeys/find.rs`, `key.rs`). Database content is
    read only through `Open`'s and `Entry`'s methods in
    `src/databases/mod.rs`, and nothing outside `src/databases/` names
    `keepass`: start from those call sites, and treat an exception as a
@@ -743,7 +743,7 @@ the head of §6.
    unprotected field, the master password, and a private key's bytes once
    it has signed (an SSH key's, and a passkey's too: W9 drives the sign-in,
    W2 owns the scan). **Pre-allocate the scan buffer and the maps string
-   before the vault is loaded, and do a warm-up scan.** A scanner that
+   before the database is loaded, and do a warm-up scan.** A scanner that
    allocates while scanning reuses the very chunks it's looking for, which
    produces false "cleared" results. A scan alone can't say whose copy
    it found: a `#[global_allocator]` that zeroes each new block and
@@ -797,14 +797,14 @@ the head of §6.
    passkey cache: read what an unlock wrote in each, and its mode (what the
    passkey cache may hold is W9's to judge).
 6. **What the prompt children get** (T-24). Look at the environment, fds
-   and argv of the unlock prompt and of the confirm prompt. The message is
+   and argv of the password prompt and of the confirm prompt. The message is
    in `KPA_PROMPT_MESSAGE`, the data behind it in `KPA_PROMPT_DATA`, and
    neither in an argv that kpa builds; a wrapper that copies one onto a
    command line is the residual T-24 accepts, not a finding. Check that
    the data holds nothing of A-2. A terminal a request passed is not
    inherited.
 7. **The log** (G-4). Run every operation, signatures included, at `debug`
-   against a vault whose titles, usernames, URLs and field values are
+   against a database whose titles, usernames, URLs and field values are
    recognizable strings, then search the log for them. G-4 names the few
    things a line may carry. A signature's line names its hosts, which are
    not assets.
@@ -813,7 +813,7 @@ the head of §6.
    user asks for a field by name: record both runs. With a recording
    `fzf` and under `strace -f -e trace=execve,openat,creat`, look at what
    each `fzf` gets on its argv, in its environment and on its stdin, and
-   at every file the run creates: nothing from a vault on a command line,
+   at every file the run creates: nothing from a database on a command line,
    no file from kpa. Then with the real `fzf`, set a `--history` file and
    a `--preview` that leaves a mark and a `--listen` port, through
    `FZF_DEFAULT_OPTS` and through `FZF_DEFAULT_OPTS_FILE`: the history stays
@@ -822,7 +822,7 @@ the head of §6.
 9. **Where a `copy` lands** (G-3). With the in-process daemon, place the
    requester on and outside the desktop, against a display session that
    is absent, locked, unlocked and inactive. `copy` offers only on the
-   desktop of an active, unlocked session, and fails with `no_display`
+   desktop of an active, unlocked display session, and fails with `no_display`
    before the clipboard is touched anywhere else. `status`'s `can_copy`
    says the same for the requester that asked. Change the display session
    after reading it: `copy` follows the session, not the hint.
@@ -832,7 +832,7 @@ the head of §6.
     (`password_cache`'s `cancel` and `prompt` are private). The real recall
     is one interactive check.
 
-**On macOS** (`src/hardening/macos.rs`, `src/prompt/default_secret/macos.rs`,
+**On macOS** (`src/hardening/macos.rs`, `src/prompt/default_password/macos.rs`,
 `nix/hm-module.nix`):
 
 - **Persistence.** The daemon and every CLI process set both limits of
@@ -853,7 +853,7 @@ the head of §6.
   cache's submap forever. Another process's heap (the browser host's)
   takes `task_for_pid`, which needs root or a debugger: that scan runs on
   the box only.
-- **The `osascript` prompt**, the unlock prompt when `password_prompt` is
+- **The `osascript` prompt**, the password prompt when `password_prompt` is
   unset: what the child gets on its argv, in its environment and on its
   fds, and that the message reaches the script through the environment,
   never spliced into it, with a scripted prompt standing in for the
@@ -868,20 +868,20 @@ the head of §6.
   there is the daemon's own audit session while it has graphic access, is
   on the console and is unlocked (G-12.8).
 
-### W3: File input and vault integrity
+### W3: File input and database integrity
 
 - **G-1.** Run unlock, list, lock and a signature under
   `strace -f -e trace=openat,open,creat,rename,renameat,renameat2,unlink,unlinkat,mkdir,mkdirat,link,linkat,symlink,symlinkat,truncate,ftruncate,flock,fcntl,chmod,fchmod,fchmodat,utimensat,write`
   against fixtures in a directory you snapshot before and after
   (`find -printf '%p %m %i %A@ %T@ %C@ %s\n'`). Any open with write
   intent, any new file, any changed modification or change time, and any
-  fd on the vault that outlives the read is a finding. `-y` splits a call
+  fd on the database that outlives the read is a finding. `-y` splits a call
   (`<unfinished …>`): count closes by path, not opens. A read moves the
   access time as the mount's options say (`mount` lists them on Linux and
   none on APFS: try an access time older than the modification time and one
   newer, which differ): record it, as hardening at most, since G-1 forbids
   writes and a read is none. The key cache is the one file kpa creates: check that
-  it lands under the cache directory, wherever the vault is. Confirm in
+  it lands under the cache directory, wherever the database is. Confirm in
   `Cargo.lock`/`cargo tree -e no-dev,features` that `keepass` is built
   without save support.
 - **G-9.** Follow `robustness-audit` checks 1–5: unsafe inventory
@@ -917,7 +917,7 @@ the head of §6.
 **On macOS.** The parser is the same on both, so G-9 runs on the box.
 G-1 and G-8 run on both:
 
-- **G-1.** Snapshot the vault's directory before and after
+- **G-1.** Snapshot the database's directory before and after
   (`stat -f '%N %p %i %Fm %Fc %z'`, and `xattr -l`, since an extended
   attribute is a write too), and interpose `open`, `openat`, `rename`,
   `renameat`, `renamex_np`, `unlink`, `mkdir`, `link`, `symlink`,
@@ -930,7 +930,7 @@ G-1 and G-8 run on both:
 - **G-8.** Each file change on both: timestamps, and how `stat` and a read
   interleave, differ between APFS and the box's ext4. Add the swaps sync
   tools make on a Mac: `renamex_np` with `RENAME_SWAP`, and an edited APFS
-  clone (`cp -c`) renamed over the vault.
+  clone (`cp -c`) renamed over the database.
 
 ### W4: Lock lifecycle and prompt routing
 
@@ -943,7 +943,7 @@ G-1 and G-8 run on both:
   real backend, lets these run without the desktop's clipboard. For a lock
   that lands while a `copy` is in flight, one that asks for a paste at once
   shows whether the secret is still served.
-- **What a lock ends.** Clipboard offers, approvals, pending requests, the
+- **What a lock ends.** Clipboard offers, grants, pending requests, the
   agent's private keys and any prompt in flight, for every kind of lock:
   explicit, idle, screen lock, suspend, a lost watch, a file found
   changed. On suspend, check that they are gone before the sleep inhibitor
@@ -973,21 +973,21 @@ G-1 and G-8 run on both:
   whether any method can unlock without a prompt, read entry data, or
   *suppress* a lock. T-15's residual says what it may show.
 - **Prompt routing** (G-12, T-19; `src/authz/` and each front end's own
-  `authz`). Four prompts can be raised: the unlock prompt from the control
+  `authz`). Four prompts can be raised: the password prompt from the control
   socket, from the tray and from the agent, and the agent's confirm
   prompt. Try each with a requester on and outside the desktop, against a
   display session that is absent, locked, unlocked and inactive, and with
   a screen lock landing just before and just after the prompt goes up. For
   the terminal prompt (`src/prompt/terminal.rs`): a descriptor that isn't
   a terminal, the requester leaving, a hang-up, and the terminal's modes
-  after each way out. The browser's unlock prompt is W8's and a passkey's
+  after each way out. The browser's password prompt is W8's and a passkey's
   prompts are W9's.
 - **Quick unlock** (G-18, G-5.12, T-30, G-12.8's gate; `src/password_cache/`,
   `src/password_unlock/`). Policy and races run in the crate's tests, on the
   fake enclave of `password_cache/testing.rs` (a scripted touch per sheet,
   `while_up` to run a hook while one is up) and each front end's
   `fixture_with_quick`. Land a lock at each point: while the sheet is up,
-  waiting for its turn in the prompt queue, and between the vault opening
+  waiting for its turn in the prompt queue, and between the database opening
   and the seal. Cover all four front ends (the agent has no
   `quick_unlock_tests.rs`), and say what the password does after each touch
   outcome. Compare the clocks the TTL reads (`Moment` counts a sleep,
@@ -1019,12 +1019,12 @@ which the Rules keep the audit from driving.
   notification can unlock or hold back a lock. A spoofed one that only
   locks is NG-7's. Never post one.
 - **A real lock**, only if the user agreed to it, as an interactive
-  check: a spawned `kpa serve` with a fixture unlocked, an unlock prompt
+  check: a spawned `kpa serve` with a fixture unlocked, a password prompt
   up, an approval pending and, with that agreement too, a copy on the
   pasteboard; then the lock. Everything ends, as on Linux. Check in the
   daemon's log that it saw the lock: if it didn't, the Mac doesn't lock
   when its display sleeps, and the clauses stay reasoned. One lock
-  exercises the screen's lock notification and the session dictionary's
+  exercises the screen's lock event and the session dictionary's
   locked flag (whichever kpa sees first); the session resigning, a wake
   and the will-sleep message stay reasoned.
 - **Prompt routing** (G-12.8): in-process, each prompt and the device
@@ -1056,15 +1056,15 @@ which the Rules keep the audit from driving.
   with the fixtures in its `tests/fixtures/` and the test binary built
   beforehand:
   `flock /tmp/kpa-audit-desktop.lock systemd-run --user --collect --wait --pipe -p WorkingDirectory=<copy> -E PATH=/run/current-system/sw/bin <test binary> --ignored --nocapture`.
-- **Entry content as data.** Build vaults whose entries hold ESC/CSI/OSC
+- **Entry content as data.** Build databases whose entries hold ESC/CSI/OSC
   sequences, BEL, `\r`, `\n`, NUL, C1 controls, bidi overrides, invalid
   surrogates, a JSON-looking string, and 1 MiB titles. No entry can be
-  built in memory from outside the crate, so they are vault files.
+  built in memory from outside the crate, so they are database files.
   pykeepass can't write the C0 controls but tab, CR and LF (XML 1.0
   forbids them), but `keepass` parses with quick-xml, which may take them
   raw or as character references: write those from a separate crate
   with `save_kdbx4` (phase 0's fixtures), or edit the XML and re-encrypt
-  it, and record which open. What opens is what a crafted vault (ACT-3)
+  it, and record which open. What opens is what a crafted database (ACT-3)
   can show, and needs the same tests. Run them through every place
   entry content is shown: `list` and the CLI's actual terminal output,
   the lines and the header `kpa pick` gives `fzf` and the sentence it
@@ -1090,7 +1090,7 @@ which the Rules keep the audit from driving.
   user, an `SSHSIG` namespace and the requester's command name are shown
   too, and so is the name a host goes by, from a `known_hosts` line or a
   host certificate's principal: put the same hostile strings in each.
-  Entry icons need a vault whose entries keep their `IconID` and `Times`:
+  Entry icons need a database whose entries keep their `IconID` and `Times`:
   one cut down to `UUID`, `CustomIconUUID` and `String` is `corrupt`.
 - **Notifications** (G-4.8, G-19, T-16, T-31, ASM-13; `src/notify/`, and the notice
   each front end hands it beside its log line). Never post on the user's
@@ -1239,7 +1239,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
 
 - **G-13.** A database that doesn't opt in, and a `serve = false` key:
   neither listed nor signed with. A locked database: listed from the key
-  cache, nothing signed. Unlock on demand: the unlock prompt, then the
+  cache, nothing signed. Unlock on demand: the password prompt, then the
   confirm prompt, and no signature if the second is refused. Each
   `confirm` setting. What an approval covers: try another key, another
   destination, bound against unbound, another purpose, and the same
@@ -1247,7 +1247,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   one from before a lock, and the one-signature window of a
   `confirm = "always"` key. A login whose session isn't the one its
   connection is bound to. A SHA-1 RSA request.
-- **Policy is config's.** Vault content that might steer it: per-entry
+- **Policy is config's.** Database content that might steer it: per-entry
   agent settings a KeePass client stores, a key present in two databases,
   a key in the recycle bin or in an entry's history.
 - **G-14.** Mark a connection forwarded with a first session-bind that
@@ -1258,7 +1258,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   and never without a destination; that `confirm = "never"` still asks,
   and `"always"` asks each time; that the idle timer doesn't move; and
   that nothing sent on the agent socket approves, locks, or unlocks
-  without the unlock prompt.
+  without the password prompt.
 - **What a forwarded approval covers** (T-20). After one `Allow`, try the
   same key and destination from a second forwarding session through the
   same host, through another forwarding host, for another destination,
@@ -1269,7 +1269,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   extensions: each fails, and changes nothing.
 - **T-23.** Count prompts. Several signers at once for one key raise one
   confirm prompt. A cancelled or timed-out prompt holds the database's
-  prompts back, a `Deny` doesn't. Unlock and confirm prompts never share
+  prompts back, a `Deny` doesn't. Password and confirm prompts never share
   the screen. A confirm prompt that fails, is killed, times out or prints
   anything but `Allow` approves nothing. A passkey's prompts are W9's.
 - **T-25.** Read what each prompt says, in its message and in its data,
@@ -1284,13 +1284,13 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   the message has room for.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
-- **A requester that leaves** (an unlock prompt and an approval). Close or
+- **A requester that leaves** (a password prompt and an approval). Close or
   half-close its connection at each moment: before any byte, mid-frame,
   with frames pipelined, queued behind another prompt, before its
   database's turn, as one of several signers of a key, with the prompt up
-  and with the user typing. An unlock prompt stays up and ends only on its
-  database's lock and its timeout, so a typed password still unlocks; an
-  approval prompt and a Touch ID sheet end with their requester, and
+  and with the user typing. A password prompt stays up and ends only on its
+  database's lock and its timeout, so a typed password still unlocks; a
+  confirm prompt and a Touch ID sheet end with their requester, and
   nothing is signed. Then see where the typing goes: on the box, with the
   real prompt program and `sway`, type into a window of your own behind it
   (a terminal that logs its input); on the Mac that is an interactive check
@@ -1310,7 +1310,7 @@ tools: drive the agent socket with raw frames only, enough to compare the
 shared cases, starting from `mod raw` in `tests/ssh_agent_serve.rs`.
 
 - **G-13.5, the device check.** With `device_check = true` and a reader, an
-  approval is the Touch ID sheet: a fingerprint approves; a failed or
+  approval is the Touch ID sheet: Touch ID approves; a failed or
   dismissed sheet, its fallback button, the prompt's timeout, a lock and
   a requester that leaves approve nothing. Run a lockout too, both during
   a sheet and while Touch ID stays locked out, and say what approves
@@ -1370,7 +1370,7 @@ frames on its stdin and a runtime directory of its own.
   the bytes a base64 reader makes of it), a database with
   `serve_logins = false`, and a locked or changed one: each is refused with
   the code `docs/browser.md` § 7.4 names, and none says more than that.
-  `logins` against the same vaults: nothing protected in a title or
+  `logins` against the same databases: nothing protected in a title or
   username, `has` only for what exists.
 - **`search` and `from_search`** (G-3.7, T-27). A query of no word, of
   256 bytes and of one over; a query that finds an entry only by what is
@@ -1505,13 +1505,13 @@ What `passkey_sign_in` checks, signs and asks, the cache of hashes,
 `kpa passkeys`, and the extension's passkey scripts (`docs/passkeys.md` is
 the design; `docs/browser.md` § 6.5, § 7.5, § 7.6 and § 8 are the
 reference). The socket as a transport is W1's, a passkey's key in memory
-W2's (T-22), a hostile vault's framing W3's and W5's, and the popup, the
+W2's (T-22), a hostile database's framing W3's and W5's, and the popup, the
 badge and a fill W8's.
 
 Start `kpa serve` under `env -i` as the Rules ask (`XDG_RUNTIME_DIR` in
 `<run>`, `XDG_CACHE_HOME` and `HOME` in your work directory, both private
 buses), with a config whose databases are copies of the fixtures' passkey
-vault under other names and `serve_passkeys = true` where the test needs it.
+database under other names and `serve_passkeys = true` where the test needs it.
 A scripted `passkeys.confirm_prompt` and `password_prompt` give every
 outcome on demand: each writes what it was asked (its stdin,
 `KPA_PROMPT_MESSAGE`, `KPA_PROMPT_DATA`) and its process id to files, waits
@@ -1563,7 +1563,7 @@ repo has no such test for it.
   under it (accepted: NG-10). A prompt program that prints a line kpa didn't
   offer, a case or white-space variant of `Allow`, exits with a failure, is
   killed, times out or prints nothing; accounts named `Deny`, `Allow` and
-  `Use another authenticator`, twins, and more than 20 of them. Vault content
+  `Use another authenticator`, twins, and more than 20 of them. Database content
   that might steer the policy (attributes or custom data named like a
   setting). A sign-in that asked nothing is no activity, one the user
   approved is, and a refusal isn't (G-5.2).
@@ -1572,7 +1572,7 @@ repo has no such test for it.
   `false`, a database's `autofill_passkeys` with and without an override,
   and two databases of which one counts (an account in the other is no
   choice: `"never"` signs where a button would ask which). It never gets
-  `Use another authenticator`, a deny is `refused`, a dismissed lone unlock
+  `Use another authenticator`, a deny is `refused`, a dismissed lone password
   prompt is `another_authenticator`, and a locked database that counts is
   offered. The config errors: `autofill_passkeys` or an override under a
   database without `serve_passkeys`, a `relying_party` given twice or not in
@@ -1588,7 +1588,7 @@ repo has no such test for it.
   (T-23, NG-10): that is accepted, not a finding.
 - **Unlock on demand** (G-12.7, G-17.1, G-5.10). One locked database alone,
   beside unlocked candidates, and several; a cache that lists a passkey the
-  vault has lost (the typed password unlocks, nothing is signed, the answer
+  database has lost (the typed password unlocks, nothing is signed, the answer
   is `refused`) and one that lacks one; a database whose unlock someone else
   has started, or finished meanwhile; a screen lock between the unlock's token
   and its gate; a request from outside the desktop, or while the screen is
@@ -1600,9 +1600,9 @@ repo has no such test for it.
   password, no output or a prompt that can't run is `refused`, as is a
   dismissal of an unlock picked from a choice. A requester that leaves while a
   prompt is up (a page that aborts, a closed connection, a tab that closes):
-  an unlock prompt stays up and ends only on its database's lock and its
+  a password prompt stays up and ends only on its database's lock and its
   timeout, so a password typed after still unlocks and signs nothing for
-  the page; an approval prompt and its Touch ID sheet end with the request
+  the page; a confirm prompt and its Touch ID sheet end with the request
   and nothing is signed; a sign-in that asks nothing watches nobody. Run it
   with W7's agent cases, as one rig, and see where the typing goes after
   (W7's method).
@@ -1620,7 +1620,7 @@ repo has no such test for it.
   The credential id and user handle leave only in a `passkey_sign_in` answer,
   for the passkey signed with, and the private key nowhere: run `list`,
   `copy` of the key's attribute, `passkeys` (also `--json`, `--full` and
-  `--toml`), a sign-in and a refusal, at `debug`, against a vault whose
+  `--toml`), a sign-in and a refusal, at `debug`, against a database whose
   values are recognizable strings, and search every response, the log, the
   prompt data and every error for them. The sign-in lines name the site and
   the databases and never the account, the title or the credential id, and a
@@ -1766,7 +1766,7 @@ phase 3 can be drafted before them.
   the user is to do, and kills every process it started. Dry-run it with
   a scripted prompt in place of the sheet or dialog, to show the rest
   works. One
-  script may run several outcomes in turn (a fingerprint, a requester
+  script may run several outcomes in turn (Touch ID, a requester
   that leaves, a lockout). List it under "Handed off" as
   `Interactive: <path> — on screen: … — user does: … — settles: G-n.m —
   expected: …`, and give the clause the status the other evidence
@@ -1848,7 +1848,7 @@ memory-safety verdict.
 | Goal | Linux | macOS | Findings |
 | ---- | ----- | ----- | -------- |
 | G-1 Read-only | holds · verified | holds · reasoned | F-nn, … |
-| G-5.1 Lock triggers | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status on either OS… |
+| G-5.1 Auto-lock | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status on either OS… |
 
 A status is holds, broken, partial, not implemented, not checked or n/a
 (a clause that OS doesn't make), followed by verified or reasoned.

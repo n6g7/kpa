@@ -1,7 +1,7 @@
 //! Classifying a real client: the `kpa` binary connects to a listener here,
 //! and the test reads the peer's cgroup the way the daemon does. Where the
 //! client lands depends on the test runner (a desktop terminal, an SSH
-//! login, a CI service), so this checks that the peer is the client and
+//! session, a CI service), so this checks that the peer is the client and
 //! that the requester built from the stream carries it. The classifier's
 //! cases are table-tested in `src/authz/linux.rs`.
 

@@ -1,13 +1,13 @@
 //! macOS: the display session is the daemon's own audit session while it has
 //! graphic access. Its screen lock comes from the `com.apple.screenIsLocked`
-//! notification and from the session dictionary, read at start and every
+//! OS event and from the session dictionary, read at start and every
 //! second; a switch to another user and a sleep come from their own
-//! notifications. A daemon whose session has no graphic access (a `kpa serve`
-//! started from an SSH login) watches nothing: it runs as a Linux one does
+//! OS events. A daemon whose session has no graphic access (a `kpa serve`
+//! started from an SSH session) watches nothing: it runs as a Linux one does
 //! with no display session (`docs/headless.md` § 7), and the idle timer, an
 //! explicit lock and a changed file still lock.
 //!
-//! The notifications and the power messages arrive on the main thread, from
+//! The OS events and the power messages arrive on the main thread, from
 //! AppKit's run loop (`daemon/macos.rs`), so `AutoLock::watching` runs on it.
 
 mod dictionary;
@@ -27,7 +27,7 @@ use self::watch::Watch;
 use super::{AutoLock, Event};
 use crate::log;
 
-/// Where the lock triggers come from: macOS's own session. What
+/// Where auto-lock's events come from: macOS's own session. What
 /// `AutoLock::watching` takes.
 pub struct Source;
 
@@ -40,7 +40,7 @@ impl Source {
 
 impl AutoLock {
     /// This loop, watching the display session: reads it now, and from then
-    /// on on every notification, wake and tick, sending its events to it. A
+    /// on on every OS event, wake and tick, sending its events to it. A
     /// sleep is answered once everything is locked. Must run on the main
     /// thread.
     pub fn watching(mut self, _source: Source) -> AutoLock {

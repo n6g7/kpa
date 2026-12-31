@@ -63,12 +63,12 @@ always exits `0`.
 {"v":3,"op":"copy","db":"personal","uuid":"…","field":"Password"}
 {"v":3,"op":"copy","db":"personal","uuid":"…","field":"totp"}
 {"v":3,"op":"ssh_keys"}                     // db omitted = all unlocked
-{"v":3,"op":"ssh_keys","db":"personal"}     // the SSH keys the vault holds
+{"v":3,"op":"ssh_keys","db":"personal"}     // the SSH keys the database holds
 {"v":3,"op":"ssh_pending"}
 {"v":3,"op":"ssh_approve","id":"6f1c0a52-3d8e-4c11-9a4b-0e5d2f7b8a31"}
 {"v":3,"op":"ssh_grants"}
 {"v":3,"op":"passkeys"}                     // db omitted = all unlocked
-{"v":3,"op":"passkeys","db":"personal"}     // the passkeys the vault holds
+{"v":3,"op":"passkeys","db":"personal"}     // the passkeys the database holds
 {"v":3,"op":"icons"}                        // db omitted = all unlocked
 {"v":3,"op":"icons","db":"personal"}        // the custom icons its entries use
 ```
@@ -78,7 +78,7 @@ daemon, on screen or on the terminal the request passed.
 
 | Op | What it does | Counts as activity |
 |---|---|---|
-| `status` | every database's lock state and entry count, and whether a fingerprint would unlock it, the daemon's build version, and whether a `copy` from this requester would land | no |
+| `status` | every database's lock state and entry count, and whether Touch ID would unlock it, the daemon's build version, and whether a `copy` from this requester would land | no |
 | `unlock` | asks for the password and unlocks one database | the unlock does |
 | `lock` | locks one database, or every database | no |
 | `list` | the index of every unlocked database, or of one | yes, for each database read |
@@ -86,7 +86,7 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_keys` | the SSH keys the unlocked databases hold ([`ssh-agent.md`](./ssh-agent.md) § 6.4) | yes, for each database read |
 | `ssh_pending` | the SSH requests refused for want of an approval (§ 6.8) | no |
 | `ssh_approve` | approves one of them by its id | no |
-| `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
+| `ssh_grants` | the signature grants in force (§ 6.8) | no |
 | `passkeys` | the passkeys the unlocked databases hold | no |
 | `icons` | the custom icons the entries `list` names (§ Icons) | yes, for each database read |
 
@@ -214,7 +214,7 @@ each grant as `ssh-agent.md` § 6.8 shows it; like `ssh_pending` it has no
 failure, and nothing is logged for it.
 
 `status`'s `quick_unlock`, in a database's entry, is there only while a
-fingerprint would open the sealed password of that database now, locked or not (macOS, a database that sets
+Touch ID would open the sealed password of that database now, locked or not (macOS, a database that sets
 `quick_unlock_ttl`, [`design.md`](./design.md) § Unlocking): an object whose
 `expires_in` is the seconds the TTL has left. It is absent when there is no
 sealed password, the TTL has run out or the user has just cancelled the sheet,
@@ -384,7 +384,7 @@ in standard base64. An icon no entry names is not sent. The browser socket has
 no `icons`.
 
 The answer holds at most 4 MiB of base64 in all, however many entries and
-databases there are: a vault file stores icons compressed, so its size says
+databases there are: a database file stores icons compressed, so its size says
 little of what the icons come to. An icon costs the budget once per database,
 however many entries name it. One that doesn't fit is left out of `icons` and
 named in `left_out`, a list of `db` and `id`, which the answer leaves out when
@@ -416,7 +416,7 @@ response line.
 The protocol is what the CLI speaks; what it prints is a separate choice. A
 subcommand with a text output (`kpa status`, `kpa ssh keys`, `kpa ssh
 pending`, `kpa passkeys`) renders the response for a person, with every string
-the vault or the requester supplied escaped (threat model T-13). `kpa status`
+the database or the requester supplied escaped (threat model T-13). `kpa status`
 colours its lines where stdout is a terminal that can show it (not with
 `NO_COLOR` set, nor `TERM=dumb`); the colour codes are the only escape
 sequences it prints. A database with a quick unlock says so on its line, as

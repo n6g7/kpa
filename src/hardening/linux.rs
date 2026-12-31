@@ -2,7 +2,7 @@
 
 /// Mark this process non-dumpable (`PR_SET_DUMPABLE=0`), before anything
 /// secret is loaded. A crash then writes no core file readable by the
-/// user — with the decrypted vault in it — and, as a side effect, other
+/// user — with the decrypted database in it — and, as a side effect, other
 /// processes running as the same user can no longer ptrace it or read its
 /// `/proc/<pid>/mem`, whatever the host's Yama setting.
 ///

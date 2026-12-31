@@ -22,7 +22,7 @@ struct Setup {
     daemon: InProcessDaemon,
     socket: BrowserSocket,
     personal: PathBuf,
-    /// Where the unlock prompt's program writes what it was asked
+    /// Where the password prompt's program writes what it was asked
     /// (`message`, `data`) before it answers.
     dir: tempfile::TempDir,
 }
@@ -824,7 +824,7 @@ fn a_fill_of_a_search_result_skips_the_url_rule_and_nothing_else() {
     assert!(refused.get("values").is_none(), "{refused}");
 }
 
-/// The `passkey_sign_in` op, through the real socket and a real approval
+/// The `passkey_sign_in` op, through the real socket and a real prompt
 /// program, a shell script that writes down what it was asked and prints what
 /// the test says it answers.
 mod passkeys {
@@ -1237,7 +1237,7 @@ mod passkeys {
         assert_eq!(answer["error"], "refused", "{answer}");
     }
 
-    /// What a vault holds can't make the question say something else: an
+    /// What a database holds can't make the question say something else: an
     /// account with a quote, a newline and a bidi override in its name is
     /// escaped in the message and the data the program gets.
     #[test]
@@ -1338,7 +1338,7 @@ mod passkeys {
         }
     }
 
-    /// An approval program that fails, that can't be run, or that never
+    /// A prompt program that fails, that can't be run, or that never
     /// answers in time, is a refusal too, and the request is answered.
     #[test]
     fn a_program_that_fails_cannot_run_or_times_out_is_a_refusal() {
@@ -1405,7 +1405,7 @@ mod passkeys {
 
         let left = Instant::now();
         drop(requester);
-        setup.wait_until_approval_program_gone();
+        setup.wait_until_prompt_program_gone();
 
         assert!(
             left.elapsed() < Duration::from_secs(5),
@@ -1514,7 +1514,7 @@ mod passkeys {
     /// session that is locked, inactive or absent, is `no_display` and asks
     /// nothing, whatever the request.
     #[test]
-    fn off_the_desktop_or_with_no_active_unlocked_session_nothing_is_asked() {
+    fn off_the_desktop_or_with_no_active_unlocked_display_session_nothing_is_asked() {
         let off_the_desktop = Setup::configured(
             &[passkey("alice", "github.com", "id-alice")],
             &[],
@@ -1675,7 +1675,7 @@ mod passkeys {
 
     /// A locked database is offered, unlocked on screen with the password the
     /// unlock program prints, and then its one passkey is approved and signs,
-    /// as an unlocked database's does. The unlock prompt says which database
+    /// as an unlocked database's does. The password prompt says which database
     /// and which site.
     #[test]
     fn a_locked_database_is_unlocked_on_demand_and_its_passkey_signs() {
@@ -1888,7 +1888,7 @@ mod passkeys {
         setup
     }
 
-    /// The display session locking, then every database, as the lock trigger
+    /// The display session locking, then every database, as auto-lock
     /// does it.
     fn lock_the_screen(setup: &Setup) {
         setup.daemon.set_display(DisplaySession::Locked {
@@ -1909,13 +1909,13 @@ mod passkeys {
 
         lock_the_screen(&setup);
 
-        setup.wait_until_approval_program_gone();
+        setup.wait_until_prompt_program_gone();
     }
 
     /// A choice waiting its turn behind another prompt is not raised once the
     /// screen has locked.
     #[test]
-    fn a_choice_waiting_its_turn_is_not_raised_behind_a_locked_screen() {
+    fn a_choice_waiting_its_turn_is_not_raised_behind_a_screen_lock() {
         let setup = locked_choice();
         setup.unlock_hold();
         std::thread::scope(|scope| {
@@ -1959,12 +1959,12 @@ mod passkeys {
         assert!(!setup.unlock_asked());
     }
 
-    /// A passkey the vault no longer holds is still in the cache, so the unlock
+    /// A passkey the database no longer holds is still in the cache, so the unlock
     /// is offered; the user types a password for nothing, the request is
     /// refused, and the unlock has rewritten the cache so it doesn't happen
     /// again.
     #[test]
-    fn a_cache_that_lists_a_passkey_the_vault_no_longer_holds_is_refused_once() {
+    fn a_cache_that_lists_a_passkey_the_database_no_longer_holds_is_refused_once() {
         let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
         setup.lock("personal");
         setup.rewrite("personal", &[]);
@@ -2032,7 +2032,7 @@ mod passkeys {
     /// dismissal but an answer of no password, which a database that has one
     /// refuses: it is how a keyfile-only database is reached.
     #[test]
-    fn dismissing_the_lone_unlock_prompt_hands_the_request_back() {
+    fn dismissing_the_lone_password_prompt_hands_the_request_back() {
         let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
         setup.lock("personal");
         setup.answer("Allow");
@@ -2072,11 +2072,11 @@ mod passkeys {
         assert!(setup.daemon.databases.open("work").is_err());
     }
 
-    /// A requester that leaves while the unlock prompt is up leaves it up:
+    /// A requester that leaves while the password prompt is up leaves it up:
     /// what the user types goes to it. The password unlocks the database, and
     /// no approval is asked for the requester that left.
     #[test]
-    fn a_requester_that_leaves_while_the_unlock_prompt_is_up_leaves_it_up() {
+    fn a_requester_that_leaves_while_the_password_prompt_is_up_leaves_it_up() {
         let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
         setup.lock("personal");
         setup.unlock_hold();
@@ -2149,7 +2149,7 @@ mod passkeys {
     /// A password prompt nobody answers in time is killed, and the sign-in is
     /// refused: only a dismissal of the lone prompt hands the request back.
     #[test]
-    fn an_unlock_prompt_nobody_answers_in_time_is_refused() {
+    fn a_password_prompt_nobody_answers_in_time_is_refused() {
         let setup = Setup::locked_with(
             "password_prompt_timeout = \"300ms\"\n",
             &[passkey("alice", "github.com", "id-alice")],
@@ -2174,11 +2174,11 @@ mod passkeys {
         assert!(!setup.asked());
     }
 
-    /// An unlock prompt that is waiting its turn behind another prompt is
+    /// A password prompt that is waiting its turn behind another prompt is
     /// never shown once its requester has left: when the first prompt ends,
     /// the unlock program is not asked again, and the database stays locked.
     #[test]
-    fn an_unlock_prompt_waiting_its_turn_is_never_shown_once_its_requester_leaves() {
+    fn a_password_prompt_waiting_its_turn_is_never_shown_once_its_requester_leaves() {
         let setup = Setup::start(
             &[passkey("alice", "github.com", "id-alice")],
             &[passkey("a.martin", "example.org", "id-martin")],
@@ -2489,7 +2489,7 @@ mod passkeys {
     /// The gate is read first, for a site that never asks as for any other: with
     /// the screen locked, the session inactive or none, nothing is signed.
     #[test]
-    fn a_site_that_never_asks_is_not_signed_in_without_an_active_unlocked_session() {
+    fn a_site_that_never_asks_is_not_signed_in_without_an_active_unlocked_display_session() {
         let setup = confirming(
             &[passkey("alice", "github.com", "id-alice")],
             &[("personal", "github.com", Confirm::Never)],
@@ -3033,7 +3033,7 @@ mod passkeys {
     /// The gate is read first for a page that waits as for any request: off the
     /// desktop, or with the screen locked, nothing is read or signed.
     #[test]
-    fn a_page_that_waits_is_not_answered_without_an_active_unlocked_session() {
+    fn a_page_that_waits_is_not_answered_without_an_active_unlocked_display_session() {
         let setup = overriding(
             &[passkey("alice", "github.com", "id-alice")],
             &[],
@@ -3072,7 +3072,7 @@ mod passkeys {
 
         let left = Instant::now();
         drop(requester);
-        setup.wait_until_approval_program_gone();
+        setup.wait_until_prompt_program_gone();
 
         assert!(
             left.elapsed() < Duration::from_secs(5),

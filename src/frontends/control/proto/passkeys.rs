@@ -20,8 +20,8 @@ pub struct PasskeysRequest {
 }
 
 /// What the scan found: the passkeys kpa can serve and the entries it
-/// skipped. Titles, site ids and account names are vault content: they reach
-/// the same-uid caller of this request, who escapes them before a terminal
+/// skipped. Titles, site ids and account names are database content: they reach
+/// the same-uid requester of this request, who escapes them before a terminal
 /// sees them (`output::escape_one_line`), and never the daemon's log. A
 /// credential id, a user handle and a key are in no field.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

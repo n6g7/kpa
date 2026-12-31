@@ -15,7 +15,7 @@ use crate::clipboard::{Backend, Offer};
 use crate::databases::{Databases, Observer, OpenError, fields};
 use crate::display_session::DisplaySession;
 use crate::log;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::output::quoted;
 
 /// The clipboard, and every offer a `copy` has made that may still be live,
@@ -207,7 +207,7 @@ const MAX_NOTIFIED_LEN: usize = 48;
 
 /// The notification for `field` of the entry titled `title` in `database`,
 /// copied for `requester`. Every piece is quoted and cut, so none can end its
-/// quotation or carry on the sentence. The headline says nothing of the vault.
+/// quotation or carry on the sentence. The headline says nothing of the database.
 fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) -> Notice {
     let by = requester
         .command
@@ -223,7 +223,7 @@ fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) 
             quoted(title, MAX_NOTIFIED_LEN),
             quoted(database, MAX_NOTIFIED_LEN),
         ),
-        approval: Approval::NotAsked,
+        asking: Asking::NotAsked,
     }
 }
 

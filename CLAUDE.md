@@ -6,7 +6,7 @@ kpa runs on Linux and macOS, from one code base. Every interface you add
 or change must be one both OSes can sit behind without its callers changing.
 Read [`docs/portability.md`](docs/portability.md) before
 working on any OS seam it lists: socket peer identity, request origin, file
-locations, lock triggers and D-Bus, the clipboard, the tray, prompts,
+locations, auto-lock and D-Bus, the clipboard, the tray, prompts,
 process hardening and the service manager.
 
 - Shape each API around what kpa needs, not the OS mechanism behind it,
@@ -40,7 +40,7 @@ subsystem or a dependency between two.
   through a guard it is handed, `src/passkeys/` through the open database it
   is handed, and `src/otp.rs` an entry it is handed; `src/daemon/` builds
   and wires it.
-- A `DeriveOnly` value is read only through `Secret::reveal`, under an
+- A `DeriveOnly` value is read only through `Opaque::reveal`, under an
   `#[allow(clippy::disallowed_methods)]` that says what it derives; anything
   else is handed `Shareable` values only.
 - No `impl` blocks for another subsystem's types, and no blanket impl whose
@@ -65,6 +65,12 @@ doc.
 - An alternative kpa turned down may stay, as the reason for what it does.
 - Where a doc describes a design that isn't built yet, it says so plainly
   at that spot.
+
+## Use the glossary's words
+
+Names in code, docs, commits and the messages users see follow
+[`GLOSSARY.md`](GLOSSARY.md): one word for each of kpa's concepts, and none of
+the words under its `_Avoid_`.
 
 ## Review your change before the user does
 

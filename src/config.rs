@@ -33,14 +33,14 @@ pub struct Config {
     pub idle_timeout: Duration,
 
     /// argv for the password prompt. Required on Linux, where no program
-    /// that asks for a secret is on every desktop: an unset one is a config
+    /// that asks for a password is on every desktop: an unset one is a config
     /// error (`ConfigError::PasswordPromptRequired`). On macOS it defaults to
     /// an `osascript` dialog with a hidden answer
     /// (`prompt::default_password_prompt`), a program every Mac has.
     /// Swappable per decision #9 in the design doc — `pinentry-qt` is the
     /// long-term answer but fiddly, so this stays a plain argv rather than
     /// an enum.
-    /// Runs exactly as configured: `prompt::SecretProgram` passes what the
+    /// Runs exactly as configured: `prompt::PasswordProgram` passes what the
     /// prompt is about through the `KPA_PROMPT_MESSAGE` environment
     /// variable instead of touching the argv.
     #[serde(default = "default_password_prompt")]
@@ -58,7 +58,7 @@ pub struct Config {
     /// How long the password prompt may stay open unanswered. Past this the
     /// prompt is killed and the unlock fails with `prompt_cancelled`, so a
     /// prompt raised where nobody is looking doesn't wait there indefinitely.
-    /// The SSH agent's confirm prompt and the passkeys' approval prompt wait
+    /// The SSH agent's confirm prompt and the passkeys' confirm prompt wait
     /// this long too unless they have a timeout of their own.
     #[serde(with = "humantime_serde", default = "default_password_prompt_timeout")]
     pub password_prompt_timeout: Duration,
@@ -151,7 +151,7 @@ pub struct DatabaseConfig {
     #[serde(rename = "passkey", default)]
     pub passkeys: Vec<PasskeyConfig>,
 
-    /// How long after a master-password unlock of this database a fingerprint
+    /// How long after a master-password unlock of this database Touch ID
     /// can unlock it again, with quick unlock (`docs/design.md` § Unlocking).
     /// Unset means off. A setting of macOS only, and a config error elsewhere,
     /// when zero, or above [`MAX_QUICK_UNLOCK_TTL`] (`Config::validate`).
@@ -159,7 +159,7 @@ pub struct DatabaseConfig {
     pub quick_unlock_ttl: Option<Duration>,
 }
 
-/// The longest `quick_unlock_ttl`: a fingerprint is no stand-in for the
+/// The longest `quick_unlock_ttl`: Touch ID is no stand-in for the
 /// master password for longer than this.
 pub const MAX_QUICK_UNLOCK_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -188,7 +188,7 @@ pub struct SshAgentConfig {
     #[serde(with = "humantime_serde", default)]
     pub confirm_prompt_timeout: Option<Duration>,
 
-    /// How long a cancelled or timed-out unlock or confirm prompt holds
+    /// How long a cancelled or timed-out password or confirm prompt holds
     /// back prompts for its database (`docs/ssh-agent.md` § 6.6).
     #[serde(with = "humantime_serde", default = "default_ssh_agent_backoff")]
     pub backoff: Duration,
@@ -238,13 +238,13 @@ impl SshAgentConfig {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PasskeysConfig {
-    /// argv for the approval prompt, dmenu style (`docs/browser.md` § 8).
+    /// argv for the confirm prompt, dmenu style (`docs/browser.md` § 8).
     /// Empty (the default) until set — required once any database has
     /// `serve_passkeys = true` (`Config::validate`).
     #[serde(default)]
     pub confirm_prompt: Vec<String>,
 
-    /// How long the approval prompt may stay open unanswered before it is
+    /// How long the confirm prompt may stay open unanswered before it is
     /// killed and the sign-in refused. `None` (unset) means the top-level
     /// `password_prompt_timeout`, as [`Config::passkeys_confirm_prompt_timeout`]
     /// resolves it.
@@ -529,7 +529,7 @@ impl Config {
             .unwrap_or(self.password_prompt_timeout)
     }
 
-    /// How long the passkey approval prompt may stay open:
+    /// How long the passkey confirm prompt may stay open:
     /// `passkeys.confirm_prompt_timeout` if set, `password_prompt_timeout` otherwise.
     pub fn passkeys_confirm_prompt_timeout(&self) -> Duration {
         self.passkeys
@@ -792,7 +792,7 @@ pub enum ConfigError {
     )]
     PasswordPromptRequired { config: PathBuf },
     #[error(
-        "in {}: ssh_agent.confirm_prompt is required once a database has serve_ssh_keys = true: set it to an approval program, or on macOS set device_check = true to approve with Touch ID",
+        "in {}: ssh_agent.confirm_prompt is required once a database has serve_ssh_keys = true: set it to a prompt program, or on macOS set device_check = true to approve with Touch ID",
         config.display()
     )]
     SshAgentConfirmRequired { config: PathBuf },
@@ -911,12 +911,12 @@ mod tests {
 
             [[database]]
             name    = "personal"           # stable id used in requests and the tray
-            path    = "~/vault/personal.kdbx"
+            path    = "~/database/personal.kdbx"
             keyfile = "~/.keys/personal.key"   # optional
 
             [[database]]
             name = "work"
-            path = "~/vault/work.kdbx"
+            path = "~/database/work.kdbx"
         "#;
 
         let config = Config::parse(input).expect("valid config should parse");
@@ -937,7 +937,7 @@ mod tests {
 
         let personal = &config.databases[0];
         assert_eq!(personal.name, "personal");
-        assert_eq!(personal.path, PathBuf::from("~/vault/personal.kdbx"));
+        assert_eq!(personal.path, PathBuf::from("~/database/personal.kdbx"));
         assert_eq!(
             personal.keyfile,
             Some(PathBuf::from("~/.keys/personal.key"))
@@ -945,7 +945,7 @@ mod tests {
 
         let work = &config.databases[1];
         assert_eq!(work.name, "work");
-        assert_eq!(work.path, PathBuf::from("~/vault/work.kdbx"));
+        assert_eq!(work.path, PathBuf::from("~/database/work.kdbx"));
         assert_eq!(work.keyfile, None);
     }
 
@@ -1085,8 +1085,8 @@ mod tests {
     #[test]
     fn a_leading_tilde_expands_to_home() {
         assert_eq!(
-            expanded("~/vault/personal.kdbx", Some("/home/alice")),
-            Ok(PathBuf::from("/home/alice/vault/personal.kdbx"))
+            expanded("~/database/personal.kdbx", Some("/home/alice")),
+            Ok(PathBuf::from("/home/alice/database/personal.kdbx"))
         );
         assert_eq!(
             expanded("~", Some("/home/alice")),
@@ -1097,10 +1097,10 @@ mod tests {
     #[test]
     fn paths_without_a_leading_tilde_are_untouched() {
         for path in [
-            "/abs/vault.kdbx",
-            "relative/vault.kdbx",
-            "vault~.kdbx",
-            "dir/~/vault.kdbx",
+            "/abs/database.kdbx",
+            "relative/database.kdbx",
+            "database~.kdbx",
+            "dir/~/database.kdbx",
         ] {
             assert_eq!(expanded(path, Some("/home/alice")), Ok(PathBuf::from(path)));
         }
@@ -1110,23 +1110,23 @@ mod tests {
     #[test]
     fn a_missing_home_only_matters_when_a_path_needs_it() {
         assert_eq!(
-            expanded("/abs/vault.kdbx", None),
-            Ok(PathBuf::from("/abs/vault.kdbx"))
+            expanded("/abs/database.kdbx", None),
+            Ok(PathBuf::from("/abs/database.kdbx"))
         );
-        assert_eq!(expanded("~/vault.kdbx", None), Err(TildeError::NoHome));
+        assert_eq!(expanded("~/database.kdbx", None), Err(TildeError::NoHome));
     }
 
     #[test]
     fn another_users_home_is_refused_not_taken_literally() {
         assert_eq!(
-            expanded("~bob/vault.kdbx", Some("/home/alice")),
+            expanded("~bob/database.kdbx", Some("/home/alice")),
             Err(TildeError::OtherUser)
         );
     }
 
     #[test]
     fn keyfiles_expand_too() {
-        let config = one_database("/vault.kdbx", Some("~/.keys/personal.key"))
+        let config = one_database("/database.kdbx", Some("~/.keys/personal.key"))
             .expand_home(Some(Path::new("/home/alice")), Path::new("config.toml"))
             .expect("should expand");
         assert_eq!(
@@ -1256,7 +1256,7 @@ mod tests {
 
             [[database]]
             name = "personal"
-            path = "~/vaults/personal.kdbx"
+            path = "~/databases/personal.kdbx"
             serve_ssh_keys = true
 
               # A key that signs into production: ask on every use, and never forward it.
@@ -1266,14 +1266,14 @@ mod tests {
               confirm = "always"
               forwarded = false
 
-              # An old key that is kept in the vault but no longer used.
+              # An old key that is kept in the database but no longer used.
               [[database.ssh_key]]
               fingerprint = "SHA256:ZMuWmr4ohuhbbvJAsN3CAUIuKhHjpBgWMPyNuDsxZ3I"
               serve = false
 
             [[database]]
             name = "work"
-            path = "~/vaults/work.kdbx"
+            path = "~/databases/work.kdbx"
             # No `serve_ssh_keys`: this database's keys are never served.
         "#;
 
@@ -1363,7 +1363,7 @@ socket = "/custom/sock"
 
     #[test]
     fn database_serve_ssh_keys_defaults_to_false_and_ssh_keys_to_empty() {
-        let config = one_database("/vault.kdbx", None);
+        let config = one_database("/database.kdbx", None);
         assert!(!config.databases[0].serve_ssh_keys);
         assert!(config.databases[0].ssh_keys.is_empty());
     }
@@ -1724,7 +1724,7 @@ socket = "/custom/sock"
         assert!(err.to_string().contains("confirm_promt"), "{err}");
     }
 
-    /// Without its own timeout, the approval prompt uses `password_prompt_timeout`;
+    /// Without its own timeout, the confirm prompt uses `password_prompt_timeout`;
     /// set, it overrides it for that prompt only. The SSH agent's timeout is
     /// a different setting.
     #[test]

@@ -180,7 +180,7 @@ impl Observer for HashCache {
 
 /// Says at `warn`, for each of `db`'s `overrides` that finds no passkey among
 /// `found`, which site it is for and where: the site as the config has it, and
-/// nothing of the vault.
+/// nothing of the database.
 fn warn_unmatched(db: &str, overrides: &[PasskeyConfig], found: &[Found]) {
     let sites = overrides
         .iter()
@@ -374,7 +374,7 @@ mod tests {
 
     /// An unlock of a database that serves passkeys writes a line of two
     /// digests for each passkey it can sign with, in entry order, and nothing
-    /// else: not what names the passkey, nor what is in the vault.
+    /// else: not what names the passkey, nor what is in the database.
     #[test]
     fn an_unlock_writes_two_hashes_for_each_passkey_and_nothing_else() {
         let fx = Fixture::new();

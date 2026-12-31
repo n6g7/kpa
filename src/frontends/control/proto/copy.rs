@@ -18,7 +18,7 @@ pub const TOTP: &str = "totp";
 /// is a valid request: one that names nothing the entry offers fails with
 /// `field_empty`, the same as an empty field (there is no more specific,
 /// still-honest code for "this name doesn't mean anything here" without
-/// echoing vault content back).
+/// echoing database content back).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CopyRequest {
     pub db: String,

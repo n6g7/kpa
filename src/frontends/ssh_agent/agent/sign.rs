@@ -39,13 +39,13 @@ use super::request::{Request, log_sign};
 use super::{Agent, signer};
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
-use crate::databases::VaultError;
+use crate::databases::FileError;
 use crate::frontends::ssh_agent::authz::{Refusal, authorize_sign};
 use crate::frontends::ssh_agent::bind::ConnectionClass;
 use crate::frontends::ssh_agent::wire::{AgentResponse, SignRequest};
 use crate::output;
 use crate::prompt::Declined;
-use crate::ssh::approvals::{Approvals, GrantSource, SignatureApproval};
+use crate::ssh::grants::{GrantSource, Grants, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use crate::ssh::known_hosts::HostNames;
 use crate::transport::Departure;
@@ -82,12 +82,12 @@ pub(super) enum Refused {
     /// The confirm prompt ended without an `Allow`.
     #[error("approval {0}")]
     Declined(Declined),
-    /// The unlock prompt ended without a password.
+    /// The password prompt ended without a password.
     #[error("unlock {0}")]
     UnlockDeclined(Declined),
     /// The password didn't open the database, or the file wouldn't read.
     #[error("unlock failed: {0}")]
-    UnlockFailed(VaultError),
+    UnlockFailed(FileError),
     #[error("prompt failed: {0}")]
     PromptFailed(std::io::Error),
     #[error("loading or signing failed")]
@@ -164,14 +164,14 @@ impl Hold<'_> {
     /// session.
     pub(super) fn lacking(
         &self,
-        approvals: &Approvals,
+        grants: &Grants,
         needed: Option<&SignatureApproval>,
     ) -> Option<Lacking> {
         let Some(open) = self.open() else {
             return Some(Lacking::Unlock);
         };
         needed
-            .filter(|approval| !approvals.covers(open, &approval.scope, self.now()))
+            .filter(|approval| !grants.covers(open, &approval.scope, self.now()))
             .map(|approval| {
                 Lacking::Approval(Box::new(Asked {
                     approval: approval.clone(),
@@ -309,7 +309,7 @@ impl Agent {
         needed: Option<&SignatureApproval>,
     ) -> Result<Vec<u8>, Refused> {
         let mut hold = self.hold(db)?;
-        if let Some(lacking) = hold.lacking(&self.approvals, needed) {
+        if let Some(lacking) = hold.lacking(&self.grants, needed) {
             return Err(lacking.refusal());
         }
         let signature = sign_and_touch(&mut hold, request)?;
@@ -319,7 +319,7 @@ impl Agent {
         if let Some(approval) = needed {
             let wall = hold.wall();
             let open = hold.open().ok_or(Refused::Locked)?;
-            self.approvals.used(open, &approval.scope, wall);
+            self.grants.used(open, &approval.scope, wall);
         }
         Ok(signature)
     }
@@ -342,10 +342,10 @@ impl Agent {
             let wall = hold.wall();
             let open = hold.open().ok_or(Refused::Locked)?;
             let scope = allowed.approval.scope;
-            self.approvals
+            self.grants
                 .grant(open, scope.clone(), GrantSource::OnScreen, wall);
             // The signature the user allowed is the first one it covers.
-            self.approvals.used(open, &scope, wall);
+            self.grants.used(open, &scope, wall);
         }
         Ok(signature)
     }
@@ -353,7 +353,7 @@ impl Agent {
     /// The name `db`'s config gives `request`'s key, if a
     /// `[[database.ssh_key]]` override names it: config, so it may be
     /// logged. Never the resolved `ServedKey::name`, which falls back to the
-    /// entry's title, vault content kpa keeps out of its own output (G-4).
+    /// entry's title, database content kpa keeps out of its own output (G-4).
     fn configured_name(&self, db: &str, request: &Request<'_>) -> Option<String> {
         self.databases
             .configs()
@@ -404,7 +404,7 @@ mod tests {
     use crate::frontends::ssh_agent::wire::SignFlags;
     use crate::notify::{Settings, When};
     use crate::prompt::{Decision, PromptOutcome, Step};
-    use crate::ssh::approvals::{GrantSource, Scope};
+    use crate::ssh::grants::{GrantSource, Scope};
     use crate::ssh::known_hosts::HostNames;
     use crate::ssh::testing::{RSA_3072, database, key_entry, requested, served, test_key};
 
@@ -493,7 +493,7 @@ mod tests {
     }
 
     /// What `sign_or_refuse` makes of `key`'s request from a requester whose
-    /// connection `leave` closes while the unlock prompt is up: the prompt
+    /// connection `leave` closes while the password prompt is up: the prompt
     /// goes on once `leave` has seen the requester gone.
     fn outcome_of_a_requester_that_leaves(
         fx: &Fixture,
@@ -519,7 +519,7 @@ mod tests {
             .map(|_| ())
     }
 
-    /// A requester that leaves while the unlock prompt is up leaves it up
+    /// A requester that leaves while the password prompt is up leaves it up
     /// (`docs/ssh-agent.md` § 6.6): what is typed is the master password, which
     /// goes to the prompt. It unlocks the database, and asks and signs
     /// nothing more.
@@ -535,7 +535,7 @@ mod tests {
             matches!(outcome, Err(Refused::UnlockDeclined(Declined::Interrupted))),
             "{outcome:?}"
         );
-        assert!(fx.confirms.shown().is_empty(), "no approval prompt");
+        assert!(fx.confirms.shown().is_empty(), "no confirm prompt");
         assert!(fx.grants().is_empty());
         assert_eq!(fx.unlocks.shown().len(), 1);
     }
@@ -560,7 +560,7 @@ mod tests {
     /// Dismissing a prompt whose requester has gone is a cancel, and holds the
     /// database's prompts back as any dismissal does.
     #[test]
-    fn dismissing_the_unlock_prompt_after_the_requester_left_starts_the_backoff() {
+    fn dismissing_the_password_prompt_after_the_requester_left_starts_the_backoff() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Once);
 
@@ -870,7 +870,7 @@ mod tests {
     }
 
     /// A lock leaves a backoff in place: the locked database is not
-    /// offered an unlock prompt until it has passed.
+    /// offered a password prompt until it has passed.
     #[test]
     fn a_lock_does_not_end_a_backoff() {
         let key = test_key(1);
@@ -1044,7 +1044,7 @@ mod tests {
     }
 
     /// Nobody to answer, no prompt: a locked database is refused without
-    /// an unlock prompt and without a backoff.
+    /// a password prompt and without a backoff.
     #[test]
     fn nothing_prompts_to_unlock_where_no_prompt_may_appear() {
         let key = test_key(1);
@@ -1058,7 +1058,7 @@ mod tests {
     /// A display session that is locked takes no prompt either, and the
     /// refusal gives the unlock's claim back.
     #[test]
-    fn no_unlock_prompt_is_raised_while_the_display_session_is_locked() {
+    fn no_password_prompt_is_raised_while_the_display_session_is_locked() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Never);
         fx.display.set(DisplaySession::Locked {
@@ -1090,10 +1090,10 @@ mod tests {
         drop(claim);
     }
 
-    /// A lock while the unlock prompt is up ends it and fails the
+    /// A lock while the password prompt is up ends it and fails the
     /// signature, without a backoff: the next request asks again.
     #[test]
-    fn a_lock_while_the_unlock_prompt_is_up_fails_the_signature() {
+    fn a_lock_while_the_password_prompt_is_up_fails_the_signature() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlocks.push(typed().while_up(locking(&fx)));
@@ -1122,16 +1122,16 @@ mod tests {
 
         assert!(matches!(
             outcome(&fx, &key),
-            Err(Refused::UnlockFailed(VaultError::WrongCredentials))
+            Err(Refused::UnlockFailed(FileError::WrongCredentials))
         ));
         assert!(!fx.state.inner().backoff.contains_key("personal"));
     }
 
-    /// Two signers for a locked database get one unlock prompt and one
+    /// Two signers for a locked database get one password prompt and one
     /// confirm prompt: the second waits for the first, then looks again and
     /// finds the database open and the key approved.
     #[test]
-    fn concurrent_signers_share_one_unlock_prompt() {
+    fn concurrent_signers_share_one_password_prompt() {
         let key = test_key(1);
         let fx = Arc::new(Fixture::locked(&key, Confirm::Once));
         let (tx, second) = mpsc::channel();
@@ -1150,7 +1150,7 @@ mod tests {
     /// N identical requests for a key that needs an approval show one
     /// confirm prompt, not N.
     #[test]
-    fn identical_concurrent_requests_share_one_approval_prompt() {
+    fn identical_concurrent_requests_share_one_confirm_prompt() {
         let key = test_key(1);
         let fx = Arc::new(Fixture::unlocked(&key, Confirm::Once));
         let (tx, others) = mpsc::channel();
@@ -1245,7 +1245,7 @@ mod tests {
         assert!(approved(&fx, &key));
     }
 
-    /// An `always` key's approval covers the retry, and only that one: the
+    /// An `always` key's grant covers the retry, and only that one: the
     /// next request is refused and pending again.
     #[test]
     fn an_always_keys_approval_covers_one_retry() {
@@ -1312,7 +1312,7 @@ mod tests {
     /// A lock drops what is pending and every approval, a one-shot's
     /// included, and an approval doesn't come back with the next unlock.
     #[test]
-    fn a_lock_clears_pending_requests_and_one_shot_approvals() {
+    fn a_lock_clears_pending_requests_and_one_shot_grants() {
         let key = test_key(1);
         let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
@@ -1581,7 +1581,7 @@ mod tests {
 
         let ask = "Approve use of key \"github\" on build-box to log in to git@github.com?";
         assert_eq!(fx.confirms.shown(), [ask, ask]);
-        // Neither session's approval covers local use of the key.
+        // Neither session's grant covers local use of the key.
         assert!(!approved(&fx, &key));
     }
 
@@ -2091,7 +2091,7 @@ mod tests {
     }
 
     /// A bound connection's prompt names the destination, by the host
-    /// name `known_hosts` gives it, and its approval covers that
+    /// name `known_hosts` gives it, and its grant covers that
     /// destination only.
     #[test]
     fn a_bound_connection_is_approved_per_destination() {
@@ -2187,7 +2187,7 @@ mod tests {
         fx.agent
             .hold("personal")
             .expect("configured")
-            .lacking(&fx.approvals, needed)
+            .lacking(&fx.grants, needed)
     }
 
     #[test]
@@ -2247,7 +2247,7 @@ mod tests {
             let needed = asked(&key, remember);
             {
                 let open = fx.databases.open("personal").expect("unlocked");
-                fx.approvals.record(
+                fx.grants.record(
                     &open,
                     needed.clone(),
                     requested("ssh"),
