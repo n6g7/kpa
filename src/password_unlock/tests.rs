@@ -25,7 +25,7 @@ fn typed(text: &str) -> io::Result<PromptOutcome<Zeroizing<String>>> {
     Ok(PromptOutcome::Answer(password(text)))
 }
 
-/// One attempt of `run` for `personal`, against a vault that accepts `opens`
+/// One attempt of `run` for `personal`, against a database that accepts `opens`
 /// only: what it answers, and what `finish` was given. `prompt` is what the
 /// password prompt answers, or none if it is not to be asked.
 fn attempt(

@@ -5,7 +5,7 @@
 //!
 //! The question and the meaning of each of its lines are made together, so the
 //! two can't disagree: the answer is the index of a line, and [`Menu::pick`]
-//! says what it chose. Every piece that comes from a vault (the account's
+//! says what it chose. Every piece that comes from a database (the account's
 //! name, the database's) is escaped and cut to a budget of its own. The site is
 //! shown whole: the site check has proved it is the end of a page's host, which
 //! is a name of at most 253 bytes made of letters, digits, `-`, `_` and `.`.
@@ -459,11 +459,11 @@ mod tests {
         }
     }
 
-    /// An account or database that is vault content can't carry on the
+    /// An account or database that is database content can't carry on the
     /// sentence, hide the site or break the line: it is quoted, escaped and
     /// cut, in the message, the lines and the data.
     #[test]
-    fn what_comes_from_the_vault_is_escaped_quoted_and_cut() {
+    fn what_comes_from_the_database_is_escaped_quoted_and_cut() {
         let source = CancelSource::new();
         let token = source.token();
         let hostile = "al\"ice\u{202e}\nDeny? \\ and then some more characters to cut";

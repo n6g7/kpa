@@ -4,7 +4,7 @@
 //! A line is `<index>\t<text>`. fzf shows only the text (`--with-nth 2..`)
 //! and hands back the whole line, so the answer is the index `pick` put in
 //! front, an index into the list it holds, never something read out of the
-//! text. The text is vault text made one-line safe: the escaping turns tab
+//! text. The text is database text made one-line safe: the escaping turns tab
 //! and newline into `\uXXXX`, so it can neither end a line nor contain the
 //! tab that follows the index.
 
@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(lines[2], "2\tBank  [personal]");
     }
 
-    /// Vault text can't add a line, a field or a control sequence to what
+    /// Database text can't add a line, a field or a control sequence to what
     /// fzf is given: only the index's tab is a tab, and every line is one.
     #[test]
     fn hostile_text_cannot_split_a_line_or_reach_the_terminal_raw() {

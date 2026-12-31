@@ -1301,7 +1301,7 @@ mod tests {
         assert!(idle_left(&fx, at) > before);
     }
 
-    /// What a vault holds can't make the prompt say something else: an
+    /// What a database holds can't make the prompt say something else: an
     /// account's quote and newline are escaped.
     #[test]
     fn a_hostile_account_name_cannot_carry_on_the_question() {
@@ -2837,7 +2837,7 @@ mod tests {
     }
 
     /// The log says how a sign-in was approved, in words that are the config's
-    /// and nothing of the vault's.
+    /// and nothing of the database's.
     #[test]
     fn the_log_says_how_a_sign_in_was_approved() {
         let fx = fixture_with(vec![github("alice", "id")], vec![], vec![]);

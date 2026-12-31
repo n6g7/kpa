@@ -14,7 +14,7 @@ mod imp;
 
 /// Keeps this process's memory out of core files and away from other
 /// processes of the same user, before anything secret is loaded. What a
-/// crash leaves behind then holds no decrypted vault.
+/// crash leaves behind then holds no decrypted database.
 pub fn forbid_core_dumps() -> std::io::Result<()> {
     imp::forbid_core_dumps()
 }

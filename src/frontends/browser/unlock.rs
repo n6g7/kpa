@@ -12,7 +12,7 @@ use super::Api;
 use super::proto::{Error, UnlockRequest};
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
-use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
 use crate::log;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question};
@@ -119,7 +119,7 @@ impl Api {
                 |ends| self.screen_unlock.secret_kept_up(question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
-                        UnlockFailure::Vault(err) => NotUnlocked::Failed(unlock_failed(name, err)),
+                        UnlockFailure::File(err) => NotUnlocked::Failed(unlock_failed(name, err)),
                         UnlockFailure::LockedMeanwhile => {
                             NotUnlocked::Declined(Declined::Interrupted)
                         }
@@ -142,26 +142,26 @@ impl Api {
 /// How a database that can't be opened is told to the extension. Never what
 /// is inside the file: a malformed one says nothing of why, since the parser's
 /// own text can carry bytes out of the decrypted database.
-fn unlock_failed(name: &str, err: VaultError) -> Error {
+fn unlock_failed(name: &str, err: FileError) -> Error {
     let db = name.to_string();
     match err {
-        VaultError::WrongCredentials => Error::WrongCredentials { db },
-        VaultError::Changed => Error::Stale { db },
-        VaultError::Corrupt(_) => Error::UnlockFailed { db, detail: None },
+        FileError::WrongCredentials => Error::WrongCredentials { db },
+        FileError::Changed => Error::Stale { db },
+        FileError::Corrupt(_) => Error::UnlockFailed { db, detail: None },
         // These say what is wrong in words kpa wrote: which file, which
         // ceiling, which formats it reads.
-        refused @ (VaultError::UnsupportedFormat
-        | VaultError::NotRegular(_)
-        | VaultError::TooLarge(_)
-        | VaultError::KdfAboveCeiling(_)) => Error::UnlockFailed {
+        refused @ (FileError::UnsupportedFormat
+        | FileError::NotRegular(_)
+        | FileError::TooLarge(_)
+        | FileError::KdfAboveCeiling(_)) => Error::UnlockFailed {
             db,
             detail: Some(refused.to_string()),
         },
-        VaultError::NotFound(_) | VaultError::KeyfileNotFound(_) => Error::UnlockFailed {
+        FileError::NotFound(_) | FileError::KeyfileNotFound(_) => Error::UnlockFailed {
             db,
             detail: Some("the database file or its keyfile was not found".to_string()),
         },
-        VaultError::Io(_) => Error::UnlockFailed {
+        FileError::Io(_) => Error::UnlockFailed {
             db,
             detail: Some("the database file could not be read".to_string()),
         },
@@ -452,34 +452,34 @@ mod tests {
     }
 
     #[test]
-    fn each_way_a_vault_can_fail_is_told_in_kpas_own_words() {
+    fn each_way_a_database_can_fail_is_told_in_kpas_own_words() {
         let failed = |detail: Option<&str>| Error::UnlockFailed {
             db: "personal".to_string(),
             detail: detail.map(str::to_string),
         };
         for (err, expected) in [
             (
-                VaultError::WrongCredentials,
+                FileError::WrongCredentials,
                 Error::WrongCredentials {
                     db: "personal".to_string(),
                 },
             ),
             (
-                VaultError::Changed,
+                FileError::Changed,
                 Error::Stale {
                     db: "personal".to_string(),
                 },
             ),
             (
-                VaultError::Corrupt("secret stuff".to_string()),
+                FileError::Corrupt("secret stuff".to_string()),
                 failed(None),
             ),
             (
-                VaultError::UnsupportedFormat,
+                FileError::UnsupportedFormat,
                 failed(Some("not a KDBX3 or KDBX4 file; kpa reads only those")),
             ),
             (
-                VaultError::Io(std::io::Error::other("/some/path/x")),
+                FileError::Io(std::io::Error::other("/some/path/x")),
                 failed(Some("the database file could not be read")),
             ),
         ] {

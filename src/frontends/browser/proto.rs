@@ -257,7 +257,7 @@ impl fmt::Debug for Values {
 
 /// The answer to `passkey_sign_in`: what the page hands to the site, each part
 /// as bytes that go on the wire in base64url. The credential id and the user
-/// handle are vault content, wiped when dropped. Its `Debug` shows how long
+/// handle are database content, wiped when dropped. Its `Debug` shows how long
 /// each part is, never what it holds.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SignedIn {
@@ -1122,7 +1122,7 @@ mod tests {
         );
     }
 
-    /// The credential id and the user handle are vault content kpa wipes: a
+    /// The credential id and the user handle are database content kpa wipes: a
     /// sign-in's answer holds both in buffers that are wiped when dropped.
     #[test]
     fn a_sign_in_holds_the_credential_id_and_the_user_handle_wiped() {

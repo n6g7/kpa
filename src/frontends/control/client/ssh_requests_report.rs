@@ -5,7 +5,7 @@
 //!
 //! Pure: the requests and the time now in, text out. Cells go through
 //! `output::Table`, which escapes them (`docs/threat-model.md` T-13): key
-//! names come from the vault, and users and command names from the requester,
+//! names come from the database, and users and command names from the requester,
 //! and the request cell shows a user and a namespace the way the confirm
 //! prompt does (T-25). The key is shown
 //! by its name, which is its entry's title unless the config names it
@@ -320,7 +320,7 @@ Approve one with `kpa ssh approve <id>`. A request left alone expires after 5 mi
         assert_eq!(cell, format!("login as {}", "\\u0040".repeat(16)));
     }
 
-    /// Text the requester or the vault chose can't drive the terminal or
+    /// Text the requester or the database chose can't drive the terminal or
     /// break a line: a key name, user and command made of control
     /// characters come out escaped.
     #[test]

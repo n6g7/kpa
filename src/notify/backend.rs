@@ -4,7 +4,7 @@
 use std::fmt;
 
 /// Why a notification wasn't posted: `Display` text for the log, never
-/// vault content.
+/// database content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostError(pub String);
 

@@ -124,7 +124,7 @@ kpa.
   key that doesn't parse (§ 4.1). `kpa passkeys` says which and why.
 
 **Machines without kpa** keep their KeePass client's browser integration
-over the same synced vault. kpa changes nothing in the file.
+over the same synced database. kpa changes nothing in the file.
 
 ## 3. Why the browser extension, and why an opt-in
 
@@ -261,9 +261,9 @@ matching reads it all the same. The threat model counts both as entry
 metadata (A-3), as it does an entry's URL and username, though a custom
 field's value is secret content (A-2) in general.
 
-**Authorization lives in config, not in the vault**, as for SSH keys. A
+**Authorization lives in config, not in the database**, as for SSH keys. A
 database's content decides which passkeys exist. Config decides whether the
-database is served at all and how each site is approved. No vault content
+database is served at all and how each site is approved. No database content
 can exempt a passkey from approval.
 
 ### 4.2 The private key stays in
@@ -337,9 +337,9 @@ kpa takes for it, in the order the code takes them (`Api::passkey_sign_in`,
 - **The gate comes first.** A request from outside the desktop, or while the
   display session isn't active and unlocked, is answered before anything of
   any database is read, and the page script hands it to the browser.
-- **The origin check comes before the vault** (§ 6.4, `site.rs`). A request
+- **The origin check comes before the database** (§ 6.4, `site.rs`). A request
   that fails it goes back to the browser, which refuses it or serves it by its
-  own rules, whatever the vault holds.
+  own rules, whatever the database holds.
 - **Candidates are exact** (`candidates.rs`). They are the passkeys of the
   unlocked, opted-in databases whose site id equals the request's, byte for
   byte, and whose credential id is on the allow list if there is one. There
@@ -678,7 +678,7 @@ line there, and the extension draws nothing in the page.
   that site as it does one from the site's button (§ 5.2): the unlock prompt
   for a locked database, the account prompt, the approval its `confirm`
   asks for. For a site without it kpa answers `not_found`, and the request is
-  the browser's alone. A database's default is for a user whose vault
+  the browser's alone. A database's default is for a user whose database
   holds passkeys they want answered as the login page opens, without a
   table for each site; an override says otherwise for one.
 - **Only the databases that have `autofill` on count.** An account of the
@@ -768,7 +768,7 @@ database it needs itself (§ 5.2).
 [`config.example.toml`](../config.example.toml) documents each key. What
 they are for:
 
-- `serve_passkeys` on a database says it opts in, so nothing in a vault
+- `serve_passkeys` on a database says it opts in, so nothing in a database
   serves a passkey on its own. `serve_passkeys` and `serve_logins` are
   apart: a database can serve either, both or neither.
 - `[passkeys].confirm_prompt` is the approval program, and
@@ -800,7 +800,7 @@ confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAG
 
 [[database]]
 name = "personal"
-path = "~/vaults/personal.kdbx"
+path = "~/databases/personal.kdbx"
 serve_passkeys = true
 
   # A self-hosted service signed in to many times a day: opening its login
@@ -817,12 +817,12 @@ serve_passkeys = true
 
 [[database]]
 name = "work"
-path = "~/vaults/work.kdbx"
+path = "~/databases/work.kdbx"
 # No `serve_passkeys`: this database's passkeys are never served.
 
 [[database]]
 name = "archive"
-path = "~/vaults/archive.kdbx"
+path = "~/databases/archive.kdbx"
 serve_passkeys = true
 autofill_passkeys = true    # a login page of any site it holds a passkey for is answered
 ```
@@ -889,8 +889,8 @@ The pages loaded from then on send kpa their passkey requests.
 
 | Action | What happens |
 | --- | --- |
-| "Sign in with a passkey" on a site, vault unlocked | kpa asks `Approve sign-in to github.com as "alice"?`. Allow signs in. No browser dialog opens |
-| The same, vault locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval. Dismissing the unlock prompt opens the browser's own dialog |
+| "Sign in with a passkey" on a site, database unlocked | kpa asks `Approve sign-in to github.com as "alice"?`. Allow signs in. No browser dialog opens |
+| The same, database locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval. Dismissing the unlock prompt opens the browser's own dialog |
 | A site with two accounts | kpa asks `Sign in to github.com with which account?` and lists them |
 | A site with `confirm = "once"`, used earlier in this unlock | The sign-in goes through with no prompt |
 | Opening the login page of a site with `autofill` on | kpa asks as it does for the site's button, once the tab is in front. `Deny` leaves the page as it was, for a password or the browser's own passkeys |
@@ -918,7 +918,7 @@ What registration would take, and why each part is out of reach of this
 design: `keepass` built with its save feature, which the read-only
 guarantee rests on leaving out; a way to save without losing what another
 client wrote to the same file meanwhile; and a threat model in which a
-request from the browser can change the vault. `TODO.md` lists it as an
+request from the browser can change the database. `TODO.md` lists it as an
 idea.
 
 ## 10. Claims
@@ -1041,7 +1041,7 @@ extension/
   `fixture-passkeys.kdbx`, which `tests/browser.rs`, `tests/log.rs` and
   `tests/control.rs` use.
 - **`tests/log.rs`** pins the sign-in's log lines and that `kpa passkeys` leaves
-  vault content out of the log. **`tests/control.rs`** covers `kpa passkeys`
+  database content out of the log. **`tests/control.rs`** covers `kpa passkeys`
   (what it lists, the count of a locked database, `--json`), `list` and
   `copy` leaving the private key out, and `kpa serve` with only passkeys.
   **`tests/browser_host.rs`** covers the host closing its connection when

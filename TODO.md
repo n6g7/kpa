@@ -20,7 +20,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [ ] Document assumptions (Linux only, logind, etc)
 - [ ] Notifications: fold repeats of one use into one notification with a summary, if one per use proves too noisy
 - [ ] A recent-uses view in the tray's menu, and `kpa recent`, beside the notifications
-- [ ] YubiKey challenge-response as a vault credential, without reusing the key's PIN as one
+- [ ] YubiKey challenge-response as a database credential, without reusing the key's PIN as one
 - [ ] A browser autofill menu under a page's login fields, defended against clickjacking (`docs/browser.md` § 3)
 - [ ] Filling login forms in frames of another origin than the page's, which needs a host permission per site
 - [ ] Choosing the fields by hand on a page the browser extension reads wrong, remembered per site (`docs/browser.md` § 5.2)

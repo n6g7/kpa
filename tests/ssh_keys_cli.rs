@@ -203,7 +203,7 @@ fn toml_prints_blocks_that_parse_as_config() {
     assert!(!stdout.contains("DATABASE"), "{stdout}");
     let config = Config::parse(&format!(
         "[ssh_agent]\nconfirm_prompt = [\"true\"]\n\n\
-         [[database]]\nname = \"personal\"\npath = \"/vaults/personal.kdbx\"\n\
+         [[database]]\nname = \"personal\"\npath = \"/databases/personal.kdbx\"\n\
          serve_ssh_keys = true\n\n{stdout}"
     ))
     .expect("the pasted blocks should parse as config");

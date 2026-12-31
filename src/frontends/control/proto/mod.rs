@@ -605,7 +605,7 @@ mod tests {
         );
     }
 
-    /// A field the vault withheld (the user marked it protected) is
+    /// A field the database withheld (the user marked it protected) is
     /// *absent*, never `null` and never an empty string — so a client
     /// can't mistake "protected" for "set to nothing".
     #[test]
@@ -878,7 +878,7 @@ mod tests {
     }
 
     /// A parser message must never ride out on `detail` — it can embed
-    /// raw bytes from the decrypted database (see `vault::VaultError::Corrupt`).
+    /// raw bytes from the decrypted database (see `file::FileError::Corrupt`).
     /// A malformed file's `Corrupt` carries only the database name, so there
     /// is nothing to leak.
     #[test]

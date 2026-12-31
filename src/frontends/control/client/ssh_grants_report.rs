@@ -3,7 +3,7 @@
 //!
 //! Pure: the grants and the time now in, text out. Cells go through
 //! `output::Table`, which escapes them (`docs/threat-model.md` T-13): key
-//! names come from the vault. The key is shown by its name, as `kpa ssh
+//! names come from the database. The key is shown by its name, as `kpa ssh
 //! pending` shows it.
 
 use std::time::SystemTime;

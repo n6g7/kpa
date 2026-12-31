@@ -34,7 +34,7 @@ MAC, so a file whose header was edited without the key would open with
 entries missing; kpa refuses it (`unlock` answers `corrupt`, with a `detail`
 that says the format is not read) before the key is used.
 
-**Is not:** a vault editor, a Secret Service provider (an unlocked Secret
+**Is not:** a database editor, a Secret Service provider (an unlocked Secret
 Service collection takes new items from any app, ungated), or a replacement for
 a full-featured KeePass client, which also saves new logins from the browser
 and keeps its own tray. kpa adds free-text search over all entries, a CLI
@@ -182,7 +182,7 @@ manager only starts it: a systemd user unit on Linux, a launchd agent on a Mac
 type is `Interactive`, since a person waits on its answers. `RunAtLoad` starts
 it locked at login (decision 8) and `KeepAlive` restarts it. Its stderr goes
 to `~/Library/Logs/kpa.log`, since launchd keeps no journal of an agent's
-stderr, and kpa's log is one line per event with nothing of a vault
+stderr, and kpa's log is one line per event with nothing of a database
 (§ Secrets). launchd ends the agent with `SIGTERM` at logout. kpa has no
 shutdown of its own on either OS: the databases go with the process, and the
 sockets it leaves are removed at the next start. An agent's environment is
@@ -291,7 +291,7 @@ idle expiry is per database. What counts as activity is the front end's: it
 calls `touch`.
 
 It never prompts, reads the display session, classifies a requester, writes a
-file, spawns a thread or logs vault content. Other subsystems' tests use its
+file, spawns a thread or logs database content. Other subsystems' tests use its
 in-memory stand-in; there is no mock of it (`module-structure.md` § Testing).
 
 ## Unlocking
@@ -394,7 +394,7 @@ password.
   cooldown), Cancel (which starts a 30 s cooldown), a reader that can't be
   used, a finger that doesn't match and a key that no longer opens all give
   `AskPassword`. The password goes through the front end's `Unlocking::finish` as a
-  typed one does, and an empty answer means no password. If the vault rejects
+  typed one does, and an empty answer means no password. If the database rejects
   a recalled one, `run` forgets it and answers `TypeAgain`, and `retrying`
   runs the front end's attempt again without a fingerprint: a new claim on the
   database, since `finish` takes the old one. A front end calls `retrying` once
@@ -653,7 +653,7 @@ nothing of keys, passkeys or entries.
   about, on screen or with Touch ID, doesn't notify under `when = "unasked"`,
   the default, and does under `when = "always"`. Only a signature and a
   sign-in are ever asked about; a fill and a copy never are.
-- **What it says.** A headline with no vault fact (`SSH key used`,
+- **What it says.** A headline with no database fact (`SSH key used`,
   `SSH key used on a forwarded connection`, `Passkey used`,
   `Login filled`, `Secret copied`), and under it the facts. An
   SSH signature's are the confirm prompt's own words about what was done
@@ -896,7 +896,7 @@ It passes `--no-history` and `--no-preview`, which win over the user's
 is never written to (fzf may still create it, empty) and a `--preview` named
 there never runs. The rest of those defaults, colours and key bindings
 included, apply, and a binding that runs a program is the user's own (threat
-model T-5, T-24). Every string `pick` shows is vault text, so each goes
+model T-5, T-24). Every string `pick` shows is database text, so each goes
 through kpa's own escaping (`src/output/escape.rs`, the one the other
 subcommands use, [`protocol.md`](./protocol.md) § CLI output) before it
 reaches fzf (T-13). The line `pick` prints once it has copied, which names
@@ -969,7 +969,7 @@ process's task port, where on Linux it is the dumpable flag:
 
 macOS encrypts swap, and kpa locks no memory, as on Linux (threat model G-4.5).
 
-**What a notification may contain** is nothing from a vault that the log line
+**What a notification may contain** is nothing from a database that the log line
 of the same use lacks, but an SSH key's name as the confirm prompt shows it
 and the requester's command name (threat model G-4.8).
 
@@ -994,7 +994,7 @@ never the entry's title; its purpose, connection class, destination and, on a
 forwarded connection, forwarding host (each by fingerprint, led by the name the
 daemon's `known_hosts` gives it, if it gives one); and the outcome. Never
 passwords, protected fields (a protected title is replaced by the entry's
-uuid), usernames, URLs or any other vault content, at any level: a log outlives
+uuid), usernames, URLs or any other database content, at any level: a log outlives
 the unlocked session and ends up somewhere far less guarded than the socket
 (threat model TB-7). Reads (`status`, `list`, the browser socket's `logins`,
 the agent's `REQUEST_IDENTITIES`) are not logged, and control characters are
@@ -1003,7 +1003,7 @@ Every line goes through `log::log`, the one function to audit.
 
 **Non-goals:** kpa does not defend against an attacker who already has code
 execution as the user running it (threat model NG-1). It reduces casual exposure
-— clipboard leakage into history managers, an unlocked vault overnight, secrets
+— clipboard leakage into history managers, an unlocked database overnight, secrets
 in shell scrollback — and that is the whole claim.
 
 ## Files and sockets
@@ -1066,12 +1066,12 @@ log_level = "info"             # error | warn | info | debug
 
 [[database]]
 name    = "personal"           # stable id used in requests and the tray
-path    = "~/vault/personal.kdbx"
+path    = "~/database/personal.kdbx"
 keyfile = "~/.keys/personal.key"   # optional
 
 [[database]]
 name = "work"
-path = "~/vault/work.kdbx"
+path = "~/database/work.kdbx"
 
 [notifications]
 kinds = ["ssh", "passkey", "fill", "copy"]   # the default; [] turns them off

@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use super::decrypted::Decrypted;
 use super::testing::{PASSWORD, TestEntry, build};
-use super::vault::{self, Stamp};
+use super::file::{self, Stamp};
 use super::{
     Begin, BeginError, Databases, Entry, Observer, OpenError, UnknownDb, UnlockFailure, Unlocking,
-    Value, VaultError,
+    Value, FileError,
 };
 use zeroize::Zeroizing;
 
@@ -239,7 +239,7 @@ fn one_unlock_at_a_time_and_every_way_out_clears_the_claim() {
 
     // `finish` that fails: the placeholder file is no database.
     let failed = started(&databases, "work").finish(None);
-    assert!(matches!(failed, Err(UnlockFailure::Vault(_))));
+    assert!(matches!(failed, Err(UnlockFailure::File(_))));
     assert!(matches!(begin(&databases), Ok(Begin::Started(_))));
 
     // A panic while the claim is held.
@@ -562,7 +562,7 @@ fn a_written_database_is_read_by_finish_like_any_file() {
     let wrong = typed("not it");
     assert!(matches!(
         started(&databases, "work").finish(wrong.as_ref()),
-        Err(UnlockFailure::Vault(VaultError::WrongCredentials))
+        Err(UnlockFailure::File(FileError::WrongCredentials))
     ));
     assert!(!is_unlocked(&databases, "work"));
 
@@ -664,7 +664,7 @@ fn stalling(blocks: impl Fn(&Path) -> bool + Send + Sync + 'static) -> (Stalling
             // An error is the sender dropping: the release.
             let _ = released.lock().unwrap().recv();
         }
-        vault::is_unchanged(path, stamp)
+        file::is_unchanged(path, stamp)
     };
     (
         Box::new(stat),

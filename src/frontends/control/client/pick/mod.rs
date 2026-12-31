@@ -138,7 +138,7 @@ fn pick_with(socket_path: &Path, fzf: &OsStr, query: &[String]) -> Result<String
         field,
     }));
     let copied: CopyOutcome = ask(socket_path, &request)?;
-    // The field, the title and the database are all vault text, so each is
+    // The field, the title and the database are all database text, so each is
     // written the same way: quoted, with a tab, a newline and a quote escaped,
     // so none can add a line or carry on the sentence.
     Ok(format!(

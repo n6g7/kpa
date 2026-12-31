@@ -1,9 +1,9 @@
 # kpa — SSH agent
 
 kpa serves the SSH keys stored in its databases, replacing a KeePass
-client's SSH agent integration. The client remains a vault editor if
+client's SSH agent integration. The client remains a database editor if
 wanted, but stops handling SSH. It runs on Linux and on macOS: a machine kpa
-doesn't run on keeps its own KeePass client's agent over the same synced vault
+doesn't run on keeps its own KeePass client's agent over the same synced database
 (§ 2).
 
 [`design.md`](./design.md) § Scope covers it: kpa serves SSH keys under the
@@ -54,7 +54,7 @@ unlocking from a terminal.
 
 What the agent has to serve, and what it leaves to something else.
 
-**Served, with keys from the vault**
+**Served, with keys from the database**
 
 - SSH logins and git over SSH from the desktop: `ssh`, `git pull`,
   `git push`, an IDE's background fetch.
@@ -63,13 +63,13 @@ What the agent has to serve, and what it leaves to something else.
   here. The client locks on its own, its GUI can't be reached from that
   session to unlock it, and the session usually doesn't even have the
   agent socket in its environment (§ 8).
-- Headless hosts with no vault of their own. They borrow keys through agent
+- Headless hosts with no database of their own. They borrow keys through agent
   forwarding (S3).
 
 **Not served**
 
-- **Keys outside the vault.** A key file on disk keeps working through
-  `IdentityFile`: `ssh` reads it directly and needs no agent. A vault-only
+- **Keys outside the database.** A key file on disk keeps working through
+  `IdentityFile`: `ssh` reads it directly and needs no agent. A database-only
   agent can't take such a key through `ssh-add`, so it can't forward it
   either. The same goes for a hardware token's keys and another agent's:
   kpa relays nothing to another agent.
@@ -89,8 +89,8 @@ What the agent has to serve, and what it leaves to something else.
 
 **Machines without kpa.** kpa runs on Linux and on macOS. A machine it
 doesn't run on, such as a Windows PC, keeps the SSH agent of its own KeePass
-client over the same synced vault, and kpa changes nothing there. So every
-machine with a screen runs an agent backed by the vault, and headless hosts
+client over the same synced database, and kpa changes nothing there. So every
+machine with a screen runs an agent backed by the database, and headless hosts
 borrow one by forwarding (§ 5). Such a machine also keeps its client's limits:
 a remote shell into it gets keys only while the client is unlocked on that
 machine's screen.
@@ -133,7 +133,7 @@ Passphrase-protected key files on disk, with OpenSSH's `ssh-agent` and
 `AddKeysToAgent`, need no kpa at all and work in any session. But the keys
 become a second store with its own passphrase, copied to each machine
 separately and not tied to any lock. They remain the answer for keys that
-can't live in the vault (§ 2).
+can't live in the database (§ 2).
 
 ## 5. Situations
 
@@ -176,7 +176,7 @@ a later `ssh -A` to the same host asks again rather than letting that
 host's root sign silently for as long as the database stays unlocked.
 
 The design favours **the agent lives where you sit**: the machine with the
-screen runs the agent over the synced vault, and remote hops reach it by
+screen runs the agent over the synced database, and remote hops reach it by
 forwarding. ProxyJump (`ssh -J`) is better still where it fits, because the
 key never needs forwarding: each hop authenticates from the local `ssh`.
 
@@ -384,13 +384,13 @@ config name, mode 0600. The file holds public keys only: no entry titles
 and no key comments, so G-4 holds as written. While a database is locked,
 its keys are listed from this file.
 
-- A key removed from the vault stays listed until the next unlock rewrites
+- A key removed from the database stays listed until the next unlock rewrites
   the file. Signing with it then fails.
-- A key added to the vault is listed from the next unlock on.
+- A key added to the database is listed from the next unlock on.
 - With no cache file yet, as on a fresh machine, a locked database lists
   nothing until its first unlock.
 - Tampering with the file needs the user's uid. The most it does is list a
-  key: signing still needs the private key from the vault.
+  key: signing still needs the private key from the database.
 
 **Names.** A key goes by its override's `name` if it has one. Otherwise it
 is the entry's title while the database is unlocked, and `<database>
@@ -404,15 +404,15 @@ key. A forwarded connection lists only keys with `forwarded = true`,
 the default. So a remote host that also runs kpa uses its own agent for
 the keys the desk keeps off forwarding (S8).
 
-**Authorization lives in config, not in the vault.**
+**Authorization lives in config, not in the database.**
 
-- **Config is trusted, vault content is not.** Config is ASM-3. Entry
+- **Config is trusted, database content is not.** Config is ASM-3. Entry
   content is authored by ACT-4. A database's content decides which keys
   exist. Config decides whether that database is served at all, and every
-  policy setting: approvals, forwarding, `serve = false`. No vault content
+  policy setting: approvals, forwarding, `serve = false`. No database content
   can make a key forwardable or exempt from approval.
 - **No XML parser.** Per-entry agent settings that KeePass clients store
-  in the vault, such as a `KeeAgent.settings` attachment, are ignored. A
+  in the database, such as a `KeeAgent.settings` attachment, are ignored. A
   key switched off for a client's agent is still served by kpa unless an
   override says `serve = false`.
 
@@ -482,7 +482,7 @@ confirm prompt's words (§ 6.7): "Unlock database personal to use key
 "github" to log in as git?" for a connection with no binding, and "Unlock
 database personal to use key "github" to log in to git@github.com?" for
 one bound to a destination. A key without a `name` override is named
-`<database> <fingerprint>` there, since the vault is locked and its entry
+`<database> <fingerprint>` there, since the database is locked and its entry
 titles are unknown. Answering it approves nothing: the confirm prompt follows
 it for a key that needs one (§ 6.7). `password_prompt` runs exactly as configured; kpa
 sets `KPA_PROMPT_MESSAGE` in its environment instead, so a prompt program that
@@ -878,7 +878,7 @@ names.
 - **Local signatures are activity; forwarded ones never are.** A
   successful local signature resets its database's idle timer, like a
   `list` or `copy`. A forwarded signature doesn't, so a remote host's root
-  cannot keep the vault unlocked by signing. Refused signatures never
+  cannot keep the database unlocked by signing. Refused signatures never
   count.
 - **The cost of counting local signatures.** Local automation (an IDE's
   auto-fetch, a timer pulling over SSH) keeps an approved database
@@ -946,7 +946,7 @@ confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAG
 
 [[database]]
 name = "personal"
-path = "~/vaults/personal.kdbx"
+path = "~/databases/personal.kdbx"
 serve_ssh_keys = true
 
   # A key that signs into production: ask on every use, and never forward it.
@@ -956,14 +956,14 @@ serve_ssh_keys = true
   confirm = "always"
   forwarded = false
 
-  # An old key that is kept in the vault but no longer used.
+  # An old key that is kept in the database but no longer used.
   [[database.ssh_key]]
   fingerprint = "SHA256:9aQwLm…"
   serve = false
 
 [[database]]
 name = "work"
-path = "~/vaults/work.kdbx"
+path = "~/databases/work.kdbx"
 # No `serve_ssh_keys`: this database's keys are never served.
 ```
 
@@ -992,14 +992,14 @@ services.kpa = {
     database = [
       {
         name = "personal";
-        path = "/home/you/vaults/personal.kdbx";
+        path = "/home/you/databases/personal.kdbx";
         serve_ssh_keys = true;
         ssh_key = [
           { fingerprint = "SHA256:Jk2rVx…"; name = "prod-root"; confirm = "always"; forwarded = false; }
           { fingerprint = "SHA256:9aQwLm…"; serve = false; }
         ];
       }
-      { name = "work"; path = "/home/you/vaults/work.kdbx"; }
+      { name = "work"; path = "/home/you/databases/work.kdbx"; }
     ];
   };
 };
@@ -1094,12 +1094,12 @@ programs' settings.
 
 | Action                                                     | What happens                                                                                                                                         |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git push` at the desk, vault locked                       | The unlock prompt asks "Unlock database personal to use key "github" to log in to git@github.com?", then a confirm prompt asks for the key. Once approved, the destination doesn't ask until lock    |
-| `git push` at the desk, vault unlocked, key not yet used   | A confirm prompt names the key and destination. Later uses of that destination don't ask until lock                                                |
+| `git push` at the desk, database locked                       | The unlock prompt asks "Unlock database personal to use key "github" to log in to git@github.com?", then a confirm prompt asks for the key. Once approved, the destination doesn't ask until lock    |
+| `git push` at the desk, database unlocked, key not yet used   | A confirm prompt names the key and destination. Later uses of that destination don't ask until lock                                                |
 | `ssh -A` to a headless host, then `git pull` there         | The login is local use. The pull is forwarded, and the desktop asks once, naming the host, the destination, the key and the remote user. The approval covers the rest of that SSH session |
 | IDE remote session to a headless host, then a fetch        | The same: one approval per destination per connection                                                                                                |
 | From a laptop: `ssh -A` into the desktop, then `git pull`  | The laptop's forwarded agent answers. kpa on the desktop is not involved                                                                             |
-| From elsewhere, a terminal-server shell on the desktop: `git pull` | No agent is forwarded, so kpa answers. If the vault is locked, the request is refused and `ssh`'s error names `kpa unlock personal`. If the key isn't approved yet, the error names `kpa ssh pending`; run it, approve the request it lists with `kpa ssh approve <id>`, then retry |
+| From elsewhere, a terminal-server shell on the desktop: `git pull` | No agent is forwarded, so kpa answers. If the database is locked, the request is refused and `ssh`'s error names `kpa unlock personal`. If the key isn't approved yet, the error names `kpa ssh pending`; run it, approve the request it lists with `kpa ssh approve <id>`, then retry |
 | Screen locks                                               | kpa has locked everything. Nothing signs until the next unlock                                                                                       |
 
 **Notes**

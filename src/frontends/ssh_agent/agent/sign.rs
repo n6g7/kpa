@@ -39,7 +39,7 @@ use super::request::{Request, log_sign};
 use super::{Agent, signer};
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
-use crate::databases::VaultError;
+use crate::databases::FileError;
 use crate::frontends::ssh_agent::authz::{Refusal, authorize_sign};
 use crate::frontends::ssh_agent::bind::ConnectionClass;
 use crate::frontends::ssh_agent::wire::{AgentResponse, SignRequest};
@@ -87,7 +87,7 @@ pub(super) enum Refused {
     UnlockDeclined(Declined),
     /// The password didn't open the database, or the file wouldn't read.
     #[error("unlock failed: {0}")]
-    UnlockFailed(VaultError),
+    UnlockFailed(FileError),
     #[error("prompt failed: {0}")]
     PromptFailed(std::io::Error),
     #[error("loading or signing failed")]
@@ -353,7 +353,7 @@ impl Agent {
     /// The name `db`'s config gives `request`'s key, if a
     /// `[[database.ssh_key]]` override names it: config, so it may be
     /// logged. Never the resolved `ServedKey::name`, which falls back to the
-    /// entry's title, vault content kpa keeps out of its own output (G-4).
+    /// entry's title, database content kpa keeps out of its own output (G-4).
     fn configured_name(&self, db: &str, request: &Request<'_>) -> Option<String> {
         self.databases
             .configs()
@@ -1122,7 +1122,7 @@ mod tests {
 
         assert!(matches!(
             outcome(&fx, &key),
-            Err(Refused::UnlockFailed(VaultError::WrongCredentials))
+            Err(Refused::UnlockFailed(FileError::WrongCredentials))
         ));
         assert!(!fx.state.inner().backoff.contains_key("personal"));
     }

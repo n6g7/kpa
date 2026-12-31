@@ -564,22 +564,22 @@ fn a_closed_log_does_not_take_the_daemon_down() {
     );
 }
 
-/// A `~/` database path resolves against `$HOME`, and the vault there
+/// A `~/` database path resolves against `$HOME`, and the database there
 /// unlocks. In-process, so `home` is handed to `Config::expand_home`, the
 /// step `Config::load` runs with the daemon's own `$HOME`.
 #[test]
 fn a_tilde_path_resolves_against_home() {
     let home = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir(home.path().join("vault")).expect("mkdir");
+    std::fs::create_dir(home.path().join("database")).expect("mkdir");
     std::fs::copy(
         common::password_db(),
-        home.path().join("vault/personal.kdbx"),
+        home.path().join("database/personal.kdbx"),
     )
     .expect("copy fixture");
 
     let config = config_toml(
         &format!("printf %s '{}'", common::PASSWORD),
-        "~/vault/personal.kdbx",
+        "~/database/personal.kdbx",
     );
     let config = kpa::config::Config::parse(&config)
         .expect("valid config")
@@ -870,7 +870,7 @@ fn a_successful_unlock_resets_the_timer() {
 
 /// A temp copy of the fixture, which each freshness test changes.
 fn fixture_copy(dir: &tempfile::TempDir) -> PathBuf {
-    let copy = dir.path().join("vault.kdbx");
+    let copy = dir.path().join("database.kdbx");
     std::fs::copy(common::password_db(), &copy).expect("copy fixture");
     copy
 }
@@ -909,7 +909,7 @@ fn assert_stale(daemon: &InProcessDaemon, change: &str) {
 }
 
 #[test]
-fn an_unchanged_vault_keeps_serving() {
+fn an_unchanged_database_keeps_serving() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (daemon, _copy) = unlocked_copy(&dir);
 
@@ -1042,7 +1042,7 @@ fn a_replaced_inode_makes_the_database_stale() {
     let original_mtime = std::fs::metadata(&copy).unwrap().modified().unwrap();
     let _old_inode_held_open = std::fs::File::open(&copy).unwrap();
 
-    let replacement = dir.path().join("vault.kdbx.new");
+    let replacement = dir.path().join("database.kdbx.new");
     std::fs::copy(&copy, &replacement).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
@@ -1519,11 +1519,11 @@ mod passkeys {
         found
     }
 
-    /// Every passkey the vault serves, with its site, account and the
+    /// Every passkey the database serves, with its site, account and the
     /// algorithm of its key, each as the client wrote it; the entries it can't
     /// serve with why; and nothing of what isn't current or isn't a passkey.
     #[test]
-    fn passkeys_lists_what_the_vault_holds() {
+    fn passkeys_lists_what_the_database_holds() {
         let daemon = unlocked(&["personal"]);
 
         let response = daemon.run(&["passkeys"]);
@@ -1676,7 +1676,7 @@ mod passkeys {
         let daemon = unlocked(&["personal"]);
 
         let brief = stdout(&kpa(&daemon, &["passkeys"]));
-        // The rows come in the vault's order, which this test doesn't fix.
+        // The rows come in the database's order, which this test doesn't fix.
         let mut rows: Vec<Vec<&str>> = brief
             .lines()
             .take_while(|line| !line.is_empty())
@@ -1886,7 +1886,7 @@ mod passkeys {
         let again = daemon.run(&["passkeys"]);
         assert!(again.get("at_last_unlock").is_none(), "{again}");
         // What the unlock kept is two hashes for each passkey, and nothing of
-        // what the vault holds.
+        // what the database holds.
         let cache = daemon
             .paths
             .cache_dir

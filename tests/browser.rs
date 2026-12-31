@@ -1237,7 +1237,7 @@ mod passkeys {
         assert_eq!(answer["error"], "refused", "{answer}");
     }
 
-    /// What a vault holds can't make the question say something else: an
+    /// What a database holds can't make the question say something else: an
     /// account with a quote, a newline and a bidi override in its name is
     /// escaped in the message and the data the program gets.
     #[test]
@@ -1959,12 +1959,12 @@ mod passkeys {
         assert!(!setup.unlock_asked());
     }
 
-    /// A passkey the vault no longer holds is still in the cache, so the unlock
+    /// A passkey the database no longer holds is still in the cache, so the unlock
     /// is offered; the user types a password for nothing, the request is
     /// refused, and the unlock has rewritten the cache so it doesn't happen
     /// again.
     #[test]
-    fn a_cache_that_lists_a_passkey_the_vault_no_longer_holds_is_refused_once() {
+    fn a_cache_that_lists_a_passkey_the_database_no_longer_holds_is_refused_once() {
         let setup = Setup::start(&[passkey("alice", "github.com", "id-alice")], &[], &[]);
         setup.lock("personal");
         setup.rewrite("personal", &[]);

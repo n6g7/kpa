@@ -3,7 +3,7 @@
 use zeroize::Zeroizing;
 
 use super::decrypted::Decrypted;
-use super::{Databases, vault};
+use super::{Databases, file};
 use crate::cancel::CancelToken;
 use crate::log;
 
@@ -21,7 +21,7 @@ pub enum Begin<'a> {
 
 #[derive(Debug)]
 pub enum UnlockFailure {
-    Vault(vault::VaultError),
+    File(file::FileError),
     /// A lock came in while the file was being read; nothing was installed.
     LockedMeanwhile,
 }
@@ -92,8 +92,8 @@ impl Unlocking<'_> {
     /// password is borrowed for the read; the core keeps no copy.
     pub fn finish(self, password: Option<&Zeroizing<String>>) -> Result<(), UnlockFailure> {
         let config = &self.databases.configs[self.index];
-        let (db, stamp) = vault::open(&config.path, password, config.keyfile.as_deref())
-            .map_err(UnlockFailure::Vault)?;
+        let (db, stamp) = file::open(&config.path, password, config.keyfile.as_deref())
+            .map_err(UnlockFailure::File)?;
         self.install(db, stamp)
     }
 
@@ -102,7 +102,7 @@ impl Unlocking<'_> {
     pub(super) fn install(
         mut self,
         db: Decrypted,
-        stamp: vault::Stamp,
+        stamp: file::Stamp,
     ) -> Result<(), UnlockFailure> {
         let installed = {
             let mut slots = self.databases.slots();

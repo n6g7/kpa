@@ -3,7 +3,7 @@
 use std::io;
 
 /// Sets both limits of `RLIMIT_CORE` to zero, so a crash writes no core
-/// file with the decrypted vault in it, and the limit can't be raised again,
+/// file with the decrypted database in it, and the limit can't be raised again,
 /// then forbids a debugger from attaching with `PT_DENY_ATTACH`.
 ///
 /// `PT_DENY_ATTACH` is advisory against a debugger the user has authorised

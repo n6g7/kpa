@@ -56,7 +56,7 @@ mod tests {
 
     /// `entries` being *absent* is what means "locked" — so an unlocked
     /// database with nothing in it has to report `0`, not omit the field.
-    /// Otherwise an empty vault would be indistinguishable from a locked
+    /// Otherwise an empty database would be indistinguishable from a locked
     /// one, which are very different things to show in a tray icon.
     #[test]
     fn an_empty_unlocked_database_is_not_a_locked_one() {

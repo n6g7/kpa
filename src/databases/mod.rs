@@ -29,7 +29,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod unlock;
-mod vault;
+mod file;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -42,7 +42,7 @@ use crate::config::DatabaseConfig;
 use crate::lock_cause::LockCause;
 use crate::log;
 use decrypted::Decrypted;
-use vault::Stamp;
+use file::Stamp;
 
 pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
@@ -119,7 +119,7 @@ pub mod fields {
     ];
 }
 pub use kdf::KdfCeiling;
-pub use vault::{VaultError, VaultFile};
+pub use file::{FileError, FileKind};
 
 /// Every configured database and the lifecycle around it. `Send + Sync`,
 /// built once, shared as an `Arc`.

@@ -173,7 +173,7 @@ pub(super) fn log_sign(
 /// database; its purpose; the connection's class; the destination if the
 /// connection is bound to one; the forwarding host if the connection is
 /// forwarded; and what happened. A host is its fingerprint, led by its name
-/// when the request found one: `dest github.com (SHA256:…)`. Never the entry's title, which is vault content (G-4).
+/// when the request found one: `dest github.com (SHA256:…)`. Never the entry's title, which is database content (G-4).
 pub(super) fn sign_line(
     db: &str,
     name: Option<&str>,

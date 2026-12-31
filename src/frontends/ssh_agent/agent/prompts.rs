@@ -19,7 +19,7 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::cancel::CancelToken;
-use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::Declined;
 use crate::ssh::approvals::SignatureApproval;
@@ -216,11 +216,11 @@ impl Agent {
                 |ends| self.screen_unlock.secret_kept_up(&question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
-                        UnlockFailure::Vault(err) => Refused::UnlockFailed(err),
+                        UnlockFailure::File(err) => Refused::UnlockFailed(err),
                         UnlockFailure::LockedMeanwhile => Refused::Locked,
                     })
                 },
-                |failure| matches!(failure, Refused::UnlockFailed(VaultError::WrongCredentials)),
+                |failure| matches!(failure, Refused::UnlockFailed(FileError::WrongCredentials)),
             )
         });
         match unlocked {

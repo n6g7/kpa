@@ -38,7 +38,7 @@ rows list the non-test uses.
 | `transport` | a Unix socket serving one line of JSON and one answer per connection, to the daemon's own uid only: the connection cap, the request-size cap, the I/O deadlines, the exact-size zeroizing response write; a front end gives it a `Handler`, which can ask a `Departure` whether its requester has closed the connection | `authn`, `authz`, `socket` |
 | `main_thread` | macOS only: running a closure on the process's first thread, where AppKit's event loop runs, and waiting for its result | nothing |
 | `clipboard` | the clipboard (`Backend`, `Offer`), with its OS backend inside (`wayland/` on Linux, `macos/` on macOS) | `authn`, `authz`, `display_session`, `main_thread` (macOS) |
-| `databases` | the databases and their lifecycle (every lock names its `LockCause`), `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `vault` (reading a `.kdbx`) inside | `config`, `lock_cause` |
+| `databases` | the databases and their lifecycle (every lock names its `LockCause`), `Observer`; the entries an unlocked database hands out (`Entry`, `Field`, `Attachment`, and `Value` and `Secret`, which say what may be done with one); `database` (reading a `.kdbx`) inside | `config`, `lock_cause` |
 | `stack_wipe` | clearing the stack a private key's decode or signature used; a leaf that uses no other subsystem | none |
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, the format, size and dimension checks on a custom image, and the budget of image data an answer carries | `databases` (reads only) |
@@ -119,7 +119,7 @@ goes to `daemon::serve`, and every client subcommand goes to `control`'s client.
 src/
   main.rs, bin/kpa-browser-host.rs   the two binaries
   daemon/        wiring: builds everything, starts the threads
-  databases/     the core: databases, their lifecycle, entries, `vault` (reading a .kdbx)
+  databases/     the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
   passkeys/      finding and signing with passkeys; the cache of hashes
   ssh/           what control and ssh_agent share about SSH: keys, approvals
   otp.rs         the code of the moment from an entry's seed

@@ -35,7 +35,7 @@ pub enum Unlock<E> {
 pub enum Attempt<E> {
     /// The unlock is over.
     Done(Unlock<E>),
-    /// The vault rejected a password the fingerprint brought, which is
+    /// The database rejected a password the fingerprint brought, which is
     /// forgotten: [`retrying`] runs the attempt again, with no fingerprint to offer.
     TypeAgain,
 }
@@ -101,7 +101,7 @@ pub struct Target<'a> {
 /// with it, or with none for an empty answer (the way to a keyfile-only
 /// database); then what the result means for the cache. A typed password that
 /// unlocked is remembered, unless the requester left. A recalled one that
-/// `is_wrong_password` says the vault rejected is forgotten, and the answer is
+/// `is_wrong_password` says the database rejected is forgotten, and the answer is
 /// [`Attempt::TypeAgain`].
 ///
 /// The password lives inside this call alone.

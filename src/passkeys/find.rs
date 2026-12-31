@@ -97,7 +97,7 @@ pub struct Found {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub entry: Uuid,
-    /// The entry's title, vault content that is never logged. `None` when it
+    /// The entry's title, database content that is never logged. `None` when it
     /// has none, or the user marked it protected.
     pub title: Option<String>,
     pub reason: SkipReason,
@@ -193,7 +193,7 @@ pub(super) fn private_key(entry: &Entry<'_>) -> Option<PrivateKey> {
 }
 
 /// The current entries that may hold a passkey: not in the recycle bin, and
-/// with a site's id. Most entries of a vault hold no passkey: they are left
+/// with a site's id. Most entries of a database hold no passkey: they are left
 /// before anything is collected from them.
 fn entries_to_read<'a>(open: &'a Open<'_>) -> impl Iterator<Item = Entry<'a>> {
     open.entries()
@@ -606,7 +606,7 @@ mod tests {
     }
 
     /// An entry is a passkey only if it has all four attributes, with a value.
-    /// One that doesn't isn't reported: most entries of a vault are not
+    /// One that doesn't isn't reported: most entries of a database are not
     /// passkeys.
     #[test]
     fn an_entry_missing_an_attribute_is_not_a_passkey() {

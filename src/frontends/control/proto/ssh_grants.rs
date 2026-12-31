@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::WireScope;
 
-/// One approval the user gave. The key's name and title come from the vault:
+/// One approval the user gave. The key's name and title come from the database:
 /// the caller escapes them before a terminal sees them
 /// (`output::escape_one_line`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

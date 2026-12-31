@@ -54,7 +54,7 @@ pub use reason::SkipReason;
 pub struct Passkey {
     /// The entry that holds it.
     pub entry: Uuid,
-    /// The entry's title, vault content that is never logged. `None` when it
+    /// The entry's title, database content that is never logged. `None` when it
     /// has none, or the user marked it protected.
     pub title: Option<String>,
     /// The name kpa shows for the account: the passkey's username, else the
@@ -93,7 +93,7 @@ impl Passkey {
 }
 
 /// Shows which entry it is, and nothing the entry holds: a title, a site id, an
-/// account name, a credential id and a user handle are vault content a test
+/// account name, a credential id and a user handle are database content a test
 /// failure or a log line must not carry.
 impl fmt::Debug for Passkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

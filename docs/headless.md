@@ -292,8 +292,8 @@ Why:
   shells count as outside (§ 3). `kpa copy` there is refused, and the
   launcher or a desktop terminal does the job.
 
-Remote use of a secret means a vault client on the machine you sit at, over
-the same synced vault. kpa adds no channel for it.
+Remote use of a secret means a database client on the machine you sit at, over
+the same synced database. kpa adds no channel for it.
 
 **Rejected alternatives**
 
@@ -319,7 +319,7 @@ the same synced vault. kpa adds no channel for it.
     `kpa copy` followed by `wl-paste`, which T-18 already accepts, but it
     makes the scripted read one step shorter.
 
-  A remote session with no local vault client has no way to copy.
+  A remote session with no local database client has no way to copy.
 
 ## 6. Prompt safety nets
 

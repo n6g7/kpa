@@ -4,7 +4,7 @@ use super::Api;
 use super::proto::{UnlockError, UnlockRequest};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
-use crate::databases::{Begin, BeginError, UnlockFailure, VaultError};
+use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
 use crate::log;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
@@ -57,7 +57,7 @@ impl Api {
                 |ends| self.unlock.secret(&question, surfaces, ends.lock()),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
-                        UnlockFailure::Vault(err) => unlock_error(name, err),
+                        UnlockFailure::File(err) => unlock_error(name, err),
                         UnlockFailure::LockedMeanwhile => {
                             UnlockError::LockedDuringUnlock { db: db() }
                         }
@@ -92,31 +92,31 @@ impl Api {
     }
 }
 
-/// Maps a `VaultError` to the `unlock`-specific error type: `unlock` is the
-/// only op that opens a file, so this is the only place vault errors enter
+/// Maps a `FileError` to the `unlock`-specific error type: `unlock` is the
+/// only op that opens a file, so this is the only place database errors enter
 /// the protocol.
 ///
-/// Deliberately drops `VaultError::Corrupt`'s inner message rather than
+/// Deliberately drops `FileError::Corrupt`'s inner message rather than
 /// carrying it as `detail`: that string can embed raw bytes out of the
-/// decrypted database (see the doc comment on `VaultError::Corrupt`), and a
+/// decrypted database (see the doc comment on `FileError::Corrupt`), and a
 /// socket client is exactly the sink that comment warns is now reachable.
-fn unlock_error(name: &str, err: VaultError) -> UnlockError {
+fn unlock_error(name: &str, err: FileError) -> UnlockError {
     let db = name.to_string();
     match err {
-        VaultError::NotFound(_) | VaultError::KeyfileNotFound(_) => UnlockError::NotFound { db },
-        VaultError::WrongCredentials => UnlockError::WrongCredentials { db },
-        VaultError::Corrupt(_) => UnlockError::Corrupt { db, detail: None },
+        FileError::NotFound(_) | FileError::KeyfileNotFound(_) => UnlockError::NotFound { db },
+        FileError::WrongCredentials => UnlockError::WrongCredentials { db },
+        FileError::Corrupt(_) => UnlockError::Corrupt { db, detail: None },
         // These say what is wrong in words kpa wrote: which file, which
         // ceiling, which formats it reads; nothing from inside the file.
-        refused @ (VaultError::UnsupportedFormat
-        | VaultError::NotRegular(_)
-        | VaultError::TooLarge(_)
-        | VaultError::KdfAboveCeiling(_)) => UnlockError::Corrupt {
+        refused @ (FileError::UnsupportedFormat
+        | FileError::NotRegular(_)
+        | FileError::TooLarge(_)
+        | FileError::KdfAboveCeiling(_)) => UnlockError::Corrupt {
             db,
             detail: Some(refused.to_string()),
         },
-        VaultError::Io(_) => UnlockError::Io { db },
-        VaultError::Changed => UnlockError::Stale { db },
+        FileError::Io(_) => UnlockError::Io { db },
+        FileError::Changed => UnlockError::Stale { db },
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::databases::{Begin, BeginError, KdfCeiling, VaultFile};
+    use crate::databases::{Begin, BeginError, KdfCeiling, FileKind};
     use crate::display_session::DisplaySession;
     use crate::frontends::control::testing::{
         Fixture, SESSION, desktop, fixture, outside, requester_in,
@@ -167,7 +167,7 @@ mod tests {
         )
     }
 
-    /// The vault is where an answered prompt ends up in these tests, and the
+    /// The database is where an answered prompt ends up in these tests, and the
     /// file the core is configured with is no database.
     fn corrupt() -> Result<String, UnlockError> {
         Err(UnlockError::Corrupt {
@@ -185,21 +185,21 @@ mod tests {
             detail: detail.map(str::to_string),
         };
         for (err, detail) in [
-            (VaultError::Corrupt("secret stuff".to_string()), None),
+            (FileError::Corrupt("secret stuff".to_string()), None),
             (
-                VaultError::UnsupportedFormat,
+                FileError::UnsupportedFormat,
                 Some("not a KDBX3 or KDBX4 file; kpa reads only those"),
             ),
             (
-                VaultError::NotRegular(VaultFile::Database),
+                FileError::NotRegular(FileKind::Database),
                 Some("database file is not a regular file"),
             ),
             (
-                VaultError::TooLarge(VaultFile::Keyfile),
+                FileError::TooLarge(FileKind::Keyfile),
                 Some("keyfile is larger than 16 MiB"),
             ),
             (
-                VaultError::KdfAboveCeiling(KdfCeiling::Argon2Memory),
+                FileError::KdfAboveCeiling(KdfCeiling::Argon2Memory),
                 Some("key derivation above kpa's ceiling: more than 1024 MiB of Argon2 memory"),
             ),
         ] {

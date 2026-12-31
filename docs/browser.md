@@ -148,8 +148,8 @@ signed with an entitlement Apple grants to paid developer accounts, and it
 suggests logins from an index of sites and usernames the provider hands the
 system ahead of time, kept on disk outside the database. kpa has neither the
 app nor the index, and would need a signed bundle, a paid membership and a
-second copy of vault metadata on disk, against its rule that nothing of a
-vault but public keys and hashes is persisted. So Safari and the password
+second copy of database metadata on disk, against its rule that nothing of a
+database but public keys and hashes is persisted. So Safari and the password
 fields of native apps aren't served, and an app that signs in through a
 browser window is served by the browser's extension.
 
@@ -1541,7 +1541,7 @@ this order:
    expected to leave the request to the browser, which refuses it or applies
    its own rules. There is no public suffix list: a browser doesn't let a
    page use a public suffix as its site's id, so no passkey a browser made
-   has one, and one a vault holds for it was made by whoever wrote the entry.
+   has one, and one a database holds for it was made by whoever wrote the entry.
    An origin that isn't `http` or `https` is `malformed_request`, as for
    every request. `site` is compared as the page named it, so one that isn't
    in the form a host is read in (lower case, no trailing dot, an IDN host as
@@ -1562,7 +1562,7 @@ this order:
    read, and is one too) whose unlock nobody is doing, and whose cache of
    hashes (§ 7.6) holds a passkey that answers: one for `site`, and with its
    credential id on `allow` if there is one, that no candidate is already. A
-   locked database's vault is never read: what is known of it is the cache.
+   locked database's database is never read: what is known of it is the cache.
    With no candidate and none on offer, the answer is `not_found`, with no
    prompt: the browser handles it. A database whose unlock is under way is
    not offered, and nothing is asked of it here: it is someone else's.
@@ -1667,7 +1667,7 @@ this order:
    passkey asks, since nothing of it was approved in an unlock that has just
    begun, and a `"never"` passkey is signed with as soon as the password is
    typed. A database that
-   holds none for the site, as when its cache listed a passkey the vault has
+   holds none for the site, as when its cache listed a passkey the database has
    lost, is `refused`: the user typed a password for it, and the browser's own
    dialog after that would be a second surprise. The unlock rewrote the cache,
    so the next request doesn't offer it again.
@@ -1726,7 +1726,7 @@ says that none are known, where no file says that nothing is.
   by a database that is no longer in the config, or no longer sets
   `serve_passkeys`, is never read, since only a database that serves passkeys
   is looked at.
-- **It can be out of date.** A passkey removed from the vault stays in the
+- **It can be out of date.** A passkey removed from the database stays in the
   file until the next unlock, which is then offered for it and finds nothing
   (step 7); one added is known from the next unlock on.
 - **With no file**, as for a database no unlock has left one for, or no cache
@@ -1773,7 +1773,7 @@ confirm_prompt = ["sh", "-c", "exec fuzzel --dmenu --prompt \"$KPA_PROMPT_MESSAG
 
 [[database]]
 name = "personal"
-path = "~/vaults/personal.kdbx"
+path = "~/databases/personal.kdbx"
 serve_passkeys = true       # also sign in to sites with its passkeys
 # autofill_passkeys = true  # and answer a login page that waits, for all
 
@@ -1784,7 +1784,7 @@ serve_passkeys = true       # also sign in to sites with its passkeys
 
 [[database]]
 name = "work"
-path = "~/vaults/work.kdbx"
+path = "~/databases/work.kdbx"
 serve_logins = false        # never offered or filled in a browser
 ```
 
@@ -2380,7 +2380,7 @@ nix/
   several databases, and the request going on with that database's passkeys
   alone; a dismissed prompt that is the first question and one that isn't, a
   timeout, a lock, a wrong password, no output, a file that isn't a database
-  and a prompt that can't run; a cache that lists a passkey the vault has
+  and a prompt that can't run; a cache that lists a passkey the database has
   lost, and one that lacks one; an unlock started by someone else after the
   offer, and one finished by someone else; the gate read once the unlock has
   its token; a lock while the approval that follows an unlock is up, which

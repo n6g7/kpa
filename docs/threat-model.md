@@ -29,7 +29,7 @@ files decrypted in memory. It has five front ends:
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
 | Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
-| Lock triggers | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock notification and session state, a switch to another user and the power messages; an idle timer per database; and a vault file that changed on disk |
+| Lock triggers | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock notification and session state, a switch to another user and the power messages; an idle timer per database; and a database file that changed on disk |
 
 kpa also tells the user of each secret it uses on someone's behalf, with a
 desktop notification (`docs/design.md` § Notifications): on the session bus's
@@ -152,7 +152,7 @@ Prompts, listings and the log name them.
 | ACT-1  | Another local uid (other user, system service account)                                                                | Yes       |
 | ACT-2  | Network attacker                                                                                                      | Yes — kpa has no network surface of its own, and must not gain one. What a remote party sends reaches kpa only inside the agent protocol, through the user's own `ssh` (ACT-11, ACT-12), and, for a page the user visits, as the origin the browser reports for the tab (ACT-13) |
 | ACT-3  | Whoever can write the `.kdbx` or keyfile but doesn't know the key: a sync service or sync peer, a backup restore, a shared drive | Yes |
-| ACT-4  | Author of entry content in a database the user can open — titles, fields, attachments: a colleague in a shared vault, an imported file | Yes |
+| ACT-4  | Author of entry content in a database the user can open — titles, fields, attachments: a colleague in a shared database, an imported file | Yes |
 | ACT-5  | Careless same-uid software: clipboard-history managers, shell history, terminal scrollback, log collectors, crash reporters, backup/indexing tools — records what passes by, doesn't target kpa | Yes |
 | ACT-6  | Same-uid code running in a sandbox (Flatpak-style, container, browser renderer) that has been granted neither the control socket nor the browser socket, or the agent socket alone | Yes |
 | ACT-7  | Someone with physical access: to a locked session, an unattended unlocked session (without the master password), a suspended machine, or a powered-off disk | Yes |
@@ -396,7 +396,7 @@ for a channel and G-4 for anything persistent:
      time whatever the image holds, and a lock never waits long behind a
      listing), and nothing is decoded. An `icons` answer holds at most
      4 MiB of base64 in all (a shared icon costs it once per database), so a
-     vault of many distinct 64 KiB icons, which its file stores compressed,
+     database of many distinct 64 KiB icons, which its file stores compressed,
      can't make the answer many times the file's size; an icon past the
      budget is named in `left_out` instead. The browser socket's `logins`
      and `search` go through the same decision, and the extension's popup
@@ -493,7 +493,7 @@ for a channel and G-4 for anything persistent:
   1. A-3 reaches stdout only as the answer the CLI was asked for: a
      listing, or the line `kpa pick` prints of the entry it copied from. The
      operation log names the operation, the database and how it ended. Of a
-     vault it carries an entry's UUID and, for a `copy` or a `fill`, the
+     database it carries an entry's UUID and, for a `copy` or a `fill`, the
      names of the fields and the entry's unprotected title, never the site
      a fill was for. A passkey sign-in that was signed, or was refused,
      is the exception: its line carries the site's id, never the account,
@@ -503,7 +503,7 @@ for a channel and G-4 for anything persistent:
      not the entry's. A request kpa hands back to the browser is logged at
      `debug` only, and without the site: the extension sends kpa the passkey
      requests of every site, and the log is no record of them. Of an SSH key, its
-     fingerprint and the name config gives it. Nothing else from a vault is
+     fingerprint and the name config gives it. Nothing else from a database is
      logged, at any level (`docs/design.md` § Secrets), but an entry the
      passkey scan skipped, at `debug`, by its uuid, its database and the
      reason (`docs/browser.md` § 7.6). A signature's line
@@ -543,7 +543,7 @@ for a channel and G-4 for anything persistent:
      survives a restart of the daemon or a reboot, and nothing seeds it at
      a start: the first unlock of a database after a start asks for the
      password.
-  8. A notification carries no vault fact that the log line of the same use
+  8. A notification carries no database fact that the log line of the same use
      lacks, but the key's name as the confirm prompt shows it, and the
      requester's command name: an SSH signature's key, what it was for and
      the hosts it went to (the prompt's words), a passkey's site id and
@@ -669,14 +669,14 @@ for a channel and G-4 for anything persistent:
   whose output it closed is wiped at the deadline or the lock even if the
   program has not exited: the program is ended and its answer dropped. What a request
   carries is request content, not a copy kpa made, even where it equals a
-  vault value: a passkey request's allow list holds the credential ids the
+  database value: a passkey request's allow list holds the credential ids the
   site sent, and kpa does not wipe a request's buffers. (Copies inside
   dependencies: NG-4.) The exception is a quick unlock's sealed password
   (G-18), which a lock leaves, and which an explicit lock, a user switch and
   the other events of G-5.12 discard; past the TTL, or once the enrolled
   fingers have changed, it can't be opened and is dropped at the next recall
   or unlock of its database. It is ciphertext, and its plaintext exists only inside a recall, in a zeroizing
-  buffer, until the vault has been opened with it. On a Mac it also clears the pasteboard, if kpa's copy is
+  buffer, until the database has been opened with it. On a Mac it also clears the pasteboard, if kpa's copy is
   still on it (G-5.7).
 - **G-7 Clipboard hygiene.** Every copy carries the
   `x-kde-passwordManagerHint: secret` tag (on a Mac the concealed and transient
@@ -769,7 +769,7 @@ for a channel and G-4 for anything persistent:
      sheet (G-18) starts only where a prompt program or a device check does.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
-  prompt the user answers. Vault content cannot change a key's policy.
+  prompt the user answers. Database content cannot change a key's policy.
   1. Only keys in a database with `serve_ssh_keys = true` sign, and never
      one that `serve = false` names in the database that would serve it: the
      same key in another database that opts in is that database's to serve.
@@ -937,7 +937,7 @@ for a channel and G-4 for anything persistent:
      assertion relayed from a page of another origin. There is no public
      suffix list (T-29).
   3. A sign-in is approved as its site's `confirm` says, which config sets
-     and vault content cannot change. `"always"`, the default, asks on screen
+     and database content cannot change. `"always"`, the default, asks on screen
      for each sign-in. `"once"` asks for the first sign-in with a passkey
      after each unlock and not again until the database locks, the approval
      being for that passkey. `"never"` asks nothing. Where there is a
@@ -967,7 +967,7 @@ for a channel and G-4 for anything persistent:
      is kept is the master password, never the keyfile and never a derived
      key, sealed to a Secure Enclave key that opens only for a fingerprint
      of the fingers enrolled when it was made (ASM-12). A recall opens the
-     vault as the typed password would, with the keyfile read from its
+     database as the typed password would, with the keyfile read from its
      configured path, and so unlocks what the password unlocks and nothing
      more. It is never in a request or a response (G-3.1).
   2. Material comes only from a successful unlock with a typed master
@@ -989,7 +989,7 @@ for a channel and G-4 for anything persistent:
      doesn't match discard the password, and so do a key that no longer opens
      and any other error; a match starts the count again, and a Cancel or a
      lockout counts as none.
-  5. A password a recall brings out that the vault rejects is discarded and
+  5. A password a recall brings out that the database rejects is discarded and
      the password prompt asks.
   6. The TTL is absolute, from the last unlock with the password; a recall
      seals the password to a new key and doesn't move it. Each fingerprint
@@ -1047,7 +1047,7 @@ browser starts and the host relays to a Unix socket, not through a port on
 nothing, and loads nothing from outside its own package. Any other
 network-reachable surface is a vulnerability.
 
-**T-3 · kpa modifies the vault** (T) — any · TB-1, TB-2, TB-8, TB-9 · A-4 → G-1  
+**T-3 · kpa modifies the database** (T) — any · TB-1, TB-2, TB-8, TB-9 · A-4 → G-1  
 Response: the control protocol and the browser protocol have no write op; the agent answers every
 message that adds, removes, locks or unlocks with a failure; the KDBX
 library is built without save support; files are opened, read whole, and
@@ -1062,7 +1062,7 @@ browser's own directory.
 Response: no `get` op; `list` is an index with protected fields and Notes
 omitted, `logins` and `search` indexes of the same kind, and `fill` answers only the
 fields its request names (G-3.7); the agent returns signatures, never a key; errors carry codes,
-not vault content; a prompt's message and data are made of config, entry
+not database content; a prompt's message and data are made of config, entry
 metadata, what the request says and the names of its hosts; the prompt
 gets its own stderr, never the daemon's; requests are never logged, except
 that a database name config doesn't know is logged, escaped, with its
@@ -1210,7 +1210,7 @@ protected values, and a private key or the attachment it came from copied
 into a buffer nobody wipes. Residual: the values of old versions of
 entries, which stay as they were until the allocator reuses them; what a
 request carries, which is request content and not a copy kpa made, even where
-it equals a vault value (a passkey request's allow list holds the credential
+it equals a database value (a passkey request's allow list holds the credential
 ids the site sent), and whose buffers kpa does not wipe; copies inside
 `keepass` and `ssh-key`, and what `keepass` leaves on a thread's stack (NG-4).
 
@@ -1281,7 +1281,7 @@ mtime nor ctime. The check runs without the core's lock, on a thread per
 file, under a 2 s deadline, and a file that has not answered by then
 counts as changed: a mount that stops answering cannot hold up a lock. A
 check that finds the tuple unchanged costs a read of the whole file
-(a few milliseconds for a vault of a few MiB and tens of milliseconds at
+(a few milliseconds for a database of a few MiB and tens of milliseconds at
 the 128 MiB limit, from a warm page cache), and a file whose read takes
 longer than the deadline is locked on every check. Residual: the check
 runs when something asks after the database, not when the file changes,
@@ -1315,7 +1315,7 @@ is entry content too: one that starts like an OpenSSH private key is
 parsed, by `ssh-key`, when a database that serves SSH keys unlocks and on
 `ssh_keys`; other formats, passphrase-protected keys, old versions of
 entries and the recycle bin are left alone. Per-entry agent settings a
-KeePass client stores in the vault are ignored: policy is config's
+KeePass client stores in the database are ignored: policy is config's
 (G-13). An entry's seed is entry content too: a code is made from
 it only if its period is 1 to 86400 seconds and its number of digits 1 to
 10 (1 to 8 for `TimeOtp-Length`, which KeePass 2.x limits to that), and a
@@ -1348,11 +1348,11 @@ listing unescaped, or its site id reaching a listing unescaped, an account
 name in the log, or an account line equal to another or to `Deny`; entry content
 that panics or hangs a request, an unlock or the key scan, or makes an unlock
 take memory out of proportion to its file (an attachment the scan parses, a
-passkey's key, a field `copy` computes from); vault
+passkey's key, a field `copy` computes from); database
 content that makes a key forwardable, exempt from approval, or served from a
 database that doesn't opt in, and one that exempts a passkey from approval or has
 it served from a database that doesn't opt in (G-17). Residual: whoever writes a
-shared vault's entries decides which keys a database that opts in serves, and
+shared database's entries decides which keys a database that opts in serves, and
 what they are called, so a title can imitate another key's. Config's `name` and
 `serve = false` are the user's answer. Likewise they decide which entries the
 browser socket offers for a page: an entry planted with a site's URL, or with a
@@ -1367,7 +1367,7 @@ take that passkey's place in a sign-in, and the site then rejects the
 assertion, made with its author's key (T-29). An entry's title can imitate
 an entry of another database the same way: in `kpa pick` the database's
 name ends each line, and a long enough title pushes it out of view. Another
-residual: `keepass` decompresses without a limit, so a compressed vault's
+residual: `keepass` decompresses without a limit, so a compressed database's
 inflated size is bounded only by the file ceiling (T-11) times its
 compression ratio, about 1000:1 for gzip: a file of a few megabytes can ask
 for gigabytes, and an allocation that fails aborts the daemon, which takes
@@ -1443,19 +1443,19 @@ cap isn't reached, a notification that names more than G-4.8 allows.
 **T-17 · Substituted or rolled-back file** (S, T) — ACT-3 · TB-2 · A-2, A-3, A-6 → —  
 Unaddressed: whoever can write the path can replace it, while it is
 locked, with any file that opens under the same credentials — an older
-copy of the same vault, or another vault sharing the password — and kpa
+copy of the same database, or another database sharing the password — and kpa
 serves it under the configured name, its SSH keys included. The format
 binds neither version nor identity, so kpa cannot detect it in general;
 G-8 covers only a change after unlock. Residual: NG-6.
 
-**T-18 · Short-lived code harvests an unlocked vault** (I, E) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-3, A-6 → G-5  
+**T-18 · Short-lived code harvests an unlocked database** (I, E) — ACT-10 · TB-1, TB-8, TB-9 · A-2, A-3, A-6 → G-5  
 Accepted risk. Response: time only — a locked database yields nothing but
 its public keys and the passkey cache's hashes, and unlocking takes its
 credentials: a password only the user can type, a keyfile, or both. Within
 `quick_unlock_ttl` of the last unlock with the password, a database that sets
 it takes a fingerprint instead (G-18): ACT-10 can raise that sheet as it can
 raise the password prompt, and a user who touches the reader for a request they
-didn't make opens the vault to it. The sheet names the database and what the
+didn't make opens the database to it. The sheet names the database and what the
 unlock is for, and not the program that asked. The daemon
 is non-dumpable, so same-uid code cannot attach to it or read its memory: what
 ACT-10 gets is what the sockets serve. On a Mac that holds through the
@@ -1660,7 +1660,7 @@ queue, the socket's connection cap, the prompt's timeout and, through the
 extension, one request of a tab at a time, 500 ms apart (T-28). The user is
 asked until they stop it. That is a nuisance: NG-7 for same-uid code, and for a
 forwarded host it ends with the `ssh -A` session the user gave it. A page of a
-site the vault has a passkey for can do the same through the extension, until
+site the database has a passkey for can do the same through the extension, until
 the user closes the tab or turns passkeys off (NG-10). Passkey autofill makes
 it the site's usual behaviour, and is accepted on the same terms (NG-10):
 where a site's `autofill` is on, or its database's `autofill_passkeys` is and
@@ -1697,7 +1697,7 @@ a wrapper that copies it onto a command line (the commented examples in
 Mac isn't, since its script reads the variable), and for as long as such a prompt is up, other uids can
 read what the wrapper copied in the process list (NG-5, ASM-6). A `name`
 in config keeps the entry's title out of it. In scope: kpa itself putting
-a message, its data, or anything from a vault, in a child's argv, the
+a message, its data, or anything from a database, in a child's argv, the
 `fzf` of `kpa pick` included; that `fzf` running a preview.
 
 **T-25 · A prompt that misleads** (S) — ACT-4, ACT-10, ACT-11, ACT-12 · TB-3, TB-5, TB-8, TB-9 · A-6 → G-10, G-13, G-17  
@@ -1732,7 +1732,7 @@ prompt's message and data, or, for a request kept pending, what
   an `SSHSIG` namespace, or neither.
 - Every piece that isn't kpa's own text, a host's name included, is
   escaped and cut to a budget of its own. The key's name and a signature's
-  namespace, which a vault author or a requester writes freely, are also
+  namespace, which a database author or a requester writes freely, are also
   quoted, with the `"` and the `\` inside the quotes escaped, so neither can
   end its quotation or make its closing quote look escaped. A login's user,
   which a requester writes too, is shown bare only if it is made of ASCII
@@ -1746,7 +1746,7 @@ prompt's message and data, or, for a request kept pending, what
   against the origin the browser reported, so it is the host the page is on
   or a parent domain of it, a name of at most 253 bytes made of letters,
   digits, `-`, `_` and `.`, shown whole; and the account's name and the
-  databases' names, which a vault author and a config write, escaped and cut
+  databases' names, which a database author and a config write, escaped and cut
   to a budget of their own, the account's name also quoted in the approval's
   message with the `"` and `\` inside it escaped. The lines of an account
   prompt are distinct, so none can equal `Deny`, and the answer is matched
@@ -1763,7 +1763,7 @@ forwarding host the connection isn't bound to; a name the files don't
 vouch for (a revoked key; a hashed, wildcard or negated pattern; a
 certificate that is expired, isn't a host certificate, wasn't signed by
 its CA, or whose CA is revoked or isn't trusted for that name); a purpose
-or user other than the one signed; text from a vault, a request,
+or user other than the one signed; text from a database, a request,
 `known_hosts` or a certificate that hides, displaces or continues the
 question; data that says something the message doesn't; a signature made
 for something other than what the prompt asked about; a passkey prompt
@@ -1784,7 +1784,7 @@ continues the sentence. Residual:
 - An approval covers a key and a destination, not a purpose, a user or a
   client: approving one unbound use approves every unbound use of that
   key until lock.
-- An account's name is the vault author's word (T-13): it can imitate
+- An account's name is the database author's word (T-13): it can imitate
   another account's, and the prompt shows a passkey's name, not which of
   two entries it is.
 - A bind proves that its sender saw the signature the host made over the
@@ -1877,7 +1877,7 @@ The popup lists what kpa matched, and kpa's answer names the entry, not the
 page. Residual: the origin is the requester's word, so any process of the
 user can ask for any (NG-1, T-18); an entry whose URL is a public suffix
 matches every site under it, there being no suffix list, and whoever
-writes the vault can plant one (T-13); content of someone else's on a
+writes the database can plant one (T-13); content of someone else's on a
 subdomain an entry's URL covers gets its values when the user picks it
 there (NG-5). In scope: an entry offered for a page its URLs don't name: a
 look-alike host, a match across part of a label, an `http` page for an
@@ -1942,7 +1942,7 @@ assertion relayed from a page of another origin. A passkey is a candidate
 only if its site id equals the request's, with no subdomain or suffix
 matching, in an unlocked database that opts in. How it is approved is
 config's: `confirm` per site, a choice always asked, an unlock approving
-nothing, vault content with no say. The signature is made in the unlock the
+nothing, database content with no say. The signature is made in the unlock the
 passkey was found in, and a request that waits is answered only where
 `autofill` is on, under the same `confirm`. There is no public suffix list: a
 browser doesn't let a page use a public suffix as its site's id, so no
@@ -1956,7 +1956,7 @@ challenge than the request's; a candidate found by subdomain or suffix
 matching, or in a database that doesn't opt in or is locked; a signature
 without the approval `confirm` asks for, an approval that outlives its unlock
 or covers another passkey than the one it was given for, a signature after a
-lock, or one for a request that waits where `autofill` is off; vault content
+lock, or one for a request that waits where `autofill` is off; database content
 that changes a passkey's policy; an origin taken from the page. Residual: the
 origin is the browser's word (ASM-9), and any process of the user can claim
 any origin (NG-1, T-18). What a site's setting allows is NG-10's: an override
@@ -1992,7 +1992,7 @@ or a keychain, so it does not survive a restart or a reboot, and nothing
 seeds it at a start (G-4.7). Residual: within the TTL the finger is the only
 barrier to the databases that opted in, and the Secure Enclave and
 LocalAuthentication decide whose finger is enough (ASM-12); the master
-password that opens the vault exists in the daemon's memory as plaintext for
+password that opens the database exists in the daemon's memory as plaintext for
 the length of a recall, as it does for a typed unlock. The sheet's text names
 the database and what for (T-25), from the same pieces as the password
 prompt's question, escaped and cut as it is. What a lock means with a sealed
@@ -2153,7 +2153,7 @@ Severity follows the asset and the actor's reach, not CVSS:
 
 - **Critical** — A-1/A-2 to ACT-1/ACT-2, A-1 to a forwarded host or a page
   (ACT-11, ACT-13), or A-2 to a page the user made no
-  pick on (ACT-13); a signature for ACT-1 or ACT-2; any write to the vault
+  pick on (ACT-13); a signature for ACT-1 or ACT-2; any write to the database
   (G-1); code execution from a crafted file or from agent traffic (G-9,
   G-11).
 - **High** — A-1/A-2 to a passive channel or disk (G-3, G-4); a login
@@ -2178,7 +2178,7 @@ Severity follows the asset and the actor's reach, not CVSS:
   a prompt raised where G-12 forbids one; a prompt that outlives a lock, its
   timeout or its requester (G-5.5, G-5.6), where no secret does; a quick
   unlock that leaves no way to the password prompt (G-18.4); a notification
-  that names more of the vault than G-4.8 allows (A-2 in one is High, G-3;
+  that names more of the database than G-4.8 allows (A-2 in one is High, G-3;
   markup unescaped is G-10's), shows its detail on a locked screen or is left
   there by a lock (G-4.8); a use that should have notified and didn't
   (G-19), or a notification past the cap (G-11); anything reachable only by

@@ -1,5 +1,5 @@
 //! Which locked databases to offer for a sign-in: from the cache of hashes,
-//! never from the vault, which a locked database doesn't give.
+//! never from the database, which a locked database doesn't give.
 
 use super::candidates::Candidate;
 use crate::frontends::browser::Api;
@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(offered(&fx, "github.com", &[]), ["personal", "work"]);
     }
 
-    /// The allow list narrows the cache as it narrows the vault: a database is
+    /// The allow list narrows the cache as it narrows the database: a database is
     /// offered if it holds a passkey on the list.
     #[test]
     fn the_allow_list_applies_to_the_cache() {

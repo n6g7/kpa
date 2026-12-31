@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::WireSshKey;
 
 /// One pending request. `id` is what `ssh_approve` names it by. The key's
-/// name and title come from the vault, and the request's `user`,
+/// name and title come from the database, and the request's `user`,
 /// `namespace` and `command` from the requester: the caller escapes them
 /// before a terminal sees them (`output::escape_one_line`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

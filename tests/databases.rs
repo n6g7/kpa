@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use kpa::config::DatabaseConfig;
 use kpa::databases::{
-    Begin, Databases, Entry, KdfCeiling, Open, OpenError, UnlockFailure, Unlocking, VaultError,
-    VaultFile,
+    Begin, Databases, Entry, KdfCeiling, Open, OpenError, UnlockFailure, Unlocking, FileError,
+    FileKind,
 };
 use kpa::lock_cause::LockCause;
 use zeroize::Zeroizing;
@@ -61,12 +61,12 @@ fn unlocked_at(path: &Path, keyfile: Option<PathBuf>) -> Databases {
 }
 
 /// Why an unlock of the file at `path` with `password` fails.
-fn vault_error(path: &Path, password: Option<&str>, keyfile: Option<PathBuf>) -> VaultError {
+fn file_error(path: &Path, password: Option<&str>, keyfile: Option<PathBuf>) -> FileError {
     let databases = databases_at(path, keyfile);
     let password = password.map(|password| Zeroizing::new(password.to_string()));
     match begin(&databases).finish(password.as_ref()) {
-        Err(UnlockFailure::Vault(err)) => err,
-        Err(other) => panic!("expected a vault error, got {other:?}"),
+        Err(UnlockFailure::File(err)) => err,
+        Err(other) => panic!("expected a database error, got {other:?}"),
         Ok(()) => panic!("the unlock should not have succeeded"),
     }
 }
@@ -117,7 +117,7 @@ fn finish_with_the_wrong_password_fails_and_frees_the_claim() {
     let result = begin(&databases).finish(Some(&wrong));
     assert!(matches!(
         result,
-        Err(UnlockFailure::Vault(VaultError::WrongCredentials))
+        Err(UnlockFailure::File(FileError::WrongCredentials))
     ));
     assert!(!databases.any_unlocked());
     begin(&databases);
@@ -269,8 +269,8 @@ fn keyfile_only_fixture_opens_via_keyfile() {
 fn missing_file_errors_cleanly() {
     let missing = common::password_db().with_file_name("does-not-exist.kdbx");
 
-    match vault_error(&missing, Some(common::PASSWORD), None) {
-        VaultError::NotFound(path) => assert_eq!(path, missing),
+    match file_error(&missing, Some(common::PASSWORD), None) {
+        FileError::NotFound(path) => assert_eq!(path, missing),
         other => panic!("expected NotFound, got a different error: {other}"),
     }
 }
@@ -286,8 +286,8 @@ fn malformed_file_errors_without_panicking() {
     let truncated_bytes = &bytes[..bytes.len().min(24)];
     fs::write(&truncated, truncated_bytes).expect("failed to write truncated fixture");
 
-    match vault_error(&truncated, Some(common::PASSWORD), None) {
-        VaultError::Corrupt(_) => {}
+    match file_error(&truncated, Some(common::PASSWORD), None) {
+        FileError::Corrupt(_) => {}
         other => panic!("expected Corrupt, got a different error: {other}"),
     }
 }
@@ -310,8 +310,8 @@ fn a_panicking_parse_is_reported_as_corrupt() {
     let db_path = dir.path().join("short-field.kdbx");
     fs::write(&db_path, &kdbx).expect("failed to write kdbx");
 
-    match vault_error(&db_path, Some(common::PASSWORD), None) {
-        VaultError::Corrupt(_) => {}
+    match file_error(&db_path, Some(common::PASSWORD), None) {
+        FileError::Corrupt(_) => {}
         other => panic!("expected Corrupt, got a different error: {other}"),
     }
 }
@@ -333,8 +333,8 @@ fn a_kdb_file_is_refused_whatever_its_header_says() {
         .expect("failed to write kdb");
 
         for password in [common::PASSWORD, "wrong password"] {
-            match vault_error(&path, Some(password), None) {
-                VaultError::UnsupportedFormat => {}
+            match file_error(&path, Some(password), None) {
+                FileError::UnsupportedFormat => {}
                 other => panic!("expected UnsupportedFormat, got a different error: {other}"),
             }
         }
@@ -352,24 +352,24 @@ fn a_pre_release_kdbx_file_is_refused() {
     let path = dir.path().join("prerelease.kdbx");
     fs::write(&path, &header).expect("failed to write file");
 
-    match vault_error(&path, Some(common::PASSWORD), None) {
-        VaultError::UnsupportedFormat => {}
+    match file_error(&path, Some(common::PASSWORD), None) {
+        FileError::UnsupportedFormat => {}
         other => panic!("expected UnsupportedFormat, got a different error: {other}"),
     }
 }
 
-/// `vault_error`, with a deadline: an unlock that blocks is a failure of the
+/// `file_error`, with a deadline: an unlock that blocks is a failure of the
 /// test, not a hang of the suite (the blocked thread is left behind).
-fn vault_error_within(
+fn file_error_within(
     deadline: Duration,
     path: &Path,
     password: Option<&str>,
     keyfile: Option<PathBuf>,
-) -> VaultError {
+) -> FileError {
     let (path, password) = (path.to_path_buf(), password.map(str::to_string));
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(vault_error(&path, password.as_deref(), keyfile));
+        let _ = sender.send(file_error(&path, password.as_deref(), keyfile));
     });
     receiver
         .recv_timeout(deadline)
@@ -379,12 +379,12 @@ fn vault_error_within(
 /// A refusal that reads nothing and opens nothing that can block: it comes
 /// at once, so a few seconds is far more than it needs, and a blocking open
 /// (a FIFO) is caught by it.
-fn vault_error_at_once(
+fn file_error_at_once(
     path: &Path,
     password: Option<&str>,
     keyfile: Option<PathBuf>,
-) -> VaultError {
-    vault_error_within(Duration::from_secs(10), path, password, keyfile)
+) -> FileError {
+    file_error_within(Duration::from_secs(10), path, password, keyfile)
 }
 
 /// How long a read of a file of the size the ceiling allows (128 MiB) may take.
@@ -412,21 +412,21 @@ fn sparse_file(path: &Path, len: u64) {
 /// A FIFO at the database path is refused at once. Opened for reading, it
 /// would block until some writer turned up, holding the database's one
 /// unlock for good: the database is unlockable again once the path is a
-/// vault.
+/// database.
 #[test]
 fn a_fifo_at_the_database_path_is_refused_at_once_and_frees_the_claim() {
     let dir = tempfile::tempdir().expect("failed to create tempdir");
-    let path = dir.path().join("vault.kdbx");
+    let path = dir.path().join("database.kdbx");
     fifo_at(&path);
 
-    let err = vault_error_at_once(&path, Some(common::PASSWORD), None);
+    let err = file_error_at_once(&path, Some(common::PASSWORD), None);
     assert!(
-        matches!(err, VaultError::NotRegular(VaultFile::Database)),
+        matches!(err, FileError::NotRegular(FileKind::Database)),
         "{err}"
     );
 
     fs::remove_file(&path).expect("remove the fifo");
-    fs::copy(common::password_db(), &path).expect("copy a vault over it");
+    fs::copy(common::password_db(), &path).expect("copy a database over it");
     let databases = unlocked_at(&path, None);
     assert!(databases.open("work").is_ok());
 }
@@ -434,15 +434,15 @@ fn a_fifo_at_the_database_path_is_refused_at_once_and_frees_the_claim() {
 #[test]
 fn a_directory_or_a_device_is_not_a_database() {
     let dir = tempfile::tempdir().expect("failed to create tempdir");
-    let err = vault_error_at_once(dir.path(), Some(common::PASSWORD), None);
+    let err = file_error_at_once(dir.path(), Some(common::PASSWORD), None);
     assert!(
-        matches!(err, VaultError::NotRegular(VaultFile::Database)),
+        matches!(err, FileError::NotRegular(FileKind::Database)),
         "{err}"
     );
 
-    let err = vault_error_at_once(Path::new("/dev/zero"), Some(common::PASSWORD), None);
+    let err = file_error_at_once(Path::new("/dev/zero"), Some(common::PASSWORD), None);
     assert!(
-        matches!(err, VaultError::NotRegular(VaultFile::Database)),
+        matches!(err, FileError::NotRegular(FileKind::Database)),
         "{err}"
     );
 }
@@ -453,18 +453,18 @@ fn a_directory_or_a_device_is_not_a_database() {
 fn a_database_file_over_the_ceiling_is_refused_unread() {
     let dir = tempfile::tempdir().expect("failed to create tempdir");
     let path = dir.path().join("big.kdbx");
-    let limit = VaultFile::Database.limit();
+    let limit = FileKind::Database.limit();
 
     sparse_file(&path, limit + 1);
-    let err = vault_error_at_once(&path, Some(common::PASSWORD), None);
+    let err = file_error_at_once(&path, Some(common::PASSWORD), None);
     assert!(
-        matches!(err, VaultError::TooLarge(VaultFile::Database)),
+        matches!(err, FileError::TooLarge(FileKind::Database)),
         "{err}"
     );
 
     sparse_file(&path, limit);
-    match vault_error_within(READ_TO_THE_CEILING, &path, Some(common::PASSWORD), None) {
-        VaultError::Corrupt(_) => {}
+    match file_error_within(READ_TO_THE_CEILING, &path, Some(common::PASSWORD), None) {
+        FileError::Corrupt(_) => {}
         other => panic!("a file at the ceiling is read, got: {other}"),
     }
 }
@@ -477,22 +477,22 @@ fn a_keyfile_that_is_not_a_regular_file_or_over_the_ceiling_is_refused() {
     let db = common::keyfile_db();
 
     fifo_at(&keyfile);
-    let err = vault_error_at_once(&db, None, Some(keyfile.clone()));
+    let err = file_error_at_once(&db, None, Some(keyfile.clone()));
     assert!(
-        matches!(err, VaultError::NotRegular(VaultFile::Keyfile)),
+        matches!(err, FileError::NotRegular(FileKind::Keyfile)),
         "{err}"
     );
     fs::remove_file(&keyfile).expect("remove the fifo");
 
-    sparse_file(&keyfile, VaultFile::Keyfile.limit() + 1);
-    let err = vault_error_at_once(&db, None, Some(keyfile.clone()));
+    sparse_file(&keyfile, FileKind::Keyfile.limit() + 1);
+    let err = file_error_at_once(&db, None, Some(keyfile.clone()));
     assert!(
-        matches!(err, VaultError::TooLarge(VaultFile::Keyfile)),
+        matches!(err, FileError::TooLarge(FileKind::Keyfile)),
         "{err}"
     );
 }
 
-/// The version header and outer header of a vault that asks for the key
+/// The version header and outer header of a database that asks for the key
 /// derivation given, and nothing else: enough for `open` to read what it
 /// would run, not for it to open anything. KDBX3 has a `TransformRounds`
 /// entry; KDBX4 a KDF parameter dictionary.
@@ -573,7 +573,7 @@ fn a_key_derivation_above_the_ceiling_is_refused_at_once() {
     use kdf_header::*;
 
     let dir = tempfile::tempdir().expect("failed to create tempdir");
-    let path = dir.path().join("vault.kdbx");
+    let path = dir.path().join("database.kdbx");
     let one_tib = 1u64 << 40;
     let cases = [
         (kdbx3_aes(u64::MAX), KdfCeiling::AesRounds),
@@ -597,8 +597,8 @@ fn a_key_derivation_above_the_ceiling_is_refused_at_once() {
     for (header, ceiling) in cases {
         fs::write(&path, &header).expect("failed to write the header");
         let start = std::time::Instant::now();
-        match vault_error(&path, Some(common::PASSWORD), None) {
-            VaultError::KdfAboveCeiling(found) => assert_eq!(found, ceiling),
+        match file_error(&path, Some(common::PASSWORD), None) {
+            FileError::KdfAboveCeiling(found) => assert_eq!(found, ceiling),
             other => panic!("expected {ceiling:?}, got a different error: {other}"),
         }
         assert!(start.elapsed() < Duration::from_secs(5), "{ceiling:?}");
@@ -620,8 +620,8 @@ fn a_key_derivation_above_the_ceiling_is_refused_at_once() {
         fs::write(&path, &header).expect("failed to write the header");
         assert!(
             matches!(
-                vault_error(&path, Some(common::PASSWORD), None),
-                VaultError::Corrupt(_)
+                file_error(&path, Some(common::PASSWORD), None),
+                FileError::Corrupt(_)
             ),
             "a header at the ceilings is not refused for them"
         );
@@ -661,8 +661,8 @@ fn tampered_kdbx3_header_is_rejected() {
     let dir = tempfile::tempdir().expect("failed to create tempdir");
     let path = kdbx3_with_flipped_protected_stream_key(dir.path());
 
-    match vault_error(&path, Some(common::PASSWORD), None) {
-        VaultError::Corrupt(_) => {}
+    match file_error(&path, Some(common::PASSWORD), None) {
+        FileError::Corrupt(_) => {}
         other => panic!("expected Corrupt, got a different error: {other}"),
     }
 }
@@ -672,7 +672,7 @@ fn tampered_kdbx3_header_is_rejected() {
 #[test]
 fn a_file_changed_after_the_read_locks_the_database() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let copy = dir.path().join("vault.kdbx");
+    let copy = dir.path().join("database.kdbx");
     fs::copy(common::password_db(), &copy).expect("copy fixture");
     let databases = unlocked_at(&copy, None);
     assert!(databases.open("work").is_ok());

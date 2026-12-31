@@ -207,7 +207,7 @@ const MAX_NOTIFIED_LEN: usize = 48;
 
 /// The notification for `field` of the entry titled `title` in `database`,
 /// copied for `requester`. Every piece is quoted and cut, so none can end its
-/// quotation or carry on the sentence. The headline says nothing of the vault.
+/// quotation or carry on the sentence. The headline says nothing of the database.
 fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) -> Notice {
     let by = requester
         .command

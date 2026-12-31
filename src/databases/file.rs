@@ -35,7 +35,7 @@ use super::kdf::{self, KdfCeiling};
 /// there is no useful *different* action to take for "bad XML" vs. "bad
 /// HMAC block", they're both "this file is not a valid database".
 #[derive(Debug, thiserror::Error)]
-pub enum VaultError {
+pub enum FileError {
     /// The `.kdbx` file itself doesn't exist at the given path.
     #[error("database file not found: {0}")]
     NotFound(PathBuf),
@@ -56,14 +56,14 @@ pub enum VaultError {
     /// The path is something other than a regular file: a FIFO, a device, a
     /// directory. Refused before anything is read from it.
     #[error("{0} is not a regular file")]
-    NotRegular(VaultFile),
+    NotRegular(FileKind),
 
-    /// The file is larger than kpa reads (see [`VaultFile::limit`]). Refused
+    /// The file is larger than kpa reads (see [`FileKind::limit`]). Refused
     /// as soon as that is known, so no more than the limit is ever held. A
     /// KDBX3 database whose compressed attachments inflate to more than the
     /// limit in all is refused the same way, before `keepass` inflates them.
     #[error("{} is larger than {} MiB", .0, .0.limit() >> 20)]
-    TooLarge(VaultFile),
+    TooLarge(FileKind),
     /// The header asks for more key derivation than kpa runs: AES rounds,
     /// or Argon2 memory, lanes, work or lane passes above a ceiling (`kdf`).
     /// Refused before any key derivation, which no file may be able to make
@@ -107,30 +107,30 @@ pub enum VaultError {
 /// Which of the two files `open` reads: the database, or the keyfile that
 /// goes with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VaultFile {
+pub enum FileKind {
     Database,
     Keyfile,
 }
 
-impl VaultFile {
-    /// The most kpa reads of the file, in bytes. A real vault is tens of MiB
+impl FileKind {
+    /// The most kpa reads of the file, in bytes. A real database is tens of MiB
     /// at most and a keyfile a few KiB, so no honest file meets these; they
     /// are small enough that a file's writer (ACT-3) can't make the daemon
-    /// hold more than a few times that: unlocking a vault at the ceiling
+    /// hold more than a few times that: unlocking a database at the ceiling
     /// takes about six times its size in memory at its peak.
     pub const fn limit(self) -> u64 {
         match self {
-            VaultFile::Database => 128 << 20,
-            VaultFile::Keyfile => 16 << 20,
+            FileKind::Database => 128 << 20,
+            FileKind::Keyfile => 16 << 20,
         }
     }
 }
 
-impl std::fmt::Display for VaultFile {
+impl std::fmt::Display for FileKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            VaultFile::Database => "database file",
-            VaultFile::Keyfile => "keyfile",
+            FileKind::Database => "database file",
+            FileKind::Keyfile => "keyfile",
         })
     }
 }
@@ -190,13 +190,13 @@ pub struct Stamp {
 
 impl Stamp {
     /// The stamp of the file at `path`, read the way `open` reads the
-    /// database: a regular file of at most [`VaultFile::Database`]'s limit,
+    /// database: a regular file of at most [`FileKind::Database`]'s limit,
     /// opened without blocking, hashed as it streams through a fixed
     /// buffer. The `fstat` before and after the read must agree, or the
-    /// file changed under it (`VaultError::Changed`).
-    pub fn from_file(path: &Path) -> Result<Stamp, VaultError> {
-        let kind = VaultFile::Database;
-        let mut file = open_regular(path, kind, VaultError::NotFound)?;
+    /// file changed under it (`FileError::Changed`).
+    pub fn from_file(path: &Path) -> Result<Stamp, FileError> {
+        let kind = FileKind::Database;
+        let mut file = open_regular(path, kind, FileError::NotFound)?;
         let before = Fingerprint::from_metadata(&file.metadata()?);
         let mut hasher = Sha256::new();
         let mut chunk = vec![0u8; 64 << 10];
@@ -215,11 +215,11 @@ impl Stamp {
             hasher.update(&chunk[..n]);
         }
         if read > kind.limit() {
-            return Err(VaultError::TooLarge(kind));
+            return Err(FileError::TooLarge(kind));
         }
         let after = Fingerprint::from_metadata(&file.metadata()?);
         if !before.matches(after) {
-            return Err(VaultError::Changed);
+            return Err(FileError::Changed);
         }
         Ok(Stamp {
             fingerprint: before,
@@ -240,12 +240,12 @@ pub fn is_unchanged(path: &Path, expected: &Stamp) -> bool {
         && Stamp::from_file(path).is_ok_and(|now| now == *expected)
 }
 
-impl From<DatabaseOpenError> for VaultError {
+impl From<DatabaseOpenError> for FileError {
     fn from(err: DatabaseOpenError) -> Self {
         match err {
             DatabaseOpenError::Key(key_err) => match key_err {
-                DatabaseKeyError::IncorrectKey => VaultError::WrongCredentials,
-                other => VaultError::Corrupt(other.to_string()),
+                DatabaseKeyError::IncorrectKey => FileError::WrongCredentials,
+                other => FileError::Corrupt(other.to_string()),
             },
 
             // Empirically verified (not assumed): keepassxc-cli 2.7.12's
@@ -262,11 +262,11 @@ impl From<DatabaseOpenError> for VaultError {
             // `Key(IncorrectKey)` — so it has to be treated as a
             // credentials error too, not folded into `Corrupt`.
             DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) => {
-                VaultError::WrongCredentials
+                FileError::WrongCredentials
             }
 
-            DatabaseOpenError::Io(io_err) => VaultError::Io(io_err),
-            other => VaultError::Corrupt(other.to_string()),
+            DatabaseOpenError::Io(io_err) => FileError::Io(io_err),
+            other => FileError::Corrupt(other.to_string()),
         }
     }
 }
@@ -276,7 +276,7 @@ impl From<DatabaseOpenError> for VaultError {
 /// Also returns the file's `Stamp`: its `Fingerprint`, taken by `fstat` on
 /// the fd that was read, before and after the read, and the SHA-256 of the
 /// bytes read. If the two fingerprints differ, the file changed under the
-/// read and this fails with `VaultError::Changed`. Keep the returned stamp
+/// read and this fails with `FileError::Changed`. Keep the returned stamp
 /// and compare it later with `is_unchanged`.
 ///
 /// At least one of `password`/`keyfile` must be `Some` or `keepass` itself
@@ -297,7 +297,7 @@ impl From<DatabaseOpenError> for VaultError {
 /// Reads KDBX3 and KDBX4 only; any other format `keepass` can parse comes
 /// back as `UnsupportedFormat` before the key is used.
 ///
-/// Reads regular files only, a database up to [`VaultFile::limit`] and a
+/// Reads regular files only, a database up to [`FileKind::limit`] and a
 /// keyfile up to its own: the path is opened without blocking and checked
 /// before anything is read, so a FIFO, a device or an oversized file is
 /// refused (`NotRegular`, `TooLarge`) without holding the caller or memory.
@@ -335,21 +335,21 @@ impl From<DatabaseOpenError> for VaultError {
 ///   sit in the XML, each in a gzip stream under the payload's, and `keepass`
 ///   inflates both without a limit. The same decrypted XML is read for them
 ///   (`attachments`) and a file whose attachments inflate to more than
-///   [`VaultFile::limit`] in all is refused as `TooLarge`.
+///   [`FileKind::limit`] in all is refused as `TooLarge`.
 pub fn open(
     path: &Path,
     password: Option<&Zeroizing<String>>,
     keyfile: Option<&Path>,
-) -> Result<(Decrypted, Stamp), VaultError> {
-    let mut file = open_regular(path, VaultFile::Database, VaultError::NotFound)?;
+) -> Result<(Decrypted, Stamp), FileError> {
+    let mut file = open_regular(path, FileKind::Database, FileError::NotFound)?;
     // The whole file is read here, not inside `keepass`, so the fstat calls
     // can bracket the read. The fd is closed before key derivation.
     let before = Fingerprint::from_metadata(&file.metadata()?);
-    let data = read_bounded(&mut file, VaultFile::Database)?;
+    let data = read_bounded(&mut file, FileKind::Database)?;
     let after = Fingerprint::from_metadata(&file.metadata()?);
     drop(file);
     if !before.matches(after) {
-        return Err(VaultError::Changed);
+        return Err(FileError::Changed);
     }
     let stamp = Stamp {
         fingerprint: before,
@@ -358,7 +358,7 @@ pub fn open(
 
     // A fresh key per use: `DatabaseKey` is consumed by each parse, and the
     // KDBX3 check below parses the same file a second time.
-    let make_key = || -> Result<DatabaseKey, VaultError> {
+    let make_key = || -> Result<DatabaseKey, FileError> {
         let mut key = DatabaseKey::new();
         if let Some(password) = password {
             key = key.with_password(password);
@@ -366,14 +366,14 @@ pub fn open(
         if let Some(keyfile_path) = keyfile {
             let mut keyfile_handle = open_regular(
                 keyfile_path,
-                VaultFile::Keyfile,
-                VaultError::KeyfileNotFound,
+                FileKind::Keyfile,
+                FileError::KeyfileNotFound,
             )?;
             // `keepass` reads a keyfile to its end whatever its size, so the
             // bounded read is done here and it is handed the bytes.
             // io::Error here (e.g. a permissions error mid-read) maps to
-            // VaultError::Io via the #[from] impl above.
-            let keyfile_bytes = read_bounded(&mut keyfile_handle, VaultFile::Keyfile)?;
+            // FileError::Io via the #[from] impl above.
+            let keyfile_bytes = read_bounded(&mut keyfile_handle, FileKind::Keyfile)?;
             //
             // Upstream leak: `keepass` zeroizes its own copy of the raw keyfile,
             // but its XML keyfile parser makes about six unzeroized
@@ -394,15 +394,15 @@ pub fn open(
     // would still open. Any other version, including one a later `keepass`
     // adds, is refused here before the key is used.
     let version =
-        DatabaseVersion::parse(&data).map_err(|err| VaultError::Corrupt(err.to_string()))?;
+        DatabaseVersion::parse(&data).map_err(|err| FileError::Corrupt(err.to_string()))?;
     match version {
         DatabaseVersion::KDB3(_) | DatabaseVersion::KDB4(_) => {}
-        _ => return Err(VaultError::UnsupportedFormat),
+        _ => return Err(FileError::UnsupportedFormat),
     }
     // Before any key derivation, including the one `verify_kdbx3_header`
     // runs: the parameters are the file writer's, and `keepass` runs them
     // as they stand.
-    kdf::check(&data, &version).map_err(VaultError::KdfAboveCeiling)?;
+    kdf::check(&data, &version).map_err(FileError::KdfAboveCeiling)?;
     if let DatabaseVersion::KDB3(_) = version {
         verify_kdbx3_header(&data, make_key()?)?;
     }
@@ -412,7 +412,7 @@ pub fn open(
     // updated if it unwinds, and `DatabaseKey`'s `ZeroizeOnDrop` still runs
     // during the unwind. The panic payload is dropped rather than put in
     // the error: it's `keepass`'s text, which is never forwarded (see
-    // `VaultError::Corrupt`).
+    // `FileError::Corrupt`).
     //
     // This only works while panics unwind. Setting `panic = "abort"` in a
     // Cargo profile silently turns every one of these back into a process
@@ -421,9 +421,9 @@ pub fn open(
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         Database::open(&mut Cursor::new(&data), key)
     }))
-    .map_err(|_| VaultError::Corrupt("keepass panicked while parsing".to_string()))?
+    .map_err(|_| FileError::Corrupt("keepass panicked while parsing".to_string()))?
     .map(|db| (Decrypted::new(db), stamp))
-    .map_err(VaultError::from)
+    .map_err(FileError::from)
 }
 
 /// Checks a KDBX3 file's `Meta/HeaderHash` against the outer header bytes as
@@ -434,30 +434,30 @@ pub fn open(
 /// decrypts is also the one place before `keepass` where a KDBX3 file's
 /// attachments can be bounded (`attachments`), so a file over that bound
 /// fails here too, as `TooLarge`.
-fn verify_kdbx3_header(data: &[u8], key: DatabaseKey) -> Result<(), VaultError> {
+fn verify_kdbx3_header(data: &[u8], key: DatabaseKey) -> Result<(), FileError> {
     let header_len = kdbx3_outer_header_len(data)
-        .ok_or_else(|| VaultError::Corrupt("KDBX3 outer header is truncated".to_string()))?;
+        .ok_or_else(|| FileError::Corrupt("KDBX3 outer header is truncated".to_string()))?;
 
     let xml = std::panic::catch_unwind(AssertUnwindSafe(|| {
         Database::get_xml(&mut Cursor::new(data), key)
     }))
-    .map_err(|_| VaultError::Corrupt("keepass panicked while parsing".to_string()))?
-    .map_err(VaultError::from)?;
+    .map_err(|_| FileError::Corrupt("keepass panicked while parsing".to_string()))?
+    .map_err(FileError::from)?;
     let xml = Zeroizing::new(xml);
 
     let stored = kdbx3_header_hash(&xml)
-        .ok_or_else(|| VaultError::Corrupt("KDBX3 file has no header hash".to_string()))?;
+        .ok_or_else(|| FileError::Corrupt("KDBX3 file has no header hash".to_string()))?;
     let actual = Sha256::digest(&data[..header_len]);
     if stored.as_slice() != actual.as_slice() {
-        return Err(VaultError::Corrupt(
+        return Err(FileError::Corrupt(
             "KDBX3 header hash mismatch".to_string(),
         ));
     }
 
     // The attachments `keepass` is about to inflate: the XML is decrypted
     // and read already, and nothing of it is held past this call.
-    if !attachments::within(&xml, VaultFile::Database.limit()) {
-        return Err(VaultError::TooLarge(VaultFile::Database));
+    if !attachments::within(&xml, FileKind::Database.limit()) {
+        return Err(FileError::TooLarge(FileKind::Database));
     }
     Ok(())
 }
@@ -504,7 +504,7 @@ fn between<'a>(haystack: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a [u8]
 }
 
 /// Opens `path` for reading, as a regular file of at most `kind`'s limit.
-/// The not-found case maps to a caller-supplied `VaultError` variant, so the
+/// The not-found case maps to a caller-supplied `FileError` variant, so the
 /// same helper serves both the database path and the keyfile path with
 /// different error variants.
 ///
@@ -516,9 +516,9 @@ fn between<'a>(haystack: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a [u8]
 /// signal it. A symlink is followed.
 fn open_regular(
     path: &Path,
-    kind: VaultFile,
-    not_found: impl FnOnce(PathBuf) -> VaultError,
-) -> Result<File, VaultError> {
+    kind: FileKind,
+    not_found: impl FnOnce(PathBuf) -> FileError,
+) -> Result<File, FileError> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
@@ -527,15 +527,15 @@ fn open_regular(
             if err.kind() == std::io::ErrorKind::NotFound {
                 not_found(path.to_path_buf())
             } else {
-                VaultError::Io(err)
+                FileError::Io(err)
             }
         })?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(VaultError::NotRegular(kind));
+        return Err(FileError::NotRegular(kind));
     }
     if meta.len() > kind.limit() {
-        return Err(VaultError::TooLarge(kind));
+        return Err(FileError::TooLarge(kind));
     }
     Ok(file)
 }
@@ -547,14 +547,14 @@ fn open_regular(
 /// grow the file never reallocates (and leaves no stray copy behind), and
 /// it wipes itself on every exit, a failed read included: what is read can
 /// be a keyfile.
-fn read_bounded(file: &mut File, kind: VaultFile) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+fn read_bounded(file: &mut File, kind: FileKind) -> Result<Zeroizing<Vec<u8>>, FileError> {
     let size = usize::try_from(file.metadata()?.len().min(kind.limit())).unwrap_or(0);
     let mut data = Zeroizing::new(Vec::with_capacity(size));
     file.by_ref()
         .take(kind.limit() + 1)
         .read_to_end(&mut data)?;
     if data.len() as u64 > kind.limit() {
-        return Err(VaultError::TooLarge(kind));
+        return Err(FileError::TooLarge(kind));
     }
     Ok(data)
 }
@@ -591,7 +591,7 @@ mod fingerprint_tests {
 
     fn baseline() -> (tempfile::TempDir, PathBuf, Stamp, SystemTime) {
         let dir = tempfile::tempdir().expect("failed to create tempdir");
-        let path = dir.path().join("vault.kdbx");
+        let path = dir.path().join("database.kdbx");
         fs::write(&path, BYTES).expect("failed to write file");
         let fp = Stamp::from_file(&path).expect("failed to read file");
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
@@ -662,7 +662,7 @@ mod fingerprint_tests {
         let (dir, path, fp, mtime) = baseline();
         let _old_inode_held_open = File::open(&path).unwrap();
 
-        let replacement = dir.path().join("vault.kdbx.new");
+        let replacement = dir.path().join("database.kdbx.new");
         fs::write(&replacement, BYTES).unwrap();
         set_mtime(&replacement, mtime);
         fs::rename(&replacement, &path).unwrap();

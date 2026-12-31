@@ -911,12 +911,12 @@ mod tests {
 
             [[database]]
             name    = "personal"           # stable id used in requests and the tray
-            path    = "~/vault/personal.kdbx"
+            path    = "~/database/personal.kdbx"
             keyfile = "~/.keys/personal.key"   # optional
 
             [[database]]
             name = "work"
-            path = "~/vault/work.kdbx"
+            path = "~/database/work.kdbx"
         "#;
 
         let config = Config::parse(input).expect("valid config should parse");
@@ -937,7 +937,7 @@ mod tests {
 
         let personal = &config.databases[0];
         assert_eq!(personal.name, "personal");
-        assert_eq!(personal.path, PathBuf::from("~/vault/personal.kdbx"));
+        assert_eq!(personal.path, PathBuf::from("~/database/personal.kdbx"));
         assert_eq!(
             personal.keyfile,
             Some(PathBuf::from("~/.keys/personal.key"))
@@ -945,7 +945,7 @@ mod tests {
 
         let work = &config.databases[1];
         assert_eq!(work.name, "work");
-        assert_eq!(work.path, PathBuf::from("~/vault/work.kdbx"));
+        assert_eq!(work.path, PathBuf::from("~/database/work.kdbx"));
         assert_eq!(work.keyfile, None);
     }
 
@@ -1085,8 +1085,8 @@ mod tests {
     #[test]
     fn a_leading_tilde_expands_to_home() {
         assert_eq!(
-            expanded("~/vault/personal.kdbx", Some("/home/alice")),
-            Ok(PathBuf::from("/home/alice/vault/personal.kdbx"))
+            expanded("~/database/personal.kdbx", Some("/home/alice")),
+            Ok(PathBuf::from("/home/alice/database/personal.kdbx"))
         );
         assert_eq!(
             expanded("~", Some("/home/alice")),
@@ -1097,10 +1097,10 @@ mod tests {
     #[test]
     fn paths_without_a_leading_tilde_are_untouched() {
         for path in [
-            "/abs/vault.kdbx",
-            "relative/vault.kdbx",
-            "vault~.kdbx",
-            "dir/~/vault.kdbx",
+            "/abs/database.kdbx",
+            "relative/database.kdbx",
+            "database~.kdbx",
+            "dir/~/database.kdbx",
         ] {
             assert_eq!(expanded(path, Some("/home/alice")), Ok(PathBuf::from(path)));
         }
@@ -1110,23 +1110,23 @@ mod tests {
     #[test]
     fn a_missing_home_only_matters_when_a_path_needs_it() {
         assert_eq!(
-            expanded("/abs/vault.kdbx", None),
-            Ok(PathBuf::from("/abs/vault.kdbx"))
+            expanded("/abs/database.kdbx", None),
+            Ok(PathBuf::from("/abs/database.kdbx"))
         );
-        assert_eq!(expanded("~/vault.kdbx", None), Err(TildeError::NoHome));
+        assert_eq!(expanded("~/database.kdbx", None), Err(TildeError::NoHome));
     }
 
     #[test]
     fn another_users_home_is_refused_not_taken_literally() {
         assert_eq!(
-            expanded("~bob/vault.kdbx", Some("/home/alice")),
+            expanded("~bob/database.kdbx", Some("/home/alice")),
             Err(TildeError::OtherUser)
         );
     }
 
     #[test]
     fn keyfiles_expand_too() {
-        let config = one_database("/vault.kdbx", Some("~/.keys/personal.key"))
+        let config = one_database("/database.kdbx", Some("~/.keys/personal.key"))
             .expand_home(Some(Path::new("/home/alice")), Path::new("config.toml"))
             .expect("should expand");
         assert_eq!(
@@ -1256,7 +1256,7 @@ mod tests {
 
             [[database]]
             name = "personal"
-            path = "~/vaults/personal.kdbx"
+            path = "~/databases/personal.kdbx"
             serve_ssh_keys = true
 
               # A key that signs into production: ask on every use, and never forward it.
@@ -1266,14 +1266,14 @@ mod tests {
               confirm = "always"
               forwarded = false
 
-              # An old key that is kept in the vault but no longer used.
+              # An old key that is kept in the database but no longer used.
               [[database.ssh_key]]
               fingerprint = "SHA256:ZMuWmr4ohuhbbvJAsN3CAUIuKhHjpBgWMPyNuDsxZ3I"
               serve = false
 
             [[database]]
             name = "work"
-            path = "~/vaults/work.kdbx"
+            path = "~/databases/work.kdbx"
             # No `serve_ssh_keys`: this database's keys are never served.
         "#;
 
@@ -1363,7 +1363,7 @@ socket = "/custom/sock"
 
     #[test]
     fn database_serve_ssh_keys_defaults_to_false_and_ssh_keys_to_empty() {
-        let config = one_database("/vault.kdbx", None);
+        let config = one_database("/database.kdbx", None);
         assert!(!config.databases[0].serve_ssh_keys);
         assert!(config.databases[0].ssh_keys.is_empty());
     }

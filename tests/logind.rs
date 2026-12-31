@@ -695,7 +695,7 @@ fn the_display_session_state_follows_logind_over_a_bus() {
 /// `Active` is watched the same way as `LockedHint`, but turning it off
 /// (a VT switch away from the display session, say) must not lock
 /// anything — only `LockedHint` does that (`docs/headless.md` § 5:
-/// counting an inactive session as locked would make kpa lock the vault
+/// counting an inactive session as locked would make kpa lock the database
 /// on a VT switch).
 #[test]
 fn the_active_state_follows_logind_and_never_locks() {

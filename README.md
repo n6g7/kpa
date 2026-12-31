@@ -181,7 +181,7 @@ on a request line: a UTF-8 check, then
 `kpa::frontends::control::proto::decode_request`. The
 property it checks is that every input returns `Ok` or `Err` — a panic, a
 hang, or a timeout/out-of-memory kill is a failure. It does not check that
-*valid* requests get handled correctly (no daemon, no vaults involved), and
+*valid* requests get handled correctly (no daemon, no databases involved), and
 it doesn't exercise the socket's own request-size cap.
 
 Reading the output: a `#N NEW cov: ... ft: ... corp: ...` line means input
@@ -196,7 +196,7 @@ command with that path appended to reproduce it outside libFuzzer's loop.
 ## Try it
 
 [`config.example.toml`](./config.example.toml) points at the throwaway test
-fixtures instead of a real vault, and its password prompt is a scripted
+fixtures instead of a real database, and its password prompt is a scripted
 one-liner, so this needs no GUI and nothing to type. Build the fixtures
 first — they're generated, not committed:
 

@@ -1,6 +1,6 @@
-//! Escaping text from the vault or the user for a terminal
+//! Escaping text from the database or the user for a terminal
 //! (`docs/threat-model.md` T-13), and the rules for writing text that a
-//! requester or a vault chose into a sentence a person reads (T-25).
+//! requester or a database chose into a sentence a person reads (T-25).
 
 use std::fmt::Write as _;
 

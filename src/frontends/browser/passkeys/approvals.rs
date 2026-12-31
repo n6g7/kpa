@@ -2,7 +2,7 @@
 //! § 8), held per database and per unlock, in memory only. [`PasskeyApprovals`]
 //! is an observer of the core: a lock drops what it ended.
 //!
-//! What is held is the uuid of the passkey's entry, nothing of the vault's
+//! What is held is the uuid of the passkey's entry, nothing of the database's
 //! values. Within one unlock the entries can't change (a changed file locks
 //! the database), so an entry's uuid names the same passkey for as long as the
 //! approval lasts.

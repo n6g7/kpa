@@ -21,7 +21,7 @@ pub(super) fn wire_icon(entry: &Entry<'_>) -> Option<WireIcon> {
     }
 }
 
-/// The most base64 icon data one `icons` answer carries. A vault file holds
+/// The most base64 icon data one `icons` answer carries. A database file holds
 /// icons compressed, so what an answer holds is not bounded by the file's
 /// size; this bounds it, and the icons that don't fit are left out and named
 /// in `left_out`.

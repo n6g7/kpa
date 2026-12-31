@@ -127,7 +127,7 @@ pub enum Approval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub kind: Kind,
-    /// What happened, with no vault fact in it (no key, host, entry or site):
+    /// What happened, with no database fact in it (no key, host, entry or site):
     /// all that is posted while the screen is locked.
     pub headline: String,
     /// The facts, shown under the headline. Plain text: it is escaped again

@@ -109,7 +109,7 @@ pub struct ScanResult {
 /// straight from the database's own bytes, never copied. An attachment that
 /// doesn't start with either the OpenSSH or a PEM marker isn't a key at all
 /// and is silently ignored, rather than reported skipped: most attachments in
-/// a vault are not SSH keys.
+/// a database are not SSH keys.
 pub fn scan(open: &Open) -> ScanResult {
     // Decoding a key leaves it on this thread's stack: cleared before this
     // returns (`stack_wipe`).
@@ -241,7 +241,7 @@ pub struct ServedKey {
     pub fingerprint: Fingerprint,
     pub name: String,
     pub entry_uuid: Uuid,
-    /// The entry's title, vault content that is never logged (G-4). `None`
+    /// The entry's title, database content that is never logged (G-4). `None`
     /// for a key listed from the cache, which holds no titles.
     pub title: Option<String>,
     /// The attachment's file name on the entry. `None` for a key listed
@@ -808,7 +808,7 @@ Pj3iwEnp4QT2MH74lDAAAAAAEC
         assert_eq!(read_back[0].key_data(), ed25519.public_key().key_data());
     }
 
-    /// Most attachments in a vault are not SSH keys at all — unlike PEM or
+    /// Most attachments in a database are not SSH keys at all — unlike PEM or
     /// unparseable OpenSSH data, these are never reported.
     #[test]
     fn scan_silently_ignores_attachments_that_are_not_key_shaped() {

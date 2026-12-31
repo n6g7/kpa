@@ -1,5 +1,5 @@
 # Example kpa config, pointed at the throwaway test fixtures rather than a
-# real vault — safe to run as-is.
+# real database — safe to run as-is.
 #
 # Build the fixtures first (they are generated, not committed):
 #

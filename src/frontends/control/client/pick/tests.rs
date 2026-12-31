@@ -178,7 +178,7 @@ fn ctrl_o_chooses_among_the_entrys_own_fields_custom_ones_included() {
     }
 }
 
-/// No vault text is on either fzf's command line, which another uid can read
+/// No database text is on either fzf's command line, which another uid can read
 /// while the chooser is open: not an entry's title, of whatever length, nor
 /// its username, nor the name of a field. The entry's title reaches the field
 /// chooser on its list, cut to its budget, with the fields after it.
@@ -252,7 +252,7 @@ fn fzf_gets_the_query_and_a_line_per_entry_with_no_secret_in_it() {
     }
 }
 
-/// An entry's title and username are vault text: nothing in them can add a
+/// An entry's title and username are database text: nothing in them can add a
 /// line or a field, or reach the terminal raw, and the line chosen is still
 /// the entry it came from.
 #[test]
