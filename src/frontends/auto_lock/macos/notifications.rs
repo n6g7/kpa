@@ -1,6 +1,6 @@
-//! The notifications that say the screen locked or the user left: the
+//! The OS events that say the screen locked or the user left: the
 //! `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`
-//! distributed notifications, and the workspace's session notifications.
+//! distributed notifications, and the workspace's session events.
 //! AppKit delivers them on the main thread, from its event loop.
 //!
 //! The distributed ones are asked for with immediate delivery: AppKit holds
@@ -67,7 +67,7 @@ impl Observer {
     }
 }
 
-/// Starts delivering the notifications to `watch`, for the life of the
+/// Starts delivering the OS events to `watch`, for the life of the
 /// process.
 pub(super) fn observe(mtm: MainThreadMarker, watch: Arc<Watch>) {
     let observer = Observer::new(mtm, watch);

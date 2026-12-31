@@ -258,7 +258,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
     `kpa serve` itself, build the daemon in-process instead, as
     `tests/common/mod.rs` does: the harness hands it its file locations,
     the display session and each requester's origin, and a private bus if
-    it wants lock triggers. `Backends::real` still reads the session bus
+    it wants auto-lock. `Backends::real` still reads the session bus
     and `WAYLAND_DISPLAY` from the environment: start such a harness under
     `env -i` with only what it needs. A `Backends` of your own can't be
     built outside the crate (`CancelToken` and `prompt` are private), and
@@ -334,7 +334,7 @@ on the box: its rules are for a machine with nothing of the user's on it.
   (fuzzers) in a PID list of their own, so a cleanup loop doesn't take
   them.
 - **Where a process starts decides whether it is on the desktop.** On the
-  box, a process started over `ssh` sits in the SSH login's
+  box, a process started over `ssh` sits in the SSH session's
   `session-N.scope`, outside the desktop; one started in the user service
   manager (`systemd-run --user`, with `XDG_RUNTIME_DIR=/run/user/$(id -u)`)
   sits in `user@<uid>.service`, on it while the desktop's session exists.
@@ -822,7 +822,7 @@ the head of §6.
 9. **Where a `copy` lands** (G-3). With the in-process daemon, place the
    requester on and outside the desktop, against a display session that
    is absent, locked, unlocked and inactive. `copy` offers only on the
-   desktop of an active, unlocked session, and fails with `no_display`
+   desktop of an active, unlocked display session, and fails with `no_display`
    before the clipboard is touched anywhere else. `status`'s `can_copy`
    says the same for the requester that asked. Change the display session
    after reading it: `copy` follows the session, not the hint.
@@ -1024,7 +1024,7 @@ which the Rules keep the audit from driving.
   pasteboard; then the lock. Everything ends, as on Linux. Check in the
   daemon's log that it saw the lock: if it didn't, the Mac doesn't lock
   when its display sleeps, and the clauses stay reasoned. One lock
-  exercises the screen's lock notification and the session dictionary's
+  exercises the screen's lock event and the session dictionary's
   locked flag (whichever kpa sees first); the session resigning, a wake
   and the will-sleep message stay reasoned.
 - **Prompt routing** (G-12.8): in-process, each prompt and the device
@@ -1310,7 +1310,7 @@ tools: drive the agent socket with raw frames only, enough to compare the
 shared cases, starting from `mod raw` in `tests/ssh_agent_serve.rs`.
 
 - **G-13.5, the device check.** With `device_check = true` and a reader, an
-  approval is the Touch ID sheet: a fingerprint approves; a failed or
+  approval is the Touch ID sheet: Touch ID approves; a failed or
   dismissed sheet, its fallback button, the prompt's timeout, a lock and
   a requester that leaves approve nothing. Run a lockout too, both during
   a sheet and while Touch ID stays locked out, and say what approves
@@ -1766,7 +1766,7 @@ phase 3 can be drafted before them.
   the user is to do, and kills every process it started. Dry-run it with
   a scripted prompt in place of the sheet or dialog, to show the rest
   works. One
-  script may run several outcomes in turn (a fingerprint, a requester
+  script may run several outcomes in turn (Touch ID, a requester
   that leaves, a lockout). List it under "Handed off" as
   `Interactive: <path> — on screen: … — user does: … — settles: G-n.m —
   expected: …`, and give the clause the status the other evidence
@@ -1848,7 +1848,7 @@ memory-safety verdict.
 | Goal | Linux | macOS | Findings |
 | ---- | ----- | ----- | -------- |
 | G-1 Read-only | holds · verified | holds · reasoned | F-nn, … |
-| G-5.1 Lock triggers | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status on either OS… |
+| G-5.1 Auto-lock | …one row per goal; split a goal into one row per numbered clause when its clauses differ in status on either OS… |
 
 A status is holds, broken, partial, not implemented, not checked or n/a
 (a clause that OS doesn't make), followed by verified or reasoned.

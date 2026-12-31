@@ -48,15 +48,15 @@ use std::time::Duration;
 use rustix::event::Timespec;
 use serde::{Deserialize, Serialize};
 
-pub use asker::{ConfirmAsker, MenuAsker, PromptEnds, PasswordAsker};
-pub use data::{Confirmation, Choice, Question};
+pub use asker::{ConfirmAsker, MenuAsker, PasswordAsker, PromptEnds};
+pub use data::{Choice, Confirmation, Question};
 pub use default_password::default_password_prompt;
 pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 pub use outcome::{Decision, Declined, PromptOutcome};
-pub use program::{ConfirmProgram, ChoiceProgram, PasswordProgram};
+pub use program::{ChoiceProgram, ConfirmProgram, PasswordProgram};
 pub use queue::PromptQueue;
 pub use request::Program;
 pub use surface::Surfaces;

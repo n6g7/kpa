@@ -17,7 +17,7 @@ use crate::notify::{Notifier, Recorder, Shown, ShownHandle};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{PromptQueue, Scripted, PasswordAsker};
+use crate::prompt::{PasswordAsker, PromptQueue, Scripted};
 use crate::ssh::grants::Grants;
 
 /// The display session the tests' display sessions name, and so the one a

@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 use super::device_check::{self, Checker};
 use super::surface::{Surface, pick};
 use super::{
-    Confirmation, Choice, Decision, Program, PromptOutcome, PromptQueue, Question, PasswordTerminal,
-    Surfaces,
+    Choice, Confirmation, Decision, PasswordTerminal, Program, PromptOutcome, PromptQueue,
+    Question, Surfaces,
 };
 use crate::cancel::CancelToken;
 
@@ -116,7 +116,10 @@ impl PasswordAsker {
     /// Calls `answered` each time a prompt this asker shows on screen is
     /// answered: someone is at the screen. A prompt on a terminal, one that
     /// is cancelled, times out or is ended by a lock doesn't call it.
-    pub fn on_screen_answer(mut self, answered: impl Fn() + Send + Sync + 'static) -> PasswordAsker {
+    pub fn on_screen_answer(
+        mut self,
+        answered: impl Fn() + Send + Sync + 'static,
+    ) -> PasswordAsker {
         self.on_screen_answer = Some(Arc::new(answered));
         self
     }
@@ -373,9 +376,14 @@ mod tests {
         let confirmation =
             Confirmation::new(question("Approve?"), "use\u{202e} key").with_another("Use\nanother");
 
-        asker.approve(&confirmation, &source.token()).expect("shown");
+        asker
+            .approve(&confirmation, &source.token())
+            .expect("shown");
 
-        assert_eq!(confirmations.shown_confirmations()[0].reason, "use\\u202e key");
+        assert_eq!(
+            confirmations.shown_confirmations()[0].reason,
+            "use\\u202e key"
+        );
         assert_eq!(
             confirmations.shown_confirmations()[0].another.as_deref(),
             Some("Use\\u000aanother")
@@ -491,10 +499,14 @@ mod tests {
         first.push(Step::new(PromptOutcome::Cancelled));
         second.push(Step::allow());
         std::thread::scope(|scope| {
-            let unlocking = scope
-                .spawn(|| unlock.password(&question("Unlock personal"), Surfaces::screen(), &token));
+            let unlocking = scope.spawn(|| {
+                unlock.password(&question("Unlock personal"), Surfaces::screen(), &token)
+            });
             let asking = scope.spawn(|| {
-                other.approve(&Confirmation::new(question("Something else"), "do it"), &token)
+                other.approve(
+                    &Confirmation::new(question("Something else"), "do it"),
+                    &token,
+                )
             });
             std::thread::sleep(Duration::from_millis(50));
             assert!(first.shown().is_empty() && second.shown().is_empty());

@@ -17,9 +17,9 @@ over the same file.
 
 | Capability | Linux | macOS | Android |
 |---|---|---|---|
-| Search and copy: the CLI, `kpa pick`, the tray | Built | 0.7.0 | Not planned: autofill covers it |
+| Search and copy: the CLI, `kpa pick`, the tray | Built | 0.7.0 | Not planned: the browser extension covers it |
 | SSH agent | Built | 0.7.0 | Unscheduled: few SSH clients there use another app's keys |
-| Login autofill | Built | 0.7.0: the same extension | 0.8.0: the Autofill service and Credential Manager |
+| Login fill | Built | 0.7.0: the same extension | 0.8.0: the Autofill service and Credential Manager |
 | Passkey sign-in | Built | 0.7.0: the same extension | 0.8.0: Credential Manager |
 
 Windows is out of scope ([`docs/portability.md`](./docs/portability.md)).
@@ -36,7 +36,7 @@ Its design is in the docs of each part, from
 
 - **Logins and passkeys in Firefox and the Chromium-based browsers**,
   through the browser extension, as on Linux.
-- **Prompts are programs**, as on Linux, and an approval is a fingerprint
+- **Prompts are programs**, as on Linux, and an approval is Touch ID
   where the Mac has Touch ID and `device_check = true` is set.
 - **Built from source**, with `cargo` or Nix. Nothing needs Apple's
   signature or a developer account.

@@ -13,7 +13,7 @@ use crate::databases::testing::LockCauses;
 use crate::databases::{BeginError, Databases, Snapshot};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::password_cache::PasswordCache;
-use crate::prompt::{PromptOutcome, PromptQueue, Scripted, PasswordAsker, Step};
+use crate::prompt::{PasswordAsker, PromptOutcome, PromptQueue, Scripted, Step};
 
 /// The display session the tests' display sessions name.
 pub(super) const SESSION: &str = "1";

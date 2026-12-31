@@ -1,4 +1,4 @@
-//! What quick unlock decides, as pure functions: whether a fingerprint is
+//! What quick unlock decides, as pure functions: whether Touch ID is
 //! offered, and what a recall's outcome does to the sealed password. No OS
 //! types and no I/O.
 
@@ -11,7 +11,7 @@ use crate::lock_cause::LockCause;
 /// sheet.
 pub(super) const COOLDOWN: Duration = Duration::from_secs(30);
 
-/// Consecutive fingerprints that didn't match before the password is
+/// Consecutive Touch ID attempts that didn't match before the password is
 /// discarded.
 pub(super) const MAX_STRIKES: u8 = 3;
 
@@ -22,7 +22,7 @@ pub(super) struct Record {
     /// When the master password last unlocked the database: the TTL counts
     /// from here, and a recall never moves it.
     pub(super) enrolled_at: Moment,
-    /// Fingerprints in a row that didn't match.
+    /// Touch ID attempts in a row that didn't match.
     pub(super) strikes: u8,
     /// No offer before this.
     pub(super) cooldown_until: Option<Moment>,
@@ -43,7 +43,7 @@ impl Record {
     }
 }
 
-/// Why no fingerprint is offered.
+/// Why Touch ID is not offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Skip {
     NoMaterial,
@@ -52,7 +52,7 @@ pub(super) enum Skip {
     Cooling,
 }
 
-/// Whether a fingerprint is offered for a database whose sealed password is
+/// Whether Touch ID is offered for a database whose sealed password is
 /// described by `record` (`None`: there is none), with `ttl` as its TTL.
 pub(super) fn offer(record: Option<&Record>, now: Moment, ttl: Duration) -> Result<(), Skip> {
     let record = record.ok_or(Skip::NoMaterial)?;
@@ -69,7 +69,7 @@ pub(super) fn offer(record: Option<&Record>, now: Moment, ttl: Duration) -> Resu
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) enum Verdict {
-    /// The fingerprint matched and the password came out.
+    /// Touch ID matched and the password came out.
     Opened,
     /// The user dismissed the sheet.
     Cancelled,
@@ -77,7 +77,7 @@ pub(super) enum Verdict {
     Interrupted,
     /// The deadline came before an answer; the sheet is gone.
     TimedOut,
-    /// No fingerprint can be read now: no reader, none enrolled, locked out
+    /// Touch ID can't be read now: no reader, none enrolled, locked out
     /// after too many wrong fingers, no graphic session to draw in, or the
     /// system closed the sheet.
     Unavailable,
@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fingerprint_is_offered_for_material_within_its_ttl() {
+    fn touch_id_is_offered_for_material_within_its_ttl() {
         let now = Moment::now();
         let record = Record::new(now);
 
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn the_third_fingerprint_in_a_row_that_does_not_match_discards() {
+    fn the_third_touch_id_in_a_row_that_does_not_match_discards() {
         let now = Moment::now();
         let mut record = Record::new(now);
 

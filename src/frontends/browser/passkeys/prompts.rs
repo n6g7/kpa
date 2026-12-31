@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::candidates::Candidate;
 use crate::output::{escape_one_line, quoted};
-use crate::prompt::{Confirmation, Choice, Decision, Question};
+use crate::prompt::{Choice, Confirmation, Decision, Question};
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
 /// counting the quote marks) an account's name takes of what the user reads,

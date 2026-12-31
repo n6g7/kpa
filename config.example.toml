@@ -156,7 +156,7 @@ password_prompt_timeout = "60s"
 # needs `serve_passkeys = true`.
 
 # macOS only, and off unless a database sets it: `quick_unlock_ttl` lets a
-# fingerprint unlock the database, for that long after the master password
+# Touch ID unlock the database, for that long after the master password
 # last unlocked it (docs/design.md § Unlocking). The daemon keeps the password
 # in memory, sealed to a Secure Enclave key that only an enrolled finger
 # opens, and nothing is written to disk: the first unlock after the daemon

@@ -78,7 +78,7 @@ daemon, on screen or on the terminal the request passed.
 
 | Op | What it does | Counts as activity |
 |---|---|---|
-| `status` | every database's lock state and entry count, and whether a fingerprint would unlock it, the daemon's build version, and whether a `copy` from this requester would land | no |
+| `status` | every database's lock state and entry count, and whether Touch ID would unlock it, the daemon's build version, and whether a `copy` from this requester would land | no |
 | `unlock` | asks for the password and unlocks one database | the unlock does |
 | `lock` | locks one database, or every database | no |
 | `list` | the index of every unlocked database, or of one | yes, for each database read |
@@ -214,7 +214,7 @@ each grant as `ssh-agent.md` § 6.8 shows it; like `ssh_pending` it has no
 failure, and nothing is logged for it.
 
 `status`'s `quick_unlock`, in a database's entry, is there only while a
-fingerprint would open the sealed password of that database now, locked or not (macOS, a database that sets
+Touch ID would open the sealed password of that database now, locked or not (macOS, a database that sets
 `quick_unlock_ttl`, [`design.md`](./design.md) § Unlocking): an object whose
 `expires_in` is the seconds the TTL has left. It is absent when there is no
 sealed password, the TTL has run out or the user has just cancelled the sheet,

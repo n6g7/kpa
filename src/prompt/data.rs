@@ -243,7 +243,9 @@ mod tests {
         assert_eq!(safe.reason, "use key \\u202eevil\\u000anow");
         assert_eq!(safe.another.as_deref(), Some("Use\\u202e another"));
         assert_eq!(
-            Confirmation::new(Question::new("x"), "y").sanitized().another,
+            Confirmation::new(Question::new("x"), "y")
+                .sanitized()
+                .another,
             None
         );
     }
@@ -260,7 +262,9 @@ mod tests {
         assert_eq!(confirmation.decision_of(2), None);
         assert_eq!(confirmation.line_of(Decision::Another), None);
         assert_eq!(
-            confirmation.with_another("Use another authenticator").lines(),
+            confirmation
+                .with_another("Use another authenticator")
+                .lines(),
             ["Allow", "Use another authenticator", "Deny"]
         );
     }

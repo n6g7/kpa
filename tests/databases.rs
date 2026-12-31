@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use kpa::config::DatabaseConfig;
 use kpa::databases::{
-    Begin, Databases, Entry, KdfCeiling, Open, OpenError, UnlockFailure, Unlocking, FileError,
-    FileKind,
+    Begin, Databases, Entry, FileError, FileKind, KdfCeiling, Open, OpenError, UnlockFailure,
+    Unlocking,
 };
 use kpa::lock_cause::LockCause;
 use zeroize::Zeroizing;
@@ -379,11 +379,7 @@ fn file_error_within(
 /// A refusal that reads nothing and opens nothing that can block: it comes
 /// at once, so a few seconds is far more than it needs, and a blocking open
 /// (a FIFO) is caught by it.
-fn file_error_at_once(
-    path: &Path,
-    password: Option<&str>,
-    keyfile: Option<PathBuf>,
-) -> FileError {
+fn file_error_at_once(path: &Path, password: Option<&str>, keyfile: Option<PathBuf>) -> FileError {
     file_error_within(Duration::from_secs(10), path, password, keyfile)
 }
 

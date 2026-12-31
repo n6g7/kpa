@@ -1,4 +1,4 @@
-//! The OS side of the lock triggers: what logind reports about the user's
+//! The OS side of auto-lock: what logind reports about the user's
 //! display session and about suspend, and the inhibitor that delays suspend
 //! (`docs/threat-model.md` T-8 and ASM-7, `docs/design.md` § Locking).
 //!
@@ -121,7 +121,7 @@ impl Bus {
     }
 }
 
-/// Where the lock triggers come from: logind on the system bus, or on a
+/// Where auto-lock's events come from: logind on the system bus, or on a
 /// private bus in tests. What `AutoLock::watching` takes.
 pub struct Source(Bus);
 

@@ -2266,7 +2266,7 @@ mod terminal_unlock {
         let pty = Pty::open();
         let mut child = spawn_unlock(&daemon.socket, &["personal"], &pty);
 
-        // With no display session or a locked screen nothing can be asked on
+        // With no display session or under a screen lock nothing can be asked on
         // screen, and the terminal is asked.
         if common::serve_display() == common::ServeDisplay::Unlocked {
             // The CLI is on this daemon's desktop (the screen unlocked), so

@@ -364,11 +364,8 @@ pub fn open(
             key = key.with_password(password);
         }
         if let Some(keyfile_path) = keyfile {
-            let mut keyfile_handle = open_regular(
-                keyfile_path,
-                FileKind::Keyfile,
-                FileError::KeyfileNotFound,
-            )?;
+            let mut keyfile_handle =
+                open_regular(keyfile_path, FileKind::Keyfile, FileError::KeyfileNotFound)?;
             // `keepass` reads a keyfile to its end whatever its size, so the
             // bounded read is done here and it is handed the bytes.
             // io::Error here (e.g. a permissions error mid-read) maps to
@@ -449,9 +446,7 @@ fn verify_kdbx3_header(data: &[u8], key: DatabaseKey) -> Result<(), FileError> {
         .ok_or_else(|| FileError::Corrupt("KDBX3 file has no header hash".to_string()))?;
     let actual = Sha256::digest(&data[..header_len]);
     if stored.as_slice() != actual.as_slice() {
-        return Err(FileError::Corrupt(
-            "KDBX3 header hash mismatch".to_string(),
-        ));
+        return Err(FileError::Corrupt("KDBX3 header hash mismatch".to_string()));
     }
 
     // The attachments `keepass` is about to inflate: the XML is decrypted

@@ -4,7 +4,7 @@ use super::Api;
 use super::proto::{UnlockError, UnlockRequest};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
-use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
+use crate::databases::{Begin, BeginError, FileError, UnlockFailure};
 use crate::log;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question, Surfaces};
@@ -13,7 +13,7 @@ impl Api {
     /// The unlock `kpa unlock` runs for `requester`. The token comes before
     /// the display session is read: a screen lock either shows in that read
     /// and refuses, or cancels the token and ends the prompt, so no prompt
-    /// is raised behind a locker. A fingerprint is offered first where the
+    /// is raised behind a locker. Touch ID is offered first where the
     /// password prompt would be on screen.
     pub(super) fn unlock(
         &self,
@@ -23,7 +23,7 @@ impl Api {
         let name = request.db.as_str();
         let db = || name.to_string();
 
-        let unlocked = password_unlock::retrying(|fingerprint| {
+        let unlocked = password_unlock::retrying(|touch_id| {
             let unlocking = match self.databases.begin_unlock(name) {
                 Err(BeginError::UnknownDb) => {
                     return Attempt::failed(UnlockError::UnknownDb { db: db() });
@@ -53,7 +53,7 @@ impl Api {
                     unlock_token: &claim,
                     requester_left: None,
                 },
-                fingerprint && surfaces.on_screen(),
+                touch_id && surfaces.on_screen(),
                 |ends| self.unlock.password(&question, surfaces, ends.lock()),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
@@ -133,7 +133,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::databases::{Begin, BeginError, KdfCeiling, FileKind};
+    use crate::databases::{Begin, BeginError, FileKind, KdfCeiling};
     use crate::display_session::DisplaySession;
     use crate::frontends::control::testing::{
         Fixture, SESSION, desktop, fixture, outside, requester_in,

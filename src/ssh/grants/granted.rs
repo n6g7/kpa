@@ -30,7 +30,7 @@ pub enum GrantSource {
     Cli,
 }
 
-/// One approval the user gave: what it covers, how long, and what it has
+/// One grant the user gave: what it covers, how long, and what it has
 /// been used for since.
 #[derive(Debug, Clone)]
 pub struct Grant {
@@ -43,7 +43,7 @@ pub struct Grant {
     /// first, so it never lists any.
     pub uses: u64,
     /// When it last covered a signature, by the wall clock. A user who sees
-    /// a forwarding session's approval stop being used knows the session is
+    /// a forwarding session's grant stop being used knows the session is
     /// over: kpa sees no session end.
     pub last_used_at: Option<SystemTime>,
 }
@@ -76,7 +76,7 @@ impl Grant {
 pub struct GrantList(Vec<Grant>);
 
 impl GrantList {
-    /// Whether an approval covers `scope` at `now`.
+    /// Whether a grant covers `scope` at `now`.
     pub fn covers(&self, scope: &Scope, now: Instant) -> bool {
         self.0.iter().any(|grant| grant.covers(scope, now))
     }
@@ -181,14 +181,11 @@ mod tests {
 
     #[test]
     fn nothing_is_covered_before_a_grant() {
-        assert!(
-            !GrantList::default()
-                .covers(&Scope::local(&served_key(1), None), Instant::now())
-        );
+        assert!(!GrantList::default().covers(&Scope::local(&served_key(1), None), Instant::now()));
     }
 
     #[test]
-    fn an_approval_covers_its_key_and_destination_only() {
+    fn a_grant_covers_its_key_and_destination_only() {
         let (dest, other) = (host_key(2), host_key(3));
         let mut grants = GrantList::default();
         let now = Instant::now();
@@ -201,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unbound_approval_does_not_cover_bound_use() {
+    fn an_unbound_grant_does_not_cover_bound_use() {
         let mut grants = GrantList::default();
         let now = Instant::now();
         grant(&mut grants, Scope::local(&served_key(1), None));
@@ -299,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forwarded_approval_covers_its_forwarding_session_only() {
+    fn a_forwarded_grant_covers_its_forwarding_session_only() {
         let mut grants = GrantList::default();
         let now = Instant::now();
         grant(&mut grants, forwarded(1));
@@ -312,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn past_the_cap_the_oldest_forwarded_approval_goes() {
+    fn past_the_cap_the_oldest_forwarded_grant_goes() {
         let mut grants = GrantList::default();
         let now = Instant::now();
         let local = Scope::local(&served_key(1), None);

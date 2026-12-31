@@ -34,14 +34,14 @@ pub struct DatabaseStatus {
     /// database is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<usize>,
-    /// Present while a fingerprint would unlock the database now
+    /// Present while Touch ID would unlock the database now
     /// (`quick_unlock_ttl`, `docs/protocol.md` § Responses). A daemon that
     /// predates it sends none, which reads as no quick unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quick_unlock: Option<QuickUnlockStatus>,
 }
 
-/// How long a fingerprint can still unlock a database.
+/// How long Touch ID can still unlock a database.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QuickUnlockStatus {
     /// Seconds from now.

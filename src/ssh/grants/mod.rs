@@ -63,12 +63,12 @@ impl Host {
     }
 }
 
-/// What one approval covers: a key, for one destination — the last
+/// What one grant covers: a key, for one destination — the last
 /// binding's host key on a bound connection, `None` on a `LocalUnbound` one
 /// (`ssh-keygen -Y sign`, and clients other than OpenSSH's `ssh`, which never
 /// bind at all) — and, on a forwarded connection, one forwarding session.
 /// Approving a key for one destination never covers another, or covers
-/// unbound use, and vice versa. A forwarded approval covers its forwarding
+/// unbound use, and vice versa. A forwarded grant covers its forwarding
 /// session only: not another `ssh -A`, not local use, and not the same
 /// destination reached through another forwarding host (`docs/ssh-agent.md`
 /// § 6.7). Computed once, by `ssh_agent::authz::authorize_sign`, and carried
@@ -309,7 +309,7 @@ impl Grants {
         state
     }
 
-    /// Whether an approval covers `scope` at `now`.
+    /// Whether a grant covers `scope` at `now`.
     pub fn covers(&self, open: &Open, scope: &Scope, now: Instant) -> bool {
         Self::current(&mut self.held(), open).is_some_and(|state| state.granted.covers(scope, now))
     }
@@ -324,7 +324,7 @@ impl Grants {
     }
 
     /// Records a signature `scope`'s approval covered at `wall`, once it is
-    /// made: a one-signature approval is used up, and one kept until lock
+    /// made: a one-signature grant is used up, and one kept until lock
     /// counts it.
     pub fn used(&self, open: &Open, scope: &Scope, wall: SystemTime) {
         if let Some(state) = Self::current(&mut self.held(), open) {
@@ -444,15 +444,11 @@ mod tests {
     }
 
     #[test]
-    fn an_approval_until_lock_ends_with_the_lock_and_not_the_next_unlock() {
+    fn a_grant_until_lock_ends_with_the_lock_and_not_the_next_unlock() {
         let (databases, grants) = fixture();
         let now = Instant::now();
         let scope = approval(1, None, true).scope;
-        grant(
-            &grants,
-            &databases.open("personal").unwrap(),
-            scope.clone(),
-        );
+        grant(&grants, &databases.open("personal").unwrap(), scope.clone());
 
         let open = databases.open("personal").unwrap();
         assert!(grants.covers(&open, &scope, now + WINDOW * 100));
@@ -464,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn a_one_signature_approval_lasts_its_window_and_is_spent_once() {
+    fn a_one_signature_grant_lasts_its_window_and_is_spent_once() {
         let (databases, grants) = fixture();
         let (t0, wall, ask) = (Instant::now(), SystemTime::now(), approval(1, None, false));
         grants.record(
@@ -538,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_drops_pending_requests_and_approvals_of_that_database_only() {
+    fn a_lock_drops_pending_requests_and_grants_of_that_database_only() {
         let (databases, grants) = fixture();
         let now = SystemTime::now();
         for db in ["personal", "work"] {
@@ -588,11 +584,7 @@ mod tests {
         let (databases, grants) = fixture();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let scope = approval(1, None, true).scope;
-        grant(
-            &grants,
-            &databases.open("personal").unwrap(),
-            scope.clone(),
-        );
+        grant(&grants, &databases.open("personal").unwrap(), scope.clone());
         // The old unlock's state is still in the map, as if its notice were late.
         let stale = grants.held().remove("personal").unwrap();
         unlock_again(&databases, "personal");

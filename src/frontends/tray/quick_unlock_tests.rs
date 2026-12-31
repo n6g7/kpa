@@ -1,4 +1,4 @@
-//! The tray's unlock with a fingerprint, and its lock discarding the sealed
+//! The tray's unlock with Touch ID, and its lock discarding the sealed
 //! password.
 
 use std::time::Duration;
@@ -18,7 +18,7 @@ fn fixture() -> (Fixture, Fake) {
 }
 
 #[test]
-fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint() {
+fn the_first_unlock_asks_the_password_and_a_later_one_touch_id() {
     let (fx, fake) = fixture();
     fx.prompts.push(typed("hunter2"));
 
@@ -33,7 +33,7 @@ fn the_first_unlock_asks_the_password_and_a_later_one_a_fingerprint() {
 }
 
 #[test]
-fn a_rejected_fingerprint_password_falls_to_the_password_prompt() {
+fn a_rejected_touch_id_password_falls_to_the_password_prompt() {
     let (fx, fake) = fixture();
     let source = crate::cancel::CancelSource::new();
     fx.controls.password_cache.remember(

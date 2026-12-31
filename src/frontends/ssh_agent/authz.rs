@@ -26,7 +26,7 @@ pub enum Refusal {
     /// (`docs/ssh-agent.md` § 6.2).
     #[error("forwarding host's key (or certificate) is one kpa cannot read")]
     UnreadableForwardingHost,
-    /// A forwarded connection signs SSH logins only
+    /// A forwarded connection signs SSH sessions only
     /// (`docs/ssh-agent.md` § 6.3).
     #[error("forwarded connections sign logins only")]
     ForwardedNotLogin,

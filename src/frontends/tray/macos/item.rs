@@ -131,7 +131,7 @@ struct Playing {
 }
 
 impl Item {
-    /// Puts a status item in the menu bar. Its clicks go to `shared`.
+    /// Puts the tray in the menu bar. Its clicks go to `shared`.
     pub(super) fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Item {
         let status_item =
             NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);

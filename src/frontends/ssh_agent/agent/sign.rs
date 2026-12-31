@@ -45,7 +45,7 @@ use crate::frontends::ssh_agent::bind::ConnectionClass;
 use crate::frontends::ssh_agent::wire::{AgentResponse, SignRequest};
 use crate::output;
 use crate::prompt::Declined;
-use crate::ssh::grants::{Grants, GrantSource, SignatureApproval};
+use crate::ssh::grants::{GrantSource, Grants, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use crate::ssh::known_hosts::HostNames;
 use crate::transport::Departure;
@@ -1245,7 +1245,7 @@ mod tests {
         assert!(approved(&fx, &key));
     }
 
-    /// An `always` key's approval covers the retry, and only that one: the
+    /// An `always` key's grant covers the retry, and only that one: the
     /// next request is refused and pending again.
     #[test]
     fn an_always_keys_approval_covers_one_retry() {
@@ -1581,7 +1581,7 @@ mod tests {
 
         let ask = "Approve use of key \"github\" on build-box to log in to git@github.com?";
         assert_eq!(fx.confirms.shown(), [ask, ask]);
-        // Neither session's approval covers local use of the key.
+        // Neither session's grant covers local use of the key.
         assert!(!approved(&fx, &key));
     }
 
@@ -2091,7 +2091,7 @@ mod tests {
     }
 
     /// A bound connection's prompt names the destination, by the host
-    /// name `known_hosts` gives it, and its approval covers that
+    /// name `known_hosts` gives it, and its grant covers that
     /// destination only.
     #[test]
     fn a_bound_connection_is_approved_per_destination() {

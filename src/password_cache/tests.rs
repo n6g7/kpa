@@ -56,7 +56,7 @@ fn a_fresh_process_has_nothing_to_recall() {
 }
 
 #[test]
-fn a_typed_password_is_sealed_and_a_fingerprint_recalls_it() {
+fn a_typed_password_is_sealed_and_touch_id_recalls_it() {
     let (fake, quick) = setup();
 
     quick.remember("personal", &password("hunter2"), &token());
@@ -321,17 +321,17 @@ fn a_password_typed_again_replaces_the_sealed_one_and_restarts_the_ttl() {
     assert_eq!(recalled(&quick).as_deref(), Some("new"));
 }
 
-/// Whoever listens hears of a fingerprint that opened the sheet, and of
+/// Whoever listens hears of Touch ID that opened the sheet, and of
 /// nothing else: not a miss, a cancel, or a sheet that a lock ended.
 #[test]
-fn a_fingerprint_is_told_only_when_it_opened_the_sheet_and_no_lock_ended_it() {
+fn touch_id_is_told_only_when_it_opened_the_sheet_and_no_lock_ended_it() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     // Each touch on a cache of its own: a cancel starts a cooldown.
     let told = |touch: Touch, unlock: CancelToken| {
         let (fake, quick) = setup();
         let heard = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&heard);
-        quick.on_fingerprint(move || {
+        quick.on_touch_id(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         });
         quick.remember("personal", &password("pw"), &token());

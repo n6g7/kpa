@@ -38,7 +38,7 @@ that says the format is not read) before the key is used.
 Service collection takes new items from any app, ungated), or a replacement for
 a full-featured KeePass client, which also saves new logins from the browser
 and keeps its own tray. kpa adds free-text search over all entries, a CLI
-that reuses an already-unlocked session, an SSH agent that serves the keys
+that reuses the daemon's unlock, an SSH agent that serves the keys
 straight from the daemon instead of pushing them into a separate agent, and a
 browser extension that fills a login from the toolbar and never saves one.
 
@@ -71,7 +71,7 @@ lock ends everything. What differs is what the OS gives kpa to build them on.
 
 - **A Mac nobody is logged in to.** The daemon is a launch agent in the login
   session, so kpa runs from login to logout. A `kpa serve` started by hand
-  from an SSH login runs with no display session
+  from an SSH session runs with no display session
   ([`headless.md`](./headless.md) § 7), and no launchd job starts it there.
 - **Safari, and the password fields of native apps.** Safari starts no native
   messaging host: its extensions talk only to an app extension in their own
@@ -101,7 +101,7 @@ lock ends everything. What differs is what the OS gives kpa to build them on.
 | 4   | **No `get`: `copy` to the clipboard, and `fill` to the browser extension** | The daemon owns the clipboard, so the secret never enters the CLI's address space. `get` would print secrets to stdout, into shell history and scrollback. The browser socket's `fill` is the one other answer that carries a secret: only the fields a pick asks for, of an entry that matches the page's origin or that the user found by a search, which the extension writes straight into the page's fields. A clipboard offer would reach every program that reads the clipboard and could be pasted anywhere ([`browser.md`](./browser.md) § 5.4). |
 | 5   | **Keys: master password + keyfile only** | Challenge-response isn't supported. |
 | 6   | **TOTP via `keepass`'s `totp` feature, read-only** | `copy` generates the current code from the `otp` field, or from one of KeePass 2.x's `TimeOtp-Secret*` fields and its `TimeOtp-Length`, `-Period` and `-Algorithm` settings, at copy time; the seed never leaves the process. HOTP is permanently out — counters need writes. |
-| 7   | **Idle timeout 30 min per database**, config-overridable | The OS's screen lock already locks (logind's `Lock` signal, the Mac's lock notification); this only catches walking away without locking. |
+| 7   | **Idle timeout 30 min per database**, config-overridable | The OS's screen lock already locks (logind's `Lock` signal, the Mac's lock event); this only catches walking away without locking. |
 | 8   | **Daemon autostarts locked** | A tray should show state from login onward, and nothing prompts until something actually asks. |
 | 9   | **The daemon asks for the password, never the client**: on screen through a configured `--dmenu`-style program (e.g. `fuzzel --password --dmenu`), or on the terminal the request passed | Trivial to wire up and fits most Wayland setups out of the box. The prompt is a command in config, so any program that prints the password works, `pinentry` included through a short wrapper that speaks its Assuan protocol. A request from outside the desktop is never asked on screen; the daemon asks on the terminal `kpa unlock` passed, so the password never crosses the socket (§ Unlocking). |
 | 10  | **Multiple databases**, TOML array of tables | Per-database unlock, per-database tray state. |
@@ -212,7 +212,7 @@ Services never opens it (that fails, with error -10810).
 
 **The first thread.** On Linux the first thread serves kpa's own socket. On a
 Mac it belongs to AppKit, the framework for anything on screen: it hands a
-program its events (a click on the menu bar icon, a lock notification)
+program its events (a click on the tray, a lock event)
 through an event loop that runs only on the process's first thread, the one
 `main` starts on. So there that thread starts the loop (`NSApplication`'s
 `run`, as an accessory: no Dock icon, no menu of its own) and stays in it for
@@ -333,7 +333,7 @@ How a requester is classified as on or outside the desktop, and how a terminal
 is asked, are [`headless.md`](./headless.md) §§ 2–4.
 
 Each of the four, where its gate allows a prompt on screen and the request
-doesn't prefer the terminal, offers a fingerprint before the password prompt
+doesn't prefer the terminal, offers Touch ID before the password prompt
 if the database has a quick unlock (§ Quick unlock, below), and seals the
 password it gets from the prompt after the unlock it opened.
 
@@ -357,7 +357,7 @@ prompt still waiting its turn is cancelled the moment its database locks.
 ### Quick unlock
 
 On a Mac, a database that sets `quick_unlock_ttl` (off unless set, and a config
-error on Linux) can be unlocked with a fingerprint, for that long after the
+error on Linux) can be unlocked with Touch ID, for that long after the
 master password last unlocked it. The store is `password_cache/`
 (`threat-model.md` G-18, T-30), which seals, recalls and forgets a password
 per database and knows nothing of unlocking one. The steps a front end takes
@@ -377,7 +377,7 @@ password.
   anywhere and nothing seeds it at a start, so the first unlock of a database
   after a start asks the password.
 - **The recall.** The front end, after its gate, calls `password_unlock::run`,
-  which offers a fingerprint (`PasswordCache::recall`) before it asks the
+  which offers Touch ID (`PasswordCache::recall`) before it asks the
   password prompt, when the request is asked on
   screen: the same gate as the prompt (`may_prompt_on_screen`,
   `may_receive_secret` or `display_allows_prompt`), and not for a request that
@@ -410,7 +410,7 @@ password.
   that ended the key, the next recall fails with an invalid context (-10), which
   discards. Any error not named is a discard too. The TTL is at most 30 days,
   and `kpa serve` refuses a config that sets zero or more.
-- **One fingerprint, one recall.** A context reuses an authentication it has,
+- **One Touch ID, one recall.** A context reuses an authentication it has,
   so a touched context shows no second sheet. After a match the context is
   invalidated and the password sealed again to a new key and a new context,
   which keeps the time of the unlock. A decrypt runs on a worker thread, never
@@ -500,9 +500,9 @@ Triggers:
 
 | Trigger | Linux | macOS |
 |---|---|---|
-| Screen lock | logind session `Lock` signal, or `LockedHint` becoming true, on the user's display session (`User.Display` of `Manager.GetUser(uid)`). Covers `loginctl lock-session` and `IdleAction=lock`; a locker that calls neither is invisible (threat model ASM-7) | The `com.apple.screenIsLocked` notification, and the session dictionary (`CGSessionCopyCurrentDictionary`) read at start and once a second. Whichever shows the lock first locks every database |
-| Switching to another user | A switch to another VT locks nothing | The workspace's session-resigned notification, and the same read, lock every database: the Mac is in someone else's hands. The lock notification comes first, then `com.apple.screenIsUnlocked` as the other user takes over, with the session already off the console, then the resignation |
-| Suspend | logind `PrepareForSleep(true)`: lock everything, then release the `delay` sleep inhibitor, which kpa holds while anything is unlocked. Logind allows `InhibitDelayMaxUSec` (5 s default) before sleeping regardless | IOKit's will-sleep message: lock everything, then acknowledge it. A lid close sends the will-sleep message first, and the lock notification about 170 ms later |
+| Screen lock | logind session `Lock` signal, or `LockedHint` becoming true, on the user's display session (`User.Display` of `Manager.GetUser(uid)`). Covers `loginctl lock-session` and `IdleAction=lock`; a locker that calls neither is invisible (threat model ASM-7) | The `com.apple.screenIsLocked` event, and the session dictionary (`CGSessionCopyCurrentDictionary`) read at start and once a second. Whichever shows the lock first locks every database |
+| Switching to another user | A switch to another VT locks nothing | The workspace's session-resigned event, and the same read, lock every database: the Mac is in someone else's hands. The lock event comes first, then `com.apple.screenIsUnlocked` as the other user takes over, with the session already off the console, then the resignation |
+| Suspend | logind `PrepareForSleep(true)`: lock everything, then release the `delay` sleep inhibitor, which kpa holds while anything is unlocked. Logind allows `InhibitDelayMaxUSec` (5 s default) before sleeping regardless | IOKit's will-sleep message: lock everything, then acknowledge it. A lid close sends the will-sleep message first, and the lock event about 170 ms later |
 | Lost watch | the connection to the bus drops, or logind's name changes owner (a restart): every database locks, and the subscription is re-established with backoff, resolving the new owner | No connection to lose: the read either answers or says there is no session, which locks every database and leaves no display session |
 | Idle | per database: no successful `list` or `icons` of it (a `list` or `icons` of all counts for each database it reads), and no `copy`, `fill`, `ssh keys`, local signature, passkey sign-in the user approved on screen or unlock that installed it, for `idle_timeout` (default 30m); `status`, `lock` and `passkeys` don't count. The timer runs on a clock that counts the time the machine sleeps (`CLOCK_BOOTTIME`; on a Mac `CLOCK_MONOTONIC_RAW`, since `Instant` doesn't count it there), so a suspend kpa wasn't told of still counts toward it | The same |
 | Explicit | `kpa lock`, or the tray menu | The same |
@@ -517,7 +517,7 @@ never sees a display session. On Linux only `LockedHint` locks anything;
 **The display session on a Mac** is the daemon's own login session.
 
 - **It exists** when the daemon's audit session has graphic access. A
-  `kpa serve` started from an SSH login has none: nothing is on the desktop,
+  `kpa serve` started from an SSH session has none: nothing is on the desktop,
   no prompt goes on screen and no copy lands, as on a Linux machine with no
   display session. It watches nothing, so only the idle timer, an explicit
   lock and a changed file lock.
@@ -530,21 +530,21 @@ never sees a display session. On Linux only `LockedHint` locks anything;
   console and unlocked.
 - **It is active** when it is on the console.
 
-**The notification, and a read behind it.** The notification locks at once,
+**The OS event, and a read behind it.** The OS event locks at once,
 as logind's signal does on Linux. kpa asks for it to be delivered
 immediately, since AppKit holds distributed notifications back from a program
 that isn't the active one, and an accessory program rarely is. But a
 notification is sent once, nothing says when one was missed, and Apple
-documents neither the lock notification nor the key, where on Linux a lost
+documents neither the lock event nor the key, where on Linux a lost
 bus connection is seen and locks everything. So kpa also reads the state at
-start, since a daemon restarted behind a locked screen must start marked
-locked, and once a second, which bounds a missed notification to a second.
-A `com.apple.screenIsUnlocked` notification doesn't reopen a session: kpa
+start, since a daemon restarted behind a screen lock must start marked
+locked, and once a second, which bounds a missed event to a second.
+A `com.apple.screenIsUnlocked` event doesn't reopen a session: kpa
 reads the dictionary, which says whether the session is on the console. Any
 process of the user can post a distributed notification, so one that says
 "unlocked" is never believed on its own, and a forged lock only locks (NG-7).
 The display session is written before anything is locked, as on Linux, so no
-prompt is raised behind the lock screen.
+prompt is raised behind the screen lock.
 
 **Sleep waits for kpa.** macOS holds a sleep up to 30 seconds for each program
 that registered for power messages, until it acknowledges. kpa registers once,
@@ -597,24 +597,24 @@ asked). They are different protocols with different refusals.
   and returns, is a normal state on Linux. It has no requester, so its one
   gate is `display_allows_prompt`, and it learns of every lock through an
   observer that only sends on a channel, since a menu "Lock" runs inside the
-  service's lock. On a Mac the menu bar icon is a template image, so it
-  follows the menu bar's colours, and the item and its menu are built and
+  service's lock. On a Mac the tray icon is a template image, so it
+  follows the menu bar's colours, and the tray and its menu are built and
   redrawn on the main thread. The padlock's shackle rises when kpa unlocks
   and drops when it locks, over ten frames 30 ms apart, each a template
   image shown by a timer on the main thread; a state that arrives mid-way
   turns the shackle round from where it is, an error shows at once, and with
   Reduce Motion on every change does. On Linux the host fetches the icon
-  over D-Bus, so it does not animate. macOS lets the user hide a program's status item
+  over D-Bus, so it does not animate. macOS lets the user hide a program's tray
   (System Settings, Menu Bar), listed in the name of the process macOS holds
   responsible for the program: for the launch agent, `kpa` with the padlock
   (the app bundle); for a `kpa serve` started from a terminal, the terminal and
   its icon. The entry stays listed after the program quits. The item shows and
   its menu works with or without a bundle, and a hidden icon changes nothing
   else: locking and unlocking stay with the CLI.
-- **`auto_lock`** is the OS side of the lock triggers: `logind.rs` on Linux
+- **`auto_lock`** is the OS side of auto-lock: `logind.rs` on Linux
   watches the display session, a lock request, suspend and the watch itself,
   and holds the sleep inhibitor; `macos/` reads the session dictionary, hears
-  the lock and session notifications and answers the power messages;
+  the lock and session events and answers the power messages;
   `mod.rs` is OS-neutral and turns each event into locks. On Linux the
   inhibitor is held exactly while something is unlocked and the machine is
   awake, and released on suspend only after everything is locked. A lost watch
@@ -678,9 +678,9 @@ nothing of keys, passkeys or entries.
   suspend, a switch of user, a lost watch) tells the notifier, before it
   locks, that the user is away. That stops the details whatever the display
   session says, and takes down every notification shown. Only three things
-  bring them back: a locked screen that is reported unlocked and in front (the
+  bring them back: a screen lock that is reported ended with the user in front (the
   display session going from locked to unlocked), a password typed into the
-  password prompt on screen, and a fingerprint that opens the quick unlock's
+  password prompt on screen, and Touch ID that opens the quick unlock's
   sheet. The last two count only if no lock ended the unlock first. A resume,
   a watch that is back, an unlock on a terminal and any other event don't:
   behind a locker that never marks the session locked (ASM-7), or on a Mac
@@ -914,7 +914,7 @@ the decrypted database, the real exposure, same as any KeePass client. Not held:
 the master password and the keyfile's contents, whose copies kpa makes are
 zeroized after key derivation. The one exception is on a Mac, for a database
 that sets `quick_unlock_ttl`: the daemon keeps the password, as ciphertext
-sealed to a Secure Enclave key that opens for a fingerprint, for the TTL and
+sealed to a Secure Enclave key that opens for Touch ID, for the TTL and
 across locks that aren't explicit (§ Unlocking, Quick unlock). Its plaintext
 exists only inside the call that recalls it, in a zeroizing buffer. The password arrives from the prompt command or a
 terminal the daemon reads, into a fixed-size `Zeroizing` buffer that never grows,
@@ -995,7 +995,7 @@ forwarded connection, forwarding host (each by fingerprint, led by the name the
 daemon's `known_hosts` gives it, if it gives one); and the outcome. Never
 passwords, protected fields (a protected title is replaced by the entry's
 uuid), usernames, URLs or any other database content, at any level: a log outlives
-the unlocked session and ends up somewhere far less guarded than the socket
+the unlock and ends up somewhere far less guarded than the socket
 (threat model TB-7). Reads (`status`, `list`, the browser socket's `logins`,
 the agent's `REQUEST_IDENTITIES`) are not logged, and control characters are
 escaped, so a crafted name can't forge a second line.
@@ -1186,7 +1186,7 @@ mode that prints the typed text both come to the front and take the keystrokes
 without a click, whether started from a shell or by a launch agent.
 
 **The device check**, on with `device_check = true`, is
-LocalAuthentication's (`src/prompt/device_check/`): a fingerprint on Touch ID,
+LocalAuthentication's (`src/prompt/device_check/`): Touch ID,
 or a tap on the user's watch. The system draws its
 sheet, which names the program (`kpa`) and goes on with kpa's reason, so it
 reads as `"kpa" wants to use key "github" to log in to git@github.com`. The
@@ -1203,7 +1203,7 @@ use Touch ID or to enter a password, and the sheet has no password field.
   adds no button. The question kpa asks with no such line sets the fallback
   title to the empty string, which shows `Cancel` alone: kpa always sets the
   title, since leaving it unset makes macOS add its own password button.
-- The sheet offers no password in place of the fingerprint: a failed or
+- The sheet offers no password in place of Touch ID: a failed or
   dismissed check is a `Deny`.
 - A lock, the prompt's timeout and a requester that leaves end it, kpa calling
   `invalidate()` from another thread, which closes the sheet and fails the
@@ -1211,7 +1211,7 @@ use Touch ID or to enter a password, and the sheet has no password field.
 - macOS refuses it while the screen is locked, and outside a login session.
   Both are a deny.
 - It takes the screen, so it waits its turn in the one prompt queue.
-- A fingerprint answers it where a click answers a dialog: an approval is
+- Touch ID answers it where a click answers a dialog: an approval is
   something a program can't give by sending a click (threat model NG-8).
 
 **Where no check can be made**, on a Mac with no reader, with its lid

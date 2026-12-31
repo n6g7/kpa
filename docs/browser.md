@@ -1,4 +1,4 @@
-# kpa — browser autofill
+# kpa — the browser extension
 
 kpa fills usernames, passwords and TOTP codes into websites' login forms,
 through its own extension for Chromium-based browsers and Firefox. The
@@ -301,7 +301,7 @@ Opening the popup sends kpa a `logins` request for the tab's origin
 - a status line, toned as information, warning, error or waiting, saying
   why there is nothing, when that is so: no login for the site (in an
   unlocked database, when some are locked), a page that isn't `http` or
-  `https`, a browser outside the desktop or a locked screen
+  `https`, a browser outside the desktop or under a screen lock
   (`no_display`), `kpa serve` not reachable or the host not installed, or a
   kpa that speaks another version of the protocol;
 - a thin legend of the highlight's colours (§ 5.3);
@@ -1562,7 +1562,7 @@ this order:
    read, and is one too) whose unlock nobody is doing, and whose cache of
    hashes (§ 7.6) holds a passkey that answers: one for `site`, and with its
    credential id on `allow` if there is one, that no candidate is already. A
-   locked database's database is never read: what is known of it is the cache.
+   locked database's file is never read: what is known of it is the cache.
    With no candidate and none on offer, the answer is `not_found`, with no
    prompt: the browser handles it. A database whose unlock is under way is
    not offered, and nothing is asked of it here: it is someone else's.
@@ -1588,7 +1588,7 @@ this order:
    question. So a site that is `"never"` asks while another of its passkeys is
    in a locked database that is on offer, and while two accounts can answer. For
    a request with `waiting` only the databases that have `autofill` on count
-   (step 3), so another database's accounts are no choice. An account picked is approved, and with `"once"` the approval is kept for that
+   (step 3), so another database's accounts are no choice. An account picked is approved, and with `"once"` the grant is kept for that
    passkey until its database locks. A sign-in that asks nothing has no
    `Use another authenticator` line, since no prompt shows one: for a site
    whose passkey is on a hardware key or a phone too, the override has to go
@@ -2369,7 +2369,7 @@ nix/
   each value; that a sign-in that asked nothing is no activity and watches no
   requester, and is turned away at the gate; a lock between a silent decision
   and the signature; what a signed sign-in leaves in the database (activity, a
-  kept approval, nothing for a failed signature); and the log lines of a
+  grant, nothing for a failed signature); and the log lines of a
   sign-in that asked nothing.
   And for a locked database: the cache of hashes (what an unlock writes and
   what it leaves out, its mode, its replacement, a late notification, no

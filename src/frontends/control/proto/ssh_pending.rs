@@ -10,7 +10,7 @@ use super::WireSshKey;
 
 /// One pending request. `id` is what `ssh_approve` names it by. The key's
 /// name and title come from the database, and the request's `user`,
-/// `namespace` and `command` from the requester: the caller escapes them
+/// `namespace` and `command` from the requester: whoever shows them escapes them
 /// before a terminal sees them (`output::escape_one_line`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WirePending {
@@ -20,14 +20,14 @@ pub struct WirePending {
     pub refused_at: u64,
     /// What approving it grants.
     pub scope: WireScope,
-    /// Whether the approval is kept until lock (`true`) or covers this one
+    /// Whether the grant is kept until lock (`true`) or covers this one
     /// signature (`false`).
     pub remember: bool,
     /// What was refused.
     pub request: WireRequestDetails,
 }
 
-/// What an approval covers: a key, for a bound connection the destination
+/// What a grant covers: a key, for a bound connection the destination
 /// it was bound to, and for a forwarded one the host it is forwarded through
 /// (the approval covers that one forwarding session).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

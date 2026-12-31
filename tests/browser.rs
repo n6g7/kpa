@@ -1514,7 +1514,7 @@ mod passkeys {
     /// session that is locked, inactive or absent, is `no_display` and asks
     /// nothing, whatever the request.
     #[test]
-    fn off_the_desktop_or_with_no_active_unlocked_session_nothing_is_asked() {
+    fn off_the_desktop_or_with_no_active_unlocked_display_session_nothing_is_asked() {
         let off_the_desktop = Setup::configured(
             &[passkey("alice", "github.com", "id-alice")],
             &[],
@@ -1888,7 +1888,7 @@ mod passkeys {
         setup
     }
 
-    /// The display session locking, then every database, as the lock trigger
+    /// The display session locking, then every database, as auto-lock
     /// does it.
     fn lock_the_screen(setup: &Setup) {
         setup.daemon.set_display(DisplaySession::Locked {
@@ -1915,7 +1915,7 @@ mod passkeys {
     /// A choice waiting its turn behind another prompt is not raised once the
     /// screen has locked.
     #[test]
-    fn a_choice_waiting_its_turn_is_not_raised_behind_a_locked_screen() {
+    fn a_choice_waiting_its_turn_is_not_raised_behind_a_screen_lock() {
         let setup = locked_choice();
         setup.unlock_hold();
         std::thread::scope(|scope| {
@@ -2489,7 +2489,7 @@ mod passkeys {
     /// The gate is read first, for a site that never asks as for any other: with
     /// the screen locked, the session inactive or none, nothing is signed.
     #[test]
-    fn a_site_that_never_asks_is_not_signed_in_without_an_active_unlocked_session() {
+    fn a_site_that_never_asks_is_not_signed_in_without_an_active_unlocked_display_session() {
         let setup = confirming(
             &[passkey("alice", "github.com", "id-alice")],
             &[("personal", "github.com", Confirm::Never)],
@@ -3033,7 +3033,7 @@ mod passkeys {
     /// The gate is read first for a page that waits as for any request: off the
     /// desktop, or with the screen locked, nothing is read or signed.
     #[test]
-    fn a_page_that_waits_is_not_answered_without_an_active_unlocked_session() {
+    fn a_page_that_waits_is_not_answered_without_an_active_unlocked_display_session() {
         let setup = overriding(
             &[passkey("alice", "github.com", "id-alice")],
             &[],

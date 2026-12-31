@@ -21,7 +21,7 @@ use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{MenuAsker, PromptQueue, Scripted, PasswordAsker};
+use crate::prompt::{MenuAsker, PasswordAsker, PromptQueue, Scripted};
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.

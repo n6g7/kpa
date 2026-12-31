@@ -27,8 +27,8 @@ use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{ConfirmAsker, Decision, PromptQueue, Scripted, PasswordAsker};
-use crate::ssh::grants::{Grants, Grant, GrantSource, PendingRequest, Scope};
+use crate::prompt::{ConfirmAsker, Decision, PasswordAsker, PromptQueue, Scripted};
+use crate::ssh::grants::{Grant, GrantSource, Grants, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
 
@@ -78,7 +78,7 @@ pub(super) fn certified_bind(
     }
 }
 
-/// The data of an SSH login for `user` with `key`, signed over `session_id`:
+/// The data of an SSH session for `user` with `key`, signed over `session_id`:
 /// a `SSH2_MSG_USERAUTH_REQUEST`, as the `ssh` client asks the agent to sign
 /// it.
 pub(super) fn login_data(key: &PrivateKey, session_id: &[u8], user: &str) -> Vec<u8> {
@@ -363,7 +363,7 @@ impl Fixture {
         }
     }
 
-    /// Whether an approval covers `scope` in `personal` now.
+    /// Whether a grant covers `scope` in `personal` now.
     pub(super) fn is_approved(&self, scope: &Scope) -> bool {
         match self.databases.open("personal") {
             Ok(open) => self.grants.covers(&open, scope, Instant::now()),

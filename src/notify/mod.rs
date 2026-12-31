@@ -118,7 +118,7 @@ pub enum Asking {
     /// The user answered a prompt about this very use, on screen or with
     /// Touch ID. [`Settings::when`] decides whether it is notified.
     Asked,
-    /// Nobody was asked: an earlier approval covers it, the key or site says
+    /// Nobody was asked: an earlier grant covers it, the key or site says
     /// none is needed, or the kind is never asked about (a fill, a copy).
     NotAsked,
 }

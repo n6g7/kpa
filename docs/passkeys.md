@@ -392,7 +392,7 @@ With more than one choice, candidates or locked databases on offer, the
 account prompt always appears, whatever their `confirm`: choosing is the
 question. So `"once"` and `"never"` change something only where one
 passkey can answer and no locked database is on offer. An account picked
-from the prompt is approved, and with `"once"` the approval is kept for that
+from the prompt is approved, and with `"once"` the grant is kept for that
 passkey.
 
 An unlock on demand approves nothing, so after it a `"once"` passkey asks,

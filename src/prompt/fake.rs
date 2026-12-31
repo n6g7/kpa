@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use super::{Confirmation, Choice, Decision, Program, PromptOutcome, Question};
+use super::{Choice, Confirmation, Decision, Program, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 type Hook = Box<dyn FnOnce() + Send>;

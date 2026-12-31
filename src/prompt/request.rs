@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{Confirmation, Choice, Decision, PromptOutcome, Question};
+use super::{Choice, Confirmation, Decision, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 /// A kind of question and what answers it.

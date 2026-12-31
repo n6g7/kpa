@@ -39,7 +39,7 @@ use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::prompt::PasswordAsker;
-use crate::ssh::grants::{Grants, GrantSource, Host, Lasts, Scope};
+use crate::ssh::grants::{GrantSource, Grants, Host, Lasts, Scope};
 use crate::ssh::keys;
 
 pub use copy::CopyState;
@@ -52,7 +52,7 @@ pub struct Api {
     copies: Arc<CopyState>,
     /// How the password prompt asks, on screen or on a terminal.
     unlock: Arc<PasswordAsker>,
-    /// The sealed passwords a fingerprint can unlock with.
+    /// The sealed passwords Touch ID can unlock with.
     password_cache: Arc<PasswordCache>,
     /// What is known of the passkeys of a locked database.
     passkey_cache: Arc<HashCache>,
@@ -287,9 +287,9 @@ impl Api {
             let Ok(open) = self.databases.open(&config.name) else {
                 continue;
             };
-            if let Some(key) =
-                self.grants
-                    .approve(&open, request.id, now, wall, self.retry_window)
+            if let Some(key) = self
+                .grants
+                .approve(&open, request.id, now, wall, self.retry_window)
             {
                 log::info(format_args!(
                     "ssh approve: key {key} approved in {:?} by request id",
@@ -302,7 +302,7 @@ impl Api {
     }
 }
 
-/// What an approval covers, as the wire shows it: the key it is for, and
+/// What a grant covers, as the wire shows it: the key it is for, and
 /// where the signature goes.
 fn wire_scope(scope: &Scope, forwarding_session: Option<u32>) -> WireScope {
     let key = scope.key().clone();

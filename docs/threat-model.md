@@ -28,8 +28,8 @@ files decrypted in memory. It has five front ends:
 | Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the custom images its entries use (`icons`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the grants in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
-| Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
-| Lock triggers | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock notification and session state, a switch to another user and the power messages; an idle timer per database; and a database file that changed on disk |
+| Tray | Its icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
+| Auto-lock | logind on the system bus (screen lock, suspend), or on a Mac the screen's lock event and session state, a switch to another user and the power messages; an idle timer per database; and a database file that changed on disk |
 
 kpa also tells the user of each secret it uses on someone's behalf, with a
 desktop notification (`docs/design.md` § Notifications): on the session bus's
@@ -72,10 +72,10 @@ program is handed the question as a line of text, and the pieces it is made
 of as data.
 
 On a Mac, a database that sets `quick_unlock_ttl` can be unlocked with a
-fingerprint, for that long after the master password last unlocked it. The
+Touch ID, for that long after the master password last unlocked it. The
 daemon keeps the password beyond that unlock only as a ciphertext sealed to
-a Secure Enclave key that opens for a fingerprint alone, and an unlock asks
-for the fingerprint, on the system's sheet, where it would otherwise run the
+a Secure Enclave key that opens for Touch ID alone, and an unlock asks
+for Touch ID, on the system's sheet, where it would otherwise run the
 password prompt (G-18). Nothing is sealed until a typed password has
 unlocked a database in the running process.
 
@@ -155,7 +155,7 @@ Prompts, listings and the log name them.
 | ACT-4  | Author of entry content in a database the user can open — titles, fields, attachments: a colleague in a shared database, an imported file | Yes |
 | ACT-5  | Careless same-uid software: clipboard-history managers, shell history, terminal scrollback, log collectors, crash reporters, backup/indexing tools — records what passes by, doesn't target kpa | Yes |
 | ACT-6  | Same-uid code running in a sandbox (Flatpak-style, container, browser renderer) that has been granted neither the control socket nor the browser socket, or the agent socket alone | Yes |
-| ACT-7  | Someone with physical access: to a locked session, an unattended unlocked session (without the master password), a suspended machine, or a powered-off disk | Yes |
+| ACT-7  | Someone with physical access: to a locked display session, an unattended unlocked display session (without the master password), a suspended machine, or a powered-off disk | Yes |
 | ACT-8  | Malicious code running unsandboxed as the user, persistently: it can wait for an unlock, log keystrokes, replace binaries | **No** — NG-1 |
 | ACT-9  | root, the kernel, firmware, hardware                                                                                  | **No** — NG-2 |
 | ACT-10 | Short-lived malicious code running unsandboxed as the user: a package install script, a one-off exploited process. It runs once, briefly, and doesn't persist | Partly — T-18 |
@@ -172,7 +172,7 @@ Prompts, listings and the log name them.
 | TB-3 | Decrypted entry content flowing out: to control clients and what they print, from `kpa pick` to `fzf`, to agent clients as identity comments, to the browser extension's popup as the title and username of a login, into prompt messages and their data, into the log | Entry content (ACT-4) |
 | TB-4 | The clipboard: on Linux Wayland's data-control, visible to every client of the compositor; on a Mac the general pasteboard, which every program of the session reads and which the pasteboard server answers a paste from without asking kpa | Readers (ACT-5) |
 | TB-5 | The prompt subprocesses: each is handed a message and the data behind it, in its environment; the password prompt's stdout carries the password, the confirm prompt's an `Allow` or a `Deny`, and a passkey confirm prompt's the line chosen of those kpa wrote | The user's view of a prompt: anything that can draw on screen (ACT-6) can imitate it (NG-8). The programs themselves are trusted (ASM-3). On a Mac an approval can be the system's own Touch ID sheet instead, with `device_check = true`, which runs no program and returns no string (ASM-11), and so can an unlock within a database's `quick_unlock_ttl`, whose sheet opens the sealed password inside the daemon (ASM-12, G-18) |
-| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor, the notification server that shows a notification and takes it down), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1). On a Mac there is no bus: the lock and session notifications are distributed notifications, which any process of the user can post (T-10). A notification on a Mac goes to the user notification center, as kpa itself, and the server or center is trusted with A-3 (ASM-13, T-31) |
+| TB-6 | D-Bus: session bus (the tray menu, the service manager's environment naming the compositor, the notification server that shows a notification and takes it down), system bus (logind `Lock`, `LockedHint`, `PrepareForSleep`) | Callers and signal senders: a sandboxed peer on either bus (ACT-6), and on the system bus any local uid, which the stock bus policy lets send a signal to any connection (ACT-1). On a Mac there is no bus: the lock and session events are distributed notifications, which any process of the user can post (T-10). A notification on a Mac goes to the user notification center, as kpa itself, and the server or center is trusted with A-3 (ASM-13, T-31) |
 | TB-7 | Process memory → anything persistent: files, logs (including kpa's own operation log, which a supervisor may persist), stderr, swap, core dumps, child argv/env | Everything persistent (ACT-5, ACT-7) |
 | TB-8 | The agent socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. Same-uid clients reach it directly; remote hosts reach it through a forwarding channel the user opened | Request bytes, session-bind contents (a host key or host certificate, a session identifier, a signature), and the data to be signed (ACT-5, ACT-6, ACT-10, ACT-11; inside a session-bind, ACT-12) |
 | TB-9 | The browser socket under `$XDG_RUNTIME_DIR/kpa/` (on a Mac `~/Library/Application Support/kpa/`), bound and checked like TB-1. The native messaging host a browser starts reaches it, and so does any other process of the user. A `fill` answer on it carries a secret out, and a `passkey_sign_in` answer a signature | Request bytes (ACT-1 and ACT-6 must not reach it; any process of the user can: NG-1, T-18); for the host, whoever answers at the path (ACT-1 must not) |
@@ -256,10 +256,10 @@ kpa (see §9).
   the session dictionary (`CGSessionCopyCurrentDictionary`) carries the
   screen-locked key while the screen is locked, and its on-console key says
   whether the session is the one on the console; the
-  `com.apple.screenIsLocked` notification is sent when the screen locks; and
+  `com.apple.screenIsLocked` event is sent when the screen locks; and
   IOKit holds a sleep for a registered program, up to 30 seconds, until it
   acknowledges. Apple documents the last, and neither of the first two. A
-  macOS that dropped both the key and the notification would lock nothing on a
+  macOS that dropped both the key and the event would lock nothing on a
   screen lock; sleep, the idle timer and an explicit lock depend on neither. A
   screen saver or a dark display that hasn't locked the screen is no lock, as
   a Linux locker that tells logind nothing isn't.
@@ -289,13 +289,13 @@ kpa (see §9).
   notarized: the signature names no one, so it vouches for who built them no
   more than the pipeline does.
 - **ASM-11** — On a Mac, the system's device check is the user's.
-  LocalAuthentication passes a check only on the user's fingerprint, or the tap
+  LocalAuthentication passes a check only on the user's Touch ID, or the tap
   of their watch, on a sheet macOS draws; no program can answer one by sending
   a click; and macOS refuses a check while the screen is locked and outside a
   login session. kpa trusts it as it trusts the compositor (ASM-4).
 - **ASM-12** — On a Mac, the Secure Enclave and LocalAuthentication enforce
   a key's `BiometryCurrentSet` access control. A key made with it opens only
-  after the user's fingerprint, on a sheet macOS draws, and is invalidated
+  after the user's Touch ID, on a sheet macOS draws, and is invalidated
   once the enrolled fingers change; the key never leaves the Secure Enclave,
   and a process cannot open it by any other means. kpa trusts it as it trusts
   ASM-11. It needs no entitlement and no keychain item.
@@ -340,7 +340,7 @@ for a channel and G-4 for anything persistent:
 
 - **G-1 Read-only.** kpa never writes, creates, renames, truncates, or locks
   any file next to a database or keyfile, and never holds their fds beyond
-  the read. No request on any socket, no tray action and no lock trigger
+  the read. No request on any socket, no tray action and no auto-lock event
   can cause such a write, and the agent takes no key (G-15). Besides its
   sockets, the files the daemon creates are its own: the key cache and the
   passkey cache, in its cache directory (G-4). The one other file kpa writes
@@ -363,7 +363,7 @@ for a channel and G-4 for anything persistent:
      sees no more than the answer. The daemon holds A-1 in a zeroizing
      buffer for that one unlock. For a database that sets
      `quick_unlock_ttl` it holds the password beyond it only as ciphertext
-     sealed to a Secure Enclave key, which opens for a fingerprint alone
+     sealed to a Secure Enclave key, which opens for Touch ID alone
      (G-18).
   2. A-2 is never in a response on the control socket or the agent
      socket, or on the browser socket except a `fill`'s (clause 7) and a
@@ -555,9 +555,9 @@ for a channel and G-4 for anything persistent:
      for, a suspend, a switch of user, a lost watch), a notification is its
      headline alone: no key, host, title or site. Whether it is is decided as
      the notification is handed to the OS, after any wait on the server or on
-     a Mac's permission question. Until the user is known to be back (a locked
-     screen that unlocks, a password typed into a prompt on screen, or a
-     fingerprint on the quick unlock's sheet), no detail is shown, and when
+     a Mac's permission question. Until the user is known to be back (a screen
+     lock that unlocks, a password typed into a prompt on screen, or a
+     Touch ID on the quick unlock's sheet), no detail is shown, and when
      kpa locks for one of those causes it takes down every notification it
      posted that is still shown. A notification is never A-1 or A-2.
 - **G-5 Bounded exposure time.**
@@ -635,7 +635,7 @@ for a channel and G-4 for anything persistent:
      and the agent's keys are gone before the Mac sleeps. macOS holds the sleep
      for up to 30 seconds meanwhile, and kpa never keeps a Mac awake.
   12. The password a quick unlock keeps (G-18) lasts `quick_unlock_ttl`
-     from the last unlock with the master password, which a fingerprint does
+     from the last unlock with the master password, which Touch ID does
      not extend. A password typed seals it anew, with no cooldown and no miss
      counted. It is discarded when:
 
@@ -765,7 +765,7 @@ for a channel and G-4 for anything persistent:
      requester in the login session, the daemon's own audit session, while the
      screen isn't locked and the session is on the console. A session off the
      console counts as locked. macOS itself refuses a device check behind the
-     lock screen and outside a login session. A quick unlock's fingerprint
+     screen lock and outside a login session. A quick unlock's Touch ID
      sheet (G-18) starts only where a prompt program or a device check does.
 - **G-13 Signatures need an unlocked database that opts in, and an
   approval when the key's policy asks for one.** An on-demand unlock is a
@@ -789,7 +789,7 @@ for a channel and G-4 for anything persistent:
   5. On a Mac an approval is the `Allow` of the `confirm_prompt` program, as
      clause 3 says, unless the config sets `device_check = true`, which is off
      by default. With it on, on a Mac with a reader, an approval is a
-     fingerprint (or the tap of the user's watch) on the system's sheet, which
+     Touch ID (or the tap of the user's watch) on the system's sheet, which
      a program can't answer by sending a click (NG-8) and which offers no
      password in its place. A failed or dismissed check, a lock, the prompt's
      timeout and a requester that leaves all end without an approval. Where no
@@ -810,7 +810,7 @@ for a channel and G-4 for anything persistent:
      forwarding host, and signs nothing.
   2. A key with `forwarded = false` is never listed or used over a
      forwarded connection. The others are listed, by public key and name.
-  3. They sign SSH logins only, for a session the destination has bound,
+  3. They sign SSH sessions only, for a session the destination has bound,
      after an approval for that (key, forwarding session, forwarding host,
      destination), which `confirm = "never"` does not waive. The approval
      lasts until lock, or for one signature under `confirm = "always"`. No
@@ -946,7 +946,7 @@ for a channel and G-4 for anything persistent:
      user's `Allow`, or an account picked from the choice. A `Deny`, a
      failure to ask, a timeout, any answer but a line kpa offered, and an
      approval that comes after its requester left, sign nothing. On a Mac with
-     `device_check = true` a fingerprint on the system's sheet is an `Allow`
+     `device_check = true` Touch ID on the system's sheet is an `Allow`
      (G-13.5), its `Use another
      authenticator` button is the line of that name, and a choice between
      accounts or locked databases is always the prompt program's.
@@ -958,14 +958,14 @@ for a channel and G-4 for anything persistent:
      database's, under the same approval rule as clause 3: the page's choice
      of how it asks doesn't weaken it. For a site without `autofill`, kpa
      answers `not_found`.
-- **G-18 A quick unlock never skips a fingerprint, and what it unlocks is
+- **G-18 A quick unlock never skips Touch ID, and what it unlocks is
   what a password unlocks.** On a Mac, a database that sets
-  `quick_unlock_ttl` can be unlocked with a fingerprint instead of the master
+  `quick_unlock_ttl` can be unlocked with Touch ID instead of the master
   password, for that long after the password last unlocked it.
   1. It is off unless a database sets it, and a config error elsewhere, or
      when the TTL is zero or longer than 30 days. What
      is kept is the master password, never the keyfile and never a derived
-     key, sealed to a Secure Enclave key that opens only for a fingerprint
+     key, sealed to a Secure Enclave key that opens only for Touch ID
      of the fingers enrolled when it was made (ASM-12). A recall opens the
      database as the typed password would, with the keyfile read from its
      configured path, and so unlocks what the password unlocks and nothing
@@ -979,7 +979,7 @@ for a channel and G-4 for anything persistent:
      active and unlocked, and not when the request asks for the terminal. It
      is read once the unlock has its token, takes its turn in the prompt
      queue, and ends with the unlock's token, with `password_prompt_timeout`
-     and with a lock of its database. It shows only the fingerprint, with
+     and with a lock of its database. It shows only Touch ID, with
      Cancel as the one other way out: no password is typed into it.
   4. Cancel, a lockout, an absent reader, a finger that doesn't match, a key
      that no longer opens and any other error of the sheet or the key all fall
@@ -992,7 +992,7 @@ for a channel and G-4 for anything persistent:
   5. A password a recall brings out that the database rejects is discarded and
      the password prompt asks.
   6. The TTL is absolute, from the last unlock with the password; a recall
-     seals the password to a new key and doesn't move it. Each fingerprint
+     seals the password to a new key and doesn't move it. Each Touch ID
      opens one recall, since the system's authentication of a key's context is
      reused once given. G-5.12 lists what discards the password.
 - **G-19 A use of a secret is noticed.** Each SSH signature, passkey sign-in,
@@ -1184,12 +1184,12 @@ timeout; a clipboard offer, an approval (a passkey's `"once"` included), a
 pending request or a private key outliving its database's lock (an offer
 outlives it if a paste asked after the lock gets the secret).
 
-On a Mac the triggers are others. The `com.apple.screenIsLocked` notification
+On a Mac the triggers are others. The `com.apple.screenIsLocked` event
 locks at once, and the session dictionary, read at start and once a second,
-locks too, so a screen lock whose notification was missed is caught within a
-second and a daemon restarted behind a locked screen starts marked locked. A
+locks too, so a screen lock whose event was missed is caught within a
+second and a daemon restarted behind a screen lock starts marked locked. A
 session off the console counts as locked, and the workspace's session-resigned
-notification locks every database when the user switches to another account.
+event locks every database when the user switches to another account.
 IOKit's will-sleep message locks everything and is acknowledged only after
 that. Residual: lock detection rests on behaviour Apple doesn't document
 (ASM-7). In scope: a screen lock, a user switch or a sleep that locks nothing,
@@ -1219,7 +1219,7 @@ Response: logind's signals are accepted only from the unique name that owns
 `org.freedesktop.login1`, resolved when the watch subscribes and re-resolved
 on `NameOwnerChanged` (a change is a lost watch, which locks every
 database). A signal from any other peer is ignored, so a peer can't unmark a
-locked screen, move the watch to another session or stop a later unlock
+screen lock, move the watch to another session or stop a later unlock
 taking the sleep inhibitor. A flood of signals addressed to kpa's
 connection, more than its message queue holds, doesn't suppress a lock
 either: a thread that does nothing else reads the connection, so the
@@ -1235,9 +1235,9 @@ steering a `copy` to a socket T-6's checks should refuse. Out of scope: a
 spoofed or bus-reachable lock (NG-7). On a Mac there is no bus, and any process
 of the user can post a distributed notification, so `com.apple.screenIsUnlocked`
 never reopens a session: kpa reads the session dictionary, which says whether
-the session is on the console and unlocked. A forged lock notification only
-locks (NG-7). In scope: a notification that stops a lock or marks a locked
-screen unlocked.
+the session is on the console and unlocked. A forged lock event only
+locks (NG-7). In scope: an event that stops a lock or marks a screen
+lock unlocked.
 
 **T-11 · Crafted `.kdbx` or keyfile** (T, D, E) — ACT-3 · TB-2 · all → G-9  
 Response: memory-safe language; parsing in the `keepass` crate; only
@@ -1432,7 +1432,7 @@ often each approval was used and when last. Residual: a kind the user turned
 off; a use they were asked about, under `when = "unasked"`; a paste of what
 `copy` put on the clipboard, which neither the compositor nor the pasteboard
 reports to kpa (T-6); a notification the server doesn't show, drops or shows
-on a lock screen; one that ACT-10 takes down itself, as any process on the
+under a screen lock; one that ACT-10 takes down itself, as any process on the
 session bus can (T-31); and a notification that goes unread, which ACT-10 can't
 prevent and can use: the cap of six a minute (T-31) means a burst of uses past
 it posts nothing. Without a notification server, a bundle on a Mac or a
@@ -1453,7 +1453,7 @@ Accepted risk. Response: time only — a locked database yields nothing but
 its public keys and the passkey cache's hashes, and unlocking takes its
 credentials: a password only the user can type, a keyfile, or both. Within
 `quick_unlock_ttl` of the last unlock with the password, a database that sets
-it takes a fingerprint instead (G-18): ACT-10 can raise that sheet as it can
+it takes Touch ID instead (G-18): ACT-10 can raise that sheet as it can
 raise the password prompt, and a user who touches the reader for a request they
 didn't make opens the database to it. The sheet names the database and what the
 unlock is for, and not the program that asked. The daemon
@@ -1490,7 +1490,7 @@ dumpable, so while a prompt is up the password typed into it sits in a
 process that same-uid code can read where the host lets it attach (ASM-6,
 NG-5). In scope: anything that lets ACT-10 reach data or a signature
 while every database is locked, unlock a database that has a password
-without the user typing it, or without a fingerprint where G-18 lets one stand
+without the user typing it, or without Touch ID where G-18 lets one stand
 for it, read secrets out of the daemon's memory, or
 leave something behind in kpa that outlives it. The key cache is the
 user's own file, so ACT-10 can add a key to it: that key is listed while
@@ -1636,7 +1636,7 @@ cache of a locked one, holds a passkey for raises a password or a confirm prompt
 through the extension, a hostile script on it included (T-28).
 Response: the prompt names its reason (T-25), and answering the password
 prompt approves nothing; backoff after a cancel of an agent prompt (per
-database, ended by an unlock); a 30 second cooldown with no fingerprint
+database, ended by an unlock); a 30 second cooldown with no Touch ID
 sheet after a cancel of one, which leaves the password prompt (G-18.4); one prompt at a time, and one signature at a
 time asking about a database, the rest finding what it got; timeouts; no
 prompt while the screen is known to be locked or for a requester outside the
@@ -1780,7 +1780,7 @@ continues the sentence. Residual:
   open a session with. The message drops the middle of a long chain,
   which the data keeps. The approval is for the forwarding host and the
   destination, not the path between.
-- An approval covers a key and a destination, not a purpose, a user or a
+- a grant covers a key and a destination, not a purpose, a user or a
   client: approving one unbound use approves every unbound use of that
   key until lock.
 - An account's name is the database author's word (T-13): it can imitate
@@ -1998,7 +1998,7 @@ prompt's question, escaped and cut as it is. What a lock means with a sealed
 password still held is stated in G-5.3 and G-5.12 (T-8). In scope: a sealed
 password that survives an explicit lock or a user switch, or that opens after
 its TTL or for a finger enrolled since it was sealed; one written anywhere; a sheet raised for a requester G-12 turns away;
-a recall that doesn't ask for a fingerprint; a sealed password a lock raced
+a recall that doesn't ask for Touch ID; a sealed password a lock raced
 into being; and the TTL moving with a recall. Same-uid code that asks for
 unlocks repeatedly is T-23's and NG-1's: one unlock per database, one sheet at
 a time, the prompt timeout and the cooldown bound it.
@@ -2011,7 +2011,7 @@ clickable does so with a title that is one; posting runs on a thread
 of its own, so a server that hangs delays no request, and a queue of sixteen
 posts bounds what waits for one; the cap is applied as a post is handed to the
 OS, and a notice that has waited a minute is dropped; the detail is decided at
-that moment, and is left out on a locked screen and while the user may be away
+that moment, and is left out under a screen lock and while the user may be away
 (a screen lock, a lock logind is only asked for, a suspend, a user switch, a
 lost watch), and those causes take down what is shown. Residual: a same-uid
 process that monitors the session bus, or owns `org.freedesktop.Notifications`
@@ -2020,7 +2020,7 @@ in kpa's name (ASM-13, NG-1), as it can watch the clipboard (T-6); a
 notification posted just before a lock shows its detail until the take-down
 reaches the server; a locker that tells logind nothing (ASM-7) marks nothing,
 so a use behind it posts its detail until a lock that kpa sees or an unlock on
-screen; on a Mac a forged lock notification (T-10), followed by the read that
+screen; on a Mac a forged lock event (T-10), followed by the read that
 finds the screen unlocked, shows the user back; a `Notify` that finds the
 server gone between `GetCapabilities` and the call posts nothing, as the call
 starts no server; what a server keeps in its history is its own,
@@ -2032,7 +2032,7 @@ outlives an idle lock, an explicit lock and the daemon until then. A take-down w
 post that the server or center is slow to answer, so a notification shows
 until that post returns. In scope: a
 notification that reaches the screen past the cap, one that posts the detail
-on a locked screen, one that survives the lock that should have taken it
+under a screen lock, one that survives the lock that should have taken it
 down, a request that waits for a notification to be posted.
 
 ## 8. Non-goals
@@ -2102,7 +2102,7 @@ scope, or at most hardening.
   compositor client can draw a look-alike, and one the compositor lets
   synthesize input can answer the real one. Prompt authenticity is the
   prompt programs' and the compositor's concern (ASM-3, ASM-4). On a Mac with a
-  reader and `device_check = true` an approval is a fingerprint, which a
+  reader and `device_check = true` an approval is Touch ID, which a
   program can't give by sending a click, so a look-alike there can mislead but
   never answer; with `device_check` off, the default, and where no check can
   be made (no reader, the lid closed, a reader locked out by too many wrong
@@ -2161,7 +2161,7 @@ Severity follows the asset and the actor's reach, not CVSS:
   the visibility check should have refused (G-16); a lock that
   doesn't happen, doesn't hold, or comes after the machine sleeps (G-5), a
   signature from a locked database included; a quick unlock that takes no
-  fingerprint, opens after its TTL, or opens a password that an event of G-5.12
+  Touch ID, opens after its TTL, or opens a password that an event of G-5.12
   discards, or keeps more than the password (G-18); a signature without the approval its key's policy asks for
   (G-13, G-14), or a passkey assertion made without the approval its site's
   `confirm` asks for, or for a site the browser's origin doesn't name
@@ -2178,7 +2178,7 @@ Severity follows the asset and the actor's reach, not CVSS:
   timeout or its requester (G-5.5, G-5.6), where no secret does; a quick
   unlock that leaves no way to the password prompt (G-18.4); a notification
   that names more of the database than G-4.8 allows (A-2 in one is High, G-3;
-  markup unescaped is G-10's), shows its detail on a locked screen or is left
+  markup unescaped is G-10's), shows its detail under a screen lock or is left
   there by a lock (G-4.8); a use that should have notified and didn't
   (G-19), or a notification past the cap (G-11); anything reachable only by
   ACT-6 that can neither read data nor sign; anything a page (ACT-13) can do to

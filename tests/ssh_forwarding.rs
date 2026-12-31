@@ -456,7 +456,7 @@ fn output_text(output: &Output) -> String {
     )
 }
 
-/// An approval covers its own `ssh -A` session: the first login through the
+/// a grant covers its own `ssh -A` session: the first login through the
 /// forwarded agent asks, naming the forwarding host and the destination, a
 /// second one in the same session doesn't, and a new session asks again.
 #[test]

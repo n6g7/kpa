@@ -1,14 +1,14 @@
 //! macOS: a password sealed to a Secure Enclave key that opens for a
-//! fingerprint (`docs/portability.md`, "Quick unlock").
+//! Touch ID (`docs/portability.md`, "Quick unlock").
 //!
-//! - Sealing needs no fingerprint. kpa makes a P-256 key in the Secure
+//! - Sealing needs no Touch ID. kpa makes a P-256 key in the Secure
 //!   Enclave whose access control is `BiometryCurrentSet | PrivateKeyUsage`
-//!   (usable only after a fingerprint, and gone for good once the enrolled
+//!   (usable only after Touch ID, and gone for good once the enrolled
 //!   fingers change), bound to a fresh `LAContext`, and encrypts the
 //!   password to its public half. The key is not permanent: it is never
 //!   added to a keychain, and it lives as long as this process holds it.
 //! - Opening decrypts with the private key, which makes the Secure Enclave
-//!   ask for a fingerprint, in a sheet whose text is the context's
+//!   ask for Touch ID, in a sheet whose text is the context's
 //!   `localizedReason`. The decrypt blocks until the user touches or
 //!   cancels, so it runs on a worker thread, and the calling thread waits
 //!   for it next to the cancel token and the deadline. Either of those ends
@@ -17,7 +17,7 @@
 //! - A context reuses its authentication: once it has been touched, a second
 //!   decrypt on it shows no sheet. So after a match the context is
 //!   invalidated and the password is sealed again to a new key and context,
-//!   and one fingerprint answers one recall.
+//!   and one Touch ID answers one recall.
 //!
 //! The sheet has no second button, since the fallback title is empty: the
 //! user can only touch or cancel. A cancel leaves the context usable.
@@ -220,7 +220,7 @@ impl Material {
     }
 
     /// Decrypts the password. It blocks while the Secure Enclave waits for the
-    /// fingerprint.
+    /// Touch ID.
     fn decrypt(&self) -> Result<Zeroizing<Vec<u8>>, Failure> {
         let mut error = ptr::null_mut();
         // SAFETY: Apple's constant and a valid data.
@@ -515,13 +515,13 @@ mod tests {
         assert_eq!(verdict_of("", -2), Verdict::Unusable);
     }
 
-    /// Sealing needs no fingerprint: it makes the key and encrypts to its
+    /// Sealing needs no Touch ID: it makes the key and encrypts to its
     /// public half. Opening needs a finger, so it is checked by hand. This
     /// needs a Secure Enclave, and an unsigned test binary may not be allowed
     /// one.
     #[test]
     #[ignore = "needs the Secure Enclave"]
-    fn a_password_seals_without_a_fingerprint() {
+    fn a_password_seals_without_touch_id() {
         let sealed = Material::seal(b"hunter2").expect("seals");
 
         assert!(sealed.ciphertext.len() > "hunter2".len());

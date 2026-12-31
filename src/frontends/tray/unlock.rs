@@ -2,12 +2,12 @@
 //! the item that draws the click is the OS's.
 
 use crate::authz::display_allows_prompt;
-use crate::databases::{Begin, BeginError, Databases, UnlockFailure, FileError};
+use crate::databases::{Begin, BeginError, Databases, FileError, UnlockFailure};
 use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::password_cache::PasswordCache;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
-use crate::prompt::{Declined, Question, PasswordAsker, Surfaces};
+use crate::prompt::{Declined, PasswordAsker, Question, Surfaces};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -24,7 +24,7 @@ pub(super) fn unlock(
     cache: &PasswordCache,
     name: &str,
 ) -> Result<(), &'static str> {
-    let unlocked = password_unlock::retrying(|fingerprint| {
+    let unlocked = password_unlock::retrying(|touch_id| {
         let unlocking = match databases.begin_unlock(name) {
             Err(BeginError::UnknownDb) => return Attempt::failed("unknown_db"),
             Err(BeginError::InProgress) => return Attempt::failed("unlock_in_progress"),
@@ -45,7 +45,7 @@ pub(super) fn unlock(
                 unlock_token: &claim,
                 requester_left: None,
             },
-            fingerprint,
+            touch_id,
             |ends| prompt.password(&question, Surfaces::screen(), ends.lock()),
             |password| unlocking.finish(password).map_err(failure_label),
             |label| *label == WRONG_CREDENTIALS,
@@ -77,9 +77,7 @@ const WRONG_CREDENTIALS: &str = "wrong_credentials";
 /// out of the database file.
 fn failure_label(failure: UnlockFailure) -> &'static str {
     match failure {
-        UnlockFailure::File(FileError::NotFound(_) | FileError::KeyfileNotFound(_)) => {
-            "not_found"
-        }
+        UnlockFailure::File(FileError::NotFound(_) | FileError::KeyfileNotFound(_)) => "not_found",
         UnlockFailure::File(FileError::WrongCredentials) => WRONG_CREDENTIALS,
         UnlockFailure::File(
             FileError::Corrupt(_)
@@ -265,7 +263,7 @@ mod tests {
 
     #[test]
     fn every_failure_has_a_short_label_and_never_its_text() {
-        use crate::databases::{KdfCeiling, FileKind};
+        use crate::databases::{FileKind, KdfCeiling};
 
         let path = || std::path::PathBuf::from("/secret/path");
         let cases: [(UnlockFailure, &str); 11] = [
@@ -285,10 +283,7 @@ mod tests {
                 UnlockFailure::File(FileError::Corrupt("secret stuff".to_string())),
                 "corrupt",
             ),
-            (
-                UnlockFailure::File(FileError::UnsupportedFormat),
-                "corrupt",
-            ),
+            (UnlockFailure::File(FileError::UnsupportedFormat), "corrupt"),
             (
                 UnlockFailure::File(FileError::NotRegular(FileKind::Database)),
                 "corrupt",

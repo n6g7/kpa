@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::{
-    Confirmation, Choice, Decision, MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout,
+    Choice, Confirmation, Decision, MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout,
 };
 use crate::cancel::CancelToken;
 use crate::spawn_gate::spawn_gate;
@@ -63,7 +63,7 @@ impl Program<Question> for PasswordProgram {
     /// The output is read into a zeroizing buffer of fixed size that never
     /// grows. That's the point: `Command::output()` collects into a `Vec`
     /// that reallocates as it fills, and every reallocation frees an unwiped
-    /// copy of what it held so far — for a long passphrase, most of it
+    /// copy of what it held so far — for a long password, most of it
     /// survived both unlock and lock. Output longer than `MAX_ANSWER_LEN` is
     /// refused rather than accommodated. The copies kpa can't reach are the
     /// ones inside the prompt program itself.
@@ -152,7 +152,12 @@ impl Program<Confirmation> for ChoiceProgram {
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> std::io::Result<PromptOutcome<Decision>> {
-        let outcome = self.pick(&confirmation.question, &confirmation.lines(), deadline, cancel)?;
+        let outcome = self.pick(
+            &confirmation.question,
+            &confirmation.lines(),
+            deadline,
+            cancel,
+        )?;
         Ok(outcome.and_then(|line| confirmation.decision_of(line)))
     }
 }
@@ -416,7 +421,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use super::super::{MenuAsker, PromptQueue, PasswordAsker, Surfaces};
+    use super::super::{MenuAsker, PasswordAsker, PromptQueue, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::question;
@@ -492,7 +497,10 @@ mod tests {
                 "{script}"
             );
         }
-        assert!(matches!(confirmation("exit 1"), Ok(PromptOutcome::Cancelled)));
+        assert!(matches!(
+            confirmation("exit 1"),
+            Ok(PromptOutcome::Cancelled)
+        ));
     }
 
     /// Runs `script` as the choice prompt, offering `lines`.
@@ -1120,8 +1128,8 @@ mod tests {
             let first =
                 scope.spawn(|| unlock.password(&question("first"), Surfaces::screen(), &a.token()));
             std::thread::sleep(Duration::from_millis(100));
-            let second =
-                scope.spawn(|| unlock.password(&question("second"), Surfaces::screen(), &b.token()));
+            let second = scope
+                .spawn(|| unlock.password(&question("second"), Surfaces::screen(), &b.token()));
             (first.join().expect("first"), second.join().expect("second"))
         });
 

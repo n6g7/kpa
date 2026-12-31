@@ -1,5 +1,5 @@
 //! The device check: a confirmation answered by the machine's own check of the
-//! user, a fingerprint, where macOS draws the sheet and kpa runs no program
+//! user, Touch ID, where macOS draws the sheet and kpa runs no program
 //! (`docs/portability.md`, "Prompts").
 //!
 //! - [`Checker`]: the OS's side, one check at a time. macOS has one

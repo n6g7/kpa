@@ -6,7 +6,7 @@ kpa runs on Linux and macOS, from one code base. Every interface you add
 or change must be one both OSes can sit behind without its callers changing.
 Read [`docs/portability.md`](docs/portability.md) before
 working on any OS seam it lists: socket peer identity, request origin, file
-locations, lock triggers and D-Bus, the clipboard, the tray, prompts,
+locations, auto-lock and D-Bus, the clipboard, the tray, prompts,
 process hardening and the service manager.
 
 - Shape each API around what kpa needs, not the OS mechanism behind it,

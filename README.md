@@ -34,7 +34,7 @@ SSH signature or a passkey sign-in is approved by its prompt program, or with
 Touch ID where the Mac has it if you set `device_check = true`. A database
 that sets `quick_unlock_ttl` unlocks with Touch ID, for that long after you
 last typed its password. Safari and the password fields of native apps aren't served, and
-an SSH login to the Mac has no desktop, so kpa asks there on the terminal
+an SSH session to the Mac has no desktop, so kpa asks there on the terminal
 ([`docs/design.md`](./docs/design.md) § Where kpa runs).
 
 ## Install

@@ -19,7 +19,7 @@ use super::{Agent, message};
 use crate::authn::Requester;
 use crate::authz::may_prompt_on_screen;
 use crate::cancel::CancelToken;
-use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
+use crate::databases::{Begin, BeginError, FileError, UnlockFailure};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::Declined;
 use crate::ssh::grants::SignatureApproval;

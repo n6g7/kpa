@@ -1,4 +1,4 @@
-// The end-to-end test of browser autofill, run in a machine with a real
+// The end-to-end test of the browser extension, run in a machine with a real
 // `kpa serve`, the native messaging host and the host manifests the package
 // carries, in headless Chromium and Firefox. nix/browser-e2e-check.nix sets the
 // machine up and says what stands in for what.

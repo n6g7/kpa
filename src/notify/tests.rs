@@ -95,7 +95,7 @@ fn past_the_cap_a_use_is_not_posted() {
 }
 
 #[test]
-fn a_locked_screen_gets_the_headline_alone() {
+fn a_screen_lock_gets_the_headline_alone() {
     let (backend, shown) = Recorder::new();
     let (_writer, handle) = screen(true);
     let notifier = Notifier::new(Settings::default(), Box::new(backend), handle);

@@ -151,7 +151,7 @@ pub struct DatabaseConfig {
     #[serde(rename = "passkey", default)]
     pub passkeys: Vec<PasskeyConfig>,
 
-    /// How long after a master-password unlock of this database a fingerprint
+    /// How long after a master-password unlock of this database Touch ID
     /// can unlock it again, with quick unlock (`docs/design.md` § Unlocking).
     /// Unset means off. A setting of macOS only, and a config error elsewhere,
     /// when zero, or above [`MAX_QUICK_UNLOCK_TTL`] (`Config::validate`).
@@ -159,7 +159,7 @@ pub struct DatabaseConfig {
     pub quick_unlock_ttl: Option<Duration>,
 }
 
-/// The longest `quick_unlock_ttl`: a fingerprint is no stand-in for the
+/// The longest `quick_unlock_ttl`: Touch ID is no stand-in for the
 /// master password for longer than this.
 pub const MAX_QUICK_UNLOCK_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 

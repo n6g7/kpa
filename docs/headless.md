@@ -3,7 +3,7 @@
 kpa's `unlock` runs a graphical prompt and its `copy` offers the secret on
 the clipboard (Wayland's on Linux, the pasteboard on a Mac), both of which
 assume a desktop. This doc says where each request is asked and where a copy
-lands when the requester is outside the desktop: an SSH login or a
+lands when the requester is outside the desktop: an SSH session or a
 terminal-server shell into the machine that runs kpa, or a machine with no
 desktop session at all.
 
@@ -48,7 +48,7 @@ in one of two places:
 
 Everything else is **outside the desktop**:
 
-- an SSH login, which gets its own `session-N.scope`;
+- an SSH session, which gets its own `session-N.scope`;
 - a terminal server's shell. A terminal server either runs as a system
   service, outside the user's slice, or registers each connection as its
   own remote logind session, whose `session-N.scope` isn't the display
@@ -69,7 +69,7 @@ token. That id is the counterpart of the cgroup. A requester counts as
 **from the desktop** when it runs in the daemon's own audit session, while
 that session has graphic access (§ 7). The daemon is a launch agent in the
 login session, so its session is the one the Dock, the terminals and the
-browsers run in; an SSH login gets a session of its own, marked remote, with
+browsers run in; an SSH session gets a session of its own, marked remote, with
 no graphic access. A requester whose token can't be read counts as outside,
 like one that exits before its cgroup is read. The command name `kpa ssh
 pending` shows is the last component of the peer's executable path, read by
@@ -79,7 +79,7 @@ the audit token, or nothing.
 | --- | --- |
 | A terminal, a launcher, a browser or an app started in the session the user logged in to at the Mac | On the desktop |
 | Someone using the Mac through Screen Sharing, in the user's own session | On the desktop |
-| An SSH login to the Mac | Outside the desktop |
+| An SSH session to the Mac | Outside the desktop |
 | A cron job, or a launchd job outside the login session | Outside the desktop |
 | A multiplexer started at the Mac and attached over SSH | On the desktop (the limit below) |
 | Anything, while `kpa serve` itself runs outside a login session | Outside: there is no display session |
@@ -128,7 +128,7 @@ the receive and the flag, and every spawn of a prompt program takes it too, so
 no program kpa starts inherits a requester's terminal in between. Linux needs
 no such lock. A request with more than one descriptor is counted and refused
 on both: the first read of a request leaves room for several, since macOS cuts
-short a control message that doesn't fit. A terminal from an SSH login works
+short a control message that doesn't fit. A terminal from an SSH session works
 in the daemon, which sits in another session, if the descriptor is on the
 terminal's own node. A descriptor opened on `/dev/tty` fails every call with
 `EIO` once it is in another session, so on a Mac the CLI finds its controlling
@@ -352,7 +352,7 @@ for a prompt on a terminal as for one on screen (§ 4).
   A terminal prompt isn't behind the locker, so it is still allowed. On a
   Mac kpa reads the screen's state as well as hearing the notification, so
   its lock is known within a second, and macOS itself refuses a Touch ID
-  check behind the lock screen.
+  check behind the screen lock.
 - **The tray has no requester.** A click on its "Unlock" is asked on screen
   only while there is a display session that isn't known to be locked, and
   is `no_prompt` otherwise. Where the daemon runs (the desktop's cgroup or
@@ -371,7 +371,7 @@ the remote session can open a logind session, or lingering can be enabled.
 On a Mac the daemon is a launch agent in the login session, so it runs from
 login to logout, and a Mac nobody is logged in to isn't served. The display
 session is the daemon's own audit session, and it exists when that session
-has graphic access. A `kpa serve` started by hand from an SSH login has none:
+has graphic access. A `kpa serve` started by hand from an SSH session has none:
 it starts no event loop and no menu bar item, no prompt goes on screen, no
 copy lands, and it watches nothing, so neither a screen lock nor a sleep of
 the Mac locks it.
@@ -381,7 +381,7 @@ daemon with no session bus or no notification server, or a Mac daemon with
 no app bundle, has none, logs one warning at the first use and posts nothing
 after it (`docs/design.md` § Notifications).
 
-The lock triggers are the same everywhere; what differs is which of them can
+Auto-lock's events are the same everywhere; what differs is which of them can
 fire:
 
 - **No display session**: the idle timer, explicit lock, and the freshness

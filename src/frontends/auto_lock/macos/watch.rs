@@ -1,5 +1,5 @@
-//! The watch on the display session: what every source of lock triggers
-//! (the notifications, the power messages, the clock's tick) shares. Each
+//! The watch on the display session: what every source of auto-lock events
+//! (the OS events, the power messages, the clock's tick) shares. Each
 //! reads the session dictionary and sends what it shows as an [`Event`], in
 //! the order the reads happened, and a read that shows nothing new sends
 //! nothing.
@@ -13,7 +13,7 @@ use super::super::Event;
 use crate::display_session::DisplaySession;
 
 /// How far apart two reads of the session dictionary are at most: a lock
-/// notification macOS never sent is caught within this.
+/// event macOS never sent is caught within this.
 const TICK: Duration = Duration::from_secs(1);
 
 /// Whether a session is sent when it equals the last one sent.
@@ -21,7 +21,7 @@ const TICK: Duration = Duration::from_secs(1);
 enum Sending {
     /// Not if the loop has it already: a read that shows nothing new.
     OnChange,
-    /// Even if it equals the last one sent: a notification, which says
+    /// Even if it equals the last one sent: an OS event, which says
     /// something happened that the read may not show yet.
     Always,
 }
@@ -58,8 +58,8 @@ impl Watch {
         self.send(&mut last, session, Sending::OnChange);
     }
 
-    /// The screen locked, as the notification says. Sent whether or not the
-    /// last read already showed it: a notification always locks, and the
+    /// The screen locked, as the OS event says. Sent whether or not the
+    /// last read already showed it: an OS event always locks, and the
     /// read behind it may not have caught up.
     pub(super) fn screen_locked(&self) {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
@@ -67,7 +67,7 @@ impl Watch {
         self.send(&mut last, session, Sending::Always);
     }
 
-    /// The user switched to another account, as the notification says. The
+    /// The user switched to another account, as the OS event says. The
     /// dictionary may not show it yet, so the session is sent as locked and
     /// inactive whatever the read shows, and sent again even if it was
     /// already: that event is what has `auto_lock` lock everything for
@@ -184,10 +184,10 @@ mod tests {
         );
     }
 
-    /// The notification beats the dictionary, and locks again even when the
+    /// The OS event beats the dictionary, and locks again even when the
     /// last read had shown the lock.
     #[test]
-    fn a_lock_notification_marks_the_session_locked_whatever_the_dictionary_shows() {
+    fn a_lock_event_marks_the_session_locked_whatever_the_dictionary_shows() {
         let (watch, shown, sent) = watch();
         *shown.lock().unwrap() = unlocked();
         watch.screen_locked();
@@ -203,9 +203,9 @@ mod tests {
     }
 
     /// The dictionary has the last word on the state: a read that shows the
-    /// session unlocked after the notification says so.
+    /// session unlocked after the OS event says so.
     #[test]
-    fn a_read_after_a_lock_notification_that_shows_it_unlocked_unlocks_it() {
+    fn a_read_after_a_lock_event_that_shows_it_unlocked_unlocks_it() {
         let (watch, shown, sent) = watch();
         *shown.lock().unwrap() = unlocked();
         watch.screen_locked();
@@ -233,7 +233,7 @@ mod tests {
         );
     }
 
-    /// The notification is believed over a read that still shows the session on
+    /// The OS event is believed over a read that still shows the session on
     /// the console, and says the same again when the read had shown it left.
     #[test]
     fn a_user_switch_marks_the_session_left_whatever_the_read_shows() {
@@ -271,11 +271,11 @@ mod tests {
         );
     }
 
-    /// A tick whose read started before the lock notification can't send
-    /// its stale `Unlocked` after the `Locked`: the notification waits for
+    /// A tick whose read started before the lock event can't send
+    /// its stale `Unlocked` after the `Locked`: the OS event waits for
     /// the tick's read and send.
     #[test]
-    fn a_slow_read_cannot_send_unlocked_after_a_lock_notification() {
+    fn a_slow_read_cannot_send_unlocked_after_a_lock_event() {
         let (events, sent) = mpsc::channel();
         let (reading, started) = mpsc::channel::<()>();
         let reading = Mutex::new(reading);

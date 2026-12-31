@@ -625,7 +625,7 @@ mod raw {
         message
     }
 
-    /// A well-formed SSH login signing request (`docs/ssh-agent.md` § 6.3),
+    /// A well-formed SSH session signing request (`docs/ssh-agent.md` § 6.3),
     /// matching what OpenSSH's own `ssh` builds in `sign_and_send_pubkey`.
     pub fn login_data(session_id: &[u8], user: &str, pkalg: &str, key_blob: &[u8]) -> Vec<u8> {
         let mut data = string(session_id);

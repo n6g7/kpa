@@ -19,9 +19,9 @@
 //! The gate (`docs/browser.md` § 5.5) is read before any of it, as for every
 //! op, so nothing of a database is read for a requester it turns away.
 
-mod grants;
 mod candidates;
 mod client_data;
+mod grants;
 mod locked;
 mod prompts;
 mod sign_in;

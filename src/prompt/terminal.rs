@@ -480,7 +480,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::{PromptQueue, Scripted, PasswordAsker, Surfaces};
+    use super::super::{PasswordAsker, PromptQueue, Scripted, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::{ClientTty, echoing, pty, question, read_until};

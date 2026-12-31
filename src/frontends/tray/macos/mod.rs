@@ -1,15 +1,15 @@
 //! macOS: the tray as an `NSStatusItem` in the menu bar.
 //!
-//! The item is AppKit's and lives on the main thread, which runs the event
+//! The tray is AppKit's `NSStatusItem` and lives on the main thread, which runs the event
 //! loop (`daemon/macos.rs`); every other thread reaches it through
 //! [`main_thread`]. [`run`] builds it there, then waits on the databases'
 //! observer and has the main thread draw the state again each time it
 //! changes. The icon moves between locked and unlocked through the frames of
-//! `animation.rs`, one a timer's tick on the main thread. What the item shows is `menu.rs` and the tray's `lock_shape`; the
+//! `animation.rs`, one a timer's tick on the main thread. What the tray shows is `menu.rs` and the tray's `lock_shape`; the
 //! AppKit objects are `item.rs`. [`Shared`] is what a click, the loop and a
 //! finished unlock have in common.
 //!
-//! A user can hide the item in System Settings (Menu Bar); the item still
+//! A user can hide the tray in System Settings (Menu Bar); the tray still
 //! exists and the daemon works as before.
 
 mod item;
@@ -92,7 +92,7 @@ impl Shared {
         }
     }
 
-    /// Puts the item in the menu bar and draws `reading`. Main thread.
+    /// Puts the tray in the menu bar and draws `reading`. Main thread.
     fn install(self: &Arc<Self>, reading: Reading) {
         let mtm = MainThreadMarker::new().expect("main_thread::run runs on the main thread");
         let item = MainThreadBound::new(Item::new(mtm, Arc::downgrade(self)), mtm);

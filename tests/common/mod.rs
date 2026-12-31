@@ -268,7 +268,7 @@ pub fn origin_on(on_desktop: bool) -> kpa::authn::Origin {
 /// raises the configured prompt wherever the tests run: a test runner is
 /// rarely in the display session. No logind watch runs unless a test asks
 /// for one (`on_bus`), so nothing publishes the display session's state on
-/// its own: the other constructors seed it as an active, unlocked session,
+/// its own: the other constructors seed it as an active, unlocked display session,
 /// standing in for logind the same way `authn::assume_origin` stands in
 /// for where the peer runs, so `copy` passes its gate. A test about the gate
 /// itself (a requester outside the desktop, or a locked, inactive or absent
@@ -332,7 +332,7 @@ impl InProcessDaemon {
         )
     }
 
-    /// A daemon whose lock triggers come from a message bus at `address`
+    /// A daemon whose auto-lock events come from a message bus at `address`
     /// (a private bus a test runs a mock logind on), and whose display
     /// session is whatever that bus reports; its connections run on the
     /// desktop.

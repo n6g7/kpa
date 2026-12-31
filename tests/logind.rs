@@ -1,4 +1,4 @@
-//! The lock triggers over a real D-Bus, against a private `dbus-daemon` and
+//! Auto-lock over a real D-Bus, against a private `dbus-daemon` and
 //! a mock logind served from this test. Nothing touches the system bus or
 //! the user's session bus.
 //!
@@ -544,7 +544,7 @@ fn quiet() {
 }
 
 #[test]
-fn logind_reports_lock_triggers_and_holds_the_sleep_inhibitor_over_a_bus() {
+fn logind_reports_auto_lock_events_and_holds_the_sleep_inhibitor_over_a_bus() {
     let mut bus = PrivateBus::start();
     let mock = MockLogind::start(&bus.address);
     let (events, inhibitor) = watch(&bus.address);

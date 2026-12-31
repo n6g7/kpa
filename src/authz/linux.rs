@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn everything_else_is_outside() {
         let outside = [
-            // An SSH login, or any other session that isn't the display one.
+            // An SSH session, or any other session that isn't the display one.
             "0::/user.slice/user-1000.slice/session-5.scope\n",
             // A session id that only starts with the display session's.
             "0::/user.slice/user-1000.slice/session-31.scope\n",

@@ -20,6 +20,7 @@
 mod attachments;
 mod decrypted;
 mod entry;
+mod file;
 mod freshness;
 mod kdf;
 mod observer;
@@ -29,7 +30,6 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod unlock;
-mod file;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -118,8 +118,8 @@ pub mod fields {
         PASSKEY_PRIVATE_KEY_PEM,
     ];
 }
-pub use kdf::KdfCeiling;
 pub use file::{FileError, FileKind};
+pub use kdf::KdfCeiling;
 
 /// Every configured database and the lifecycle around it. `Send + Sync`,
 /// built once, shared as an `Arc`.

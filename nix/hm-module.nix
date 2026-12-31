@@ -437,7 +437,7 @@ in
     # says).
     (lib.mkIf (cfg.enable && cfg.sshAgent.enable) {
       # A fallback for sessions the desktop's environment doesn't reach (an
-      # SSH login, a terminal-server shell): a forwarded agent that lists
+      # SSH session, a terminal-server shell): a forwarded agent that lists
       # keys wins, kpa answers otherwise. `programs.ssh.enable` is left
       # alone — a caller who manages `~/.ssh/config` some other way gets
       # no block, rather than having home-manager start managing that

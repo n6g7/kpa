@@ -22,7 +22,7 @@ use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAError, LAPolicy};
 use rustix::event::{PollFd, PollFlags, poll};
 
-use super::{Confirmation, Checker, Verdict};
+use super::{Checker, Confirmation, Verdict};
 use crate::cancel::CancelToken;
 use crate::prompt::poll_timeout;
 

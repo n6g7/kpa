@@ -15,7 +15,7 @@
   extension,
 }:
 
-# The end-to-end test of browser autofill: a machine with a real `kpa serve`,
+# The end-to-end test of the browser extension: a machine with a real `kpa serve`,
 # the native messaging host and the host manifests the package carries, and
 # the extension in headless Chromium and Firefox, filling pages served in the
 # machine. extension/test/e2e/run.js is the test; this sets the machine up.

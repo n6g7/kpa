@@ -211,10 +211,10 @@ struct NoHold;
 
 impl Observer for NoHold {}
 
-/// A fingerprint that opens the quick unlock's sheet shows the user back, as
+/// Touch ID that opens the quick unlock's sheet shows the user back, as
 /// a password typed on screen does; a sheet that fails doesn't.
 #[test]
-fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again() {
+fn a_touch_id_that_opens_the_sheet_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
     use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
     use crate::password_cache::testing::Touch;
@@ -464,7 +464,7 @@ fn a_changed_file_keeps_the_sealed_password() {
     assert!(sealed(&cache, "personal"));
 }
 
-/// An explicit lock that comes while the fingerprint sheet is up leaves
+/// An explicit lock that comes while the Touch ID sheet is up leaves
 /// nothing sealed: the recall that is out puts nothing back, and the next
 /// unlock asks for the password.
 #[test]

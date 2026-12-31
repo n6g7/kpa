@@ -37,8 +37,8 @@ use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    ConfirmAsker, ConfirmProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
-    PasswordAsker, PasswordProgram,
+    ChoiceProgram, ConfirmAsker, ConfirmProgram, MenuAsker, PasswordAsker, PasswordProgram,
+    Program, PromptQueue, Question,
 };
 use crate::ssh::grants::Grants;
 use crate::ssh::keys;
@@ -111,7 +111,7 @@ pub fn build(
     display: DisplayHandle,
     sleep_hold: Arc<dyn Observer>,
 ) -> Daemon {
-    // One prompt on screen at a time, whoever asks. The fingerprint sheet takes
+    // One prompt on screen at a time, whoever asks. The Touch ID sheet takes
     // its turn in the same queue. Nothing is sealed until a typed password has
     // unlocked in this process.
     let prompts = Arc::new(PromptQueue::new());
@@ -167,10 +167,10 @@ fn build_with(
     let databases = Arc::new(databases);
 
     // A password typed into a prompt on screen shows the user at it, and so
-    // does a fingerprint on the quick unlock's sheet: that is what lets
+    // does Touch ID on the quick unlock's sheet: that is what lets
     // notifications show their detail again after a lock that left the display
     // session unmarked.
-    password_cache.on_fingerprint({
+    password_cache.on_touch_id({
         let notifier = Arc::clone(&notifier);
         move || notifier.user_back()
     });
@@ -264,7 +264,7 @@ impl Daemon {
     }
 }
 
-/// Runs the daemon: the lock triggers, the tray, and the SSH agent's and the
+/// Runs the daemon: auto-lock, the tray, and the SSH agent's and the
 /// browser's sockets if there are any, on threads of their own, kpa's own
 /// socket on this one.
 pub fn serve(

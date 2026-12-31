@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use super::decrypted::Decrypted;
-use super::testing::{PASSWORD, TestEntry, build};
 use super::file::{self, Stamp};
+use super::testing::{PASSWORD, TestEntry, build};
 use super::{
-    Begin, BeginError, Databases, Entry, Observer, OpenError, UnknownDb, UnlockFailure, Unlocking,
-    Value, FileError,
+    Begin, BeginError, Databases, Entry, FileError, Observer, OpenError, UnknownDb, UnlockFailure,
+    Unlocking, Value,
 };
 use zeroize::Zeroizing;
 

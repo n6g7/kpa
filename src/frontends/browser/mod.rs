@@ -59,7 +59,7 @@ pub struct Api {
     display: DisplayHandle,
     /// How the password prompt asks on screen.
     screen_unlock: Arc<PasswordAsker>,
-    /// The sealed passwords a fingerprint can unlock with.
+    /// The sealed passwords Touch ID can unlock with.
     password_cache: Arc<PasswordCache>,
     /// How a passkey sign-in is approved on screen: the answer is the index of
     /// the line the user picked.

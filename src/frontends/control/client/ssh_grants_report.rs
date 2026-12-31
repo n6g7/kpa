@@ -40,12 +40,12 @@ const HEADER: [&str; 11] = [
 ];
 const BRIEF: [usize; 5] = [0, 2, 3, 5, 8];
 
-/// The table of `answer`, with each approval's age at `now` and its hosts by
+/// The table of `answer`, with each grant's age at `now` and its hosts by
 /// the name the daemon gave them, if it did. Without `full` it keeps to the columns that
 /// say what is approved.
 pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
     if answer.grants.is_empty() {
-        return "No SSH approval is granted.\n".to_string();
+        return "No SSH grants are in force.\n".to_string();
     }
     let rows: Vec<[String; 11]> = answer
         .grants
@@ -75,7 +75,7 @@ pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
     format!("{table}\n{footer}\n")
 }
 
-/// One approval's cells, one per [`HEADER`] column.
+/// One grant's cells, one per [`HEADER`] column.
 fn cells(grant: &WireGrant, now: SystemTime) -> [String; 11] {
     [
         grant.scope.key.name.clone(),
@@ -98,7 +98,7 @@ fn cells(grant: &WireGrant, now: SystemTime) -> [String; 11] {
     ]
 }
 
-/// How long the approval covers: until its database locks, or one signature
+/// How long the grant covers: until its database locks, or one signature
 /// for as long as it still waits for it.
 fn lasts(grant: &WireGrant) -> String {
     match grant.expires_in {
@@ -196,7 +196,7 @@ deploy-key  personal  -                                                   {KEY} 
     fn nothing_granted_says_so() {
         assert_eq!(
             render(&Grants { grants: vec![] }, at_now(), false),
-            "No SSH approval is granted.\n"
+            "No SSH grants are in force.\n"
         );
     }
 

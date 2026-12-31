@@ -53,7 +53,7 @@ impl PasskeyGrants {
             .is_some_and(|state| state.unlock == unlock && state.passkeys.contains(&passkey.entry))
     }
 
-    /// Keeps the approval of `passkey` until the lock that ends the unlock
+    /// Keeps the grant of `passkey` until the lock that ends the unlock
     /// `open` is in, replacing what is kept for another unlock of the database.
     pub(super) fn grant(&self, open: &Open<'_>, passkey: &Passkey) {
         let unlock = open.unlock_token();
@@ -136,9 +136,9 @@ mod tests {
         fx.api.passkey_grants.grant(&open, passkey);
     }
 
-    /// An approval is for the passkey approved, and nothing is held before one.
+    /// A grant is for the passkey approved, and nothing is held before one.
     #[test]
-    fn an_approval_is_held_for_the_passkey_that_was_approved_and_no_other() {
+    fn a_grant_is_held_for_the_passkey_that_was_approved_and_no_other() {
         let fx = fixture();
         let (a, b) = (passkey(&fx, "personal", "a"), passkey(&fx, "personal", "b"));
         assert!(!holds(&fx, "personal", &a));
@@ -149,10 +149,10 @@ mod tests {
         assert!(!holds(&fx, "personal", &b));
     }
 
-    /// An approval is one database's: another database holds none, and a lock
+    /// A grant is one database's: another database holds none, and a lock
     /// of that other database leaves it.
     #[test]
-    fn two_databases_keep_their_approvals_apart() {
+    fn two_databases_keep_their_grants_apart() {
         let fx = fixture();
         let personal = passkey(&fx, "personal", "a");
         let work = passkey(&fx, "work", "a");
@@ -174,25 +174,19 @@ mod tests {
         let (a, b) = (passkey(&fx, "personal", "a"), passkey(&fx, "personal", "b"));
         grant(&fx, "personal", &a);
         grant(&fx, "personal", &a);
-        assert_eq!(
-            fx.api.passkey_grants.held()["personal"].passkeys.len(),
-            1
-        );
+        assert_eq!(fx.api.passkey_grants.held()["personal"].passkeys.len(), 1);
         grant(&fx, "personal", &b);
 
         assert!(holds(&fx, "personal", &a));
         assert!(holds(&fx, "personal", &b));
-        assert_eq!(
-            fx.api.passkey_grants.held()["personal"].passkeys.len(),
-            2
-        );
+        assert_eq!(fx.api.passkey_grants.held()["personal"].passkeys.len(), 2);
     }
 
     /// The lock that ends the unlock ends its grants, and the next unlock of
     /// the same file, whose passkey is the same one, starts with none. Another
     /// database's lock leaves them.
     #[test]
-    fn a_lock_ends_the_approvals_of_its_unlock() {
+    fn a_lock_ends_the_grants_of_its_unlock() {
         let fx = fixture();
         let a = passkey(&fx, "personal", "a");
         grant(&fx, "personal", &a);
@@ -253,9 +247,6 @@ mod tests {
 
         assert!(holds(&fx, "personal", &b));
         assert!(!holds(&fx, "personal", &a));
-        assert_eq!(
-            fx.api.passkey_grants.held()["personal"].passkeys.len(),
-            1
-        );
+        assert_eq!(fx.api.passkey_grants.held()["personal"].passkeys.len(), 1);
     }
 }

@@ -1,10 +1,10 @@
-//! The tray icon: a status item in the OS's status area, with a menu to lock
+//! The tray: kpa's icon in the OS's status area, with a menu to lock
 //! and unlock.
 //!
 //! A front end like the others: it calls the core ([`Databases`]) directly,
 //! and asks for an unlock password on screen through the screen unlock
 //! prompt the daemon shares. It has no requester: a click can't be traced to
-//! a caller (a same-user process with session-bus access can trigger a menu
+//! a requester (a same-user process with session-bus access can trigger a menu
 //! entry, `docs/threat-model.md` T-15), so a requester's origin would decide
 //! nothing real. Its one gate is [`display_allows_prompt`](crate::authz::display_allows_prompt); lock needs none.
 //!
@@ -85,7 +85,7 @@ pub struct Tray {
 
 impl Tray {
     /// `unlock` asks for passwords on screen, after `password_cache` has offered a
-    /// fingerprint; `wake` is the receiving end of
+    /// Touch ID; `wake` is the receiving end of
     /// the [`Changed`] registered with `databases`.
     pub fn new(
         databases: Arc<Databases>,
@@ -146,7 +146,7 @@ struct Controls {
     display: DisplayHandle,
     /// How an unlock asks for the password.
     unlock: Arc<PasswordAsker>,
-    /// The sealed passwords a fingerprint can unlock with.
+    /// The sealed passwords Touch ID can unlock with.
     password_cache: Arc<PasswordCache>,
 }
 

@@ -287,15 +287,14 @@ impl Api {
         self.gate(requester).map_err(|_| NotSigned::NoDisplay)?;
         let token = CancelToken::any(&cancels_prompt);
         let asked = match &menu.ask {
-            Ask::Confirmation(confirmation) => {
-                self.passkey_prompt
-                    .approve(confirmation, &token)
-                    .map(|outcome| {
-                        outcome
-                            .answered()
-                            .map(|decision| menu.pick_decision(decision))
-                    })
-            }
+            Ask::Confirmation(confirmation) => self
+                .passkey_prompt
+                .approve(confirmation, &token)
+                .map(|outcome| {
+                    outcome
+                        .answered()
+                        .map(|decision| menu.pick_decision(decision))
+                }),
             Ask::Choice(choice) => self
                 .passkey_prompt
                 .choose(choice, &token)
@@ -310,7 +309,7 @@ impl Api {
     }
 
     /// Unlocks the database `db` on screen to sign in to `site`, as the popup's
-    /// unlock does. The requester leaving ends the fingerprint's sheet and keeps
+    /// unlock does. The requester leaving ends the Touch ID sheet and keeps
     /// the password prompt from being raised, and doesn't end it once it is up
     /// (`docs/browser.md` § 7.5). A requester that has left is told so,
     /// whatever came of the unlock: a password typed after it left does unlock
@@ -379,8 +378,7 @@ impl Api {
         }
         open.touch();
         if approved.candidate.confirm == Confirm::Once {
-            self.passkey_grants
-                .grant(open, &approved.candidate.passkey);
+            self.passkey_grants.grant(open, &approved.candidate.passkey);
         }
     }
 }
@@ -1077,7 +1075,7 @@ mod tests {
         assert_eq!(sign_in(&fx, &request()).err(), Some(Error::Refused));
 
         // The gate, with the session still locked, and then the database
-        // after an unlock behind a locked screen: nothing is asked either way.
+        // after an unlock behind a screen lock: nothing is asked either way.
         let (_requester, connection) = UnixStream::pair().expect("a pair");
         let departure = Departure::new(&connection);
         let next = fx.api.handle(
@@ -2272,7 +2270,7 @@ mod tests {
         assert_eq!(fx.passkey_prompts.shown().len(), 5);
     }
 
-    /// An approval is for the passkey approved, not for the site's others, and
+    /// A grant is for the passkey approved, not for the site's others, and
     /// not for another site.
     #[test]
     fn an_approval_under_once_is_for_one_passkey_of_one_site() {

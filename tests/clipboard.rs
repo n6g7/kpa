@@ -203,7 +203,7 @@ fn copy_from_outside_the_desktop_is_refused() {
 
 /// Same gate, from the desktop: a locked, inactive, or absent display
 /// session all refuse `copy` with `no_display` too — only an active,
-/// unlocked session passes (`copy_fails_cleanly_without_a_wayland_compositor`
+/// unlocked display session passes (`copy_fails_cleanly_without_a_wayland_compositor`
 /// above is that passing case).
 #[test]
 fn copy_from_the_desktop_is_refused_without_an_active_unlocked_display_session() {

@@ -18,7 +18,7 @@ pub struct SshKeysRequest {
 
 /// What the scan found: the keys the agent can serve and the attachments
 /// it skipped. Entry titles are database content: they reach the same-uid
-/// caller of this request, who escapes them before a terminal sees them
+/// requester of this request, who escapes them before a terminal sees them
 /// (`output::escape_one_line`), and never the daemon's log.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SshKeysReport {

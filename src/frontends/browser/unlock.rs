@@ -12,7 +12,7 @@ use super::Api;
 use super::proto::{Error, UnlockRequest};
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
-use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
+use crate::databases::{Begin, BeginError, FileError, UnlockFailure};
 use crate::log;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::{Declined, Question};
@@ -71,12 +71,12 @@ impl Api {
     /// Unlocks the database `name`, asking for its password on screen with
     /// `question`: the core's four steps. One that is unlocked already is
     /// unlocked. The password prompt ends with a lock of `name` and with its
-    /// timeout. `requester_left` ends the fingerprint's sheet and keeps the
+    /// timeout. `requester_left` ends the Touch ID sheet and keeps the
     /// prompt from being raised, and doesn't end it once it is up
     /// (`docs/browser.md` § 7.5): the popup's has none, since it outlives the
     /// popup, and a sign-in's is its requester's.
     ///
-    /// A fingerprint is offered first where one can be, with `reason` as the
+    /// Touch ID is offered first where one can be, with `reason` as the
     /// sheet's text after `"kpa" wants to`.
     pub(super) fn unlock_on_screen(
         &self,
@@ -87,7 +87,7 @@ impl Api {
         requester_left: Option<&CancelToken>,
     ) -> Result<(), NotUnlocked> {
         let db = || name.to_string();
-        let unlocked = password_unlock::retrying(|fingerprint| {
+        let unlocked = password_unlock::retrying(|touch_id| {
             let unlocking = match self.databases.begin_unlock(name) {
                 Err(BeginError::UnknownDb) => {
                     return Attempt::failed(NotUnlocked::Failed(Error::UnknownDb { db: db() }));
@@ -115,7 +115,7 @@ impl Api {
                     unlock_token: &lock,
                     requester_left,
                 },
-                fingerprint,
+                touch_id,
                 |ends| self.screen_unlock.password_kept_up(question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
@@ -470,10 +470,7 @@ mod tests {
                     db: "personal".to_string(),
                 },
             ),
-            (
-                FileError::Corrupt("secret stuff".to_string()),
-                failed(None),
-            ),
+            (FileError::Corrupt("secret stuff".to_string()), failed(None)),
             (
                 FileError::UnsupportedFormat,
                 failed(Some("not a KDBX3 or KDBX4 file; kpa reads only those")),

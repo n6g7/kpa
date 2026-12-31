@@ -1,7 +1,7 @@
 //! Unlocking a database with a password: the steps the four front ends that
 //! unlock share (`docs/design.md` § Unlocking). A front end takes its claim on
 //! the database and passes its own gate, and [`retrying`] runs what is left:
-//! the password, from a fingerprint or the prompt, then what its use means for
+//! the password, from Touch ID or the prompt, then what its use means for
 //! the [`PasswordCache`].
 //!
 //! It is below the front ends and drives no database: the front end hands in
@@ -24,7 +24,7 @@ use crate::prompt::{Declined, PromptEnds, PromptOutcome};
 pub enum Unlock<E> {
     /// A password was had and the front end's `finish` ran: its result.
     Finished(Result<(), E>),
-    /// The prompt, or the fingerprint's sheet, ended without a password.
+    /// The prompt, or the Touch ID sheet, ended without a password.
     Declined(Declined),
     /// The prompt could not be shown.
     PromptFailed(io::Error),
@@ -35,8 +35,8 @@ pub enum Unlock<E> {
 pub enum Attempt<E> {
     /// The unlock is over.
     Done(Unlock<E>),
-    /// The database rejected a password the fingerprint brought, which is
-    /// forgotten: [`retrying`] runs the attempt again, with no fingerprint to offer.
+    /// The database rejected a password Touch ID brought, which is
+    /// forgotten: [`retrying`] runs the attempt again, with no Touch ID to offer.
     TypeAgain,
 }
 
@@ -53,7 +53,7 @@ impl<E> Attempt<E> {
     }
 }
 
-/// Runs `attempt`, with `true` for whether it may offer a fingerprint, and,
+/// Runs `attempt`, with `true` for whether it may offer Touch ID, and,
 /// if that ends in [`Attempt::TypeAgain`], once more with `false`. That is at
 /// most two attempts: a password the user typed is never recalled, so the
 /// second can't ask again. Each attempt takes its own claim on the database,
@@ -76,7 +76,7 @@ pub fn retrying<E>(mut attempt: impl FnMut(bool) -> Attempt<E>) -> Unlock<E> {
 pub struct Target<'a> {
     pub cache: &'a PasswordCache,
     pub db: &'a str,
-    /// What the fingerprint's sheet says after `"kpa" wants to`.
+    /// What the Touch ID sheet says after `"kpa" wants to`.
     pub reason: &'a str,
     /// The token of the unlock the front end holds (`Unlocking::unlock_token`):
     /// a lock of `db` cancels it, which ends the sheet and the password
@@ -94,7 +94,7 @@ pub struct Target<'a> {
 }
 
 /// One attempt, once the front end holds its claim and has passed its gate:
-/// the password, from a fingerprint where `offer_fingerprint` is set (what
+/// the password, from Touch ID where `offer_touch_id` is set (what
 /// [`retrying`] says of this attempt, and the front end's own gate, that the
 /// request is asked on screen) and the cache has one, else from `prompt`,
 /// which asks the password prompt and is given what ends it; then `finish`
@@ -107,7 +107,7 @@ pub struct Target<'a> {
 /// The password lives inside this call alone.
 pub fn run<E>(
     target: Target<'_>,
-    offer_fingerprint: bool,
+    offer_touch_id: bool,
     prompt: impl FnOnce(&PromptEnds) -> io::Result<PromptOutcome<Zeroizing<String>>>,
     finish: impl FnOnce(Option<&Zeroizing<String>>) -> Result<(), E>,
     is_wrong_password: impl FnOnce(&E) -> bool,
@@ -120,7 +120,7 @@ pub fn run<E>(
         requester_left,
     } = target;
     let ends = PromptEnds::new(unlock_token, requester_left);
-    let recalled = if offer_fingerprint {
+    let recalled = if offer_touch_id {
         cache.recall(db, reason, ends.sheet())
     } else {
         Recalled::AskPassword

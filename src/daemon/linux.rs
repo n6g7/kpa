@@ -1,9 +1,9 @@
 //! Linux: what the daemon wires in that only Linux has, and what the main
 //! thread does.
 //!
-//! The tray is a status item over D-Bus: [`observe`] registers the observer
+//! The tray is a StatusNotifierItem over D-Bus: [`observe`] registers the observer
 //! that tells it of every lock and unlock, [`wire`] builds it, and
-//! [`Wiring::start`] runs it on a thread of its own. The lock triggers come
+//! [`Wiring::start`] runs it on a thread of its own. Auto-lock's events come
 //! from logind ([`watch`]). The main thread has no event loop of its own to
 //! run, so it does the daemon's own work: `serve_control` accepts on kpa's
 //! socket for the daemon's life.
@@ -40,7 +40,7 @@ pub(super) struct Wiring {
 }
 
 /// Builds the tray, which asks for an unlock on screen through `unlock`, after
-/// `password_cache` has offered a fingerprint.
+/// `password_cache` has offered Touch ID.
 pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
