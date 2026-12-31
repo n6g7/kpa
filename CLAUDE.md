@@ -66,6 +66,12 @@ doc.
 - Where a doc describes a design that isn't built yet, it says so plainly
   at that spot.
 
+## Use the glossary's words
+
+Names in code, docs, commits and the messages users see follow
+[`GLOSSARY.md`](GLOSSARY.md): one word for each of kpa's concepts, and none of
+the words under its `_Avoid_`.
+
 ## Review your change before the user does
 
 Every module's API says what it is for and how to use it through its names
