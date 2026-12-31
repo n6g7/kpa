@@ -337,7 +337,7 @@ mod tests {
     /// with it, and a screen that unlocks leaves it alone.
     #[test]
     fn every_lock_of_everything_takes_down_what_was_notified() {
-        use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+        use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
         for (event, withdrawn) in [
             (Event::LockRequested, true),
             (Event::DisplayChanged(session(true)), true),
@@ -354,7 +354,7 @@ mod tests {
                 kind: Kind::Copy,
                 headline: "Secret copied".to_string(),
                 detail: String::new(),
-                approval: Approval::NotAsked,
+                asking: Asking::NotAsked,
             });
             notifier.settle();
 
@@ -387,12 +387,12 @@ mod tests {
     }
 
     fn secret_copied() -> crate::notify::Notice {
-        use crate::notify::{Approval, Kind, Notice};
+        use crate::notify::{Asking, Kind, Notice};
         Notice {
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         }
     }
 

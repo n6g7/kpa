@@ -45,7 +45,7 @@ use crate::frontends::ssh_agent::bind::ConnectionClass;
 use crate::frontends::ssh_agent::wire::{AgentResponse, SignRequest};
 use crate::output;
 use crate::prompt::Declined;
-use crate::ssh::approvals::{Approvals, GrantSource, SignatureApproval};
+use crate::ssh::grants::{Grants, GrantSource, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use crate::ssh::known_hosts::HostNames;
 use crate::transport::Departure;
@@ -164,14 +164,14 @@ impl Hold<'_> {
     /// session.
     pub(super) fn lacking(
         &self,
-        approvals: &Approvals,
+        grants: &Grants,
         needed: Option<&SignatureApproval>,
     ) -> Option<Lacking> {
         let Some(open) = self.open() else {
             return Some(Lacking::Unlock);
         };
         needed
-            .filter(|approval| !approvals.covers(open, &approval.scope, self.now()))
+            .filter(|approval| !grants.covers(open, &approval.scope, self.now()))
             .map(|approval| {
                 Lacking::Approval(Box::new(Asked {
                     approval: approval.clone(),
@@ -309,7 +309,7 @@ impl Agent {
         needed: Option<&SignatureApproval>,
     ) -> Result<Vec<u8>, Refused> {
         let mut hold = self.hold(db)?;
-        if let Some(lacking) = hold.lacking(&self.approvals, needed) {
+        if let Some(lacking) = hold.lacking(&self.grants, needed) {
             return Err(lacking.refusal());
         }
         let signature = sign_and_touch(&mut hold, request)?;
@@ -319,7 +319,7 @@ impl Agent {
         if let Some(approval) = needed {
             let wall = hold.wall();
             let open = hold.open().ok_or(Refused::Locked)?;
-            self.approvals.used(open, &approval.scope, wall);
+            self.grants.used(open, &approval.scope, wall);
         }
         Ok(signature)
     }
@@ -342,10 +342,10 @@ impl Agent {
             let wall = hold.wall();
             let open = hold.open().ok_or(Refused::Locked)?;
             let scope = allowed.approval.scope;
-            self.approvals
+            self.grants
                 .grant(open, scope.clone(), GrantSource::OnScreen, wall);
             // The signature the user allowed is the first one it covers.
-            self.approvals.used(open, &scope, wall);
+            self.grants.used(open, &scope, wall);
         }
         Ok(signature)
     }
@@ -404,7 +404,7 @@ mod tests {
     use crate::frontends::ssh_agent::wire::SignFlags;
     use crate::notify::{Settings, When};
     use crate::prompt::{Decision, PromptOutcome, Step};
-    use crate::ssh::approvals::{GrantSource, Scope};
+    use crate::ssh::grants::{GrantSource, Scope};
     use crate::ssh::known_hosts::HostNames;
     use crate::ssh::testing::{RSA_3072, database, key_entry, requested, served, test_key};
 
@@ -1312,7 +1312,7 @@ mod tests {
     /// A lock drops what is pending and every approval, a one-shot's
     /// included, and an approval doesn't come back with the next unlock.
     #[test]
-    fn a_lock_clears_pending_requests_and_one_shot_approvals() {
+    fn a_lock_clears_pending_requests_and_one_shot_grants() {
         let key = test_key(1);
         let fx = Fixture::unlocked(&key, Confirm::Always);
         assert!(!signed(&sign_from_outside(&fx, &key)));
@@ -2187,7 +2187,7 @@ mod tests {
         fx.agent
             .hold("personal")
             .expect("configured")
-            .lacking(&fx.approvals, needed)
+            .lacking(&fx.grants, needed)
     }
 
     #[test]
@@ -2247,7 +2247,7 @@ mod tests {
             let needed = asked(&key, remember);
             {
                 let open = fx.databases.open("personal").expect("unlocked");
-                fx.approvals.record(
+                fx.grants.record(
                     &open,
                     needed.clone(),
                     requested("ssh"),

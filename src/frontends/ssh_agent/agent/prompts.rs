@@ -22,7 +22,7 @@ use crate::cancel::CancelToken;
 use crate::databases::{Begin, BeginError, UnlockFailure, FileError};
 use crate::password_unlock::{self, Attempt, Target, Unlock};
 use crate::prompt::Declined;
-use crate::ssh::approvals::SignatureApproval;
+use crate::ssh::grants::SignatureApproval;
 use crate::ssh::keys::ServedKey;
 use crate::transport::Departure;
 
@@ -58,14 +58,14 @@ impl Agent {
         // The unlock a missing approval is lacking in is taken here, before
         // the display session is read: a screen lock either shows in that
         // read, or cancels the token and ends the prompt it raised.
-        let Some(lacking) = hold.lacking(&self.approvals, needed) else {
+        let Some(lacking) = hold.lacking(&self.grants, needed) else {
             return Ok(None);
         };
         if !may_prompt_on_screen(requester, &self.display.get()) {
             if let Lacking::Approval(asked) = &lacking
                 && let Some(open) = hold.open()
             {
-                self.approvals.record(
+                self.grants.record(
                     open,
                     asked.approval.clone(),
                     request.requested(requester),
@@ -143,7 +143,7 @@ impl Agent {
         asked: &Asked,
         departure: &Departure<'_>,
     ) -> Result<(), Refused> {
-        let approval = message::approval(
+        let confirmation = message::confirmation(
             asked.approval.scope.key(),
             &request.purpose,
             request.destination.as_ref(),
@@ -151,7 +151,7 @@ impl Agent {
         );
         self.confirm_prompt
             .approve(
-                &approval,
+                &confirmation,
                 &CancelToken::any(&[asked.unlock.clone(), departure.token()]),
             )
             .map_err(Refused::PromptFailed)?

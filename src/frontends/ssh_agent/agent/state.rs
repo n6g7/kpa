@@ -4,7 +4,7 @@
 //! backoff sits beside them and outlives a lock: an unlock ends it.
 //!
 //! Lock order: the core's, then this state's own (`hold`), then the
-//! approvals'. `unlocked` takes the core's guard before its own lock, and
+//! grants'. `unlocked` takes the core's guard before its own lock, and
 //! `locked` takes only its own.
 
 use std::collections::HashMap;

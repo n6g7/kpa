@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::frontends::control::proto::{WireHost, WirePending, WireScope};
 use crate::output::{Table, quoted, shown_user};
-use crate::ssh::approvals::PENDING_TTL;
+use crate::ssh::grants::PENDING_TTL;
 use serde::Deserialize;
 use uuid::Uuid;
 

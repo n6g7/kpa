@@ -2115,7 +2115,7 @@ everything it can do to the fields the extension reads and fills.
   asked on screen only, for a requester on the desktop while the display
   session is active and unlocked.
 - **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends a
-  password prompt and a confirm prompt in flight, and the approvals kept under
+  password prompt and a confirm prompt in flight, and the grants kept under
   `confirm = "once"` (§ 8). The answer's buffers in kpa and in the host are
   zeroized.
 - **Nothing persisted** (G-4). The extension stores on disk only the
@@ -2211,7 +2211,7 @@ src/
                         passkey sign-in shares
     passkeys/           the passkey sign-in: the site check, the client data, the candidates,
                         the locked databases on offer, the prompts, the flow, and
-                        `approvals.rs`, the `"once"` approvals, which a lock ends
+                        `grants.rs`, the `"once"` grants, which a lock ends
     host.rs             kpa-browser-host's relay: frames in and out, one connection each
     register/           the host manifests, and (`linux.rs`, `macos.rs`) the browsers' directories for them
     cli.rs              kpa browser register: find the host on PATH, register, say what was done
@@ -2262,7 +2262,7 @@ nix/
   answered. It finds its default file, and expands `~/`, through `paths`, whose
   `home_dir` and `config_dir` the browser directories use too, and checks a
   `relying_party` is a host name in lower case through `host_name`.
-- **Lock state.** The `"once"` approvals are `PasskeyApprovals`, each tagged
+- **Lock state.** The `"once"` grants are `PasskeyGrants`, each tagged
   with the token of the unlock it was given in: a lock ends that unlock, so an
   approval of it reads as none in the next. The cache of hashes is `passkeys`'
   observer, which hears an unlock.
@@ -2275,7 +2275,7 @@ nix/
   binaries make first.
 - **`prompt`**'s data needs no change: a question's data fields are its
   asker's, and the unlock's `site` is the browser front end's. The
-  passkeys' asker takes an `Approval` (`Allow`, `Use another authenticator`
+  passkeys' asker takes a `Confirmation` (`Allow`, `Use another authenticator`
   if offered, `Deny`) or a `Choice` of lines to pick among, and
   `ChoiceProgram` writes either's lines to the prompt program's stdin and
   answers with the index of the line it prints.

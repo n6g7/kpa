@@ -6,10 +6,10 @@
 //! none of the three touches a socket, a database or a config file.
 //! `ssh::keys` is where that wiring starts: config, key discovery and the key
 //! cache.
-//! `authz` decides what a signature request needs, and `ssh::approvals`
-//! holds the approvals that cover it. [`serve`](fn@serve) is the socket: it accepts
+//! `authz` decides what a signature request needs, and `ssh::grants`
+//! holds the grants that cover it. [`serve`](fn@serve) is the socket: it accepts
 //! connections and answers each request through the [`Agent`], which holds
-//! the databases, [`SshState`], the approvals and the prompts, and is the
+//! the databases, [`SshState`], the grants and the prompts, and is the
 //! sign flow.
 
 mod agent;

@@ -25,7 +25,7 @@ files decrypted in memory. It has five front ends:
 
 | Front end | What it carries |
 | --- | --- |
-| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the custom images its entries use (`icons`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the approvals in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
+| Control socket | One JSON request per connection, from the CLI (`kpa <subcommand>`) or anything else speaking the protocol: `status`, `unlock`, `lock`, an entry index (`list`), one field of one entry to the clipboard (`copy`), the SSH keys a database holds (`ssh_keys`), the passkeys it holds (`passkeys`), the custom images its entries use (`icons`), the signatures waiting for an approval (`ssh_pending`, `ssh_approve`), and the grants in force (`ssh_grants`). A request can pass a terminal along with it, for the daemon to ask for the master password on, instead of prompting on screen |
 | SSH agent socket | The SSH agent protocol, from `ssh`, `git` and whatever else is pointed at it: list the SSH keys stored in databases that opt in, sign with them, bind a connection to an SSH session. It exists only while a database opts in. A remote host reaches it when the user forwards the agent |
 | Browser socket | One JSON request per connection, from the native messaging host a browser starts for kpa's extension, or from anything else of the user's speaking the protocol: the logins that match a page's origin (`logins`), the entries a typed query finds (`search`), the username, password or current TOTP code of one of them (`fill`), an unlock of a database that serves logins, asked on screen (`unlock`), and a sign-in with a passkey, signed only once the user has approved it on screen, unless its site's `confirm` says otherwise (`passkey_sign_in`). It exists when a database serves logins or passkeys |
 | Tray | A status icon on the session bus on Linux, or in the menu bar on a Mac: lock state, and a menu to lock and unlock |
@@ -586,8 +586,8 @@ for a channel and G-4 for anything persistent:
   4. A lock that races an unlock wins.
   5. A lock ends any prompt in flight for its database, on screen or on a
      terminal, and everything its unlock made: clipboard offers, SSH
-     approvals and pending requests, the agent's private keys, the
-     approvals kept for passkeys under `confirm = "once"`.
+     grants and pending requests, the agent's private keys, the
+     grants kept for passkeys under `confirm = "once"`.
   6. A prompt ends `password_prompt_timeout` after it takes the screen (a prompt
      waiting for the screen waits first for those ahead of it, each bounded
      the same way; a confirm prompt, `ssh_agent.confirm_prompt_timeout`, or
@@ -952,7 +952,7 @@ for a channel and G-4 for anything persistent:
      accounts or locked databases is always the prompt program's.
   4. A sign-in is signed only in the unlock its passkey was found in: a lock
      between the approval, or the decision to ask nothing, and the signature
-     refuses it, and a lock ends the database's `"once"` approvals.
+     refuses it, and a lock ends the database's `"once"` grants.
   5. A request that says it waits is answered only by the databases that
      have `autofill` on for its site, from the site's own setting or its
      database's, under the same approval rule as clause 3: the page's choice
@@ -1153,7 +1153,7 @@ signal subscription drops, every database locks, and the subscription is
 retried every 5 s until it is back. A per-database idle timer, reset only by the
 activity G-5 names; a per-database lock signal, so a lock beats an
 in-flight unlock and ends what that unlock made: its prompt, its
-clipboard offers, its approvals and pending requests, the agent's private
+clipboard offers, its grants and pending requests, the agent's private
 keys. Residual: a screen lock is an event, not a state, so a database
 unlocked on a terminal while the screen is already locked stays unlocked
 until the next trigger; behind a locker that sets `LockedHint` the locked
@@ -1589,7 +1589,7 @@ must arrive within 5 s, a connection cap of its own with a smaller one
 for forwarded connections, at most 16 bindings per connection, at most
 4 KiB of a host certificate kept, and fuzzing like `decode_request`. What
 requests leave behind is bounded too: 16 pending requests, and 64
-forwarded approvals per unlock, the oldest going first. A connection on
+forwarded grants per unlock, the oldest going first. A connection on
 the agent socket has no idle or write deadline, by design: a client that
 holds a connection, or never reads its answers, keeps a slot until it
 leaves (one of the 16 forwarded slots, if it is forwarded). One that leaves
@@ -1604,7 +1604,7 @@ a key and a signature that peer picked, and naming a host that presented
 a certificate verifies the CA's signature on it. In scope: frames,
 lengths, key blobs, certificates, session-bind contents and the data to
 be signed that crash, hang or grow memory without bound; verification
-whose cost the peer's key controls; bindings, approvals or pending
+whose cost the peer's key controls; bindings, grants or pending
 requests a peer can pile up without bound; forwarded connections taking
 every slot; one connection starving the others; the `known_hosts` read a
 signature on a bound connection causes holding up other clients or a
@@ -2114,7 +2114,7 @@ scope, or at most hardening.
   only because the user's `ssh` says so (ASM-8). Anything else that relays
   the agent socket — an OpenSSH older than 8.9, another SSH
   implementation, a container or tool handed the socket — is a local
-  client: it gets what local use gets, under local approvals, for as long
+  client: it gets what local use gets, under local grants, for as long
   as it holds the connection. Deciding what to hand the socket to is the
   user's (`docs/ssh-agent.md` § 8).
 - **NG-10 What the user's own passkey settings allow.** `confirm` and

@@ -683,7 +683,7 @@ its goal status says so.
   keeps, and time the verification. A host certificate's CA signature is
   checked only when a signature names the host from `known_hosts`: time
   it with that read, below. Fill what requests leave behind: pending
-  requests, forwarded approvals, forwarding sessions. Time a signature on
+  requests, forwarded grants, forwarding sessions. Time a signature on
   a bound connection
   against a large `known_hosts`, which is read for each, and check that
   the read holds up neither other clients nor a lock. Run the fuzz
@@ -943,7 +943,7 @@ G-1 and G-8 run on both:
   real backend, lets these run without the desktop's clipboard. For a lock
   that lands while a `copy` is in flight, one that asks for a paste at once
   shows whether the secret is still served.
-- **What a lock ends.** Clipboard offers, approvals, pending requests, the
+- **What a lock ends.** Clipboard offers, grants, pending requests, the
   agent's private keys and any prompt in flight, for every kind of lock:
   explicit, idle, screen lock, suspend, a lost watch, a file found
   changed. On suspend, check that they are gone before the sleep inhibitor

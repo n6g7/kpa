@@ -14,7 +14,7 @@ the doc or the module that owns it:
 | [`protocol.md`](./protocol.md) | the wire: requests, responses, errors |
 | [`module-structure.md`](./module-structure.md) | the subsystems, who uses whom, the file layout, how tests are built |
 | [`headless.md`](./headless.md) | where a request is asked and where a copy lands, for a requester outside the desktop |
-| [`ssh-agent.md`](./ssh-agent.md) | the SSH agent: policy, approvals, the sign flow |
+| [`ssh-agent.md`](./ssh-agent.md) | the SSH agent: policy, grants, the sign flow |
 | [`browser.md`](./browser.md) | the browser extension, its native messaging host and the browser socket: matching, filling, installing |
 | [`passkeys.md`](./passkeys.md) | passkey sign-in as a whole: the path of a sign-in through the browser extension, how a passkey is read, cached and approved, why each rule is what it is, and where each part of the code lives. `browser.md` has the wire and the extension's rules |
 | [`threat-model.md`](./threat-model.md) | what kpa claims to protect, against whom |
@@ -148,7 +148,7 @@ graph TD
     control --> clipboard
 ```
 
-`ssh` is what the first two front ends share about SSH keys and approvals, and
+`ssh` is what the first two front ends share about SSH keys and grants, and
 `passkeys` what `control` and `browser` share about passkeys. The
 dotted edges are calls the core makes through `Observer`; they are not
 dependencies. The front ends also use `prompt`, `authn` and `authz`, and read the
@@ -167,8 +167,8 @@ reacts to a lock.
 `daemon::build` registers the observers in this order: the sealed password of a
 quick unlock, which a lock whose cause says so discards before anything else is
 told, then what
-holds a secret or an approval (the clipboard offers, the SSH approvals, the
-passkey approvals, the agent's keys), then the sleep hold, then the passkey cache's and the tray's,
+holds a secret or an approval (the clipboard offers, the SSH grants, the
+passkey grants, the agent's keys), then the sleep hold, then the passkey cache's and the tray's,
 which hold nothing. The order is the
 point: when a suspend's `lock_all` has let the sleep delay go, every offer has
 ended and every private key is gone. The
@@ -429,8 +429,8 @@ module that made it:
 | State | Owner |
 |---|---|
 | served keys, cached private keys | `ssh_agent::SshState` |
-| approvals and pending requests, entry titles included | `ssh::approvals::Approvals` |
-| the passkeys a user approved under `confirm = "once"` | `browser::PasskeyApprovals` |
+| grants and pending requests, entry titles included | `ssh::grants::Grants` |
+| the passkeys a user approved under `confirm = "once"` | `browser::PasskeyGrants` |
 | the clipboard offers a `copy` started (on a Mac, what it wrote to the pasteboard) | `control::CopyState` |
 | the sleep inhibitor's hold (Linux) | `auto_lock::SleepHold` |
 | the tray's display of what is unlocked | `tray::Changed` |
@@ -493,7 +493,7 @@ offer has ended. Each tags what it holds with the token of the unlock it was
 made for and compares on every use, so a notice that arrives late for an old
 unlock can't touch a new one's state; "a lock beats an unlock" holds because
 the core's mutex orders the token check and the lock. The order they are told
-in, and the lock order between the core, the agent's state and approvals, are
+in, and the lock order between the core, the agent's state and grants, are
 `databases/observer.rs`'s.
 
 Triggers:
@@ -573,7 +573,7 @@ asked). They are different protocols with different refusals.
   ends every offer of an unlock when it is locked (a `copy` a lock overtakes
   ends its own).
 - **`ssh_agent`** is the agent socket and its own policy. It reads a database
-  through a `Hold` (the core's guard, then its own state, then approvals); a
+  through a `Hold` (the core's guard, then its own state, then grants); a
   locked database lists from the public-key cache. Its unlock on demand is its
   own four steps with its own refusals. The sign flow, turns, backoff and hints
   are [`ssh-agent.md`](./ssh-agent.md)'s.
@@ -623,8 +623,8 @@ asked). They are different protocols with different refusals.
   whether the event was the sleep itself, and acknowledges it once everything
   is locked.
 - **`ssh`** is what `control` and `ssh_agent` share: `ssh::keys` finds the keys
-  in an open database and keeps the public-key cache; `ssh::approvals` holds
-  approvals and pending requests per database and unlock, behind its own lock,
+  in an open database and keeps the public-key cache; `ssh::grants` holds
+  grants and pending requests per database and unlock, behind its own lock,
   with calls that take the core's guard. It reads the core and never locks it.
 - **`passkeys`** is what `control` and `browser` share about passkeys: it finds
   them in an open database, signs with one, and keeps the cache of hashes. At
@@ -1192,7 +1192,7 @@ sheet, which names the program (`kpa`) and goes on with kpa's reason, so it
 reads as `"kpa" wants to use key "github" to log in to git@github.com`. The
 reason is the verb phrase that follows the name, and a question carries its
 action in that form beside the message and the data, made from the same
-pieces (`prompt::Approval`). The sheet's fixed second line tells the user to
+pieces (`prompt::Confirmation`). The sheet's fixed second line tells the user to
 use Touch ID or to enter a password, and the sheet has no password field.
 
 - A fingerprint is `Allow`. No program runs and no string comes back.

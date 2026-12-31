@@ -385,7 +385,7 @@ A per-site setting, `confirm`, decides when a sign-in asks:
 - `"always"` (default): every sign-in asks.
 - `"once"`: the first sign-in with a passkey after each unlock asks. The
   approval holds until the database locks, and is for that passkey, not for
-  the site's other accounts (`approvals.rs`).
+  the site's other accounts (`grants.rs`).
 - `"never"`: a sign-in never asks.
 
 With more than one choice, candidates or locked databases on offer, the
@@ -496,7 +496,7 @@ anything. KeePass clients set them the same way.
 
 ### 5.5 Lock, idle and the log
 
-- **Lock** drops the database's `"once"` approvals, kills a prompt on
+- **Lock** drops the database's `"once"` grants, kills a prompt on
   screen for it, and refuses a sign-in whose database locked after it was
   approved.
 - **Freshness.** The freshness guard runs before each read of a database,
@@ -972,7 +972,7 @@ src/
       client_data.rs          the client data kpa writes and signs
       candidates.rs           the passkeys that can answer, and what decides whether each asks
       locked.rs               which locked databases to offer, from the cache of hashes
-      approvals.rs            PasskeyApprovals: the "once" approvals, ended by a lock
+      grants.rs               PasskeyGrants: the "once" grants, ended by a lock
       prompts.rs              the questions, what each line means, and whether anything is asked
       sign_in.rs              the flow, and the log lines
       testing.rs              fixtures (tests only)
@@ -983,7 +983,7 @@ src/
   prompt/                     ChoiceProgram, Choice with lines to pick among, distinct lines
   cancel.rs                   CancelToken::any: a prompt ends with any of several
   transport/departure/        Departure: a token cancelled when the requester leaves
-  daemon/mod.rs               wires HashCache and PasskeyApprovals as observers, and the prompt
+  daemon/mod.rs               wires HashCache and PasskeyGrants as observers, and the prompt
   main.rs                     the `passkeys` subcommand (alias `pk`)
 extension/
   passkey-page.js             the page script, in the page's world

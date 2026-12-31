@@ -14,7 +14,7 @@ fn notice(kind: Kind) -> Notice {
         kind,
         headline: "SSH key used".to_string(),
         detail: "Signed with key \"github\"".to_string(),
-        approval: Approval::NotAsked,
+        asking: Asking::NotAsked,
     }
 }
 
@@ -66,7 +66,7 @@ fn only_the_listed_kinds_post() {
 #[test]
 fn a_use_just_approved_posts_only_when_always() {
     let approved = Notice {
-        approval: Approval::Asked,
+        asking: Asking::Asked,
         ..notice(Kind::Ssh)
     };
     let (unasked, shown, _) = notifier(Settings::default());

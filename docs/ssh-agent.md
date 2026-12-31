@@ -236,7 +236,7 @@ connection already bound for authentication.
 A binding's host key may be a certificate: `ssh` passes on the server's host
 certificate when the server presents one. kpa identifies the host by the key
 the certificate certifies, and verifies the signature against that key, so
-the scope, the approvals and the grants know the host by that key's
+the scope and the grants know the host by that key's
 fingerprint, which a plain `known_hosts` entry for it matches. The signature
 still has to be the certified key's. The certificate is kept next to the key
 (up to 4 KiB of it), to name the host by.
@@ -543,7 +543,7 @@ Two per-key settings decide when a signature needs approval:
   - `true` (default): the first signature per (key, forwarding session,
     forwarding host, destination) asks. The approval holds until the
     database locks; a later `ssh -A` session never reuses it. At most 64
-    forwarded approvals are kept per database unlock, and past that the
+    forwarded grants are kept per database unlock, and past that the
     oldest is dropped. Forwarded use always needs an approval: `confirm =
     "never"` doesn't exempt it.
   - `false`: the key is neither listed nor used over a forwarded
@@ -650,7 +650,7 @@ signature, but the forwarding host decides what it relays, so the chain is
 what that host says about the rest of the path (T-25). The approval, the log
 line and the tables know the forwarding host only.
 
-Approvals live in memory only and are dropped on lock. A forwarded
+Grants live in memory only and are dropped on lock. A forwarded
 approval is remembered under (key, forwarding session identifier,
 forwarding host key, destination host key). The forwarding session is
 bound by the local `ssh` before the remote side can send anything, so a
@@ -809,7 +809,7 @@ can't hide it or drive the terminal.
 
 kpa also logs each refusal.
 
-**Listing what is approved.** `kpa ssh grants` lists the approvals now in
+**Listing what is approved.** `kpa ssh grants` lists the grants now in
 force, without changing any: `ssh_grants` reads them, is never logged, and
 needs no terminal. Like every request on the JSON socket it is for the same
 uid (NG-1). Each grant, oldest first within its database, is:
@@ -856,7 +856,7 @@ uid (NG-1). Each grant, oldest first within its database, is:
 SESSION, AGE, GRANTED BY (`screen` or `cli`), LAST USED (an age, `-` if
 never) and IDLE LOCK, between them in that order. The JSON always has
 everything. A locked database lists nothing, since a lock drops its
-approvals. There is no way to revoke one: `kpa lock <database>` drops a
+grants. There is no way to revoke one: `kpa lock <database>` drops a
 database's.
 
 **Host names in the tables.** `kpa ssh grants` and `kpa ssh pending` show a

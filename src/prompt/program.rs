@@ -1,7 +1,7 @@
 //! The external-program backends: [`SecretProgram`] runs a dmenu-style
 //! prompt program and reads what it prints; [`ConfirmProgram`] offers one
 //! `Allow` and `Deny` and reads which it chose; [`ChoiceProgram`] offers the
-//! lines of its choice, or of an approval, and reads which one it chose.
+//! lines of its choice, or of a confirmation, and reads which one it chose.
 //!
 //! The prompt program's argv runs exactly as configured; what the prompt is
 //! about reaches it through the `KPA_PROMPT_MESSAGE` environment variable
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::{
-    Approval, Choice, Decision, MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout,
+    Confirmation, Choice, Decision, MAX_ANSWER_LEN, Program, PromptOutcome, Question, poll_timeout,
 };
 use crate::cancel::CancelToken;
 use crate::spawn_gate::spawn_gate;
@@ -77,7 +77,7 @@ impl Program<Question> for SecretProgram {
     }
 }
 
-/// Asks for an approval by running a dmenu-style program, such as the SSH
+/// Asks for a confirmation by running a dmenu-style program, such as the SSH
 /// agent's confirm prompt (`ssh_agent.confirm_prompt`): `Allow` and
 /// `Deny` go to its stdin one per line, and exactly `Allow` on stdout is
 /// [`Decision::Allow`]; anything else it prints is [`Decision::Deny`].
@@ -92,16 +92,16 @@ impl ConfirmProgram {
     }
 }
 
-impl Program<Approval> for ConfirmProgram {
+impl Program<Confirmation> for ConfirmProgram {
     fn ask(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> std::io::Result<PromptOutcome<Decision>> {
         let outcome = run(
             &self.argv,
-            &approval.question,
+            &confirmation.question,
             deadline,
             cancel,
             Some(APPROVAL_CHOICES),
@@ -118,7 +118,7 @@ impl Program<Approval> for ConfirmProgram {
 
 /// Asks which of several lines to take by running a dmenu-style program, such
 /// as the passkey prompt (`passkeys.confirm_prompt`): the [`Choice`]'s lines,
-/// or an [`Approval`]'s (`Allow`, its second way out, `Deny`), go to its
+/// or a [`Confirmation`]'s (`Allow`, its second way out, `Deny`), go to its
 /// stdin, one per line, and the line it prints is the answer, as that line's
 /// index. A line that is none of those offered, as when the program prints
 /// something of its own or a line kpa didn't offer, is
@@ -145,15 +145,15 @@ impl Program<Choice> for ChoiceProgram {
     }
 }
 
-impl Program<Approval> for ChoiceProgram {
+impl Program<Confirmation> for ChoiceProgram {
     fn ask(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> std::io::Result<PromptOutcome<Decision>> {
-        let outcome = self.pick(&approval.question, &approval.lines(), deadline, cancel)?;
-        Ok(outcome.and_then(|line| approval.decision_of(line)))
+        let outcome = self.pick(&confirmation.question, &confirmation.lines(), deadline, cancel)?;
+        Ok(outcome.and_then(|line| confirmation.decision_of(line)))
     }
 }
 
@@ -464,10 +464,10 @@ mod tests {
     }
 
     /// Runs `script` as the confirm prompt.
-    fn approval(script: &str) -> std::io::Result<PromptOutcome<Decision>> {
+    fn confirmation(script: &str) -> std::io::Result<PromptOutcome<Decision>> {
         let source = CancelSource::new();
         ConfirmProgram::new(sh(script)).ask(
-            &Approval::new(question("test message"), "do it"),
+            &Confirmation::new(question("test message"), "do it"),
             None,
             &source.token(),
         )
@@ -488,11 +488,11 @@ mod tests {
             ("echo 'Allow now'", Decision::Deny),
         ] {
             assert!(
-                matches!(approval(script), Ok(PromptOutcome::Answer(a)) if a == expected),
+                matches!(confirmation(script), Ok(PromptOutcome::Answer(a)) if a == expected),
                 "{script}"
             );
         }
-        assert!(matches!(approval("exit 1"), Ok(PromptOutcome::Cancelled)));
+        assert!(matches!(confirmation("exit 1"), Ok(PromptOutcome::Cancelled)));
     }
 
     /// Runs `script` as the choice prompt, offering `lines`.
@@ -892,7 +892,7 @@ mod tests {
         let Ok(PromptOutcome::Answer(Decision::Allow)) = ConfirmProgram::new(sh(&format!(
             "cat >/dev/null; case \"${PROMPT_DATA_ENV}\" in *'\"database\":\"personal\"'*) echo Allow;; esac"
         )))
-        .ask(&Approval::new(question.clone(), "do it"), None, &source.token()) else {
+        .ask(&Confirmation::new(question.clone(), "do it"), None, &source.token()) else {
             panic!("expected the confirm program to get the data");
         };
     }
@@ -1046,7 +1046,7 @@ mod tests {
                 1 => format!(
                     "{:?}",
                     ConfirmProgram::new(sh(LINGERING)).ask(
-                        &Approval::new(q, "do it"),
+                        &Confirmation::new(q, "do it"),
                         deadline,
                         &token
                     )

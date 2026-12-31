@@ -30,7 +30,7 @@ mod search;
 mod testing;
 mod unlock;
 
-pub use passkeys::PasskeyApprovals;
+pub use passkeys::PasskeyGrants;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -68,7 +68,7 @@ pub struct Api {
     passkey_cache: Arc<HashCache>,
     /// The passkeys the user approved under `confirm = "once"`, which `daemon`
     /// registers to hear of every lock.
-    passkey_approvals: Arc<PasskeyApprovals>,
+    passkey_grants: Arc<PasskeyGrants>,
     /// Tells the user of a fill and of a passkey sign-in.
     notifier: Arc<Notifier>,
 }
@@ -84,7 +84,7 @@ impl Api {
         password_cache: Arc<PasswordCache>,
         passkey_prompt: Arc<MenuAsker>,
         passkey_cache: Arc<HashCache>,
-        passkey_approvals: Arc<PasskeyApprovals>,
+        passkey_grants: Arc<PasskeyGrants>,
         notifier: Arc<Notifier>,
     ) -> Api {
         Api {
@@ -94,7 +94,7 @@ impl Api {
             password_cache,
             passkey_prompt,
             passkey_cache,
-            passkey_approvals,
+            passkey_grants,
             notifier,
         }
     }

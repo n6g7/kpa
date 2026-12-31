@@ -12,7 +12,7 @@ use crate::frontends::ssh_agent::classify::{self, Purpose};
 use crate::frontends::ssh_agent::wire::SignRequest;
 use crate::log;
 use crate::output::escape_one_line;
-use crate::ssh::approvals::RequestDetails;
+use crate::ssh::grants::RequestDetails;
 use crate::ssh::known_hosts::HostNames;
 
 /// The longest login user, `SSHSIG` namespace or command name a pending

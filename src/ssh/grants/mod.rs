@@ -1,11 +1,11 @@
 //! What the user has approved and the requests refused for want of an
 //! approval (`docs/ssh-agent.md` § 6.7, § 6.8), held per database and per
-//! unlock, in memory only. [`Approvals`] is an observer of the core: a lock
+//! unlock, in memory only. [`Grants`] is an observer of the core: a lock
 //! drops what it ended.
 //!
 //! Nothing here reads the clock: every call that needs the time takes `now`.
 //! Pending requests are dated in wall-clock time, so a client can tell their
-//! age from it; approvals' windows are measured on the monotonic clock.
+//! age from it; grants' windows are measured on the monotonic clock.
 
 mod granted;
 mod pending;
@@ -19,7 +19,7 @@ use ssh_key::public::KeyData;
 use ssh_key::{Fingerprint, HashAlg};
 use uuid::Uuid;
 
-use granted::GrantedApprovals;
+use granted::GrantList;
 pub use granted::{Grant, GrantSource, Lasts};
 pub use pending::PENDING_TTL;
 use pending::PendingRequests;
@@ -229,10 +229,10 @@ pub struct RequestDetails {
 }
 
 /// One request refused for want of an approval, as [`PendingRequests`] keeps
-/// it and [`Approvals::pending`] lists it.
+/// it and [`Grants::pending`] lists it.
 #[derive(Debug, Clone)]
 pub struct PendingRequest {
-    /// What names it to [`Approvals::approve`]. Random, so it never means
+    /// What names it to [`Grants::approve`]. Random, so it never means
     /// another request, and says nothing about the scope.
     pub id: Uuid,
     pub approval: SignatureApproval,
@@ -241,8 +241,8 @@ pub struct PendingRequest {
     pub refused_at: SystemTime,
 }
 
-/// Approvals and pending requests, per database and per unlock. Its own lock
-/// is the last in the order (databases, the agent's state, approvals) and is
+/// Grants and pending requests, per database and per unlock. Its own lock
+/// is the last in the order (databases, the agent's state, grants) and is
 /// never held while calling the core.
 ///
 /// Each call takes the guard of the database it is about, so the caller shows
@@ -250,13 +250,13 @@ pub struct PendingRequest {
 /// State tagged with another unlock's token reads as empty; a call that writes
 /// replaces it.
 #[derive(Default)]
-pub struct Approvals {
+pub struct Grants {
     held: Mutex<HashMap<String, Held>>,
 }
 
 struct Held {
     unlock: CancelToken,
-    granted: GrantedApprovals,
+    granted: GrantList,
     pending: PendingRequests,
     sessions: ForwardingSessions,
 }
@@ -265,7 +265,7 @@ impl Held {
     fn new(unlock: CancelToken) -> Held {
         Held {
             unlock,
-            granted: GrantedApprovals::default(),
+            granted: GrantList::default(),
             pending: PendingRequests::default(),
             sessions: ForwardingSessions::default(),
         }
@@ -280,9 +280,9 @@ impl Held {
     }
 }
 
-impl Approvals {
-    pub fn new() -> Approvals {
-        Approvals::default()
+impl Grants {
+    pub fn new() -> Grants {
+        Grants::default()
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
@@ -395,7 +395,7 @@ impl Approvals {
     }
 }
 
-impl Observer for Approvals {
+impl Observer for Grants {
     /// Drops `db`'s state if it is tagged with `unlock`, and nothing else: a
     /// late notice for an old unlock leaves a new unlock's state.
     fn locked(&self, _: &Databases, db: &str, unlock: &CancelToken) {
@@ -419,21 +419,21 @@ mod tests {
     const IDLE: Duration = Duration::from_secs(3600);
 
     /// `personal` and `work`, unlocked, with the state registered.
-    fn fixture() -> (Databases, Arc<Approvals>) {
+    fn fixture() -> (Databases, Arc<Grants>) {
         let mut databases = Databases::for_test(
             vec![database("personal", vec![]), database("work", vec![])],
             IDLE,
         );
-        let approvals = Arc::new(Approvals::new());
-        databases.observe(approvals.clone());
+        let grants = Arc::new(Grants::new());
+        databases.observe(grants.clone());
         databases.install_for_test("personal", vec![TestEntry::new("github")]);
         databases.install_for_test("work", vec![TestEntry::new("deploy")]);
-        (databases, approvals)
+        (databases, grants)
     }
 
     /// Grants `scope` on screen, as of now.
-    fn grant(approvals: &Approvals, open: &Open, scope: Scope) {
-        approvals.grant(open, scope, GrantSource::OnScreen, SystemTime::now());
+    fn grant(grants: &Grants, open: &Open, scope: Scope) {
+        grants.grant(open, scope, GrantSource::OnScreen, SystemTime::now());
     }
 
     fn unlock_again(databases: &Databases, db: &str) {
@@ -445,82 +445,82 @@ mod tests {
 
     #[test]
     fn an_approval_until_lock_ends_with_the_lock_and_not_the_next_unlock() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let now = Instant::now();
         let scope = approval(1, None, true).scope;
         grant(
-            &approvals,
+            &grants,
             &databases.open("personal").unwrap(),
             scope.clone(),
         );
 
         let open = databases.open("personal").unwrap();
-        assert!(approvals.covers(&open, &scope, now + WINDOW * 100));
+        assert!(grants.covers(&open, &scope, now + WINDOW * 100));
         drop(open);
-        assert!(!approvals.covers(&databases.open("work").unwrap(), &scope, now));
+        assert!(!grants.covers(&databases.open("work").unwrap(), &scope, now));
 
         unlock_again(&databases, "personal");
-        assert!(!approvals.covers(&databases.open("personal").unwrap(), &scope, now));
+        assert!(!grants.covers(&databases.open("personal").unwrap(), &scope, now));
     }
 
     #[test]
     fn a_one_signature_approval_lasts_its_window_and_is_spent_once() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let (t0, wall, ask) = (Instant::now(), SystemTime::now(), approval(1, None, false));
-        approvals.record(
+        grants.record(
             &databases.open("personal").unwrap(),
             ask.clone(),
             requested("ssh"),
             wall,
         );
         let open = databases.open("personal").unwrap();
-        let id = approvals.pending(&open, wall)[0].id;
+        let id = grants.pending(&open, wall)[0].id;
         assert_eq!(
-            approvals.approve(&open, id, t0, wall, WINDOW),
+            grants.approve(&open, id, t0, wall, WINDOW),
             Some(ask.scope.key().fingerprint)
         );
 
-        assert!(approvals.covers(&open, &ask.scope, t0 + WINDOW - Duration::from_millis(1)));
-        assert!(!approvals.covers(&open, &ask.scope, t0 + WINDOW));
-        approvals.used(&open, &ask.scope, SystemTime::now());
-        assert!(!approvals.covers(&open, &ask.scope, t0));
+        assert!(grants.covers(&open, &ask.scope, t0 + WINDOW - Duration::from_millis(1)));
+        assert!(!grants.covers(&open, &ask.scope, t0 + WINDOW));
+        grants.used(&open, &ask.scope, SystemTime::now());
+        assert!(!grants.covers(&open, &ask.scope, t0));
     }
 
     #[test]
     fn approving_a_remembered_request_grants_until_lock_and_answers_its_scope() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let open = databases.open("personal").unwrap();
         let ask = approval(1, None, true);
-        approvals.record(&open, ask.clone(), requested("ssh"), wall);
-        approvals.record(&open, ask.clone(), requested("git"), wall);
-        approvals.record(&open, approval(2, None, true), requested("ssh"), wall);
-        let pending = approvals.pending(&open, wall);
+        grants.record(&open, ask.clone(), requested("ssh"), wall);
+        grants.record(&open, ask.clone(), requested("git"), wall);
+        grants.record(&open, approval(2, None, true), requested("ssh"), wall);
+        let pending = grants.pending(&open, wall);
         assert_eq!(pending.len(), 3);
 
         assert_eq!(
-            approvals.approve(&open, Uuid::new_v4(), now, wall, WINDOW),
+            grants.approve(&open, Uuid::new_v4(), now, wall, WINDOW),
             None
         );
         assert!(
-            approvals
+            grants
                 .approve(&open, pending[0].id, now, wall, WINDOW)
                 .is_some()
         );
-        assert!(approvals.covers(&open, &ask.scope, now + WINDOW * 100));
-        assert_eq!(approvals.pending(&open, wall).len(), 1);
+        assert!(grants.covers(&open, &ask.scope, now + WINDOW * 100));
+        assert_eq!(grants.pending(&open, wall).len(), 1);
         assert_eq!(
-            approvals.approve(&open, pending[1].id, now, wall, WINDOW),
+            grants.approve(&open, pending[1].id, now, wall, WINDOW),
             None
         );
     }
 
     #[test]
     fn requests_are_per_database_and_listed_by_asking_each_in_config_order() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let now = SystemTime::now();
         for (db, command) in [("work", "ssh"), ("personal", "git")] {
-            approvals.record(
+            grants.record(
                 &databases.open(db).unwrap(),
                 approval(1, None, true),
                 requested(command),
@@ -531,7 +531,7 @@ mod tests {
         let listed: Vec<_> = databases
             .configs()
             .iter()
-            .flat_map(|cfg| approvals.pending(&databases.open(&cfg.name).unwrap(), now))
+            .flat_map(|cfg| grants.pending(&databases.open(&cfg.name).unwrap(), now))
             .map(|pending| pending.request.command.expect("command"))
             .collect();
         assert_eq!(listed, ["git", "ssh"]);
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_lock_drops_pending_requests_and_approvals_of_that_database_only() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let now = SystemTime::now();
         for db in ["personal", "work"] {
             let open = databases.open(db).unwrap();
@@ -551,18 +551,18 @@ mod tests {
                 scope: Scope::local(&titled, None),
                 remember: false,
             };
-            approvals.record(&open, ask, requested("ssh"), now);
+            grants.record(&open, ask, requested("ssh"), now);
         }
         databases.lock("personal", LockCause::UserRequest).unwrap();
-        assert!(approvals.held().get("personal").is_none());
+        assert!(grants.held().get("personal").is_none());
 
         databases.install_for_test("personal", vec![TestEntry::new("github")]);
         assert!(
-            approvals
+            grants
                 .pending(&databases.open("personal").unwrap(), now)
                 .is_empty()
         );
-        let work = approvals.pending(&databases.open("work").unwrap(), now);
+        let work = grants.pending(&databases.open("work").unwrap(), now);
         assert_eq!(work.len(), 1);
         assert_eq!(
             work[0].approval.scope.key().title.as_deref(),
@@ -572,62 +572,62 @@ mod tests {
 
     #[test]
     fn a_late_notice_for_an_old_unlock_leaves_the_new_unlocks_state() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let old = databases.open("personal").unwrap().unlock_token();
         unlock_again(&databases, "personal");
         let now = SystemTime::now();
         let open = databases.open("personal").unwrap();
-        approvals.record(&open, approval(1, None, false), requested("ssh"), now);
+        grants.record(&open, approval(1, None, false), requested("ssh"), now);
 
-        approvals.locked(&databases, "personal", &old);
-        assert_eq!(approvals.pending(&open, now).len(), 1);
+        grants.locked(&databases, "personal", &old);
+        assert_eq!(grants.pending(&open, now).len(), 1);
     }
 
     #[test]
     fn state_of_another_unlock_reads_as_empty_and_a_write_replaces_it() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let scope = approval(1, None, true).scope;
         grant(
-            &approvals,
+            &grants,
             &databases.open("personal").unwrap(),
             scope.clone(),
         );
         // The old unlock's state is still in the map, as if its notice were late.
-        let stale = approvals.held().remove("personal").unwrap();
+        let stale = grants.held().remove("personal").unwrap();
         unlock_again(&databases, "personal");
-        approvals.held().insert("personal".to_string(), stale);
+        grants.held().insert("personal".to_string(), stale);
 
         let open = databases.open("personal").unwrap();
-        assert!(!approvals.covers(&open, &scope, now));
-        approvals.used(&open, &scope, SystemTime::now());
-        approvals.record(&open, approval(2, None, true), requested("ssh"), wall);
-        assert!(!approvals.covers(&open, &scope, now));
-        assert_eq!(approvals.pending(&open, wall).len(), 1);
+        assert!(!grants.covers(&open, &scope, now));
+        grants.used(&open, &scope, SystemTime::now());
+        grants.record(&open, approval(2, None, true), requested("ssh"), wall);
+        assert!(!grants.covers(&open, &scope, now));
+        assert_eq!(grants.pending(&open, wall).len(), 1);
     }
 
     #[test]
     fn grants_are_listed_per_database_with_their_uses_and_gone_with_the_lock() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let scope = approval(1, None, true).scope;
         let open = databases.open("personal").unwrap();
-        approvals.grant(&open, scope.clone(), GrantSource::OnScreen, wall);
-        approvals.used(&open, &scope, SystemTime::now());
+        grants.grant(&open, scope.clone(), GrantSource::OnScreen, wall);
+        grants.used(&open, &scope, SystemTime::now());
 
-        let granted = approvals.granted(&open, now);
+        let granted = grants.granted(&open, now);
         assert_eq!(granted.len(), 1);
         assert_eq!((granted[0].uses, granted[0].granted_at), (1, wall));
         drop(open);
         assert!(
-            approvals
+            grants
                 .granted(&databases.open("work").unwrap(), now)
                 .is_empty()
         );
 
         unlock_again(&databases, "personal");
         assert!(
-            approvals
+            grants
                 .granted(&databases.open("personal").unwrap(), now)
                 .is_empty()
         );
@@ -695,7 +695,7 @@ mod tests {
     /// does: the session gets a new one if it comes back.
     #[test]
     fn forwarding_sessions_are_numbered_while_a_grant_or_a_pending_request_has_them() {
-        let (databases, approvals) = fixture();
+        let (databases, grants) = fixture();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let open = databases.open("personal").unwrap();
         let forwarded = |session: u8| {
@@ -707,24 +707,24 @@ mod tests {
         };
         let local = approval(1, None, true).scope;
 
-        approvals.grant(&open, forwarded(1).scope, GrantSource::OnScreen, wall);
-        approvals.grant(&open, local, GrantSource::OnScreen, wall);
-        approvals.record(&open, forwarded(2), requested("ssh"), wall);
-        approvals.record(&open, forwarded(1), requested("scp"), wall);
+        grants.grant(&open, forwarded(1).scope, GrantSource::OnScreen, wall);
+        grants.grant(&open, local, GrantSource::OnScreen, wall);
+        grants.record(&open, forwarded(2), requested("ssh"), wall);
+        grants.record(&open, forwarded(1), requested("scp"), wall);
 
-        let number = |scope: &Scope| approvals.forwarding_session(&open, scope);
+        let number = |scope: &Scope| grants.forwarding_session(&open, scope);
         assert_eq!(number(&forwarded(1).scope), Some(1));
         assert_eq!(number(&forwarded(2).scope), Some(2));
         assert_eq!(number(&approval(1, None, true).scope), None);
-        let pending = approvals.pending(&open, wall);
+        let pending = grants.pending(&open, wall);
 
         // Approving session 2's request grants it under its number, and using
         // that one-signature grant leaves nothing referring to session 2.
-        approvals.approve(&open, pending[0].id, now, wall, WINDOW);
+        grants.approve(&open, pending[0].id, now, wall, WINDOW);
         assert_eq!(number(&forwarded(2).scope), Some(2));
-        approvals.used(&open, &forwarded(2).scope, wall);
+        grants.used(&open, &forwarded(2).scope, wall);
         assert_eq!(number(&forwarded(2).scope), None);
-        approvals.record(&open, forwarded(2), requested("ssh"), wall);
+        grants.record(&open, forwarded(2), requested("ssh"), wall);
         assert_eq!(number(&forwarded(2).scope), Some(3));
         assert_eq!(number(&forwarded(1).scope), Some(1));
     }

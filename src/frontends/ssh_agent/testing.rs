@@ -28,7 +28,7 @@ use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{ConfirmAsker, Decision, PromptQueue, Scripted, SecretAsker};
-use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
+use crate::ssh::grants::{Grants, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
 
@@ -195,13 +195,13 @@ impl Default for Options {
     }
 }
 
-/// The real core, with the agent's state and the approvals registered as
+/// The real core, with the agent's state and the grants registered as
 /// observers, and an agent on it. Prompts may appear for [`requester`]
 /// unless [`Fixture::without_prompts`] says otherwise.
 pub(super) struct Fixture {
     pub(super) databases: Arc<Databases>,
     pub(super) state: Arc<SshState>,
-    pub(super) approvals: Arc<Approvals>,
+    pub(super) grants: Arc<Grants>,
     pub(super) agent: Arc<Agent>,
     /// The notifications the agent asked for.
     pub(super) notifier: Arc<Notifier>,
@@ -229,9 +229,9 @@ impl Fixture {
             cache_dir.as_ref().and_then(cache_under),
             options.backoff,
         ));
-        let approvals = Arc::new(Approvals::new());
+        let grants = Arc::new(Grants::new());
         let mut databases = Databases::for_test(configs, IDLE);
-        databases.observe(approvals.clone());
+        databases.observe(grants.clone());
         databases.observe(state.clone());
         let databases = Arc::new(databases);
         let (writer, display) = display_session::channel();
@@ -251,7 +251,7 @@ impl Fixture {
         let agent = Agent::new(
             Arc::clone(&databases),
             Arc::clone(&state),
-            Arc::clone(&approvals),
+            Arc::clone(&grants),
             display,
             Arc::new(SecretAsker::new(
                 Arc::clone(&queue),
@@ -272,7 +272,7 @@ impl Fixture {
         Fixture {
             databases,
             state,
-            approvals,
+            grants,
             agent: Arc::new(agent),
             notifier,
             shown,
@@ -342,7 +342,7 @@ impl Fixture {
     /// What `kpa ssh pending` lists for `personal`.
     pub(super) fn pending(&self) -> Vec<PendingRequest> {
         match self.databases.open("personal") {
-            Ok(open) => self.approvals.pending(&open, SystemTime::now()),
+            Ok(open) => self.grants.pending(&open, SystemTime::now()),
             Err(_) => Vec::new(),
         }
     }
@@ -351,14 +351,14 @@ impl Fixture {
     /// key it approved, `None` if `personal` has no such request.
     pub(super) fn approve(&self, id: Uuid, window: Duration) -> Option<Fingerprint> {
         let open = self.databases.open("personal").ok()?;
-        self.approvals
+        self.grants
             .approve(&open, id, Instant::now(), SystemTime::now(), window)
     }
 
     /// What `kpa ssh grants` lists for `personal`.
     pub(super) fn grants(&self) -> Vec<Grant> {
         match self.databases.open("personal") {
-            Ok(open) => self.approvals.granted(&open, Instant::now()),
+            Ok(open) => self.grants.granted(&open, Instant::now()),
             Err(_) => Vec::new(),
         }
     }
@@ -366,7 +366,7 @@ impl Fixture {
     /// Whether an approval covers `scope` in `personal` now.
     pub(super) fn is_approved(&self, scope: &Scope) -> bool {
         match self.databases.open("personal") {
-            Ok(open) => self.approvals.covers(&open, scope, Instant::now()),
+            Ok(open) => self.grants.covers(&open, scope, Instant::now()),
             Err(_) => false,
         }
     }
@@ -374,7 +374,7 @@ impl Fixture {
     /// Approves `scope` in `personal` until it locks.
     pub(super) fn grant(&self, scope: Scope) {
         let open = self.databases.open("personal").expect("unlocked");
-        self.approvals
+        self.grants
             .grant(&open, scope, GrantSource::OnScreen, SystemTime::now());
     }
 }

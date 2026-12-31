@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::{Approval, Choice, Decision, PromptOutcome, Question};
+use super::{Confirmation, Choice, Decision, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 /// A kind of question and what answers it.
@@ -18,8 +18,8 @@ impl Request for Question {
     type Answer = Zeroizing<String>;
 }
 
-/// An approval: allowed, denied, or taken the other way it offers.
-impl Request for Approval {
+/// A confirmation: allowed, denied, or taken the other way it offers.
+impl Request for Confirmation {
     type Answer = Decision;
 }
 

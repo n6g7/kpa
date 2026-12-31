@@ -16,7 +16,7 @@ use zbus::blocking::connection::Builder;
 use zbus::zvariant::OwnedValue;
 
 use super::linux::Native;
-use super::{Approval, Kind, Notice, Notifier, Settings};
+use super::{Asking, Kind, Notice, Notifier, Settings};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -250,7 +250,7 @@ fn notice() -> Notice {
         kind: Kind::Ssh,
         headline: "SSH key used".to_string(),
         detail: "Signed with key <b>\"github\"</b> & more".to_string(),
-        approval: Approval::NotAsked,
+        asking: Asking::NotAsked,
     }
 }
 

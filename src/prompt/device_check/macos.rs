@@ -22,7 +22,7 @@ use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAError, LAPolicy};
 use rustix::event::{PollFd, PollFlags, poll};
 
-use super::{Approval, Checker, Verdict};
+use super::{Confirmation, Checker, Verdict};
 use crate::cancel::CancelToken;
 use crate::prompt::poll_timeout;
 
@@ -53,7 +53,7 @@ impl Checker for LocalAuthentication {
 
     fn check(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<Verdict> {
@@ -75,8 +75,8 @@ impl Checker for LocalAuthentication {
             let _ = (&reply_to).write_all(&code.to_le_bytes());
         });
 
-        let reason = NSString::from_str(&approval.reason);
-        let another = NSString::from_str(approval.another.as_deref().unwrap_or_default());
+        let reason = NSString::from_str(&confirmation.reason);
+        let another = NSString::from_str(confirmation.another.as_deref().unwrap_or_default());
         // SAFETY: a fresh context, kept here until the reply is in or the
         // sheet is gone, since dropping it ends the check.
         let context = unsafe { LAContext::new() };

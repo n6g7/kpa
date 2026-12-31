@@ -14,8 +14,8 @@
 //!   `notice` for what the notification of a signature says and `signer` for
 //!   the signature itself.
 //!
-//! It reads the databases through the core's guard, and the approvals
-//! through `ssh::approvals`; nothing here names another front end.
+//! It reads the databases through the core's guard, and the grants
+//! through `ssh::grants`; nothing here names another front end.
 
 mod hold;
 mod identities;
@@ -41,13 +41,13 @@ use crate::display_session::DisplayHandle;
 use crate::notify::Notifier;
 use crate::password_cache::PasswordCache;
 use crate::prompt::{ConfirmAsker, SecretAsker};
-use crate::ssh::approvals::Approvals;
+use crate::ssh::grants::Grants;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
 pub struct Agent {
     databases: Arc<Databases>,
     state: Arc<SshState>,
-    approvals: Arc<Approvals>,
+    grants: Arc<Grants>,
     display: DisplayHandle,
     /// The screen password prompt, which a signature for a locked database
     /// asks on. It waits its turn in the daemon's prompt queue, as the
@@ -67,7 +67,7 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// `state` and `approvals` are the ones registered as observers of
+    /// `state` and `grants` are the ones registered as observers of
     /// `databases`.
     // What the daemon shares with this front end, one argument for each: a
     // struct of them would only name the list.
@@ -75,7 +75,7 @@ impl Agent {
     pub fn new(
         databases: Arc<Databases>,
         state: Arc<SshState>,
-        approvals: Arc<Approvals>,
+        grants: Arc<Grants>,
         display: DisplayHandle,
         screen_unlock: Arc<SecretAsker>,
         password_cache: Arc<PasswordCache>,
@@ -91,7 +91,7 @@ impl Agent {
         Agent {
             databases,
             state,
-            approvals,
+            grants,
             display,
             screen_unlock,
             password_cache,

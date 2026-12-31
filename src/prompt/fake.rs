@@ -1,8 +1,8 @@
 //! [`Scripted`], a [`Program`] for tests: each prompt it is shown takes the
 //! next [`Step`] a test queued, records what it was asked and answers as the
 //! step says, without running a program. A `Scripted<Zeroizing<String>>`
-//! answers secrets, a `Scripted<Decision>` approvals, and a `Scripted<usize>`
-//! choices, and approvals too, by the line it picks. A step's hooks run on the
+//! answers secrets, a `Scripted<Decision>` confirmations, and a `Scripted<usize>`
+//! choices, and confirmations too, by the line it picks. A step's hooks run on the
 //! prompting thread, so a test can lock while a prompt is up, or once its
 //! answer is in, without threads or timing.
 
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use super::{Approval, Choice, Decision, Program, PromptOutcome, Question};
+use super::{Confirmation, Choice, Decision, Program, PromptOutcome, Question};
 use crate::cancel::CancelToken;
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -75,7 +75,7 @@ impl<T> Step<T> {
 }
 
 impl Step<Decision> {
-    /// An approval answered `Allow`.
+    /// A confirmation answered `Allow`.
     pub(crate) fn allow() -> Step<Decision> {
         Step::new(PromptOutcome::Answer(Decision::Allow))
     }
@@ -85,7 +85,7 @@ impl Step<Decision> {
 #[derive(Clone)]
 struct Shown {
     question: Question,
-    approval: Option<Approval>,
+    confirmation: Option<Confirmation>,
     choice: Option<Choice>,
 }
 
@@ -93,15 +93,15 @@ impl Shown {
     fn question(question: &Question) -> Shown {
         Shown {
             question: question.clone(),
-            approval: None,
+            confirmation: None,
             choice: None,
         }
     }
 
-    fn approval(approval: &Approval) -> Shown {
+    fn confirmation(confirmation: &Confirmation) -> Shown {
         Shown {
-            approval: Some(approval.clone()),
-            ..Shown::question(&approval.question)
+            confirmation: Some(confirmation.clone()),
+            ..Shown::question(&confirmation.question)
         }
     }
 
@@ -161,26 +161,26 @@ impl<T> Scripted<T> {
             .collect()
     }
 
-    /// Every approval shown so far, in order.
-    pub(crate) fn shown_approvals(&self) -> Vec<Approval> {
+    /// Every confirmation shown so far, in order.
+    pub(crate) fn shown_confirmations(&self) -> Vec<Confirmation> {
         self.0
             .shown
             .lock()
             .expect("shown")
             .iter()
-            .filter_map(|shown| shown.approval.clone())
+            .filter_map(|shown| shown.confirmation.clone())
             .collect()
     }
 
-    /// The lines of every approval and choice shown so far, in order.
+    /// The lines of every confirmation and choice shown so far, in order.
     pub(crate) fn shown_lines(&self) -> Vec<Vec<String>> {
         self.0
             .shown
             .lock()
             .expect("shown")
             .iter()
-            .filter_map(|shown| match (&shown.approval, &shown.choice) {
-                (Some(approval), _) => Some(approval.lines()),
+            .filter_map(|shown| match (&shown.confirmation, &shown.choice) {
+                (Some(confirmation), _) => Some(confirmation.lines()),
                 (_, Some(choice)) => Some(choice.lines.clone()),
                 _ => None,
             })
@@ -240,14 +240,14 @@ impl Program<Question> for Scripted<Zeroizing<String>> {
     }
 }
 
-impl Program<Approval> for Scripted<Decision> {
+impl Program<Confirmation> for Scripted<Decision> {
     fn ask(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        self.next(Shown::approval(approval), cancel)
+        self.next(Shown::confirmation(confirmation), cancel)
     }
 }
 
@@ -262,18 +262,18 @@ impl Program<Choice> for Scripted<usize> {
     }
 }
 
-/// Answers an approval by the line it picks among the approval's lines, as a
+/// Answers a confirmation by the line it picks among the confirmation's lines, as a
 /// prompt program does.
-impl Program<Approval> for Scripted<usize> {
+impl Program<Confirmation> for Scripted<usize> {
     fn ask(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         _until: Option<Instant>,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let outcome = self.next(Shown::approval(approval), cancel)?;
+        let outcome = self.next(Shown::confirmation(confirmation), cancel)?;
         // A line past the last is none of those offered: the user picked
         // nothing kpa can act on, as a prompt program that prints another.
-        Ok(outcome.and_then(|line| approval.decision_of(line)))
+        Ok(outcome.and_then(|line| confirmation.decision_of(line)))
     }
 }

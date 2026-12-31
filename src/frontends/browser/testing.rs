@@ -8,7 +8,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use super::origin::Origin;
-use super::{Api, PasskeyApprovals};
+use super::{Api, PasskeyGrants};
 use crate::authn::{self, Requester};
 use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
 use crate::databases::fields;
@@ -208,8 +208,8 @@ pub(super) fn fixture_with_quick(
         ..Paths::default()
     }));
     let mut databases = Databases::for_test(configs, Duration::from_secs(3600));
-    let approvals = Arc::new(PasskeyApprovals::new());
-    databases.observe(approvals.clone());
+    let grants = Arc::new(PasskeyGrants::new());
+    databases.observe(grants.clone());
     databases.observe(cache.clone());
     let databases = Arc::new(databases);
     let (display, handle) = display_session::channel();
@@ -245,7 +245,7 @@ pub(super) fn fixture_with_quick(
             password_cache,
             passkey_prompt,
             cache,
-            approvals,
+            grants,
             Arc::clone(&notifier),
         ),
         databases,

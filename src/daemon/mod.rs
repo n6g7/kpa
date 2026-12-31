@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock;
-use crate::frontends::browser::{self, PasskeyApprovals};
+use crate::frontends::browser::{self, PasskeyGrants};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::lock_cause::LockCause;
@@ -40,7 +40,7 @@ use crate::prompt::{
     ConfirmAsker, ConfirmProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
     SecretAsker, SecretProgram,
 };
-use crate::ssh::approvals::Approvals;
+use crate::ssh::grants::Grants;
 use crate::ssh::keys;
 use crate::transport;
 
@@ -97,7 +97,7 @@ impl Observer for ForgetOnLock {
 /// Builds the core with its observers registered, in this order: the sealed
 /// password of a quick unlock, which a lock discards before anything else is
 /// told, then what holds a secret or an approval (the clipboard offer, the SSH
-/// approvals, the passkey approvals, the agent's keys), then `sleep_hold`, so
+/// grants, the passkey grants, the agent's keys), then `sleep_hold`, so
 /// that when a suspend's lock has let the sleep delay go, every offer has
 /// ended and every private key is gone, then the passkey cache's and the
 /// tray's, which hold nothing.
@@ -148,18 +148,18 @@ fn build_with(
     let notifier = backends.notifier;
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
-    let approvals = Arc::new(Approvals::new());
+    let grants = Arc::new(Grants::new());
     let ssh = Arc::new(SshState::new(
         keys::cache_dir(&paths),
         config.ssh_agent.backoff,
     ));
     let passkey_cache = Arc::new(HashCache::new(&paths));
-    let passkey_approvals = Arc::new(PasskeyApprovals::new());
+    let passkey_grants = Arc::new(PasskeyGrants::new());
     let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
     databases.observe(Arc::new(ForgetOnLock(Arc::clone(&password_cache))));
     databases.observe(copies.clone());
-    databases.observe(approvals.clone());
-    databases.observe(passkey_approvals.clone());
+    databases.observe(grants.clone());
+    databases.observe(passkey_grants.clone());
     databases.observe(ssh.clone());
     databases.observe(sleep_hold);
     databases.observe(passkey_cache.clone());
@@ -192,7 +192,7 @@ fn build_with(
         program(&config.ssh_agent.confirm_prompt, ConfirmProgram::new).map(|program| program as _),
         config.ssh_agent_confirm_prompt_timeout(),
     );
-    // One program asks both the passkeys' approvals and their menus.
+    // One program asks both the passkeys' confirm prompts and their menus.
     let menus = program(&config.passkeys.confirm_prompt, ChoiceProgram::new);
     let mut passkeys = MenuAsker::new(
         prompts,
@@ -209,7 +209,7 @@ fn build_with(
     let api = Arc::new(Api::new(
         Arc::clone(&databases),
         display.clone(),
-        Arc::clone(&approvals),
+        Arc::clone(&grants),
         copies,
         Arc::clone(&unlock),
         Arc::clone(&password_cache),
@@ -224,13 +224,13 @@ fn build_with(
         Arc::clone(&password_cache),
         passkeys,
         passkey_cache,
-        passkey_approvals,
+        passkey_grants,
         Arc::clone(&notifier),
     ));
     let agent = Arc::new(Agent::new(
         Arc::clone(&databases),
         ssh,
-        approvals,
+        grants,
         display,
         unlock,
         Arc::clone(&password_cache),

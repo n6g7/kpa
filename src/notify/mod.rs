@@ -108,13 +108,13 @@ impl Default for Settings {
 impl Settings {
     fn wants(&self, notice: &Notice) -> bool {
         self.kinds.contains(&notice.kind)
-            && (notice.approval == Approval::NotAsked || self.when == When::Always)
+            && (notice.asking == Asking::NotAsked || self.when == When::Always)
     }
 }
 
 /// Whether the user was asked about a use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Approval {
+pub enum Asking {
     /// The user answered a prompt about this very use, on screen or with
     /// Touch ID. [`Settings::when`] decides whether it is notified.
     Asked,
@@ -133,7 +133,7 @@ pub struct Notice {
     /// The facts, shown under the headline. Plain text: it is escaped again
     /// here, but not quoted.
     pub detail: String,
-    pub approval: Approval,
+    pub asking: Asking,
 }
 
 /// Posts [`Notice`]s, and takes them down. One is shared by every front end.

@@ -241,7 +241,7 @@ cargo run -- ssh pending       # SSH requests from outside the desktop that
                                 # wait for an approval, each with its id
 cargo run -- ssh approve <id>  # approve one; the refused command then signs
                                 # on its next try
-cargo run -- ssh grants        # the signature approvals currently granted, how
+cargo run -- ssh grants        # the signature grants in force, how
                                 # long each lasts and how often it was used
                                 # (--full for every column)
 cargo run -- passkeys          # the passkeys every unlocked database holds, by

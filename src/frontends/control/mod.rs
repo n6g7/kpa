@@ -39,7 +39,7 @@ use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::prompt::SecretAsker;
-use crate::ssh::approvals::{Approvals, GrantSource, Host, Lasts, Scope};
+use crate::ssh::grants::{Grants, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
 
 pub use copy::CopyState;
@@ -48,7 +48,7 @@ pub use copy::CopyState;
 pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
-    approvals: Arc<Approvals>,
+    grants: Arc<Grants>,
     copies: Arc<CopyState>,
     /// How the password prompt asks, on screen or on a terminal.
     unlock: Arc<SecretAsker>,
@@ -69,7 +69,7 @@ impl Api {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        approvals: Arc<Approvals>,
+        grants: Arc<Grants>,
         copies: Arc<CopyState>,
         unlock: Arc<SecretAsker>,
         password_cache: Arc<PasswordCache>,
@@ -80,7 +80,7 @@ impl Api {
         Api {
             databases,
             display,
-            approvals,
+            grants,
             copies,
             unlock,
             password_cache,
@@ -222,9 +222,9 @@ impl Api {
         let mut pending = Vec::new();
         for config in self.databases.configs().iter().filter(|c| c.serve_ssh_keys) {
             if let Ok(open) = self.databases.open(&config.name) {
-                for request in self.approvals.pending(&open, now) {
+                for request in self.grants.pending(&open, now) {
                     let session = self
-                        .approvals
+                        .grants
                         .forwarding_session(&open, &request.approval.scope);
                     pending.push((request, session));
                 }
@@ -248,7 +248,7 @@ impl Api {
             .collect()
     }
 
-    /// Every unlocked database's approvals, in config order, oldest first.
+    /// Every unlocked database's grants, in config order, oldest first.
     fn ssh_grants(&self) -> Vec<WireGrant> {
         let now = Instant::now();
         let mut grants = Vec::new();
@@ -257,13 +257,13 @@ impl Api {
                 continue;
             };
             let idle_lock_in = open.idle_left(Moment::now()).as_secs();
-            for grant in self.approvals.granted(&open, now) {
+            for grant in self.grants.granted(&open, now) {
                 let by = match grant.by {
                     GrantSource::OnScreen => "on_screen",
                     GrantSource::Cli => "cli",
                 };
                 let expires_in = grant.time_left(now).map(|left| left.as_secs());
-                let session = self.approvals.forwarding_session(&open, &grant.scope);
+                let session = self.grants.forwarding_session(&open, &grant.scope);
                 grants.push(WireGrant {
                     granted_at: unix_seconds(grant.granted_at),
                     scope: wire_scope(&grant.scope, session),
@@ -288,7 +288,7 @@ impl Api {
                 continue;
             };
             if let Some(key) =
-                self.approvals
+                self.grants
                     .approve(&open, request.id, now, wall, self.retry_window)
             {
                 log::info(format_args!(
@@ -626,7 +626,7 @@ mod tests {
         fx.databases.install_for_test("personal", vec![]);
         {
             let open = fx.databases.open("personal").ok().unwrap();
-            fx.api.approvals.record(
+            fx.api.grants.record(
                 &open,
                 approval(1, None, true),
                 requested("ssh"),
@@ -649,7 +649,7 @@ mod tests {
 
         {
             let open = fx.databases.open("personal").ok().unwrap();
-            fx.api.approvals.record(
+            fx.api.grants.record(
                 &open,
                 approval(2, None, true),
                 requested("scp"),
@@ -672,7 +672,7 @@ mod tests {
         fx.databases.install_for_test("personal", vec![]);
         {
             let open = fx.databases.open("personal").ok().unwrap();
-            fx.api.approvals.record(
+            fx.api.grants.record(
                 &open,
                 approval(1, None, true),
                 requested("ssh"),

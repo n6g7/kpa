@@ -7,7 +7,7 @@ use ssh_key::{Algorithm, LineEnding, PrivateKey};
 
 use crate::config::{DatabaseConfig, SshKeyConfig};
 use crate::databases::testing::TestEntry;
-use crate::ssh::approvals::{RequestDetails, Scope, SignatureApproval};
+use crate::ssh::grants::{RequestDetails, Scope, SignatureApproval};
 use crate::ssh::keys::{self, ServedKey};
 
 /// A deterministic, non-cryptographic stand-in for `OsRng`: these tests

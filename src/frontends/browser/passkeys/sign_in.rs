@@ -29,7 +29,7 @@ use crate::frontends::browser::Api;
 use crate::frontends::browser::proto::{Error, SignInRequest, SignedIn};
 use crate::frontends::browser::unlock::NotUnlocked;
 use crate::log;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::output::{quoted, shown_host};
 use crate::passkeys::Assertion;
 use crate::prompt::Declined;
@@ -287,9 +287,9 @@ impl Api {
         self.gate(requester).map_err(|_| NotSigned::NoDisplay)?;
         let token = CancelToken::any(&cancels_prompt);
         let asked = match &menu.ask {
-            Ask::Approval(approval) => {
+            Ask::Confirmation(confirmation) => {
                 self.passkey_prompt
-                    .approve(approval, &token)
+                    .approve(confirmation, &token)
                     .map(|outcome| {
                         outcome
                             .answered()
@@ -379,7 +379,7 @@ impl Api {
         }
         open.touch();
         if approved.candidate.confirm == Confirm::Once {
-            self.passkey_approvals
+            self.passkey_grants
                 .grant(open, &approved.candidate.passkey);
         }
     }
@@ -497,10 +497,10 @@ fn signed_notice(site: &str, approved: &Approved) -> Notice {
             quoted(&approved.candidate.db, MAX_NOTIFIED_DATABASE_LEN),
             approved.words()
         ),
-        approval: if approved.on_screen {
-            Approval::Asked
+        asking: if approved.on_screen {
+            Asking::Asked
         } else {
-            Approval::NotAsked
+            Asking::NotAsked
         },
     }
 }
@@ -2787,7 +2787,7 @@ mod tests {
     fn is_kept(fx: &Fixture, approved: &Approved) -> bool {
         let open = fx.databases.open("personal").expect("unlocked");
         fx.api
-            .passkey_approvals
+            .passkey_grants
             .holds(&open, &approved.candidate.passkey)
     }
 

@@ -216,7 +216,7 @@ impl Observer for NoHold {}
 #[test]
 fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
-    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
     use crate::password_cache::testing::Touch;
     use crate::prompt::{PromptOutcome, Step};
     let dir = tempfile::tempdir().expect("temp dir");
@@ -261,7 +261,7 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         });
         notifier.settle();
     };
@@ -288,7 +288,7 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
 #[test]
 fn a_password_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
-    use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
+    use crate::notify::{Asking, Kind, Notice, Recorder, Settings};
     use crate::prompt::{PromptOutcome, Step};
     let dir = tempfile::tempdir().expect("temp dir");
     let config = config_of(dir.path(), &["personal"]);
@@ -323,7 +323,7 @@ fn a_password_prompt_answered_on_screen_has_notifications_show_their_detail_agai
             kind: Kind::Copy,
             headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
-            approval: Approval::NotAsked,
+            asking: Asking::NotAsked,
         });
         notifier.settle();
     };

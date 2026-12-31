@@ -1,4 +1,4 @@
-//! `ssh_grants`: the signature approvals currently granted, for a client to
+//! `ssh_grants`: the signature grants in force, for a client to
 //! list (`docs/ssh-agent.md` § 6.8). It reads state the daemon holds in
 //! memory, so like `status` it has no failure, and it is never logged.
 

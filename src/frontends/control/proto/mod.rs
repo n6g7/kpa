@@ -94,7 +94,7 @@ pub enum Response {
     /// carries no `Result`.
     SshPending(Vec<WirePending>),
     SshApprove(Result<(), SshApproveError>),
-    /// The signature approvals currently granted. Like `Status` it carries no
+    /// The signature grants in force. Like `Status` it carries no
     /// `Result`.
     SshGrants(Vec<WireGrant>),
     /// `Ok` carries what the scan of the databases found.

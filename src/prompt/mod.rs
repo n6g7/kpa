@@ -1,10 +1,10 @@
 //! Prompts that ask the user something: `unlock`'s password
 //! (`docs/design.md` decision #9, `Config::password_prompt`), the SSH agent's
-//! approvals (`ssh_agent.confirm_prompt`, `docs/ssh-agent.md` § 6.7) and the
-//! passkeys' approvals and menus (`passkeys.confirm_prompt`).
+//! confirmations (`ssh_agent.confirm_prompt`, `docs/ssh-agent.md` § 6.7) and the
+//! passkeys' confirmations and menus (`passkeys.confirm_prompt`).
 //!
-//! - [`Question`], [`Approval`] and [`Choice`]: what is asked. A secret is a
-//!   question, an approval is allowed or denied ([`Decision`]), and a choice
+//! - [`Question`], [`Confirmation`] and [`Choice`]: what is asked. A secret is a
+//!   question, a confirmation is allowed or denied ([`Decision`]), and a choice
 //!   picks one line of several.
 //! - [`SecretAsker`], [`ConfirmAsker`] and [`MenuAsker`]: the ways of asking
 //!   a front end is handed, each with its own program and timeout. A front end
@@ -49,7 +49,7 @@ use rustix::event::Timespec;
 use serde::{Deserialize, Serialize};
 
 pub use asker::{ConfirmAsker, MenuAsker, PromptEnds, SecretAsker};
-pub use data::{Approval, Choice, Question};
+pub use data::{Confirmation, Choice, Question};
 pub use default_secret::default_password_prompt;
 pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 #[cfg(test)]

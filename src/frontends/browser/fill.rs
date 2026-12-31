@@ -9,7 +9,7 @@ use super::proto::{Error, Field, FillRequest, Values};
 use super::{Api, unprotected};
 use crate::databases::{Entry, OpenError, fields};
 use crate::log;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::otp;
 use crate::output::quoted;
 
@@ -100,7 +100,7 @@ fn fill_notice(fields: &[&str], title: &str, database: &str) -> Notice {
             quoted(title, MAX_NOTIFIED_LEN),
             quoted(database, MAX_NOTIFIED_LEN),
         ),
-        approval: Approval::NotAsked,
+        asking: Asking::NotAsked,
     }
 }
 

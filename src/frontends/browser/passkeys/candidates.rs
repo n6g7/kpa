@@ -129,7 +129,7 @@ impl Api {
                 found.push(Candidate {
                     db: db.to_string(),
                     unlock: unlock.clone(),
-                    approved_earlier: self.passkey_approvals.holds(&open, &passkey),
+                    approved_earlier: self.passkey_grants.holds(&open, &passkey),
                     passkey,
                     confirm,
                 });
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(found[0].confirm, Confirm::Once);
     }
 
-    /// A candidate is `approved_earlier` when the approvals hold its passkey
+    /// A candidate is `approved_earlier` when the grants hold its passkey
     /// for the unlock it was found in, and not otherwise.
     #[test]
     fn a_candidate_says_whether_the_user_approved_it_earlier_in_its_unlock() {
@@ -680,7 +680,7 @@ mod tests {
         let first = candidates_of(&fx, "example.org", &[]).remove(0);
         {
             let open = fx.databases.open("personal").expect("unlocked");
-            fx.api.passkey_approvals.grant(&open, &first.passkey);
+            fx.api.passkey_grants.grant(&open, &first.passkey);
         }
         assert_eq!(
             approved(&fx),

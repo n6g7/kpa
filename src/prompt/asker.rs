@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use super::device_check::{self, Checker};
 use super::surface::{Surface, pick};
 use super::{
-    Approval, Choice, Decision, Program, PromptOutcome, PromptQueue, Question, SecretTerminal,
+    Confirmation, Choice, Decision, Program, PromptOutcome, PromptQueue, Question, SecretTerminal,
     Surfaces,
 };
 use crate::cancel::CancelToken;
@@ -190,24 +190,24 @@ impl SecretAsker {
     }
 }
 
-/// Asks the user to allow or deny: the SSH agent's approvals. Where
-/// `device_check = true`, and the asker is given the check, an approval is
+/// Asks the user to allow or deny: the SSH agent's confirmations. Where
+/// `device_check = true`, and the asker is given the check, a confirmation is
 /// answered by the check where one can be made, and by the program otherwise.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct ConfirmAsker {
     turns: Turns,
     device: Option<Box<dyn Checker>>,
-    program: Option<Arc<dyn Program<Approval>>>,
+    program: Option<Arc<dyn Program<Confirmation>>>,
 }
 
 impl ConfirmAsker {
-    /// An asker whose approvals `program` shows, as [`SecretAsker::new`]. With
-    /// no program, an approval no check can be made for has no way to be asked
+    /// An asker whose confirmations `program` shows, as [`SecretAsker::new`]. With
+    /// no program, a confirmation no check can be made for has no way to be asked
     /// ([`PromptOutcome::Unavailable`]).
     pub fn new(
         queue: Arc<PromptQueue>,
-        program: Option<Arc<dyn Program<Approval>>>,
+        program: Option<Arc<dyn Program<Confirmation>>>,
         timeout: Duration,
     ) -> ConfirmAsker {
         ConfirmAsker {
@@ -224,19 +224,19 @@ impl ConfirmAsker {
         self
     }
 
-    /// Asks the user to allow or deny `approval`, ended as
+    /// Asks the user to allow or deny `confirmation`, ended as
     /// [`SecretAsker::secret`] is.
     pub fn approve(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let approval = approval.sanitized();
+        let confirmation = confirmation.sanitized();
         self.turns.in_turn(cancel, true, |until| {
             device_check::approve(
                 self.device.as_deref(),
                 self.program.as_deref(),
-                &approval,
+                &confirmation,
                 until,
                 cancel,
             )
@@ -245,54 +245,54 @@ impl ConfirmAsker {
 }
 
 /// Asks the user to allow or deny, or to pick one of several lines: the
-/// passkeys' approvals and menus. An approval is answered as an
+/// passkeys' confirmations and menus. A confirmation is answered as an
 /// [`ConfirmAsker`]'s is; a choice is always the program's.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct MenuAsker {
     turns: Turns,
     device: Option<Box<dyn Checker>>,
-    approvals: Option<Arc<dyn Program<Approval>>>,
+    confirmations: Option<Arc<dyn Program<Confirmation>>>,
     choices: Option<Arc<dyn Program<Choice>>>,
 }
 
 impl MenuAsker {
-    /// An asker whose approvals `approvals` shows and whose choices `choices`
+    /// An asker whose confirmations `confirmations` shows and whose choices `choices`
     /// shows, as [`ConfirmAsker::new`].
     pub fn new(
         queue: Arc<PromptQueue>,
-        approvals: Option<Arc<dyn Program<Approval>>>,
+        confirmations: Option<Arc<dyn Program<Confirmation>>>,
         choices: Option<Arc<dyn Program<Choice>>>,
         timeout: Duration,
     ) -> MenuAsker {
         MenuAsker {
             turns: Turns { queue, timeout },
             device: None,
-            approvals,
+            confirmations,
             choices,
         }
     }
 
-    /// This asker, answering approvals with the machine's device check where
+    /// This asker, answering confirmations with the machine's device check where
     /// it has one and one can be made.
     pub fn with_device_check(mut self) -> MenuAsker {
         self.device = device_check::system();
         self
     }
 
-    /// Asks the user to allow or deny `approval`, ended as
+    /// Asks the user to allow or deny `confirmation`, ended as
     /// [`SecretAsker::secret`] is.
     pub fn approve(
         &self,
-        approval: &Approval,
+        confirmation: &Confirmation,
         cancel: &CancelToken,
     ) -> io::Result<PromptOutcome<Decision>> {
-        let approval = approval.sanitized();
+        let confirmation = confirmation.sanitized();
         self.turns.in_turn(cancel, true, |until| {
             device_check::approve(
                 self.device.as_deref(),
-                self.approvals.as_deref(),
-                &approval,
+                self.confirmations.as_deref(),
+                &confirmation,
                 until,
                 cancel,
             )
@@ -355,29 +355,29 @@ mod tests {
         );
     }
 
-    /// An approval and a choice are sanitized too: the reason, the second
+    /// A confirmation and a choice are sanitized too: the reason, the second
     /// way out and every line.
     #[test]
-    fn an_approval_and_a_choice_are_sanitized_before_they_are_shown() {
+    fn a_confirmation_and_a_choice_are_sanitized_before_they_are_shown() {
         let source = CancelSource::new();
-        let approvals = Scripted::new();
-        approvals.push(Step::allow());
+        let confirmations = Scripted::new();
+        confirmations.push(Step::allow());
         let choices = Scripted::new();
         choices.push(Step::new(PromptOutcome::Answer(1usize)));
         let asker = MenuAsker::new(
             Arc::new(PromptQueue::new()),
-            Some(Arc::new(approvals.clone())),
+            Some(Arc::new(confirmations.clone())),
             Some(Arc::new(choices.clone())),
             Duration::from_secs(60),
         );
-        let approval =
-            Approval::new(question("Approve?"), "use\u{202e} key").with_another("Use\nanother");
+        let confirmation =
+            Confirmation::new(question("Approve?"), "use\u{202e} key").with_another("Use\nanother");
 
-        asker.approve(&approval, &source.token()).expect("shown");
+        asker.approve(&confirmation, &source.token()).expect("shown");
 
-        assert_eq!(approvals.shown_approvals()[0].reason, "use\\u202e key");
+        assert_eq!(confirmations.shown_confirmations()[0].reason, "use\\u202e key");
         assert_eq!(
-            approvals.shown_approvals()[0].another.as_deref(),
+            confirmations.shown_confirmations()[0].another.as_deref(),
             Some("Use\\u000aanother")
         );
 
@@ -494,7 +494,7 @@ mod tests {
             let unlocking = scope
                 .spawn(|| unlock.secret(&question("Unlock personal"), Surfaces::screen(), &token));
             let asking = scope.spawn(|| {
-                other.approve(&Approval::new(question("Something else"), "do it"), &token)
+                other.approve(&Confirmation::new(question("Something else"), "do it"), &token)
             });
             std::thread::sleep(Duration::from_millis(50));
             assert!(first.shown().is_empty() && second.shown().is_empty());

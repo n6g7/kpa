@@ -16,7 +16,7 @@ use ssh_key::HashAlg;
 use super::request::NamedHost;
 use crate::frontends::ssh_agent::classify::Purpose;
 use crate::output::{escape_one_line, quoted, shown_host, shown_user};
-use crate::prompt::{Approval, MAX_PROMPT_MESSAGE_LEN, Question};
+use crate::prompt::{Confirmation, MAX_PROMPT_MESSAGE_LEN, Question};
 use crate::ssh::keys::ServedKey;
 
 /// The most bytes (escaped, and quoted where the message quotes it, but not
@@ -173,18 +173,18 @@ impl Pieces {
 /// that comes from outside kpa's own text is escaped, quoted (the user is
 /// instead shown bare when it is plain) and cut to its own budget, so none can
 /// hide the destination or carry on the sentence.
-pub(super) fn approval(
+pub(super) fn confirmation(
     served: &ServedKey,
     purpose: &Purpose,
     destination: Option<&NamedHost>,
     forwarding: &[NamedHost],
-) -> Approval {
+) -> Confirmation {
     let pieces = Pieces::new(served, purpose, destination, forwarding);
     let message = message(&format!("Approve use of {}", key(&pieces)), &pieces);
     // What a system dialog says it asks to allow, from the same pieces:
     // `use key "github" to log in to git@github.com`.
     let reason = phrase(&format!("use {}", key(&pieces)), &pieces);
-    Approval::new(pieces.question(message), reason)
+    Confirmation::new(pieces.question(message), reason)
 }
 
 /// What a notification says of a signature that was made: "Signed with key
@@ -332,14 +332,14 @@ mod tests {
     use crate::frontends::ssh_agent::classify::LoginRequest;
     use crate::ssh::testing::test_key;
 
-    /// The question of an approval.
+    /// The question of a confirmation.
     fn approved_question(
         served: &ServedKey,
         purpose: &Purpose,
         destination: Option<&NamedHost>,
         forwarding: &[NamedHost],
     ) -> Question {
-        approval(served, purpose, destination, forwarding).question
+        confirmation(served, purpose, destination, forwarding).question
     }
 
     fn served(name: &str) -> ServedKey {
@@ -428,7 +428,7 @@ mod tests {
             .collect()
     }
 
-    /// The message of an approval for a login to `dest` forwarded through
+    /// The message of a confirmation for a login to `dest` forwarded through
     /// hosts seeded 3, 4, …, one for each of `names`.
     fn through(names: &[Option<&str>]) -> String {
         forwarded_through(names).message
@@ -471,9 +471,9 @@ mod tests {
         );
     }
 
-    /// Every purpose and destination, as an approval question.
+    /// Every purpose and destination, as a confirmation question.
     #[test]
-    fn an_approval_asks_about_the_key_its_purpose_and_destination() {
+    fn a_confirmation_asks_about_the_key_its_purpose_and_destination() {
         let (dest, fingerprint) = (dest(), fingerprint());
 
         assert_eq!(
@@ -506,14 +506,14 @@ mod tests {
         );
     }
 
-    /// The approval's reason is the message's own words after `Approve`, as a
+    /// The confirmation's reason is the message's own words after `Approve`, as a
     /// system dialog says it, made from the same pieces.
     #[test]
-    fn an_approval_carries_its_reason_in_the_words_of_its_message() {
+    fn a_confirmation_carries_its_reason_in_the_words_of_its_message() {
         let (dest, via) = (dest(), via());
         let served = served("github");
         let reason = |purpose: &Purpose, dest: Option<&NamedHost>, via: &[NamedHost]| {
-            approval(&served, purpose, dest, via).reason
+            confirmation(&served, purpose, dest, via).reason
         };
 
         assert_eq!(
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(reason(&Purpose::Other, None, &[]), "use key \"github\"");
     }
 
-    /// The unlock question says what the key is for as the approval question
+    /// The unlock question says what the key is for as the confirmation question
     /// does, led by the database it unlocks.
     #[test]
     fn an_unlock_asks_the_same_question_led_by_its_database() {

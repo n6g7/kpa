@@ -15,7 +15,7 @@ use crate::clipboard::{Backend, Offer};
 use crate::databases::{Databases, Observer, OpenError, fields};
 use crate::display_session::DisplaySession;
 use crate::log;
-use crate::notify::{Approval, Kind, Notice};
+use crate::notify::{Asking, Kind, Notice};
 use crate::output::quoted;
 
 /// The clipboard, and every offer a `copy` has made that may still be live,
@@ -223,7 +223,7 @@ fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) 
             quoted(title, MAX_NOTIFIED_LEN),
             quoted(database, MAX_NOTIFIED_LEN),
         ),
-        approval: Approval::NotAsked,
+        asking: Asking::NotAsked,
     }
 }
 

@@ -87,7 +87,7 @@ where a requester runs, opaque outside `authz::on_desktop`, which judges it;
 tests build one with `Origin::desktop()` and `Origin::outside()`, and never
 from an OS's text. `display_session::SessionId` names the display session,
 opaque outside `authz`. `clipboard::Offer` is the clipboard's handle for one
-secret, which each backend makes. `prompt::Approval` carries the action a
+secret, which each backend makes. `prompt::Confirmation` carries the action a
 system dialog shows beside its question's message and data.
 
 **Linux-only crates are Linux-target dependencies** in `Cargo.toml`

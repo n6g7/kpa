@@ -10,7 +10,7 @@
 use super::bind::ConnectionClass;
 use super::classify::Purpose;
 use crate::config::Confirm;
-use crate::ssh::approvals::{Scope, SignatureApproval};
+use crate::ssh::grants::{Scope, SignatureApproval};
 use crate::ssh::keys::ServedKey;
 use ssh_key::public::KeyData;
 

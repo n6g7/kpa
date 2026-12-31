@@ -86,7 +86,7 @@ daemon, on screen or on the terminal the request passed.
 | `ssh_keys` | the SSH keys the unlocked databases hold ([`ssh-agent.md`](./ssh-agent.md) § 6.4) | yes, for each database read |
 | `ssh_pending` | the SSH requests refused for want of an approval (§ 6.8) | no |
 | `ssh_approve` | approves one of them by its id | no |
-| `ssh_grants` | the signature approvals currently granted (§ 6.8) | no |
+| `ssh_grants` | the signature grants in force (§ 6.8) | no |
 | `passkeys` | the passkeys the unlocked databases hold | no |
 | `icons` | the custom icons the entries `list` names (§ Icons) | yes, for each database read |
 

@@ -43,9 +43,9 @@ rows list the non-test uses.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, the format, size and dimension checks on a custom image, and the budget of image data an answer carries | `databases` (reads only) |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths`, `stack_wipe` |
-| `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `approvals` (approvals and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
+| `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `grants` (grants and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `lock_cause`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `notify`, `transport`, `config` |
-| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the approvals it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
+| `frontends::browser` | the browser socket: its protocol, matching entries to a page's origin, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the grants it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
 | `frontends::ssh_agent` | the SSH agent's socket: protocol, policy, the sign flow, `SshState` | `databases`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (`Departure`, to end a prompt when the requester leaves), `stack_wipe`, `config` |
 | `frontends::tray` | the status icon and its menu | `databases`, `lock_cause`, `authz`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `main_thread` (macOS) |
 | `frontends::auto_lock` | what locks without a request: the OS watcher (logind on Linux; the session dictionary, the lock and session notifications and the power messages on macOS), the sleep hold, the idle tick, `SleepHold`, and the cause of each lock it makes (`lock_cause`: a user switch, a screen lock, a sleep, a lost watch), and, wherever it locks everything, the notifier's `user_away` (details off, what is shown taken down), and its `user_back` when a locked screen unlocks | `databases`, `authn`, `display_session`, `lock_cause`, `notify` |
@@ -62,7 +62,7 @@ rows list the non-test uses.
 - **Front ends don't use each other.** `control/`, `ssh_agent/`, `tray` and
   `auto_lock/` share what they need through the subsystems below them, such
   as `ssh/` for what `control/` and `ssh_agent/` both know about SSH keys
-  and approvals. Only `main` and the daemon's wiring import `frontends::`.
+  and grants. Only `main` and the daemon's wiring import `frontends::`.
 - **Only front ends drive the core.** Only a front end unlocks or locks a
   `databases` database. `ssh/` may read it through a guard a front end hands
   it and hear of a lock, `passkeys` reads through a guard too and hears of an
@@ -121,7 +121,7 @@ src/
   daemon/        wiring: builds everything, starts the threads
   databases/     the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
   passkeys/      finding and signing with passkeys; the cache of hashes
-  ssh/           what control and ssh_agent share about SSH: keys, approvals
+  ssh/           what control and ssh_agent share about SSH: keys, grants
   otp.rs         the code of the moment from an entry's seed
   stack_wipe.rs  clears the stack after a private key's decode or signature
   icons/         the icon an entry shows, and the checks on a custom image
@@ -175,7 +175,7 @@ test-support crate.
   Likewise the prompts are `prompt::Scripted`, the clipboard is
   `clipboard::RecordingBackend`, the notifications are `notify::Recorder`, and
   the display session is a writer the test sets.
-- **`ssh::approvals`, `ssh_agent`, `control` and `tray`** are tested against a
+- **`ssh::grants`, `ssh_agent`, `control` and `tray`** are tested against a
   real `Databases` with their own state registered as observers. The races each
   has to survive are tests: a lock while a prompt is up, a lock and a fresh
   unlock after the answer, a file that changes between two reads, two concurrent

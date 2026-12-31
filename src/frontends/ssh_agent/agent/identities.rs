@@ -81,7 +81,7 @@ impl Agent {
         // change what the key needs.
         let approval = authorize_sign(key, class, &Purpose::Other, None).ok()?;
         let hold = self.hold(&key.database).ok()?;
-        Some(match hold.lacking(&self.approvals, approval.as_ref())? {
+        Some(match hold.lacking(&self.grants, approval.as_ref())? {
             Lacking::Unlock => {
                 let database = output::escape_one_line(&key.database, MAX_COMMENT_LEN);
                 format!("locked: kpa unlock {database}")
@@ -134,7 +134,7 @@ mod tests {
     use super::*;
     use crate::config::{Confirm, SshKeyConfig};
     use crate::frontends::ssh_agent::testing::{Fixture, Options, outside, requester, serving};
-    use crate::ssh::approvals::{Scope, SignatureApproval};
+    use crate::ssh::grants::{Scope, SignatureApproval};
     use crate::ssh::testing::{database, key_entry, requested, served, test_key};
 
     fn cached(seed: u64) -> PublicKey {
@@ -385,7 +385,7 @@ mod tests {
             let fx = Fixture::unlocked(&key, Confirm::Always);
             {
                 let open = fx.databases.open("personal").expect("unlocked");
-                fx.approvals
+                fx.grants
                     .record(&open, asked.clone(), requested("ssh"), SystemTime::now());
             }
             let id = fx.pending()[0].id;

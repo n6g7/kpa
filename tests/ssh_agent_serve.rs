@@ -436,7 +436,7 @@ fn confirm_never_never_prompts() {
 /// (`docs/ssh-agent.md` § 6.9): re-unlocking the same database asks again,
 /// rather than remembering the approval across the lock.
 #[test]
-fn locking_clears_approvals() {
+fn locking_clears_grants() {
     let fingerprint = common::ssh_fixture_fingerprint("Ed25519");
     let counter_dir = tempfile::tempdir().expect("tempdir");
     let counter = counter_dir.path().join("prompts");

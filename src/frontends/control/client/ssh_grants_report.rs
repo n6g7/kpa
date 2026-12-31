@@ -1,5 +1,5 @@
 //! What `kpa ssh grants` prints (`docs/ssh-agent.md` § 6.8): the signature
-//! approvals currently granted, one per line.
+//! grants in force, one per line.
 //!
 //! Pure: the grants and the time now in, text out. Cells go through
 //! `output::Table`, which escapes them (`docs/threat-model.md` T-13): key
@@ -14,7 +14,7 @@ use super::ssh_requests_report::{age, host, session, span};
 use crate::frontends::control::proto::WireGrant;
 use crate::output::Table;
 
-/// What `ssh_grants` answers: the approvals, grouped by database in config
+/// What `ssh_grants` answers: the grants, grouped by database in config
 /// order and oldest first within each.
 #[derive(Deserialize)]
 pub struct Grants {
@@ -59,7 +59,7 @@ pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
         }
         (
             table.render(),
-            "`kpa lock <database>` drops a database's approvals. IDLE LOCK is when the database \
+            "`kpa lock <database>` drops a database's grants. IDLE LOCK is when the database \
              locks if nothing uses it.",
         )
     } else {
@@ -69,7 +69,7 @@ pub fn render(answer: &Grants, now: SystemTime, full: bool) -> String {
         }
         (
             table.render(),
-            "`kpa lock <database>` drops a database's approvals. `--full` shows more columns.",
+            "`kpa lock <database>` drops a database's grants. `--full` shows more columns.",
         )
     };
     format!("{table}\n{footer}\n")
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn approvals_are_listed_in_aligned_columns() {
+    fn grants_are_listed_in_aligned_columns() {
         let mut once = grant("deploy-key");
         once.scope.destination = None;
         once.scope.forwarding_host = Some(WireHost {
@@ -186,7 +186,7 @@ KEY         DATABASE  DESTINATION                                         FORWAR
 github      personal  {DESTINATION}  -                                                   -        until lock             1m   screen      3     30s        in 29m
 deploy-key  personal  -                                                   {KEY}  2        1 signature, 42s left  4s   cli         0     -          in 29m
 
-`kpa lock <database>` drops a database's approvals. IDLE LOCK is when the database locks if nothing uses it.
+`kpa lock <database>` drops a database's grants. IDLE LOCK is when the database locks if nothing uses it.
 "
             )
         );
@@ -224,7 +224,7 @@ KEY         DESTINATION                                         FORWARDING HOST 
 github      {DESTINATION}  -                until lock             3
 deploy-key  {DESTINATION}  -                1 signature, 42s left  0
 
-`kpa lock <database>` drops a database's approvals. `--full` shows more columns.
+`kpa lock <database>` drops a database's grants. `--full` shows more columns.
 "
             )
         );
