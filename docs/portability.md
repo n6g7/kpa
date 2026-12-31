@@ -20,7 +20,8 @@ scope.
   below get fixed when work next passes through them.
 - **macOS code sits behind the seams**: in a seam's `macos.rs`, picked by
   `#[cfg(target_os)]` at the module boundary only, with macOS-only
-  dependencies as macOS-target dependencies. No stub modules.
+  dependencies as macOS-target dependencies. No stub modules, but for a
+  [setting only one OS has](#structuring-os-specific-code).
 
 ## Unix assumed
 

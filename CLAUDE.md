@@ -19,7 +19,8 @@ process hardening and the service manager.
 - macOS-only dependencies are macOS-target dependencies, and Linux-only ones
   Linux-target dependencies.
 - No stub modules: an OS's file implements its seam, or the module isn't
-  built on that OS.
+  built on that OS. The exception is a setting only one OS has, whose file
+  for the other says so (`SUPPORTED = false`), so that config refuses it.
 - Windows stays out of scope.
 
 ## Keep subsystem dependencies a DAG
