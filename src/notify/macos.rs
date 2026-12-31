@@ -226,7 +226,7 @@ mod tests {
     fn an_unbundled_process_posts_nothing_and_says_why() {
         let mut native = Native::new();
         let err = native
-            .post("kpa: secret copied", &mut || Verdict::Post {
+            .post("Secret copied", &mut || Verdict::Post {
                 detail: String::new(),
             })
             .unwrap_err();

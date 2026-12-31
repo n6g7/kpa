@@ -259,7 +259,7 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
     let use_it = || {
         notifier.notice(Notice {
             kind: Kind::Copy,
-            headline: "kpa: secret copied".to_string(),
+            headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
             approval: Approval::NotAsked,
         });
@@ -321,7 +321,7 @@ fn an_unlock_prompt_answered_on_screen_has_notifications_show_their_detail_again
     let use_it = || {
         notifier.notice(Notice {
             kind: Kind::Copy,
-            headline: "kpa: secret copied".to_string(),
+            headline: "Secret copied".to_string(),
             detail: "password of \"Bank\"".to_string(),
             approval: Approval::NotAsked,
         });

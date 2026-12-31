@@ -21,9 +21,9 @@ pub(super) fn signed(
     asked: bool,
 ) -> Notice {
     let headline = if request.class.is_forwarded() {
-        "kpa: SSH key used on a forwarded connection"
+        "SSH key used on a forwarded connection"
     } else {
-        "kpa: SSH key used"
+        "SSH key used"
     };
     let mut detail = message::used(
         served,

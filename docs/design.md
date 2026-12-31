@@ -653,9 +653,9 @@ nothing of keys, passkeys or entries.
   about, on screen or with Touch ID, doesn't notify under `when = "unasked"`,
   the default, and does under `when = "always"`. Only a signature and a
   sign-in are ever asked about; a fill and a copy never are.
-- **What it says.** A headline with no vault fact (`kpa: SSH key used`,
-  `kpa: SSH key used on a forwarded connection`, `kpa: passkey used`,
-  `kpa: login filled`, `kpa: secret copied`), and under it the facts. An
+- **What it says.** A headline with no vault fact (`SSH key used`,
+  `SSH key used on a forwarded connection`, `Passkey used`,
+  `Login filled`, `Secret copied`), and under it the facts. An
   SSH signature's are the confirm prompt's own words about what was done
   (`Signed with key "github" to log in to git@github.com`) and the
   requesting program's command name. A passkey's are the site and the

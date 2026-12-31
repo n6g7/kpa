@@ -677,7 +677,7 @@ prompt for that very signature, on screen or with Touch ID, and the config
 doesn't say `when = "always"`. So a signature that rides on an earlier
 approval, or that `confirm = "never"` needs none for, notifies; the first
 signature of an approval doesn't. A forwarded one says so in its headline
-(`kpa: SSH key used on a forwarded connection`). The detail is the confirm
+(`SSH key used on a forwarded connection`). The detail is the confirm
 prompt's own words about what was done, with the same escaping and budgets
 (`Signed with key "github" on build-box to log in to git@github.com`), then
 `, asked by "ssh"`, the requester's command name, quoted. The notification

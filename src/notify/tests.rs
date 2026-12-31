@@ -12,7 +12,7 @@ fn screen(locked: bool) -> (DisplayWriter, DisplayHandle) {
 fn notice(kind: Kind) -> Notice {
     Notice {
         kind,
-        headline: "kpa: SSH key used".to_string(),
+        headline: "SSH key used".to_string(),
         detail: "Signed with key \"github\"".to_string(),
         approval: Approval::NotAsked,
     }
@@ -102,7 +102,7 @@ fn a_locked_screen_gets_the_headline_alone() {
     notifier.notice(notice(Kind::Ssh));
     notifier.settle();
     let shown = shown.lock().unwrap();
-    assert_eq!(shown[0].headline, "kpa: SSH key used");
+    assert_eq!(shown[0].headline, "SSH key used");
     assert_eq!(shown[0].detail, "");
 }
 

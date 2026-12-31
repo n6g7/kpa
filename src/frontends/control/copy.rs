@@ -216,7 +216,7 @@ fn copy_notice(field: &str, title: &str, database: &str, requester: &Requester) 
         .unwrap_or_default();
     Notice {
         kind: Kind::Copy,
-        headline: "kpa: secret copied".to_string(),
+        headline: "Secret copied".to_string(),
         detail: format!(
             "Copied \"{}\" of \"{}\" from \"{}\"{by}",
             quoted(field, MAX_NOTIFIED_LEN),
@@ -1063,7 +1063,7 @@ mod tests {
 
         let notified = fx.notified();
         assert_eq!(notified.len(), 1);
-        assert_eq!(notified[0].headline, "kpa: secret copied");
+        assert_eq!(notified[0].headline, "Secret copied");
         assert_eq!(
             notified[0].detail,
             "Copied \"Password\" of \"site\" from \"personal\", asked by \"kpa\""

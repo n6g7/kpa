@@ -730,10 +730,10 @@ requester.
 ### 5.7 Activity, lock and the log
 
 - A fill notifies the user once answered, unless the config turned `fill`
-  notifications off (`docs/design.md` § Notifications): `kpa: login filled`,
+  notifications off (`docs/design.md` § Notifications): `Login filled`,
   and the fields, the entry's title and the database, as the log line says them,
   never the site. A fill never asks, so `when` doesn't apply to it. A passkey
-  sign-in notifies too (`kpa: passkey used`): the site, the database and how it
+  sign-in notifies too (`Passkey used`): the site, the database and how it
   was approved, never the account, unless the user approved it on screen and
   `when` is `"unasked"`.
 - A fill counts as activity for its database once answered, as `copy`
