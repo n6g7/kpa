@@ -16,7 +16,7 @@ use crate::display_session::DisplayHandle;
 use crate::frontends::auto_lock::{AutoLock, Source};
 use crate::frontends::tray::{self, Tray};
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 
 /// What [`observe`] leaves for [`wire`]: the end of the channel that the
 /// tray's observer sends on.
@@ -45,7 +45,7 @@ pub(super) fn wire(
     observed: Observed,
     databases: &Arc<Databases>,
     display: &DisplayHandle,
-    unlock: &Arc<SecretAsker>,
+    unlock: &Arc<PasswordAsker>,
     password_cache: &Arc<PasswordCache>,
 ) -> Wiring {
     let tray = Tray::new(

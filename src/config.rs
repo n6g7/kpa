@@ -33,14 +33,14 @@ pub struct Config {
     pub idle_timeout: Duration,
 
     /// argv for the password prompt. Required on Linux, where no program
-    /// that asks for a secret is on every desktop: an unset one is a config
+    /// that asks for a password is on every desktop: an unset one is a config
     /// error (`ConfigError::PasswordPromptRequired`). On macOS it defaults to
     /// an `osascript` dialog with a hidden answer
     /// (`prompt::default_password_prompt`), a program every Mac has.
     /// Swappable per decision #9 in the design doc — `pinentry-qt` is the
     /// long-term answer but fiddly, so this stays a plain argv rather than
     /// an enum.
-    /// Runs exactly as configured: `prompt::SecretProgram` passes what the
+    /// Runs exactly as configured: `prompt::PasswordProgram` passes what the
     /// prompt is about through the `KPA_PROMPT_MESSAGE` environment
     /// variable instead of touching the argv.
     #[serde(default = "default_password_prompt")]

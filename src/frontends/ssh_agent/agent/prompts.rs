@@ -213,7 +213,7 @@ impl Agent {
                     requester_left: Some(&left),
                 },
                 fingerprint,
-                |ends| self.screen_unlock.secret_kept_up(&question, ends),
+                |ends| self.screen_unlock.password_kept_up(&question, ends),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
                         UnlockFailure::File(err) => Refused::UnlockFailed(err),

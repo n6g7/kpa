@@ -38,7 +38,7 @@ use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{
     ConfirmAsker, ConfirmProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
-    SecretAsker, SecretProgram,
+    PasswordAsker, PasswordProgram,
 };
 use crate::ssh::grants::Grants;
 use crate::ssh::keys;
@@ -62,7 +62,7 @@ impl Backends {
         Backends {
             clipboard: clipboard::system_backend(),
             notifier,
-            unlock: Arc::new(SecretProgram::new(config.password_prompt.clone())),
+            unlock: Arc::new(PasswordProgram::new(config.password_prompt.clone())),
         }
     }
 }
@@ -175,7 +175,7 @@ fn build_with(
         move || notifier.user_back()
     });
     let unlock = Arc::new(
-        SecretAsker::new(
+        PasswordAsker::new(
             Arc::clone(&prompts),
             backends.unlock,
             config.password_prompt_timeout,

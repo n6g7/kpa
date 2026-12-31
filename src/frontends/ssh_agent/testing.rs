@@ -27,7 +27,7 @@ use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{ConfirmAsker, Decision, PromptQueue, Scripted, SecretAsker};
+use crate::prompt::{ConfirmAsker, Decision, PromptQueue, Scripted, PasswordAsker};
 use crate::ssh::grants::{Grants, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -253,7 +253,7 @@ impl Fixture {
             Arc::clone(&state),
             Arc::clone(&grants),
             display,
-            Arc::new(SecretAsker::new(
+            Arc::new(PasswordAsker::new(
                 Arc::clone(&queue),
                 Arc::new(unlocks.clone()),
                 Duration::from_secs(60),

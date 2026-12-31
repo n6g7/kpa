@@ -17,7 +17,7 @@ use crate::notify::{Notifier, Recorder, Shown, ShownHandle};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{PromptQueue, Scripted, SecretAsker};
+use crate::prompt::{PromptQueue, Scripted, PasswordAsker};
 use crate::ssh::grants::Grants;
 
 /// The display session the tests' display sessions name, and so the one a
@@ -104,7 +104,7 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
         handle,
         grants,
         copies,
-        Arc::new(SecretAsker::new(
+        Arc::new(PasswordAsker::new(
             Arc::new(PromptQueue::new()),
             Arc::new(prompts.clone()),
             config.password_prompt_timeout,

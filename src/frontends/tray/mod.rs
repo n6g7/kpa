@@ -50,7 +50,7 @@ use crate::display_session::DisplayHandle;
 use crate::lock_cause::LockCause;
 use crate::log;
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 
 /// Tells the tray's loop that a database was unlocked or locked, by anything.
 /// Registered with the core before it is shared.
@@ -90,7 +90,7 @@ impl Tray {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        unlock: Arc<SecretAsker>,
+        unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         wake: Receiver<()>,
     ) -> Tray {
@@ -145,7 +145,7 @@ struct Controls {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How an unlock asks for the password.
-    unlock: Arc<SecretAsker>,
+    unlock: Arc<PasswordAsker>,
     /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,
 }

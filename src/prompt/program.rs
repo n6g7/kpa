@@ -1,4 +1,4 @@
-//! The external-program backends: [`SecretProgram`] runs a dmenu-style
+//! The external-program backends: [`PasswordProgram`] runs a dmenu-style
 //! prompt program and reads what it prints; [`ConfirmProgram`] offers one
 //! `Allow` and `Deny` and reads which it chose; [`ChoiceProgram`] offers the
 //! lines of its choice, or of a confirmation, and reads which one it chose.
@@ -41,22 +41,22 @@ const DATA_VERSION: u32 = 1;
 /// What a confirm prompt is offered, one choice per line.
 const APPROVAL_CHOICES: &[u8] = b"Allow\nDeny\n";
 
-/// Asks for a secret by running a dmenu-style program (`docs/design.md`
+/// Asks for a password by running a dmenu-style program (`docs/design.md`
 /// decision #9), such as the password prompt's argv (`Config::prompt`). The
 /// program runs in its own process group. It is killed, with everything it
 /// started, at its deadline, or as soon as its token is cancelled, and that holds after it
 /// has closed its output too: an answer it printed is dropped.
-pub struct SecretProgram {
+pub struct PasswordProgram {
     argv: Vec<String>,
 }
 
-impl SecretProgram {
-    pub fn new(argv: Vec<String>) -> SecretProgram {
-        SecretProgram { argv }
+impl PasswordProgram {
+    pub fn new(argv: Vec<String>) -> PasswordProgram {
+        PasswordProgram { argv }
     }
 }
 
-impl Program<Question> for SecretProgram {
+impl Program<Question> for PasswordProgram {
     /// Returns what the program printed, with its trailing `\n`/`\r`
     /// stripped, since dmenu-style prompts newline-terminate their output.
     ///
@@ -81,7 +81,7 @@ impl Program<Question> for SecretProgram {
 /// agent's confirm prompt (`ssh_agent.confirm_prompt`): `Allow` and
 /// `Deny` go to its stdin one per line, and exactly `Allow` on stdout is
 /// [`Decision::Allow`]; anything else it prints is [`Decision::Deny`].
-/// Otherwise run as [`SecretProgram`] runs its own.
+/// Otherwise run as [`PasswordProgram`] runs its own.
 pub struct ConfirmProgram {
     argv: Vec<String>,
 }
@@ -123,7 +123,7 @@ impl Program<Confirmation> for ConfirmProgram {
 /// index. A line that is none of those offered, as when the program prints
 /// something of its own or a line kpa didn't offer, is
 /// [`PromptOutcome::Cancelled`]: the user picked nothing kpa can act on.
-/// Otherwise run as [`SecretProgram`] runs its own.
+/// Otherwise run as [`PasswordProgram`] runs its own.
 pub struct ChoiceProgram {
     argv: Vec<String>,
 }
@@ -416,7 +416,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use super::super::{MenuAsker, PromptQueue, SecretAsker, Surfaces};
+    use super::super::{MenuAsker, PromptQueue, PasswordAsker, Surfaces};
     use super::*;
     use crate::cancel::CancelSource;
     use crate::prompt::testing::question;
@@ -437,10 +437,10 @@ mod tests {
 
     /// `script` as a prompt with a queue of its own, timing out after
     /// `timeout` seconds.
-    fn queued(script: &str, timeout: u64) -> SecretAsker {
-        SecretAsker::new(
+    fn queued(script: &str, timeout: u64) -> PasswordAsker {
+        PasswordAsker::new(
             Arc::new(PromptQueue::new()),
-            Arc::new(SecretProgram::new(sh(script))),
+            Arc::new(PasswordProgram::new(sh(script))),
             Duration::from_secs(timeout),
         )
     }
@@ -449,7 +449,7 @@ mod tests {
     /// and with nobody to cancel it.
     fn shown(script: &str, message: &str, deadline: Duration) -> std::io::Result<PromptOutcome> {
         let source = CancelSource::new();
-        SecretProgram::new(sh(script)).ask(
+        PasswordProgram::new(sh(script)).ask(
             &question(message),
             Some(Instant::now() + deadline),
             &source.token(),
@@ -704,7 +704,7 @@ mod tests {
     fn an_empty_command_is_an_error() {
         let source = CancelSource::new();
         let outcome =
-            SecretProgram::new(Vec::new()).ask(&question("test message"), None, &source.token());
+            PasswordProgram::new(Vec::new()).ask(&question("test message"), None, &source.token());
         assert!(outcome.is_err());
     }
 
@@ -732,7 +732,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 drop(source);
             });
-            SecretProgram::new(sh("sleep 30; printf hunter2")).ask(
+            PasswordProgram::new(sh("sleep 30; printf hunter2")).ask(
                 &question("test message"),
                 None,
                 &token,
@@ -797,7 +797,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 drop(source);
             });
-            SecretProgram::new(sh(&cleaning_up(&marker))).ask(
+            PasswordProgram::new(sh(&cleaning_up(&marker))).ask(
                 &question("test message"),
                 None,
                 &token,
@@ -840,7 +840,7 @@ mod tests {
         let token = source.token();
         let (locked_in, outcome) = std::thread::scope(|scope| {
             let prompt = scope.spawn(move || {
-                SecretProgram::new(sh("trap '' TERM; sleep 30 & wait")).ask(
+                PasswordProgram::new(sh("trap '' TERM; sleep 30 & wait")).ask(
                     &question("test message"),
                     None,
                     &token,
@@ -880,7 +880,7 @@ mod tests {
         let question = Question::new("Unlock personal").with("database", "personal");
         let source = CancelSource::new();
 
-        let Ok(PromptOutcome::Answer(seen)) = SecretProgram::new(sh(&format!(
+        let Ok(PromptOutcome::Answer(seen)) = PasswordProgram::new(sh(&format!(
             "printf %s \"${PROMPT_DATA_ENV}\""
         )))
         .ask(&question, None, &source.token()) else {
@@ -920,7 +920,7 @@ mod tests {
         let _spawning = spawn_lock();
         let unlock = queued(&format!("printf %s \"${PROMPT_MESSAGE_ENV}\""), 60);
         let source = CancelSource::new();
-        let outcome = unlock.secret(
+        let outcome = unlock.password(
             &question("Unlock personal\u{202e}evil"),
             Surfaces::screen(),
             &source.token(),
@@ -953,10 +953,10 @@ mod tests {
 
         let (first, second) = std::thread::scope(|scope| {
             let first =
-                scope.spawn(|| unlock.secret(&question("a"), Surfaces::screen(), &a.token()));
+                scope.spawn(|| unlock.password(&question("a"), Surfaces::screen(), &a.token()));
             std::thread::sleep(Duration::from_millis(50));
             let second =
-                scope.spawn(|| unlock.secret(&question("b"), Surfaces::screen(), &b.token()));
+                scope.spawn(|| unlock.password(&question("b"), Surfaces::screen(), &b.token()));
             (
                 first.join().expect("first prompt thread panicked"),
                 second.join().expect("second prompt thread panicked"),
@@ -989,7 +989,7 @@ mod tests {
 
         let (first, second) = std::thread::scope(|scope| {
             let first = scope.spawn(|| {
-                unlock.secret(
+                unlock.password(
                     &question("first"),
                     Surfaces::screen(),
                     &first_source.token(),
@@ -997,7 +997,7 @@ mod tests {
             });
             std::thread::sleep(Duration::from_millis(100));
             let second = scope
-                .spawn(|| unlock.secret(&question("second"), Surfaces::screen(), &second_token));
+                .spawn(|| unlock.password(&question("second"), Surfaces::screen(), &second_token));
             std::thread::sleep(Duration::from_millis(100));
             let cancelled_at = Instant::now();
             drop(second_source);
@@ -1041,7 +1041,7 @@ mod tests {
             match kind {
                 0 => format!(
                     "{:?}",
-                    SecretProgram::new(sh(LINGERING)).ask(&q, deadline, &token)
+                    PasswordProgram::new(sh(LINGERING)).ask(&q, deadline, &token)
                 ),
                 1 => format!(
                     "{:?}",
@@ -1118,10 +1118,10 @@ mod tests {
 
         let (first, second) = std::thread::scope(|scope| {
             let first =
-                scope.spawn(|| unlock.secret(&question("first"), Surfaces::screen(), &a.token()));
+                scope.spawn(|| unlock.password(&question("first"), Surfaces::screen(), &a.token()));
             std::thread::sleep(Duration::from_millis(100));
             let second =
-                scope.spawn(|| unlock.secret(&question("second"), Surfaces::screen(), &b.token()));
+                scope.spawn(|| unlock.password(&question("second"), Surfaces::screen(), &b.token()));
             (first.join().expect("first"), second.join().expect("second"))
         });
 

@@ -832,7 +832,7 @@ the head of §6.
     (`password_cache`'s `cancel` and `prompt` are private). The real recall
     is one interactive check.
 
-**On macOS** (`src/hardening/macos.rs`, `src/prompt/default_secret/macos.rs`,
+**On macOS** (`src/hardening/macos.rs`, `src/prompt/default_password/macos.rs`,
 `nix/hm-module.nix`):
 
 - **Persistence.** The daemon and every CLI process set both limits of

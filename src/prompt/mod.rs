@@ -3,19 +3,19 @@
 //! confirmations (`ssh_agent.confirm_prompt`, `docs/ssh-agent.md` § 6.7) and the
 //! passkeys' confirmations and menus (`passkeys.confirm_prompt`).
 //!
-//! - [`Question`], [`Confirmation`] and [`Choice`]: what is asked. A secret is a
+//! - [`Question`], [`Confirmation`] and [`Choice`]: what is asked. A password is a
 //!   question, a confirmation is allowed or denied ([`Decision`]), and a choice
 //!   picks one line of several.
-//! - [`SecretAsker`], [`ConfirmAsker`] and [`MenuAsker`]: the ways of asking
+//! - [`PasswordAsker`], [`ConfirmAsker`] and [`MenuAsker`]: the ways of asking
 //!   a front end is handed, each with its own program and timeout. A front end
-//!   can ask only what its asker offers. The secret asker picks the screen or
+//!   can ask only what its asker offers. The password asker picks the screen or
 //!   a terminal a requester passed ([`Surfaces`]).
 //! - [`PromptQueue`]: one prompt on screen at a time, across every asker, in
 //!   the order they were asked for. The daemon builds one and every asker
 //!   shares it.
 //! - [`Program`]: how a question is put to the user and answered.
-//!   [`SecretProgram`], [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style
-//!   external programs, put it on screen; [`SecretTerminal`] asks on a
+//!   [`PasswordProgram`], [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style
+//!   external programs, put it on screen; [`PasswordTerminal`] asks on a
 //!   terminal a requester passed (`docs/headless.md` § 4). The daemon builds
 //!   each asker with the program the config names for it.
 //! - [`PromptOutcome`]: how a prompt ended, generic over its answer, and
@@ -28,7 +28,7 @@
 
 mod asker;
 mod data;
-mod default_secret;
+mod default_password;
 mod device_check;
 #[cfg(test)]
 mod fake;
@@ -48,22 +48,22 @@ use std::time::Duration;
 use rustix::event::Timespec;
 use serde::{Deserialize, Serialize};
 
-pub use asker::{ConfirmAsker, MenuAsker, PromptEnds, SecretAsker};
+pub use asker::{ConfirmAsker, MenuAsker, PromptEnds, PasswordAsker};
 pub use data::{Confirmation, Choice, Question};
-pub use default_secret::default_password_prompt;
+pub use default_password::default_password_prompt;
 pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 #[cfg(test)]
 pub(crate) use fake::{Scripted, Step};
 pub use message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 pub use outcome::{Decision, Declined, PromptOutcome};
-pub use program::{ConfirmProgram, ChoiceProgram, SecretProgram};
+pub use program::{ConfirmProgram, ChoiceProgram, PasswordProgram};
 pub use queue::PromptQueue;
 pub use request::Program;
 pub use surface::Surfaces;
-pub use terminal::{SecretTerminal, Terminal};
+pub use terminal::{PasswordTerminal, Terminal};
 
 /// The longest answer read, in bytes; one more byte is an error. An answer
-/// can be a secret, so this is the secrets' length cap.
+/// can be a password, so this is the passwords' length cap.
 pub(crate) const MAX_ANSWER_LEN: usize = 4096;
 
 /// Where a prompt asks, and what a request names when it prefers one

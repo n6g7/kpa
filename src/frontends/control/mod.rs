@@ -38,7 +38,7 @@ use crate::log;
 use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
-use crate::prompt::SecretAsker;
+use crate::prompt::PasswordAsker;
 use crate::ssh::grants::{Grants, GrantSource, Host, Lasts, Scope};
 use crate::ssh::keys;
 
@@ -51,7 +51,7 @@ pub struct Api {
     grants: Arc<Grants>,
     copies: Arc<CopyState>,
     /// How the password prompt asks, on screen or on a terminal.
-    unlock: Arc<SecretAsker>,
+    unlock: Arc<PasswordAsker>,
     /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,
     /// What is known of the passkeys of a locked database.
@@ -71,7 +71,7 @@ impl Api {
         display: DisplayHandle,
         grants: Arc<Grants>,
         copies: Arc<CopyState>,
-        unlock: Arc<SecretAsker>,
+        unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         passkey_cache: Arc<HashCache>,
         notifier: Arc<Notifier>,

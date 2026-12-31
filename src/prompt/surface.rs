@@ -1,9 +1,9 @@
-//! Where a secret is asked for: on screen, or on a terminal a requester
+//! Where a password is asked for: on screen, or on a terminal a requester
 //! passed. A pure decision.
 
 use super::{PromptOn, Terminal};
 
-/// The places a secret may be asked, as the front end that asks knows them.
+/// The places a password may be asked, as the front end that asks knows them.
 #[derive(Debug, Clone, Copy)]
 pub struct Surfaces<'a> {
     /// Whether a prompt may appear on screen: the front end's own gate
@@ -27,13 +27,13 @@ impl Surfaces<'_> {
         }
     }
 
-    /// Whether a secret is asked for on screen.
+    /// Whether a password is asked for on screen.
     pub fn on_screen(&self) -> bool {
         pick(self.screen, self.terminal.is_some(), self.preferred) == Some(Surface::Screen)
     }
 }
 
-/// Where a secret is asked for, once a [`Surfaces`] is decided on.
+/// Where a password is asked for, once a [`Surfaces`] is decided on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Surface {
     Screen,
@@ -62,7 +62,7 @@ pub(super) fn pick(
 mod tests {
     use super::*;
 
-    /// A secret is asked on screen exactly where `pick` says so.
+    /// A password is asked on screen exactly where `pick` says so.
     #[test]
     fn on_screen_follows_the_pick() {
         use PromptOn::{Screen, Terminal};

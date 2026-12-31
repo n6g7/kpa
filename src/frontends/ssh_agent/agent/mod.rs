@@ -40,7 +40,7 @@ use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::notify::Notifier;
 use crate::password_cache::PasswordCache;
-use crate::prompt::{ConfirmAsker, SecretAsker};
+use crate::prompt::{ConfirmAsker, PasswordAsker};
 use crate::ssh::grants::Grants;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
@@ -52,7 +52,7 @@ pub struct Agent {
     /// The screen password prompt, which a signature for a locked database
     /// asks on. It waits its turn in the daemon's prompt queue, as the
     /// confirm prompt does, so only one prompt is on screen at a time.
-    screen_unlock: Arc<SecretAsker>,
+    screen_unlock: Arc<PasswordAsker>,
     /// The sealed passwords a fingerprint can unlock with, offered before the
     /// screen password prompt.
     password_cache: Arc<PasswordCache>,
@@ -77,7 +77,7 @@ impl Agent {
         state: Arc<SshState>,
         grants: Arc<Grants>,
         display: DisplayHandle,
-        screen_unlock: Arc<SecretAsker>,
+        screen_unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         confirm_prompt: ConfirmAsker,
         known_hosts: Vec<PathBuf>,

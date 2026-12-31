@@ -1,7 +1,7 @@
 //! [`Scripted`], a [`Program`] for tests: each prompt it is shown takes the
 //! next [`Step`] a test queued, records what it was asked and answers as the
 //! step says, without running a program. A `Scripted<Zeroizing<String>>`
-//! answers secrets, a `Scripted<Decision>` confirmations, and a `Scripted<usize>`
+//! answers passwords, a `Scripted<Decision>` confirmations, and a `Scripted<usize>`
 //! choices, and confirmations too, by the line it picks. A step's hooks run on the
 //! prompting thread, so a test can lock while a prompt is up, or once its
 //! answer is in, without threads or timing.

@@ -13,7 +13,7 @@ pub trait Request {
     type Answer;
 }
 
-/// A secret, such as a master password: what the user typed.
+/// A master password: what the user typed.
 impl Request for Question {
     type Answer = Zeroizing<String>;
 }

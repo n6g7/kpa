@@ -7,7 +7,7 @@ use crate::display_session::DisplayHandle;
 use crate::log;
 use crate::password_cache::PasswordCache;
 use crate::password_unlock::{self, Attempt, Target, Unlock};
-use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
+use crate::prompt::{Declined, Question, PasswordAsker, Surfaces};
 
 /// Unlocks `name`: begin, gate, ask, finish. The token comes before the
 /// display session is read: a screen lock either shows in that read and
@@ -20,7 +20,7 @@ use crate::prompt::{Declined, Question, SecretAsker, Surfaces};
 pub(super) fn unlock(
     databases: &Databases,
     display: &DisplayHandle,
-    prompt: &SecretAsker,
+    prompt: &PasswordAsker,
     cache: &PasswordCache,
     name: &str,
 ) -> Result<(), &'static str> {
@@ -46,7 +46,7 @@ pub(super) fn unlock(
                 requester_left: None,
             },
             fingerprint,
-            |ends| prompt.secret(&question, Surfaces::screen(), ends.lock()),
+            |ends| prompt.password(&question, Surfaces::screen(), ends.lock()),
             |password| unlocking.finish(password).map_err(failure_label),
             |label| *label == WRONG_CREDENTIALS,
         )

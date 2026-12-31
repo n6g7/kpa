@@ -31,7 +31,7 @@ clipboard_timeout = "30s"
 log_level = "info"
 
 # How the daemon asks for a master password. Required on Linux: no program
-# that asks for a secret is on every desktop, so kpa has no default and
+# that asks for a password is on every desktop, so kpa has no default and
 # refuses to start without this setting. On macOS it defaults to an
 # `osascript` dialog with a hidden answer. It runs this command and reads
 # the password from stdout, so the scripted version below unlocks the

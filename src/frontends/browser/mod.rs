@@ -44,7 +44,7 @@ use crate::log;
 use crate::notify::Notifier;
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
-use crate::prompt::{MenuAsker, SecretAsker};
+use crate::prompt::{MenuAsker, PasswordAsker};
 use crate::transport::{Departure, Handler, PassedDescriptor};
 
 /// Where the browser socket is, under the user's runtime directory. The path
@@ -58,7 +58,7 @@ pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
     /// How the password prompt asks on screen.
-    screen_unlock: Arc<SecretAsker>,
+    screen_unlock: Arc<PasswordAsker>,
     /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,
     /// How a passkey sign-in is approved on screen: the answer is the index of
@@ -80,7 +80,7 @@ impl Api {
     pub fn new(
         databases: Arc<Databases>,
         display: DisplayHandle,
-        screen_unlock: Arc<SecretAsker>,
+        screen_unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
         passkey_prompt: Arc<MenuAsker>,
         passkey_cache: Arc<HashCache>,

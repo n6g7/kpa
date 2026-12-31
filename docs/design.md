@@ -309,7 +309,7 @@ let unlocking = match databases.begin_unlock(name) {
 // Read the display session only now, after the unlock's token exists.
 let on = Surfaces { screen: may_prompt_on_screen(requester, &display.get()),
                     terminal: requester.terminal.as_ref(), preferred: requester.preferred };
-let password = unlock.secret(&question, on, unlocking.unlock_token())?;   // screen, or the passed terminal
+let password = unlock.password(&question, on, unlocking.unlock_token())?;   // screen, or the passed terminal
 // An empty answer is "no password": the way to a keyfile-only database.
 unlocking.finish(Some(&password).filter(|p| !p.is_empty()))?;  // key derivation, then install
 ```
@@ -1147,12 +1147,12 @@ takes an argument to tell them apart. The SSH agent reads any output but
 lines it wrote as a refusal.
 
 In the code each front end that asks is given an asker of its own
-(`SecretAsker`, `ConfirmAsker`, `MenuAsker`), built from the setting for it,
-that offers what the front end may ask: a secret, an approval (allowed or
+(`PasswordAsker`, `ConfirmAsker`, `MenuAsker`), built from the setting for it,
+that offers what the front end may ask: a password, a confirmation (allowed or
 denied) or a choice between lines. Every asker shares one queue, so one prompt
 is on screen at a time, and a lock ends a prompt that is on screen or still
 waiting. The program that answers is the one trait the askers hold
-(`prompt::Program`), which tests fill with a script. A secret is asked on the
+(`prompt::Program`), which tests fill with a script. A password is asked on the
 screen or on a terminal the requester passed, as the front end's gate and the
 request's preference say, and the terminal prompt doesn't wait in the queue.
 
@@ -1178,7 +1178,7 @@ is required once a database opts in on both OSes, except on a Mac with
 
 **With no `password_prompt` configured**, kpa asks with `osascript`'s
 `display dialog`, with a hidden answer: the one prompt program every Mac has.
-No program that asks for a secret is on every Linux desktop, so there the
+No program that asks for a password is on every Linux desktop, so there the
 setting is required. The dialog's script reads the message from the
 environment, so nothing of the question is on its command line. Started from a
 detached process with no window in front, the dialog and a launcher's dmenu

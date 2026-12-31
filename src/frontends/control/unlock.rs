@@ -54,7 +54,7 @@ impl Api {
                     requester_left: None,
                 },
                 fingerprint && surfaces.on_screen(),
-                |ends| self.unlock.secret(&question, surfaces, ends.lock()),
+                |ends| self.unlock.password(&question, surfaces, ends.lock()),
                 |password| {
                     unlocking.finish(password).map_err(|failure| match failure {
                         UnlockFailure::File(err) => unlock_error(name, err),
