@@ -19,7 +19,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use keepass::db::TOTP;
 use zeroize::Zeroizing;
 
-use crate::databases::{Entry, Secret, Value, fields};
+use crate::databases::{Entry, Opaque, Value, fields};
 
 /// The longest period, in seconds, an entry may ask for: a day.
 const MAX_PERIOD: u64 = 86_400;
@@ -40,7 +40,7 @@ pub fn has_seed(entry: &Entry<'_>) -> bool {
 
 /// The entry's seed and the key it is stored under: `otp` if there is one,
 /// else the first of KeePass 2.x's seeds in [`fields::TIME_OTP_SEEDS`] order.
-fn seed<'e>(entry: &'e Entry<'_>) -> Option<(&'e str, Secret<'e, str>)> {
+fn seed<'e>(entry: &'e Entry<'_>) -> Option<(&'e str, Opaque<'e, str>)> {
     let rank = |key: &str| {
         if key == fields::OTP {
             return Some(0);

@@ -57,7 +57,7 @@ use super::Passkey;
 use super::decode;
 use super::key::{self, Algorithm, PrivateKey};
 use super::reason::SkipReason;
-use crate::databases::{Entry, Open, Secret, Value, fields};
+use crate::databases::{Entry, Opaque, Open, Value, fields};
 use crate::host_name;
 use crate::stack_wipe;
 
@@ -207,7 +207,7 @@ fn entries_to_read<'a>(open: &'a Open<'_>) -> impl Iterator<Item = Entry<'a>> {
 
 /// The entry's string fields that may be shared, for [`read`], and its private
 /// key, which only derives and is not yet revealed.
-fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Secret<'a, str>>) {
+fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Opaque<'a, str>>) {
     let mut attributes = Vec::new();
     let mut private_key = None;
     for field in entry.fields() {
@@ -229,7 +229,7 @@ fn fields_of<'a>(entry: &'a Entry<'_>) -> (Vec<Attribute<'a>>, Option<Secret<'a,
 /// The private key, parsed as a signature needs it, or why it can't be used.
 /// Reading a key is deriving from it: its text is parsed into the key that
 /// signs, which the caller drops, wiped, when it is done with it.
-fn read_key(private_key: &Secret<'_, str>) -> Result<PrivateKey, SkipReason> {
+fn read_key(private_key: &Opaque<'_, str>) -> Result<PrivateKey, SkipReason> {
     #[allow(clippy::disallowed_methods)]
     let text = private_key.reveal();
     key::parse(text)

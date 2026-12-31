@@ -260,9 +260,9 @@ decides that by KeePass's convention alone: the fields keyed `otp` and
 `TimeOtp-Secret*` (the TOTP seeds), the field keyed
 `KPEX_PASSKEY_PRIVATE_KEY_PEM` (a passkey's private key) and every attachment
 are `DeriveOnly`, and the rest are `Shareable`. A `DeriveOnly` value is a
-`Secret`, which is not a reference to its contents and has no `Debug`,
+`Opaque`, which is not a reference to its contents and has no `Debug`,
 `Display`, `Serialize` or `Clone`: the contents come out through
-`Secret::reveal`, which `clippy.toml` disallows. Outside tests, three places
+`Opaque::reveal`, which `clippy.toml` disallows. Outside tests, three places
 derive and carry an `#[allow]` with their reason: `otp` (making a code),
 `ssh::keys` (parsing a key and signing, through one private helper that every
 read of an attachment goes through) and `passkeys` (parsing a key, through one

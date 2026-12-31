@@ -40,7 +40,7 @@ subsystem or a dependency between two.
   through a guard it is handed, `src/passkeys/` through the open database it
   is handed, and `src/otp.rs` an entry it is handed; `src/daemon/` builds
   and wires it.
-- A `DeriveOnly` value is read only through `Secret::reveal`, under an
+- A `DeriveOnly` value is read only through `Opaque::reveal`, under an
   `#[allow(clippy::disallowed_methods)]` that says what it derives; anything
   else is handed `Shareable` values only.
 - No `impl` blocks for another subsystem's types, and no blanket impl whose

@@ -5,7 +5,7 @@
 //! may leave the process as it is, as `copy` puts a password on the
 //! clipboard. A [`DeriveOnly`](Value::DeriveOnly) value, a one-time-password
 //! seed or an attachment, may only be used to make something new from it: a
-//! code, a signature. Its bytes are behind [`Secret::reveal`], which a clippy
+//! code, a signature. Its bytes are behind [`Opaque::reveal`], which a clippy
 //! lint (`clippy.toml`) allows only in the places that derive.
 
 /// A value of an entry: a field's text or an attachment's bytes.
@@ -13,7 +13,7 @@ pub enum Value<'a, T: ?Sized> {
     /// May leave the process as it is.
     Shareable(&'a T),
     /// May only be used to derive something new.
-    DeriveOnly(Secret<'a, T>),
+    DeriveOnly(Opaque<'a, T>),
 }
 
 impl<'a, T: ?Sized> Value<'a, T> {
@@ -28,12 +28,12 @@ impl<'a, T: ?Sized> Value<'a, T> {
 
 /// A value that only derives. It is not a reference to its contents, and it
 /// has no `Debug`, `Display`, `Serialize` or `Clone`: the contents come out
-/// through [`Secret::reveal`] and nowhere else.
-pub struct Secret<'a, T: ?Sized>(&'a T);
+/// through [`Opaque::reveal`] and nowhere else.
+pub struct Opaque<'a, T: ?Sized>(&'a T);
 
-impl<'a, T: ?Sized> Secret<'a, T> {
-    pub(super) fn new(contents: &'a T) -> Secret<'a, T> {
-        Secret(contents)
+impl<'a, T: ?Sized> Opaque<'a, T> {
+    pub(super) fn new(contents: &'a T) -> Opaque<'a, T> {
+        Opaque(contents)
     }
 
     /// The contents. Derive from them; never hand them out. Calling this is

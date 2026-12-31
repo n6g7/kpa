@@ -46,7 +46,7 @@ use file::Stamp;
 
 pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
-pub use secret::{Secret, Value};
+pub use secret::{Opaque, Value};
 pub use unlock::{Begin, BeginError, UnlockFailure, Unlocking};
 
 /// The keys of the fields KeePass names: the standard ones every entry can

@@ -452,9 +452,9 @@ for a channel and G-4 for anything persistent:
      outside tests that the build allows (below).
 
   What makes clauses 5, 6 and 8 a rule of the build and not of review: a
-  derive-only value is a `Secret`, which is not a reference to its contents
+  derive-only value is an `Opaque`, which is not a reference to its contents
   and has no `Debug`, `Display`, `Serialize` or `Clone`. Its contents come
-  out through `Secret::reveal` alone, which `clippy.toml` disallows, so
+  out through `Opaque::reveal` alone, which `clippy.toml` disallows, so
   `clippy -D warnings`, which CI runs, fails on any call that does not carry
   an `#[allow(clippy::disallowed_methods)]` with a comment saying what it
   derives. Outside tests, those allows are `otp`'s, in `ssh` the one on

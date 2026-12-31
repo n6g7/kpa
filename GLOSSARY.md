@@ -22,9 +22,17 @@ a **login**, an SSH key or a **passkey**.
 _Avoid_: item, record
 
 **Secret**:
-A value an **entry** holds, such as a password, a TOTP seed or a private key.
-Some may leave kpa as they are; others are only used to make something new,
-such as a code or a signature.
+A value an **entry** holds in a field or an attachment, such as a password, a
+TOTP seed or a private key. Each is **shareable** or **derive-only**.
+
+**Shareable**:
+Said of a **secret** that may leave kpa as it is, as a **fill** or a copy
+hands it on. A field's text is shareable unless it is a TOTP seed or a
+passkey's private key; KeePass marking a field protected doesn't change that.
+
+**Derive-only**:
+Said of a **secret** kpa only uses to make something new: a TOTP seed makes a
+code, a private key a signature. Every attachment is derive-only.
 
 **Master password**:
 What unlocks a **database**, with its keyfile if it has one.
