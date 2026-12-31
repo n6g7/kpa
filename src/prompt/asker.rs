@@ -1,4 +1,4 @@
-//! The askers: [`SecretAsker`], [`ApprovalAsker`] and [`MenuAsker`], each a way
+//! The askers: [`SecretAsker`], [`ConfirmAsker`] and [`MenuAsker`], each a way
 //! of asking the user that a front end is handed, with its own program and
 //! timeout, asked through the shared [`PromptQueue`]. A front end can ask only
 //! what its asker offers.
@@ -195,13 +195,13 @@ impl SecretAsker {
 /// answered by the check where one can be made, and by the program otherwise.
 ///
 /// What is asked is sanitized for display before anything shows it.
-pub struct ApprovalAsker {
+pub struct ConfirmAsker {
     turns: Turns,
     device: Option<Box<dyn Checker>>,
     program: Option<Arc<dyn Program<Approval>>>,
 }
 
-impl ApprovalAsker {
+impl ConfirmAsker {
     /// An asker whose approvals `program` shows, as [`SecretAsker::new`]. With
     /// no program, an approval no check can be made for has no way to be asked
     /// ([`PromptOutcome::Unavailable`]).
@@ -209,8 +209,8 @@ impl ApprovalAsker {
         queue: Arc<PromptQueue>,
         program: Option<Arc<dyn Program<Approval>>>,
         timeout: Duration,
-    ) -> ApprovalAsker {
-        ApprovalAsker {
+    ) -> ConfirmAsker {
+        ConfirmAsker {
             turns: Turns { queue, timeout },
             device: None,
             program,
@@ -219,7 +219,7 @@ impl ApprovalAsker {
 
     /// This asker, answering with the machine's device check where it has one
     /// and one can be made.
-    pub fn with_device_check(mut self) -> ApprovalAsker {
+    pub fn with_device_check(mut self) -> ConfirmAsker {
         self.device = device_check::system();
         self
     }
@@ -246,7 +246,7 @@ impl ApprovalAsker {
 
 /// Asks the user to allow or deny, or to pick one of several lines: the
 /// passkeys' approvals and menus. An approval is answered as an
-/// [`ApprovalAsker`]'s is; a choice is always the program's.
+/// [`ConfirmAsker`]'s is; a choice is always the program's.
 ///
 /// What is asked is sanitized for display before anything shows it.
 pub struct MenuAsker {
@@ -258,7 +258,7 @@ pub struct MenuAsker {
 
 impl MenuAsker {
     /// An asker whose approvals `approvals` shows and whose choices `choices`
-    /// shows, as [`ApprovalAsker::new`].
+    /// shows, as [`ConfirmAsker::new`].
     pub fn new(
         queue: Arc<PromptQueue>,
         approvals: Option<Arc<dyn Program<Approval>>>,
@@ -479,7 +479,7 @@ mod tests {
             Arc::new(first.clone()),
             Duration::from_secs(60),
         );
-        let other = ApprovalAsker::new(
+        let other = ConfirmAsker::new(
             Arc::clone(&queue),
             Some(Arc::new(second.clone())),
             Duration::from_secs(60),

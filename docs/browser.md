@@ -50,7 +50,7 @@ extension sends that request for a user who turns passkeys on in its settings
   `kpa copy` is. The log names the entry and fields, as for a copy (§ 5.5).
 - **Locked databases are offered for unlock.** Under the matches from the
   unlocked databases, the popup lists each locked database, and picking
-  one raises kpa's unlock prompt on screen (§ 5.6).
+  one raises kpa's password prompt on screen (§ 5.6).
 - **An optional badge.** The toolbar icon can show how many logins kpa has
   for a page that has a login form. It is off by default, and the user
   turns it on in the extension's settings by allowing the extension to look
@@ -708,9 +708,9 @@ page's host as a URL writes it (an IPv6 address in brackets), without
 scheme, port or path, escaped as every string of the prompt data is. A
 database that is unlocked already answers at once.
 
-The prompt ends as any unlock prompt does: answered, after
+The prompt ends as any password prompt does: answered, after
 `password_prompt_timeout`, or by a lock. It doesn't end when its requester leaves,
-and no unlock prompt does (§ 7.5): kpa doesn't watch the connection of an
+and no password prompt does (§ 7.5): kpa doesn't watch the connection of an
 `unlock` (§ 7.3), so the popup closing, or the host's connection with it,
 leaves the prompt up, and an answer still unlocks the database. `unlock_in_progress` comes before the gate,
 as for `control`'s `unlock`. A prompt that nobody answered in time and one
@@ -740,7 +740,7 @@ requester.
   does. A `logins` request doesn't, so opening the popup on page after
   page keeps no database unlocked.
 - kpa keeps nothing per fill, so a lock has nothing of the browser front
-  end's to end but an unlock prompt and an approval prompt (§ 7.5).
+  end's to end but a password prompt and a confirm prompt (§ 7.5).
 - A passkey sign-in counts as activity for its database when the user
   approved it on screen and it was signed: they answered the approval or
   picked an account. A sign-in that asked nothing doesn't (a site whose
@@ -769,7 +769,7 @@ requester.
   passkey for the site once unlocked. The site is the one thing of a sign-in
   that is logged: it is the host the user asked to sign in to, the request's
   and not the entry's, and a request kpa hands back to the browser, a
-  dismissed unlock prompt that was the first thing asked included, is logged
+  dismissed password prompt that was the first thing asked included, is logged
   at `debug` only and without it: a client is expected to send kpa the
   passkey requests of every site, and the log is no record of them. So is a
   request whose requester left (`passkey sign-in ended: its requester
@@ -1320,7 +1320,7 @@ file descriptor is `malformed_request`: the host passes none.
 A handler can ask whether its requester has left, which is the requester
 closing the connection, or its end for writing: a connection carries one
 request, so nothing more is expected from it. Only a `passkey_sign_in`
-asks, and it ends its approval prompts then, and the Touch ID sheet of its
+asks, and it ends its confirm prompts then, and the Touch ID sheet of its
 unlock, but not the unlock's password prompt once that is up (§ 7.5). The
 others don't ask, so a requester that closes its connection ends none of
 them: an `unlock`'s prompt outlives its requester, and an answer still
@@ -1470,7 +1470,7 @@ from a database file's. The codes are `protocol.md`'s where it has them:
 | `wrong_credentials` | the password or keyfile doesn't open the database |
 | `unlock_failed` | the database can't be opened for another reason (§ 5.6) |
 | `site_mismatch` | a `passkey_sign_in` kpa doesn't serve: the site, the origin or the frame isn't one it signs for (§ 7.5); names no database |
-| `another_authenticator` | the user chose `Use another authenticator` in the approval prompt, or dismissed the unlock prompt that was the first thing asked (§ 7.5) |
+| `another_authenticator` | the user chose `Use another authenticator` in the confirm prompt, or dismissed the password prompt that was the first thing asked (§ 7.5) |
 | `refused` | kpa won't sign a `passkey_sign_in`: the approval was denied, cancelled, unanswered in time or couldn't be asked, an unlock didn't happen (it timed out, failed or was ended by a lock, or was dismissed after the user picked it from a choice; the lone password prompt dismissed is `another_authenticator`), the database held no passkey for the site once unlocked, the requester left or couldn't be watched (§ 7.3), or a lock came in before the signature (§ 7.5) |
 | `too_large` | the host's: an answer over the 1 MiB a browser takes (§ 7.2) |
 | `daemon_unreachable` | the host's: nothing answered on the browser socket (§ 7.2) |
@@ -1577,7 +1577,7 @@ this order:
      already, it asks nothing and goes to step 8, and watches no requester
      (§ 7.3), since there is no prompt to end.
    - One locked database and no candidate: no choice to make, so the first
-     question is its unlock prompt (step 6).
+     question is its password prompt (step 6).
    - Otherwise a choice: `Sign in to github.com with which account?`, with a
      line `alice [personal]` for each candidate, `Unlock work` for each
      database on offer, then `Use another authenticator` and `Deny`. A
@@ -1594,7 +1594,7 @@ this order:
    whose passkey is on a hardware key or a phone too, the override has to go
    for the browser to be asked (§ 8). A request with `waiting` has none in
    either prompt: its page is with the browser already, which a `Deny` leaves
-   it to. A dismissed unlock prompt that was the first question is
+   it to. A dismissed password prompt that was the first question is
    `another_authenticator` for it too: a client leaves a waiting page to the
    browser for every answer but an assertion.
 
@@ -1761,8 +1761,8 @@ says that none are known, where no file says that nothing is.
 | `serve_logins` | `[[database]]` | `true` | Offer and fill this database's logins in the browser |
 | `serve_passkeys` | `[[database]]` | `false` | Sign pages in to sites with this database's passkeys, after an approval on screen unless a site's `confirm` says otherwise (§ 7.5) |
 | `autofill_passkeys` | `[[database]]` | `false` | Whether a page that waits for a passkey, as its login page loads (passkey autofill), is answered by this database's passkeys, for each of its sites, unless the site's `autofill` says otherwise (§ 6.5). A config error unless `serve_passkeys` is set too |
-| `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The approval program, dmenu style (§ 7.5) |
-| `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the approval prompt may stay open unanswered before it is killed and the sign-in refused |
+| `confirm_prompt` | `[passkeys]` | none; required once a database sets `serve_passkeys` | The prompt program, dmenu style (§ 7.5) |
+| `confirm_prompt_timeout` | `[passkeys]` | `password_prompt_timeout` | How long the confirm prompt may stay open unanswered before it is killed and the sign-in refused |
 | `relying_party` | `[[database.passkey]]` | required | The site's id the override is for, as `kpa passkeys` prints it: in lower case, as a page's host is. Matched byte for byte, and within this database only |
 | `confirm` | `[[database.passkey]]` | `"always"` | When a sign-in with the site's passkeys in this database asks: `"always"`, `"once"` or `"never"` |
 | `autofill` | `[[database.passkey]]` | the database's `autofill_passkeys` | Whether a page of the site that waits for a passkey is answered by this database's passkeys, with the prompt `confirm` says (§ 6.5, § 7.5). Set, it wins over the database's, either way |
@@ -1815,7 +1815,7 @@ and its database sets `autofill_passkeys = true`: a site with no override has
 its database's, and `autofill = false` turns one site off under a database
 that sets it. With it on, kpa answers a page of the site that waits for a
 passkey, once the page is in front, as it answers the site's button: the
-unlock prompt for a locked database, the account prompt for several accounts,
+password prompt for a locked database, the account prompt for several accounts,
 the approval `confirm` asks for. A database that sets `autofill_passkeys`
 answers a login page of every site it holds a passkey for, so a site that
 shouldn't asks, or with `"never"` signs in, as its page opens unless it says
@@ -2114,8 +2114,8 @@ everything it can do to the fields the extension reads and fills.
   popup, the unlock a passkey sign-in raises and the approval of a sign-in are
   asked on screen only, for a requester on the desktop while the display
   session is active and unlocked.
-- **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends an
-  unlock prompt and an approval prompt in flight, and the approvals kept under
+- **A lock ends it** (G-5, G-6). kpa keeps nothing per fill; a lock ends a
+  password prompt and a confirm prompt in flight, and the approvals kept under
   `confirm = "once"` (§ 8). The answer's buffers in kpa and in the host are
   zeroized.
 - **Nothing persisted** (G-4). The extension stores on disk only the
@@ -2277,10 +2277,10 @@ nix/
   asker's, and the unlock's `site` is the browser front end's. The
   passkeys' asker takes an `Approval` (`Allow`, `Use another authenticator`
   if offered, `Deny`) or a `Choice` of lines to pick among, and
-  `ChoiceProgram` writes either's lines to the approval program's stdin and
+  `ChoiceProgram` writes either's lines to the prompt program's stdin and
   answers with the index of the line it prints.
-- **`cancel`** has a token that is cancelled once any of several is, so an
-  approval prompt that lists the passkeys of several databases ends when
+- **`cancel`** has a token that is cancelled once any of several is, so a
+  confirm prompt that lists the passkeys of several databases ends when
   any of them locks, or when the requester leaves.
 - **`passkeys`** finds the passkeys that answer a request, reading a private
   key only for those, and signs, and keeps the cache of hashes (§ 7.6), which
@@ -2316,9 +2316,9 @@ nix/
   cap of 20 and gate, and a fill of a searched entry (filled for a page its
   URLs don't name; refused for the recycle bin, the hide mark, nothing to
   fill, an opted-out or a locked database). The races are tests: a lock
-  while the unlock prompt is up, the display session locking between the
+  while the password prompt is up, the display session locking between the
   unlock's token and its gate, a screen that locks while a fill waits, and a
-  requester that leaves while the popup's unlock prompt is up, which doesn't
+  requester that leaves while the popup's password prompt is up, which doesn't
   end it.
   Through `kpa serve`: the socket is bound, there is none when every
   database opts out or without a runtime directory, and a bind that fails
@@ -2384,7 +2384,7 @@ nix/
   lost, and one that lacks one; an unlock started by someone else after the
   offer, and one finished by someone else; the gate read once the unlock has
   its token; a lock while the approval that follows an unlock is up, which
-  ends it; and a requester that leaves while the unlock prompt is up (the
+  ends it; and a requester that leaves while the password prompt is up (the
   prompt stays up, the password typed then unlocks the database, and nothing
   more is asked or signed, the requester being said to have left whatever the
   prompt came to), while the Touch ID sheet is up (it ends, and no password
@@ -2541,7 +2541,7 @@ nix/
   sign-in from a page's button with the database unlocked (the test's server is
   the site: it issues the challenge and verifies the assertion against the
   passkey it holds, the origin, the hash of the site's id, the flags and the
-  signature, and the approval prompt's message and data are checked), the same
+  signature, and the confirm prompt's message and data are checked), the same
   with the passkey in a database that is locked (an unlock at the desk has left
   the cache of hashes: kpa asks for the password, whose message and data are
   checked, then for the approval, each once, and the site verifies the
@@ -2593,9 +2593,9 @@ nix/
     `get` is the same count, and for a page that waits it shows the browser's
     request made once and, once kpa has signed the page in, ended. The
     `extension-find` check registers the same script.
-  - The unlock prompt, the popup's and a passkey sign-in's, is a script that
+  - The password prompt, the popup's and a passkey sign-in's, is a script that
     writes down what it was asked and answers with a throwaway password. The
-    approval prompt of passkeys is a
+    confirm prompt of passkeys is a
     script too, which writes down what it was asked and answers `Allow`,
     `Deny` or nothing until it is killed, as the test says. The pages are plain
     HTTP on

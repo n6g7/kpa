@@ -839,7 +839,7 @@ fn a_passkey_sign_in_whose_requester_left_is_logged_without_the_site() {
 
         drop(requester);
 
-        setup.wait_until_approval_program_gone();
+        setup.wait_until_prompt_program_gone();
         // The line follows the prompt's end, on the request's own thread.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !logged_so_far().contains("passkey sign-in ended") {
@@ -965,7 +965,7 @@ fn a_sign_in_that_unlocks_a_database_is_logged_without_what_the_database_or_the_
         "{log}"
     );
     assert!(
-        handed_back[0].ends_with("passkey sign-in handed back: the unlock prompt was dismissed"),
+        handed_back[0].ends_with("passkey sign-in handed back: the password prompt was dismissed"),
         "{log}"
     );
     for secret in [

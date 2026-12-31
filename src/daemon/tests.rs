@@ -44,12 +44,12 @@ fn config_of(dir: &Path, names: &[&str]) -> Config {
     Config::parse(&databases).expect("valid config")
 }
 
-fn backends(unlock_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandles) {
+fn backends(password_prompt: Scripted<Zeroizing<String>>) -> (Backends, OfferHandles) {
     let (backend, _offered, offers) = RecordingBackend::new_tracking();
     let backends = Backends {
         clipboard: Some(Box::new(backend)),
         notifier: Arc::new(Notifier::off()),
-        unlock: Arc::new(unlock_prompt),
+        unlock: Arc::new(password_prompt),
     };
     (backends, offers)
 }
@@ -154,7 +154,7 @@ mod tray {
     impl Observer for NoSleepHold {}
 
     /// The tray and kpa's own socket ask through one prompt queue: while the
-    /// tray's unlock prompt is on screen, an unlock over the socket waits
+    /// tray's password prompt is on screen, an unlock over the socket waits
     /// for its turn.
     #[test]
     fn an_unlock_from_the_tray_and_one_from_control_take_turns_on_screen() {
@@ -283,10 +283,10 @@ fn a_fingerprint_that_opens_the_sheet_has_notifications_show_their_detail_again(
     assert_eq!(details, ["", "", "password of \"Bank\""]);
 }
 
-/// A password typed into the unlock prompt on screen shows the user back at
+/// A password typed into the password prompt on screen shows the user back at
 /// it, for the notifier; a prompt that is cancelled does not.
 #[test]
-fn an_unlock_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
+fn a_password_prompt_answered_on_screen_has_notifications_show_their_detail_again() {
     use crate::frontends::control::proto::UnlockRequest;
     use crate::notify::{Approval, Kind, Notice, Recorder, Settings};
     use crate::prompt::{PromptOutcome, Step};

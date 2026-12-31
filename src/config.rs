@@ -58,7 +58,7 @@ pub struct Config {
     /// How long the password prompt may stay open unanswered. Past this the
     /// prompt is killed and the unlock fails with `prompt_cancelled`, so a
     /// prompt raised where nobody is looking doesn't wait there indefinitely.
-    /// The SSH agent's confirm prompt and the passkeys' approval prompt wait
+    /// The SSH agent's confirm prompt and the passkeys' confirm prompt wait
     /// this long too unless they have a timeout of their own.
     #[serde(with = "humantime_serde", default = "default_password_prompt_timeout")]
     pub password_prompt_timeout: Duration,
@@ -188,7 +188,7 @@ pub struct SshAgentConfig {
     #[serde(with = "humantime_serde", default)]
     pub confirm_prompt_timeout: Option<Duration>,
 
-    /// How long a cancelled or timed-out unlock or confirm prompt holds
+    /// How long a cancelled or timed-out password or confirm prompt holds
     /// back prompts for its database (`docs/ssh-agent.md` § 6.6).
     #[serde(with = "humantime_serde", default = "default_ssh_agent_backoff")]
     pub backoff: Duration,
@@ -238,13 +238,13 @@ impl SshAgentConfig {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PasskeysConfig {
-    /// argv for the approval prompt, dmenu style (`docs/browser.md` § 8).
+    /// argv for the confirm prompt, dmenu style (`docs/browser.md` § 8).
     /// Empty (the default) until set — required once any database has
     /// `serve_passkeys = true` (`Config::validate`).
     #[serde(default)]
     pub confirm_prompt: Vec<String>,
 
-    /// How long the approval prompt may stay open unanswered before it is
+    /// How long the confirm prompt may stay open unanswered before it is
     /// killed and the sign-in refused. `None` (unset) means the top-level
     /// `password_prompt_timeout`, as [`Config::passkeys_confirm_prompt_timeout`]
     /// resolves it.
@@ -529,7 +529,7 @@ impl Config {
             .unwrap_or(self.password_prompt_timeout)
     }
 
-    /// How long the passkey approval prompt may stay open:
+    /// How long the passkey confirm prompt may stay open:
     /// `passkeys.confirm_prompt_timeout` if set, `password_prompt_timeout` otherwise.
     pub fn passkeys_confirm_prompt_timeout(&self) -> Duration {
         self.passkeys
@@ -792,7 +792,7 @@ pub enum ConfigError {
     )]
     PasswordPromptRequired { config: PathBuf },
     #[error(
-        "in {}: ssh_agent.confirm_prompt is required once a database has serve_ssh_keys = true: set it to an approval program, or on macOS set device_check = true to approve with Touch ID",
+        "in {}: ssh_agent.confirm_prompt is required once a database has serve_ssh_keys = true: set it to a prompt program, or on macOS set device_check = true to approve with Touch ID",
         config.display()
     )]
     SshAgentConfirmRequired { config: PathBuf },
@@ -1724,7 +1724,7 @@ socket = "/custom/sock"
         assert!(err.to_string().contains("confirm_promt"), "{err}");
     }
 
-    /// Without its own timeout, the approval prompt uses `password_prompt_timeout`;
+    /// Without its own timeout, the confirm prompt uses `password_prompt_timeout`;
     /// set, it overrides it for that prompt only. The SSH agent's timeout is
     /// a different setting.
     #[test]

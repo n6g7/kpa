@@ -314,10 +314,10 @@ does is offer the database's unlock for a site it has no passkey for.
 
 | # | Situation | Database unlocked | Database locked |
 | --- | --- | --- | --- |
-| P1 | Sign-in to a site with one passkey | The approval prompt, unless the site's `confirm` says otherwise, then the signature | The unlock prompt naming the site, then as unlocked. A user who dismisses that prompt gets the browser's own dialog |
-| P2 | Sign-in to a site with several accounts | The account prompt | The unlock prompt, then the account prompt |
-| P3 | Sign-in to a site with passkeys in two databases, one of them locked | The account prompt: the unlocked database's accounts, and a line to unlock the other | Picking that line raises the unlock prompt, then as unlocked |
-| P4 | Passkey autofill: a page that waits for a passkey | With `autofill` on for the site, as P1 to P3 once the tab is in front. Without it, the browser handles it | With `autofill` on, the unlock prompt, then as unlocked |
+| P1 | Sign-in to a site with one passkey | The confirm prompt, unless the site's `confirm` says otherwise, then the signature | The password prompt naming the site, then as unlocked. A user who dismisses that prompt gets the browser's own dialog |
+| P2 | Sign-in to a site with several accounts | The account prompt | The password prompt, then the account prompt |
+| P3 | Sign-in to a site with passkeys in two databases, one of them locked | The account prompt: the unlocked database's accounts, and a line to unlock the other | Picking that line raises the password prompt, then as unlocked |
+| P4 | Passkey autofill: a page that waits for a passkey | With `autofill` on for the site, as P1 to P3 once the tab is in front. Without it, the browser handles it | With `autofill` on, the password prompt, then as unlocked |
 | P5 | A site kpa holds no passkey for | The browser handles it, with no prompt from kpa | The same: the cache has no hash for it |
 | P6 | A registration | The browser handles it (§ 9) | The same |
 | P7 | Screen locked, or the browser outside the desktop | kpa asks nothing and signs nothing; the browser handles the request | The same |
@@ -355,12 +355,12 @@ kpa takes for it, in the order the code takes them (`Api::passkey_sign_in`,
 - **With neither, kpa asks nothing.** The extension sends kpa every site's
   passkey requests, so a site kpa has nothing for must see no kpa: no
   prompt, and no line in the log above `debug`.
-- **An unlock approves nothing.** Answering the unlock prompt gives kpa the
+- **An unlock approves nothing.** Answering the password prompt gives kpa the
   database. The request then goes on with that database's passkeys alone,
   and the approval its `confirm` asks for follows (§ 5.3). The question says
   what the unlock is for: `Unlock database personal to sign in to
   github.com?`.
-- **A dismissed unlock prompt that was the first and only question is the
+- **A dismissed password prompt that was the first and only question is the
   browser's.** A user who is shown a password prompt for a sign-in and
   dismisses it has declined kpa for this site, and gets the browser's own
   dialog, where a refusal would end the request with an error even though
@@ -443,8 +443,8 @@ Allow/Deny prompt); and `unlock`, the names of the locked databases on
 offer, in the order of their lines after the accounts'. The approval of one
 passkey has `database` too, the name of the database that holds it as the
 config gives it, as every prompt about one database does; a choice has none,
-since each account names its own. The unlock prompt has `database` and
-`site`, as the browser's own unlock prompt does. Every string is made
+since each account names its own. The password prompt has `database` and
+`site`, as the browser's own password prompt does. Every string is made
 display-safe as the other prompts' are, and each has its own length budget.
 The site's id is never cut.
 
@@ -459,7 +459,7 @@ pending list and no approval from a terminal. A prompt is ended by its
 timeout (`password_prompt_timeout` for the unlock,
 `passkeys.confirm_prompt_timeout` for the approval), by a lock of its
 database, and by the page or the browser ending the request (§ 6.6).
-Unlock and approval prompts share the one prompt queue, with the SSH
+Password and confirm prompts share the one prompt queue, with the SSH
 agent's, the browser's and `kpa unlock`'s.
 
 ### 5.4 The assertion
@@ -675,7 +675,7 @@ line there, and the extension draws nothing in the page.
 - **Answered where the config says.** A site has `autofill` on where its
   override sets it, or sets none and its database sets `autofill_passkeys`
   ([`browser.md`](./browser.md) § 8). kpa then handles a waiting request of
-  that site as it does one from the site's button (§ 5.2): the unlock prompt
+  that site as it does one from the site's button (§ 5.2): the password prompt
   for a locked database, the account prompt, the approval its `confirm`
   asks for. For a site without it kpa answers `not_found`, and the request is
   the browser's alone. A database's default is for a user whose database
@@ -704,7 +704,7 @@ line there, and the extension draws nothing in the page.
   relay and its own turn.
 - **A page sees a sign-in or nothing.** kpa's assertion answers the page's
   request. Anything else from kpa (a `Deny`, a prompt nobody answered, no
-  passkey, a dismissed unlock prompt) leaves the page waiting on the
+  passkey, a dismissed password prompt) leaves the page waiting on the
   browser's, as if kpa weren't there. So the prompts of a waiting request
   have no `Use another authenticator`.
 - **The site's button takes over.** When the page asks the button's way
@@ -745,7 +745,7 @@ or not at all, and the extension asks kpa for nothing but a sign-in.
   extension, hands the request to the browser's own `get`: kpa had no
   passkey for the site, couldn't serve this request, couldn't be reached,
   speaks another version of the protocol, the user chose `Use another
-  authenticator` or dismissed the unlock prompt that was the first question,
+  authenticator` or dismissed the password prompt that was the first question,
   or the tab was over its bound (§ 6.2).
 - **For a page that waits**, an assertion resolves the page's `get`, and
   no other answer reaches the page (§ 6.5).
@@ -771,7 +771,7 @@ they are for:
 - `serve_passkeys` on a database says it opts in, so nothing in a database
   serves a passkey on its own. `serve_passkeys` and `serve_logins` are
   apart: a database can serve either, both or neither.
-- `[passkeys].confirm_prompt` is the approval program, and
+- `[passkeys].confirm_prompt` is the prompt program, and
   `confirm_prompt_timeout` how long it may stay open
   (`password_prompt_timeout` where it isn't set).
 - A `[[database.passkey]]` is a site's override within one database:
@@ -877,7 +877,7 @@ Nothing is installed for passkeys beyond the extension and its host
 rule or kernel module. Two steps:
 
 1. A database opts in with `serve_passkeys = true`, and
-   `[passkeys].confirm_prompt` names the approval program (§ 7).
+   `[passkeys].confirm_prompt` names the prompt program (§ 7).
 2. In each browser profile, the extension's settings page has `Sign in
    with passkeys from kpa`. Turning it on makes the browser ask to allow
    the extension on every site, unless the badge has that access already
@@ -890,7 +890,7 @@ The pages loaded from then on send kpa their passkey requests.
 | Action | What happens |
 | --- | --- |
 | "Sign in with a passkey" on a site, database unlocked | kpa asks `Approve sign-in to github.com as "alice"?`. Allow signs in. No browser dialog opens |
-| The same, database locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval. Dismissing the unlock prompt opens the browser's own dialog |
+| The same, database locked | kpa asks `Unlock database personal to sign in to github.com?`, then for the approval. Dismissing the password prompt opens the browser's own dialog |
 | A site with two accounts | kpa asks `Sign in to github.com with which account?` and lists them |
 | A site with `confirm = "once"`, used earlier in this unlock | The sign-in goes through with no prompt |
 | Opening the login page of a site with `autofill` on | kpa asks as it does for the site's button, once the tab is in front. `Deny` leaves the page as it was, for a password or the browser's own passkeys |

@@ -11,7 +11,7 @@ use common::{InProcessDaemon, SshAgent, start_ssh_agent};
 
 /// A config with one database, `personal`, pointed at `db_path`, serving
 /// SSH keys. `password_prompt` always answers with `common::PASSWORD` — these tests
-/// aren't about the unlock prompt itself — and the confirm prompt always
+/// aren't about the password prompt itself — and the confirm prompt always
 /// answers `Allow`.
 fn config(db_path: &Path) -> String {
     format!(
@@ -145,7 +145,7 @@ fn sign(agent: &SshAgent, pubkey_path: &Path, data_path: &Path) -> std::process:
 }
 
 /// Signs `data_path` with the identity named `title`, verifies it, and
-/// signs the same data again: the first signature raises one approval
+/// signs the same data again: the first signature raises one confirm
 /// prompt (counted in `counter`), the second none.
 fn sign_and_verify(agent: &SshAgent, dir: &Path, listed: &str, title: &str, counter: &Path) {
     let pubkey_line = public_key_line(listed, title);
@@ -209,7 +209,7 @@ fn signing_and_verifying_works_after_unlock_and_approval() {
     }
 }
 
-/// A config whose unlock prompt answers with the password until `flag`
+/// A config whose password prompt answers with the password until `flag`
 /// exists and appends a line to `unlocks` and fails from then on, and whose
 /// confirm prompt appends a line to `approvals` and allows.
 fn config_with_cancelling_unlock(
@@ -234,7 +234,7 @@ fn config_with_cancelling_unlock(
     )
 }
 
-/// A signature for a locked database unlocks it, and the key's approval
+/// A signature for a locked database unlocks it, and the key's confirm
 /// prompt follows: answering the unlock approves nothing (`docs/ssh-agent.md`
 /// § 6.6, § 6.7).
 #[test]
@@ -274,11 +274,11 @@ fn a_signature_for_a_locked_database_unlocks_it_and_then_asks_for_the_approval()
     );
 }
 
-/// A cancelled unlock prompt fails the signature, and the next one fails at
+/// A cancelled password prompt fails the signature, and the next one fails at
 /// once, without a prompt, until the backoff has passed or the database is
 /// unlocked. Locking doesn't end it.
 #[test]
-fn a_cancelled_unlock_prompt_holds_back_the_next_one() {
+fn a_cancelled_password_prompt_holds_back_the_next_one() {
     let counters = tempfile::tempdir().expect("tempdir");
     let (flag, unlocks, approvals) = (
         counters.path().join("cancel-from-now-on"),
@@ -482,7 +482,7 @@ fn locking_clears_approvals() {
 /// `ssh-keygen -Y sign` fails quickly rather than waiting out the whole
 /// (deliberately long) prompt.
 #[test]
-fn locking_kills_an_open_approval_prompt() {
+fn locking_kills_an_open_confirm_prompt() {
     let marker_dir = tempfile::tempdir().expect("tempdir");
     let marker = marker_dir.path().join("prompt-up");
     let daemon = InProcessDaemon::start(&format!(
@@ -710,7 +710,7 @@ fn config_counting_prompts(db_path: &Path, counter: &Path) -> String {
 }
 
 /// Both prompt programs get the data behind their message as JSON in
-/// `KPA_PROMPT_DATA`: the unlock prompt about the database, the confirm
+/// `KPA_PROMPT_DATA`: the password prompt about the database, the confirm
 /// prompt about the key and what it signs (`docs/design.md`, "Configuration
 /// and logging").
 #[test]

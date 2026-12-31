@@ -10,7 +10,7 @@
 //! - `identities`: which keys a connection sees, and which key a request
 //!   names.
 //! - `sign`: the sign flow, with `request` for one `SIGN_REQUEST`, `prompts`
-//!   for the unlock and confirm prompts, `message` for what they say,
+//!   for the password and confirm prompts, `message` for what they say,
 //!   `notice` for what the notification of a signature says and `signer` for
 //!   the signature itself.
 //!
@@ -40,7 +40,7 @@ use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::notify::Notifier;
 use crate::password_cache::PasswordCache;
-use crate::prompt::{ApprovalAsker, SecretAsker};
+use crate::prompt::{ConfirmAsker, SecretAsker};
 use crate::ssh::approvals::Approvals;
 
 /// The SSH agent: what [`serve`](super::serve::serve) runs.
@@ -49,14 +49,14 @@ pub struct Agent {
     state: Arc<SshState>,
     approvals: Arc<Approvals>,
     display: DisplayHandle,
-    /// The screen unlock prompt, which a signature for a locked database
+    /// The screen password prompt, which a signature for a locked database
     /// asks on. It waits its turn in the daemon's prompt queue, as the
     /// confirm prompt does, so only one prompt is on screen at a time.
     screen_unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with, offered before the
-    /// screen unlock prompt.
+    /// screen password prompt.
     password_cache: Arc<PasswordCache>,
-    approval_prompt: ApprovalAsker,
+    confirm_prompt: ConfirmAsker,
     /// OpenSSH's known-hosts files, for naming the hosts of a request.
     known_hosts: Vec<PathBuf>,
     /// Tells the user of each signature.
@@ -79,7 +79,7 @@ impl Agent {
         display: DisplayHandle,
         screen_unlock: Arc<SecretAsker>,
         password_cache: Arc<PasswordCache>,
-        approval_prompt: ApprovalAsker,
+        confirm_prompt: ConfirmAsker,
         known_hosts: Vec<PathBuf>,
         notifier: Arc<Notifier>,
     ) -> Agent {
@@ -95,7 +95,7 @@ impl Agent {
             display,
             screen_unlock,
             password_cache,
-            approval_prompt,
+            confirm_prompt,
             known_hosts,
             notifier,
             turns,

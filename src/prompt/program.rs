@@ -1,5 +1,5 @@
 //! The external-program backends: [`SecretProgram`] runs a dmenu-style
-//! prompt program and reads what it prints; [`ApprovalProgram`] offers one
+//! prompt program and reads what it prints; [`ConfirmProgram`] offers one
 //! `Allow` and `Deny` and reads which it chose; [`ChoiceProgram`] offers the
 //! lines of its choice, or of an approval, and reads which one it chose.
 //!
@@ -42,7 +42,7 @@ const DATA_VERSION: u32 = 1;
 const APPROVAL_CHOICES: &[u8] = b"Allow\nDeny\n";
 
 /// Asks for a secret by running a dmenu-style program (`docs/design.md`
-/// decision #9), such as the unlock prompt's argv (`Config::prompt`). The
+/// decision #9), such as the password prompt's argv (`Config::prompt`). The
 /// program runs in its own process group. It is killed, with everything it
 /// started, at its deadline, or as soon as its token is cancelled, and that holds after it
 /// has closed its output too: an answer it printed is dropped.
@@ -82,17 +82,17 @@ impl Program<Question> for SecretProgram {
 /// `Deny` go to its stdin one per line, and exactly `Allow` on stdout is
 /// [`Decision::Allow`]; anything else it prints is [`Decision::Deny`].
 /// Otherwise run as [`SecretProgram`] runs its own.
-pub struct ApprovalProgram {
+pub struct ConfirmProgram {
     argv: Vec<String>,
 }
 
-impl ApprovalProgram {
-    pub fn new(argv: Vec<String>) -> ApprovalProgram {
-        ApprovalProgram { argv }
+impl ConfirmProgram {
+    pub fn new(argv: Vec<String>) -> ConfirmProgram {
+        ConfirmProgram { argv }
     }
 }
 
-impl Program<Approval> for ApprovalProgram {
+impl Program<Approval> for ConfirmProgram {
     fn ask(
         &self,
         approval: &Approval,
@@ -466,7 +466,7 @@ mod tests {
     /// Runs `script` as the confirm prompt.
     fn approval(script: &str) -> std::io::Result<PromptOutcome<Decision>> {
         let source = CancelSource::new();
-        ApprovalProgram::new(sh(script)).ask(
+        ConfirmProgram::new(sh(script)).ask(
             &Approval::new(question("test message"), "do it"),
             None,
             &source.token(),
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn an_approval_prompt_allows_only_an_exact_allow() {
+    fn a_confirm_prompt_allows_only_an_exact_allow() {
         let _spawning = spawn_lock();
         for (script, expected) in [
             ("sed -n 1p", Decision::Allow),
@@ -889,7 +889,7 @@ mod tests {
         let seen: serde_json::Value = serde_json::from_str(seen.as_str()).expect("JSON");
         assert_eq!(seen, serde_json::json!({"v": 1, "database": "personal"}));
 
-        let Ok(PromptOutcome::Answer(Decision::Allow)) = ApprovalProgram::new(sh(&format!(
+        let Ok(PromptOutcome::Answer(Decision::Allow)) = ConfirmProgram::new(sh(&format!(
             "cat >/dev/null; case \"${PROMPT_DATA_ENV}\" in *'\"database\":\"personal\"'*) echo Allow;; esac"
         )))
         .ask(&Approval::new(question.clone(), "do it"), None, &source.token()) else {
@@ -1045,7 +1045,7 @@ mod tests {
                 ),
                 1 => format!(
                     "{:?}",
-                    ApprovalProgram::new(sh(LINGERING)).ask(
+                    ConfirmProgram::new(sh(LINGERING)).ask(
                         &Approval::new(q, "do it"),
                         deadline,
                         &token

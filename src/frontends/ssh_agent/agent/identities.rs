@@ -93,7 +93,7 @@ impl Agent {
     /// The key `fingerprint` names, as the first opted-in database in config
     /// order that lists it serves it (§ 6.4's dedupe rule), from its scan or
     /// its cache: its `database` says which. For a locked database that is the
-    /// cache's key under the config's settings, which is all an unlock prompt
+    /// cache's key under the config's settings, which is all a password prompt
     /// and the decision need. The sign flow looks the key up again in that
     /// database's hold, under the hold that signs.
     pub(super) fn find_key(&self, fingerprint: Fingerprint) -> Option<keys::ServedKey> {

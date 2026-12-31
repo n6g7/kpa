@@ -73,7 +73,7 @@ same name.
 - **Example prompt integrations, on Linux and macOS.** kpa runs any
   program that keeps the prompt contract (`docs/design.md`
   § Configuration and logging). The docs show working examples of the
-  unlock and confirm prompts with programs people already use on each
+  password and confirm prompts with programs people already use on each
   OS, none of which kpa requires.
 - **Prompts in more than one language.** The messages kpa writes for its
   prompts, and the lines a confirm prompt offers, follow the user's

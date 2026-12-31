@@ -57,7 +57,7 @@ pub fn socket_path(runtime_dir: &Path) -> PathBuf {
 pub struct Api {
     databases: Arc<Databases>,
     display: DisplayHandle,
-    /// How the unlock prompt asks on screen.
+    /// How the password prompt asks on screen.
     screen_unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,
@@ -271,7 +271,7 @@ mod tests {
     }
 
     /// A fixture with one unlocked database that serves logins and passkeys,
-    /// holding a login and a passkey, and the uuid of the login. The approval
+    /// holding a login and a passkey, and the uuid of the login. The confirm
     /// prompt has one step to take: another authenticator.
     fn unlocked() -> (testing::Fixture, Uuid) {
         let fx = passkey_fixture(&[("personal", true)]);

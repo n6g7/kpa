@@ -736,10 +736,10 @@ fn kpa_serve_binds_the_browser_socket_for_a_database_that_serves_only_passkeys()
     assert_eq!(answer["error"], expected, "{answer}");
 }
 
-/// A database that serves passkeys needs the approval program: without one
+/// A database that serves passkeys needs the prompt program: without one
 /// `kpa serve` refuses to start, naming the setting.
 #[test]
-fn kpa_serve_refuses_to_start_without_an_approval_program_for_passkeys() {
+fn kpa_serve_refuses_to_start_without_a_prompt_program_for_passkeys() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config_path = dir.path().join("config.toml");
     std::fs::write(

@@ -680,7 +680,7 @@ nothing of keys, passkeys or entries.
   session says, and takes down every notification shown. Only three things
   bring them back: a locked screen that is reported unlocked and in front (the
   display session going from locked to unlocked), a password typed into the
-  unlock prompt on screen, and a fingerprint that opens the quick unlock's
+  password prompt on screen, and a fingerprint that opens the quick unlock's
   sheet. The last two count only if no lock ended the unlock first. A resume,
   a watch that is back, an unlock on a terminal and any other event don't:
   behind a locker that never marks the session locked (ASM-7), or on a Mac
@@ -1082,7 +1082,7 @@ when  = "unasked"                            # or "always"
 it through `KPA_PROMPT_MESSAGE` in its environment, not its argv. Each kind of
 prompt has a setting named for it (`password_prompt`, `ssh_agent.confirm_prompt`,
 `passkeys.confirm_prompt`), and a timeout beside it (`password_prompt_timeout`,
-`confirm_prompt_timeout`); the approval prompts' timeouts are
+`confirm_prompt_timeout`); the confirm prompts' timeouts are
 `password_prompt_timeout` unless set. A key kpa doesn't read, at the top level
 or in a table, is an error naming the keys there are, so a setting under a
 wrong name can't stay at its default. A leading `~/` in `path` or `keyfile`
@@ -1109,7 +1109,7 @@ prompts are about, each absent when it doesn't apply:
 | Member | What it is |
 | --- | --- |
 | `v` | Always `1`. A change a consumer can't ignore bumps it; a new member doesn't. |
-| `database` | The database the prompt is about. A passkey sign-in has it in the unlock prompt, and in the approval of one passkey, the database that holds it; a choice among several accounts has none, each account in `accounts` naming its own. |
+| `database` | The database the prompt is about. A passkey sign-in has it in the password prompt, and in the approval of one passkey, the database that holds it; a choice among several accounts has none, each account in `accounts` naming its own. |
 | `site` | The host of the page an unlock from the browser extension's popup is for, as a URL writes it (an IPv6 address in brackets), without scheme, port or path. For a passkey sign-in, the site's id the page asked to sign in to, which is the page's host or one of its parent domains: in the approval and in the unlock it may lead to. |
 | `accounts` | The passkeys a sign-in can use, as a list of `{"name", "database"}` in the order of the prompt's lines (one element for a prompt that asks to approve one, none when only locked databases are on offer). |
 | `unlock` | The locked databases a passkey sign-in offers to unlock, as a list of names in the order of their lines, which come after the accounts'. Left out when none is offered. |
@@ -1147,7 +1147,7 @@ takes an argument to tell them apart. The SSH agent reads any output but
 lines it wrote as a refusal.
 
 In the code each front end that asks is given an asker of its own
-(`SecretAsker`, `ApprovalAsker`, `MenuAsker`), built from the setting for it,
+(`SecretAsker`, `ConfirmAsker`, `MenuAsker`), built from the setting for it,
 that offers what the front end may ask: a secret, an approval (allowed or
 denied) or a choice between lines. Every asker shares one queue, so one prompt
 is on screen at a time, and a lock ends a prompt that is on screen or still

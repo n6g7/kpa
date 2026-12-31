@@ -149,7 +149,7 @@ impl Agent {
             request.destination.as_ref(),
             &request.forwarding_chain,
         );
-        self.approval_prompt
+        self.confirm_prompt
             .approve(
                 &approval,
                 &CancelToken::any(&[asked.unlock.clone(), departure.token()]),

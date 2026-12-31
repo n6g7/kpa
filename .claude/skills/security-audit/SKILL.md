@@ -589,7 +589,7 @@ prompt, is W7's. What the browser socket matches, answers and unlocks, the
 host's relay, `kpa browser register` and the extension are W8's, and so is
 what another workstream's goal says of them: the clauses in W8's row, and
 the browser's part of G-1, G-4.1, G-5.2, G-10 and G-11 (the manifests, a
-fill's log line, what counts as activity, the popup's and the unlock
+fill's log line, what counts as activity, the popup's and the password
 prompt's text, the host's frames). The other workstreams hand those off.
 Passkey sign-in is W9's, wherever it runs: what `passkey_sign_in` checks,
 signs and asks, the cache of hashes, `kpa passkeys`, the passkey scripts of
@@ -721,7 +721,7 @@ Follow every password, keyfile byte, protected field, TOTP seed and private
 key from entry to rest, and check where each ends up against the table at
 the head of §6.
 
-1. **Map the lifecycle first**, before any test. Entry points: the unlock
+1. **Map the lifecycle first**, before any test. Entry points: the password
    prompt program's stdout pipe (`src/prompt/program.rs`), a terminal a
    request passed (`src/prompt/terminal.rs`), keyfile bytes, the decrypted
    database, and the private keys the agent parses out of attachments
@@ -797,7 +797,7 @@ the head of §6.
    passkey cache: read what an unlock wrote in each, and its mode (what the
    passkey cache may hold is W9's to judge).
 6. **What the prompt children get** (T-24). Look at the environment, fds
-   and argv of the unlock prompt and of the confirm prompt. The message is
+   and argv of the password prompt and of the confirm prompt. The message is
    in `KPA_PROMPT_MESSAGE`, the data behind it in `KPA_PROMPT_DATA`, and
    neither in an argv that kpa builds; a wrapper that copies one onto a
    command line is the residual T-24 accepts, not a finding. Check that
@@ -853,7 +853,7 @@ the head of §6.
   cache's submap forever. Another process's heap (the browser host's)
   takes `task_for_pid`, which needs root or a debugger: that scan runs on
   the box only.
-- **The `osascript` prompt**, the unlock prompt when `password_prompt` is
+- **The `osascript` prompt**, the password prompt when `password_prompt` is
   unset: what the child gets on its argv, in its environment and on its
   fds, and that the message reaches the script through the environment,
   never spliced into it, with a scripted prompt standing in for the
@@ -973,14 +973,14 @@ G-1 and G-8 run on both:
   whether any method can unlock without a prompt, read entry data, or
   *suppress* a lock. T-15's residual says what it may show.
 - **Prompt routing** (G-12, T-19; `src/authz/` and each front end's own
-  `authz`). Four prompts can be raised: the unlock prompt from the control
+  `authz`). Four prompts can be raised: the password prompt from the control
   socket, from the tray and from the agent, and the agent's confirm
   prompt. Try each with a requester on and outside the desktop, against a
   display session that is absent, locked, unlocked and inactive, and with
   a screen lock landing just before and just after the prompt goes up. For
   the terminal prompt (`src/prompt/terminal.rs`): a descriptor that isn't
   a terminal, the requester leaving, a hang-up, and the terminal's modes
-  after each way out. The browser's unlock prompt is W8's and a passkey's
+  after each way out. The browser's password prompt is W8's and a passkey's
   prompts are W9's.
 - **Quick unlock** (G-18, G-5.12, T-30, G-12.8's gate; `src/password_cache/`,
   `src/password_unlock/`). Policy and races run in the crate's tests, on the
@@ -1019,7 +1019,7 @@ which the Rules keep the audit from driving.
   notification can unlock or hold back a lock. A spoofed one that only
   locks is NG-7's. Never post one.
 - **A real lock**, only if the user agreed to it, as an interactive
-  check: a spawned `kpa serve` with a fixture unlocked, an unlock prompt
+  check: a spawned `kpa serve` with a fixture unlocked, a password prompt
   up, an approval pending and, with that agreement too, a copy on the
   pasteboard; then the lock. Everything ends, as on Linux. Check in the
   daemon's log that it saw the lock: if it didn't, the Mac doesn't lock
@@ -1239,7 +1239,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
 
 - **G-13.** A database that doesn't opt in, and a `serve = false` key:
   neither listed nor signed with. A locked database: listed from the key
-  cache, nothing signed. Unlock on demand: the unlock prompt, then the
+  cache, nothing signed. Unlock on demand: the password prompt, then the
   confirm prompt, and no signature if the second is refused. Each
   `confirm` setting. What an approval covers: try another key, another
   destination, bound against unbound, another purpose, and the same
@@ -1258,7 +1258,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   and never without a destination; that `confirm = "never"` still asks,
   and `"always"` asks each time; that the idle timer doesn't move; and
   that nothing sent on the agent socket approves, locks, or unlocks
-  without the unlock prompt.
+  without the password prompt.
 - **What a forwarded approval covers** (T-20). After one `Allow`, try the
   same key and destination from a second forwarding session through the
   same host, through another forwarding host, for another destination,
@@ -1269,7 +1269,7 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   extensions: each fails, and changes nothing.
 - **T-23.** Count prompts. Several signers at once for one key raise one
   confirm prompt. A cancelled or timed-out prompt holds the database's
-  prompts back, a `Deny` doesn't. Unlock and confirm prompts never share
+  prompts back, a `Deny` doesn't. Password and confirm prompts never share
   the screen. A confirm prompt that fails, is killed, times out or prints
   anything but `Allow` approves nothing. A passkey's prompts are W9's.
 - **T-25.** Read what each prompt says, in its message and in its data,
@@ -1284,13 +1284,13 @@ offline, `strings` on `ssh-agent` plus a run of the real agent will do.
   the message has room for.
 - **T-15.** From a process that holds the agent socket and nothing else:
   what it lists, and what it can get signed without the control socket.
-- **A requester that leaves** (an unlock prompt and an approval). Close or
+- **A requester that leaves** (a password prompt and an approval). Close or
   half-close its connection at each moment: before any byte, mid-frame,
   with frames pipelined, queued behind another prompt, before its
   database's turn, as one of several signers of a key, with the prompt up
-  and with the user typing. An unlock prompt stays up and ends only on its
-  database's lock and its timeout, so a typed password still unlocks; an
-  approval prompt and a Touch ID sheet end with their requester, and
+  and with the user typing. A password prompt stays up and ends only on its
+  database's lock and its timeout, so a typed password still unlocks; a
+  confirm prompt and a Touch ID sheet end with their requester, and
   nothing is signed. Then see where the typing goes: on the box, with the
   real prompt program and `sway`, type into a window of your own behind it
   (a terminal that logs its input); on the Mac that is an interactive check
@@ -1572,7 +1572,7 @@ repo has no such test for it.
   `false`, a database's `autofill_passkeys` with and without an override,
   and two databases of which one counts (an account in the other is no
   choice: `"never"` signs where a button would ask which). It never gets
-  `Use another authenticator`, a deny is `refused`, a dismissed lone unlock
+  `Use another authenticator`, a deny is `refused`, a dismissed lone password
   prompt is `another_authenticator`, and a locked database that counts is
   offered. The config errors: `autofill_passkeys` or an override under a
   database without `serve_passkeys`, a `relying_party` given twice or not in
@@ -1600,9 +1600,9 @@ repo has no such test for it.
   password, no output or a prompt that can't run is `refused`, as is a
   dismissal of an unlock picked from a choice. A requester that leaves while a
   prompt is up (a page that aborts, a closed connection, a tab that closes):
-  an unlock prompt stays up and ends only on its database's lock and its
+  a password prompt stays up and ends only on its database's lock and its
   timeout, so a password typed after still unlocks and signs nothing for
-  the page; an approval prompt and its Touch ID sheet end with the request
+  the page; a confirm prompt and its Touch ID sheet end with the request
   and nothing is signed; a sign-in that asks nothing watches nobody. Run it
   with W7's agent cases, as one rig, and see where the typing goes after
   (W7's method).

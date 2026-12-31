@@ -31,9 +31,9 @@ pub(super) struct Fixture {
     pub api: Api,
     pub databases: Arc<Databases>,
     pub display: Arc<DisplayWriter>,
-    /// The unlock prompt: what it was asked, and how it answers.
+    /// The password prompt: what it was asked, and how it answers.
     pub prompts: Scripted<Zeroizing<String>>,
-    /// The passkey approval prompt: the same, and its answer is the index of
+    /// The passkey confirm prompt: the same, and its answer is the index of
     /// the line it picked.
     pub passkey_prompts: Scripted<usize>,
     /// The notifications the front end asked for.

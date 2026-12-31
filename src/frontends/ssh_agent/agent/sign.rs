@@ -82,7 +82,7 @@ pub(super) enum Refused {
     /// The confirm prompt ended without an `Allow`.
     #[error("approval {0}")]
     Declined(Declined),
-    /// The unlock prompt ended without a password.
+    /// The password prompt ended without a password.
     #[error("unlock {0}")]
     UnlockDeclined(Declined),
     /// The password didn't open the database, or the file wouldn't read.
@@ -493,7 +493,7 @@ mod tests {
     }
 
     /// What `sign_or_refuse` makes of `key`'s request from a requester whose
-    /// connection `leave` closes while the unlock prompt is up: the prompt
+    /// connection `leave` closes while the password prompt is up: the prompt
     /// goes on once `leave` has seen the requester gone.
     fn outcome_of_a_requester_that_leaves(
         fx: &Fixture,
@@ -519,7 +519,7 @@ mod tests {
             .map(|_| ())
     }
 
-    /// A requester that leaves while the unlock prompt is up leaves it up
+    /// A requester that leaves while the password prompt is up leaves it up
     /// (`docs/ssh-agent.md` § 6.6): what is typed is the master password, which
     /// goes to the prompt. It unlocks the database, and asks and signs
     /// nothing more.
@@ -535,7 +535,7 @@ mod tests {
             matches!(outcome, Err(Refused::UnlockDeclined(Declined::Interrupted))),
             "{outcome:?}"
         );
-        assert!(fx.confirms.shown().is_empty(), "no approval prompt");
+        assert!(fx.confirms.shown().is_empty(), "no confirm prompt");
         assert!(fx.grants().is_empty());
         assert_eq!(fx.unlocks.shown().len(), 1);
     }
@@ -560,7 +560,7 @@ mod tests {
     /// Dismissing a prompt whose requester has gone is a cancel, and holds the
     /// database's prompts back as any dismissal does.
     #[test]
-    fn dismissing_the_unlock_prompt_after_the_requester_left_starts_the_backoff() {
+    fn dismissing_the_password_prompt_after_the_requester_left_starts_the_backoff() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Once);
 
@@ -870,7 +870,7 @@ mod tests {
     }
 
     /// A lock leaves a backoff in place: the locked database is not
-    /// offered an unlock prompt until it has passed.
+    /// offered a password prompt until it has passed.
     #[test]
     fn a_lock_does_not_end_a_backoff() {
         let key = test_key(1);
@@ -1044,7 +1044,7 @@ mod tests {
     }
 
     /// Nobody to answer, no prompt: a locked database is refused without
-    /// an unlock prompt and without a backoff.
+    /// a password prompt and without a backoff.
     #[test]
     fn nothing_prompts_to_unlock_where_no_prompt_may_appear() {
         let key = test_key(1);
@@ -1058,7 +1058,7 @@ mod tests {
     /// A display session that is locked takes no prompt either, and the
     /// refusal gives the unlock's claim back.
     #[test]
-    fn no_unlock_prompt_is_raised_while_the_display_session_is_locked() {
+    fn no_password_prompt_is_raised_while_the_display_session_is_locked() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Never);
         fx.display.set(DisplaySession::Locked {
@@ -1090,10 +1090,10 @@ mod tests {
         drop(claim);
     }
 
-    /// A lock while the unlock prompt is up ends it and fails the
+    /// A lock while the password prompt is up ends it and fails the
     /// signature, without a backoff: the next request asks again.
     #[test]
-    fn a_lock_while_the_unlock_prompt_is_up_fails_the_signature() {
+    fn a_lock_while_the_password_prompt_is_up_fails_the_signature() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Never);
         fx.unlocks.push(typed().while_up(locking(&fx)));
@@ -1127,11 +1127,11 @@ mod tests {
         assert!(!fx.state.inner().backoff.contains_key("personal"));
     }
 
-    /// Two signers for a locked database get one unlock prompt and one
+    /// Two signers for a locked database get one password prompt and one
     /// confirm prompt: the second waits for the first, then looks again and
     /// finds the database open and the key approved.
     #[test]
-    fn concurrent_signers_share_one_unlock_prompt() {
+    fn concurrent_signers_share_one_password_prompt() {
         let key = test_key(1);
         let fx = Arc::new(Fixture::locked(&key, Confirm::Once));
         let (tx, second) = mpsc::channel();
@@ -1150,7 +1150,7 @@ mod tests {
     /// N identical requests for a key that needs an approval show one
     /// confirm prompt, not N.
     #[test]
-    fn identical_concurrent_requests_share_one_approval_prompt() {
+    fn identical_concurrent_requests_share_one_confirm_prompt() {
         let key = test_key(1);
         let fx = Arc::new(Fixture::unlocked(&key, Confirm::Once));
         let (tx, others) = mpsc::channel();

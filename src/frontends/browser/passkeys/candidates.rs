@@ -12,7 +12,7 @@ use crate::databases::OpenError;
 use crate::frontends::browser::Api;
 use crate::passkeys::{self, Passkey};
 
-/// The most accounts the approval prompt lists. A longer list is no use to
+/// The most accounts the confirm prompt lists. A longer list is no use to
 /// choose from, and every line goes to the prompt program before it answers.
 /// Twenty is a number chosen, as many as a search answers with, not one derived
 /// from a measurement.

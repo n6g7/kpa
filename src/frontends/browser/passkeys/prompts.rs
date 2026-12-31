@@ -491,7 +491,7 @@ mod tests {
             "the data escapes"
         );
         // The database as the config names it: the prompt escapes every string
-        // of its data when it asks, as it does for the unlock prompts' database.
+        // of its data when it asks, as it does for the password prompts' database.
         assert_eq!(data["database"], "per\tsonal\u{200b}");
         assert!(data["accounts"][0]["name"].as_str().unwrap().len() <= MAX_ACCOUNT_LEN);
 

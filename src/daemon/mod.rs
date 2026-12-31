@@ -37,7 +37,7 @@ use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{
-    ApprovalAsker, ApprovalProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
+    ConfirmAsker, ConfirmProgram, ChoiceProgram, MenuAsker, Program, PromptQueue, Question,
     SecretAsker, SecretProgram,
 };
 use crate::ssh::approvals::Approvals;
@@ -187,9 +187,9 @@ fn build_with(
     );
     // A kind whose `confirm_prompt` is empty has no program, and is left to the
     // device check, where `device_check` is on.
-    let mut ssh_approval = ApprovalAsker::new(
+    let mut ssh_approval = ConfirmAsker::new(
         Arc::clone(&prompts),
-        program(&config.ssh_agent.confirm_prompt, ApprovalProgram::new).map(|program| program as _),
+        program(&config.ssh_agent.confirm_prompt, ConfirmProgram::new).map(|program| program as _),
         config.ssh_agent_confirm_prompt_timeout(),
     );
     // One program asks both the passkeys' approvals and their menus.

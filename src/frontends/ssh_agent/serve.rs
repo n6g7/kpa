@@ -609,12 +609,12 @@ mod tests {
         assert!(fx.grants().is_empty());
     }
 
-    /// The unlock prompt of an on-demand unlock is not the confirm prompt: a
+    /// The password prompt of an on-demand unlock is not the confirm prompt: a
     /// requester that leaves while it is up leaves it up, and what the user
     /// types goes to it. The password unlocks the database, and the approval
     /// is never asked for and nothing is signed.
     #[test]
-    fn a_requester_that_leaves_leaves_the_unlock_prompt_up() {
+    fn a_requester_that_leaves_leaves_the_password_prompt_up() {
         let key = test_key(1);
         let fx = Fixture::locked(&key, Confirm::Once);
         let (mut ours, theirs) = UnixStream::pair().expect("socket pair");

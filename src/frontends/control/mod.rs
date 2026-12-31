@@ -50,7 +50,7 @@ pub struct Api {
     display: DisplayHandle,
     approvals: Arc<Approvals>,
     copies: Arc<CopyState>,
-    /// How the unlock prompt asks, on screen or on a terminal.
+    /// How the password prompt asks, on screen or on a terminal.
     unlock: Arc<SecretAsker>,
     /// The sealed passwords a fingerprint can unlock with.
     password_cache: Arc<PasswordCache>,

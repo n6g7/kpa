@@ -333,7 +333,7 @@ pub enum Error {
     /// parent domain of it, the origin isn't secure, its host is an IP address,
     /// or the frame isn't of the tab's origin (`docs/browser.md` § 7.5).
     SiteMismatch,
-    /// The user picked "use another authenticator" in the approval prompt.
+    /// The user picked "use another authenticator" in the confirm prompt.
     AnotherAuthenticator,
     /// kpa won't sign: the approval was denied, cancelled, timed out or
     /// couldn't be asked, or a lock came in before the signature.

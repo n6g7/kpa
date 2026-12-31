@@ -27,7 +27,7 @@ use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
-use crate::prompt::{ApprovalAsker, Decision, PromptQueue, Scripted, SecretAsker};
+use crate::prompt::{ConfirmAsker, Decision, PromptQueue, Scripted, SecretAsker};
 use crate::ssh::approvals::{Approvals, Grant, GrantSource, PendingRequest, Scope};
 use crate::ssh::keys;
 use crate::ssh::testing::{database, key_entry};
@@ -206,7 +206,7 @@ pub(super) struct Fixture {
     /// The notifications the agent asked for.
     pub(super) notifier: Arc<Notifier>,
     pub(super) shown: ShownHandle,
-    /// The script the unlock prompt follows.
+    /// The script the password prompt follows.
     pub(super) unlocks: Scripted<Zeroizing<String>>,
     /// The script the confirm prompts follow.
     pub(super) confirms: Scripted<Decision>,
@@ -261,7 +261,7 @@ impl Fixture {
             options
                 .password_cache
                 .unwrap_or_else(|| Arc::new(PasswordCache::off())),
-            ApprovalAsker::new(
+            ConfirmAsker::new(
                 queue,
                 Some(Arc::new(confirms.clone())),
                 Duration::from_secs(60),
@@ -296,7 +296,7 @@ impl Fixture {
     }
 
     /// As [`Fixture::unlocked`], but locked as an earlier unlock leaves it:
-    /// the cache lists `key`, and an unlock prompt that is answered with the
+    /// the cache lists `key`, and a password prompt that is answered with the
     /// right password opens the database with `key` in it.
     pub(super) fn locked(key: &PrivateKey, confirm: Confirm) -> Fixture {
         Fixture::locked_with(key, confirm, Options::default())

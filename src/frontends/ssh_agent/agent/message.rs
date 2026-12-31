@@ -1,4 +1,4 @@
-//! What the unlock and confirm prompts say (`docs/ssh-agent.md` § 6.6,
+//! What the password and confirm prompts say (`docs/ssh-agent.md` § 6.6,
 //! § 6.7): the key, what it is for and where the signature goes, as one
 //! question, and the pieces it is made of, for a prompt program that wants
 //! them (`KPA_PROMPT_DATA`, `docs/design.md`).
@@ -23,7 +23,7 @@ use crate::ssh::keys::ServedKey;
 /// counting the quote marks) each piece of a message may take, as the message
 /// shows it. The message is one line the prompt caps at 320 bytes, and the
 /// destination comes last, so every variable piece is cut well short of that:
-/// the worst message, an unlock prompt for a login forwarded through a host
+/// the worst message, a password prompt for a login forwarded through a host
 /// `known_hosts` doesn't name to one it doesn't name either, is 291 bytes
 /// (`the_worst_message_fits_the_prompt_cap`), and the destination is always
 /// whole. The hosts after the forwarding host have no budget of their own:
@@ -201,7 +201,7 @@ pub(super) fn used(
     phrase(&format!("Signed with {}", key(&pieces)), &pieces)
 }
 
-/// The unlock prompt's question, about unlocking, which says what for:
+/// The password prompt's question, about unlocking, which says what for:
 /// "Unlock database personal to use key "github" to log in as git?". It
 /// doesn't ask to approve the key; the confirm prompt does.
 pub(super) fn unlock(
@@ -1105,7 +1105,7 @@ mod tests {
         assert!(text.ends_with(&format!("{}?", "w".repeat(MAX_HOST_NAME_LEN))));
     }
 
-    /// A database name of the longest length is named whole in the unlock
+    /// A database name of the longest length is named whole in the password
     /// prompt, and a longer one is cut.
     #[test]
     fn the_unlock_names_a_database_of_24_bytes_whole() {

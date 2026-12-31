@@ -6,7 +6,7 @@
 //! - [`Question`], [`Approval`] and [`Choice`]: what is asked. A secret is a
 //!   question, an approval is allowed or denied ([`Decision`]), and a choice
 //!   picks one line of several.
-//! - [`SecretAsker`], [`ApprovalAsker`] and [`MenuAsker`]: the ways of asking
+//! - [`SecretAsker`], [`ConfirmAsker`] and [`MenuAsker`]: the ways of asking
 //!   a front end is handed, each with its own program and timeout. A front end
 //!   can ask only what its asker offers. The secret asker picks the screen or
 //!   a terminal a requester passed ([`Surfaces`]).
@@ -14,7 +14,7 @@
 //!   the order they were asked for. The daemon builds one and every asker
 //!   shares it.
 //! - [`Program`]: how a question is put to the user and answered.
-//!   [`SecretProgram`], [`ApprovalProgram`] and [`ChoiceProgram`], dmenu-style
+//!   [`SecretProgram`], [`ConfirmProgram`] and [`ChoiceProgram`], dmenu-style
 //!   external programs, put it on screen; [`SecretTerminal`] asks on a
 //!   terminal a requester passed (`docs/headless.md` § 4). The daemon builds
 //!   each asker with the program the config names for it.
@@ -48,7 +48,7 @@ use std::time::Duration;
 use rustix::event::Timespec;
 use serde::{Deserialize, Serialize};
 
-pub use asker::{ApprovalAsker, MenuAsker, PromptEnds, SecretAsker};
+pub use asker::{ConfirmAsker, MenuAsker, PromptEnds, SecretAsker};
 pub use data::{Approval, Choice, Question};
 pub use default_secret::default_password_prompt;
 pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
@@ -56,7 +56,7 @@ pub use device_check::SUPPORTED as DEVICE_CHECK_SUPPORTED;
 pub(crate) use fake::{Scripted, Step};
 pub use message::{MAX_PROMPT_MESSAGE_LEN, sanitize_message};
 pub use outcome::{Decision, Declined, PromptOutcome};
-pub use program::{ApprovalProgram, ChoiceProgram, SecretProgram};
+pub use program::{ConfirmProgram, ChoiceProgram, SecretProgram};
 pub use queue::PromptQueue;
 pub use request::Program;
 pub use surface::Surfaces;
