@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
-use super::origin::Origin;
 use super::{Api, PasskeyGrants};
 use crate::authn::{self, Requester};
 use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
@@ -22,6 +21,7 @@ use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
 use crate::paths::Paths;
 use crate::prompt::{MenuAsker, PasswordAsker, PromptQueue, Scripted};
+use crate::web_origin::Origin;
 
 /// The display session the tests' display sessions name, and so the one a
 /// requester on the desktop runs in.

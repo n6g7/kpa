@@ -5,14 +5,18 @@
 //! suggestion for the page from a pick of the user's own.
 
 use super::icons::{Note, Row, Shown, shown};
-use super::matching::{Closeness, Query, find};
-use super::proto::{Found, SearchRequest, Searched};
+use super::proto::{Field, Found, SearchRequest, Searched};
 use super::{Api, unprotected};
 use crate::databases::fields;
+use crate::logins::{Closeness, Query, find, order_found, sort_key};
 
 /// The most results one search answers: the popup shows what fits, and what a
 /// query leaves out the user narrows by typing more.
 const MAX_RESULTS: usize = 20;
+
+/// A result with what `logins::order_found` orders it by and the note its icon
+/// needs.
+type Ranked = (Option<Closeness>, String, (Found, Option<Note>));
 
 impl Api {
     /// The entries the query finds in the unlocked databases that serve logins.
@@ -25,7 +29,7 @@ impl Api {
         let Some(query) = Query::parse(&request.query) else {
             return Searched::default();
         };
-        let mut hits: Vec<(Option<Closeness>, String, Found, Option<Note>)> = Vec::new();
+        let mut hits: Vec<Ranked> = Vec::new();
         for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
             // A locked database, or one whose file changed, has nothing to
             // search.
@@ -40,33 +44,23 @@ impl Api {
                     uuid: entry.uuid(),
                     title: unprotected(&entry, fields::TITLE).map(str::to_owned),
                     username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
-                    has: hit.has,
+                    has: hit.has.into_iter().map(Field::from).collect(),
                     host: hit.host.map(|host| host.to_string()),
                     matches_origin: hit.closeness.is_some(),
                     icon,
                 };
                 Some((
                     hit.closeness,
-                    super::logins::sort_key(found.title.as_deref()),
-                    found,
-                    note,
+                    sort_key(found.title.as_deref()),
+                    (found, note),
                 ))
             }));
         }
-        // Stable, so what ties keeps the databases' order. A match for the
-        // page sorts before one that isn't (`None` is the lesser `Option`, so
-        // the test comes first).
-        hits.sort_by(|(a_closeness, a_title, ..), (b_closeness, b_title, ..)| {
-            a_closeness
-                .is_none()
-                .cmp(&b_closeness.is_none())
-                .then_with(|| a_closeness.cmp(b_closeness))
-                .then_with(|| a_title.cmp(b_title))
-        });
+        order_found(&mut hits);
         hits.truncate(MAX_RESULTS);
         let (mut results, notes): (Vec<Found>, Vec<Option<Note>>) = hits
             .into_iter()
-            .map(|(_, _, found, note)| (found, note))
+            .map(|(_, _, (found, note))| (found, note))
             .unzip();
         let icons = self.attach_images(results.iter_mut().zip(notes).map(|(found, note)| Row {
             db: found.db.as_str(),

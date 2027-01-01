@@ -3,11 +3,11 @@
 //! § 4.5, § 5.1), and the locked databases the user could unlock to see more.
 
 use super::icons::{Note, Row, Shown, shown};
-use super::matching::{Closeness, offered};
-use super::origin::Origin;
-use super::proto::{Login, Logins};
+use super::proto::{Field, Login, Logins};
 use super::{Api, unprotected};
 use crate::databases::{OpenError, fields};
+use crate::logins::{Closeness, offered, order_offered, sort_key};
+use crate::web_origin::Origin;
 
 impl Api {
     /// The logins for `origin`. Nothing is counted as activity: opening the
@@ -18,7 +18,7 @@ impl Api {
     /// that matches through a parent domain, the closer parent first; then by
     /// title; then by the databases' order in the config.
     pub(super) fn logins(&self, origin: &Origin) -> Logins {
-        let mut listed: Vec<(Closeness, String, Login, Option<Note>)> = Vec::new();
+        let mut listed: Vec<(Closeness, String, (Login, Option<Note>))> = Vec::new();
         let mut locked = Vec::new();
         for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
             match self.databases.open(&config.name) {
@@ -30,15 +30,14 @@ impl Api {
                         db: config.name.clone(),
                         uuid: entry.uuid(),
                         username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
-                        has: offered.has,
+                        has: offered.has.into_iter().map(Field::from).collect(),
                         title,
                         icon,
                     };
                     Some((
                         offered.closeness,
                         sort_key(login.title.as_deref()),
-                        login,
-                        note,
+                        (login, note),
                     ))
                 })),
                 Err(OpenError::Locked | OpenError::Stale) => locked.push(config.name.clone()),
@@ -46,16 +45,10 @@ impl Api {
                 Err(OpenError::UnknownDb) => {}
             }
         }
-        // Stable, so what ties keeps the databases' order, and then the order
-        // of an entry in its database.
-        listed.sort_by(|(a_closeness, a_title, ..), (b_closeness, b_title, ..)| {
-            a_closeness
-                .cmp(b_closeness)
-                .then_with(|| a_title.cmp(b_title))
-        });
+        order_offered(&mut listed);
         let (mut logins, notes): (Vec<Login>, Vec<Option<Note>>) = listed
             .into_iter()
-            .map(|(_, _, login, note)| (login, note))
+            .map(|(_, _, (login, note))| (login, note))
             .unzip();
         let icons = self.attach_images(logins.iter_mut().zip(notes).map(|(login, note)| Row {
             db: login.db.as_str(),
@@ -69,12 +62,6 @@ impl Api {
             icons,
         }
     }
-}
-
-/// What entries are ordered by: the title as the popup shows it, without
-/// regard to case, and an entry with no title shown first.
-pub(super) fn sort_key(title: Option<&str>) -> String {
-    title.unwrap_or_default().to_lowercase()
 }
 
 #[cfg(test)]

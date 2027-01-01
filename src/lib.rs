@@ -20,6 +20,7 @@ pub mod host_name;
 pub mod icons;
 pub mod lock_cause;
 pub mod log;
+pub mod logins;
 #[cfg(target_os = "macos")]
 pub mod main_thread;
 pub mod notify;
@@ -35,6 +36,7 @@ mod spawn_gate;
 pub mod ssh;
 mod stack_wipe;
 pub mod transport;
+pub mod web_origin;
 
 /// The crate version alone (e.g. `0.1.0`) when built from an exact release
 /// tag, `{crate_version}+{short hash}` otherwise. Set by `build.rs`.
