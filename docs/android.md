@@ -1,6 +1,6 @@
 # kpa — Android
 
-kpa for Android is an app that reads the same `.kdbx` files as `kpa serve`,
+kpa for Android is an app that reads the same KeePass databases as `kpa serve`,
 read-only, and serves them to other apps through Android's own services:
 logins through the Autofill service and Credential Manager, and passkey
 sign-in through Credential Manager. It is milestone 0.8.0 on the
@@ -39,6 +39,15 @@ The Android app has no SSH agent (unscheduled on the roadmap), no search
 and copy (not planned on the roadmap), no way to create or save anything
 (§ 9), and no network access (§ 7).
 
+**Words.** This doc uses [`GLOSSARY.md`](../GLOSSARY.md)'s words, and
+Android's for what only a phone has: the **fill service** and the
+**credential service** (the parts above), the **request screen**, the
+**sign-in sheet** (Credential Manager's list of accounts, which the system
+draws), and the **biometric dialog** (Android's `BiometricPrompt`, a
+phone's counterpart of the Touch ID sheet, for a finger or a face). On
+Android the **requester** is the app a request names (§ 6.1): there is no
+connection to it, only the system's request.
+
 ## 2. Situations
 
 | # | Situation | Database unlocked | Database locked |
@@ -48,11 +57,11 @@ and copy (not planned on the roadmap), no way to create or save anything
 | F3 | A login form nothing matches | One suggestion, `Search kpa`, which opens the request screen on every entry of the unlocked databases that serve logins; the one picked fills the form | As F1 |
 | F4 | A one-time code field | The matching entries that hold a TOTP seed; the code is made when the user picks one | As F1 |
 | F5 | A form with no login or code field | Nothing | Nothing |
-| C1 | A passkey sign-in in a browser on kpa's list | The system's sheet lists kpa's accounts for the site, beside the phone's other providers. Picking one runs the device check, then signs | The sheet has `Unlock personal` for a database whose cache of hashes has the site (§ 6.3) |
+| C1 | A passkey sign-in in a browser on kpa's list | The system's sign-in sheet lists kpa's accounts for the site, beside the phone's other providers. Picking one runs the device check, then signs | The sign-in sheet has `Unlock personal` for a database whose cache of hashes has the site (§ 6.3) |
 | C2 | A page that waits for a passkey, in a browser on kpa's list | As C1, for what the browser asks of Credential Manager: nothing is signed before the user picks an account | As C1 |
 | C3 | A passkey sign-in in an app that the passkey's entry names (§ 6.3) | As C1 | As C1, for a database whose cache has the site and the app |
 | C4 | A passkey sign-in in any other app | kpa offers nothing (§ 6.3) | The same |
-| C5 | A sign-in to a site kpa holds no passkey for | kpa offers nothing, and the sheet lists the other providers | The same: the cache has no hash for it |
+| C5 | A sign-in to a site kpa holds no passkey for | kpa offers nothing, and the sign-in sheet lists the other providers | The same: the cache has no hash for it |
 | C6 | A password request through Credential Manager | As F1 and F2 | As F1 |
 | C7 | A registration, or a save | kpa offers nothing (§ 9) | The same |
 | X1 | Android stops kpa's process | Every database is locked; a quick unlock outlasts it (§ 5.2) | — |
@@ -75,13 +84,13 @@ are in `kpa`'s:
 | `auto_lock` | `auto_lock` | what locks without a request: the screen turning off, which Kotlin passes on from the system's broadcast, and the idle tick |
 
 Like the desktop's, they don't use each other. `fill`, `credentials` and
-`app` each unlock: the four steps of an unlock, the fingerprint of a quick
-unlock and the request screen's question are in `unlock.rs`, below them, as
+`app` each unlock: the four steps of an unlock, the biometric dialog of a
+quick unlock and the request screen's question are in `unlock.rs`, below them, as
 what the desktop's front ends share is in `ssh/` and `password_unlock/`.
 
 No kpa window needs to be open for a fill or a sign-in. The system binds
 the services when a request comes, starting kpa's process if it isn't
-running, and draws the suggestions and the credential sheet itself. kpa
+running, and draws the suggestions and the sign-in sheet itself. kpa
 draws a screen only at the user's pick, and only where the request needs a
 question (§ 6.4).
 
@@ -94,7 +103,7 @@ unlock makes the next unlock cheap (§ 5.2).
 ### 3.2 What runs in Rust, and what in Kotlin
 
 Rust holds the databases and makes every decision: which fields a form
-has, which entries match, which passkeys answer, whether a caller's origin
+has, which entries match, which passkeys answer, whether a requester's page origin
 holds, and what a request screen shows. Kotlin turns Android's objects into
 plain data for those decisions, turns their answers back into Android's
 objects (`FillResponse`, `Dataset`, `CredentialEntry`, the WebAuthn
@@ -140,7 +149,7 @@ within each crate. The test helpers other subsystems use
 behind a `testing` feature of `kpa-core`, which the other two crates turn
 on for their tests. `stack_wipe` moves with `passkeys`, which clears with
 it the stack a passkey's key was parsed or signed on (T-22). It clears
-64 KiB below its caller, a small part of the stack of the threads Kotlin
+64 KiB below the frame that calls it, a small part of the stack of the threads Kotlin
 calls the core from, as it is of a desktop thread's.
 
 **Settings, not `config`.** Two subsystems of `kpa-core` read `config`'s
@@ -165,9 +174,9 @@ writes to logcat. Both are picked at compile time, as `portability.md`
 picks every OS's code. `password_cache` seals through an `Enclave`: the
 Secure Enclave on a Mac (its `macos.rs`), none on Linux, and on Android the
 Keystore, which `kpa-android` implements over a callback into Kotlin, as it
-does the document source (§ 4.2). The prompt's queue, which a Mac's
-fingerprint sheet waits its turn in, is `prompt`'s and stays in `kpa`,
-handed in by the caller.
+does the document source (§ 4.2). The prompt queue, which a Mac's
+Touch ID sheet waits its turn in, is `prompt`'s and stays in `kpa`,
+handed in by the code that calls `password_cache`.
 
 ### 3.4 What the front ends share
 
@@ -273,7 +282,7 @@ descriptor type.
 ### 5.1 The unlock
 
 The app or the request screen asks for the master password on a screen of
-kpa's own, after the fingerprint where the database has a quick unlock
+kpa's own, after the biometric dialog where the database has a quick unlock
 (§ 5.2). The window is secure, so it can't be captured and shows blank
 among recent apps. The field uses the password keyboard, with the
 keyboard's personalized learning off, and is excluded from autofill, so no
@@ -302,7 +311,7 @@ Quick unlock), with the phone's secure hardware in place of a Mac's Secure
 Enclave. In the app, the user turns it on for a database and picks how long
 it lasts: 3 days unless they pick another time, and at most 30 days, the
 desktop's limit on `quick_unlock_ttl`. Within that time of the last unlock
-with the master password, a fingerprint unlocks the database.
+with the master password, a strong biometric unlocks the database.
 
 - **What is kept.** After each unlock with a typed password, kpa seals the
   password: a new AES-GCM key encrypts it, and the public half of the
@@ -312,7 +321,7 @@ with the master password, a fingerprint unlocks the database.
   StrongBox where the phone has it, and in its trusted execution
   environment otherwise. It never leaves that hardware, opens only after a
   strong biometric check, once per use, and is invalidated when a
-  fingerprint or face is enrolled or the screen lock is removed. kpa keeps
+  finger or face is enrolled or the screen lock is removed. kpa keeps
   the master password, never the keyfile or a key derived from it, as the
   desktop does: the unlock still runs the database's KDF and reads the
   keyfile through its grant, and a password, keyfile or KDF changed in
@@ -326,26 +335,27 @@ with the master password, a fingerprint unlocks the database.
   outlast a reboot. kpa deletes a record from an earlier boot unread, so
   the first unlock after a reboot asks for the password, as the first after
   a restart of `kpa serve` does.
-- **The recall.** The app and the request screen offer the fingerprint
-  before the password field, as the desktop's `password_unlock` offers its
-  sheet before the prompt: a `BiometricPrompt` bound to the private key,
-  with Cancel the one other way out. The password it opens goes to Rust as
-  a typed one does. The sheet doesn't end on a finger that doesn't match:
-  it asks again, until Android locks the sensor out.
+- **The recall.** The app and the request screen show the biometric
+  dialog before the password field, as the desktop's `password_unlock`
+  shows its Touch ID sheet before the password prompt. The dialog is bound
+  to the private key, with Cancel the one other way out. The password it
+  opens goes to Rust as a typed one does. The dialog doesn't end on a
+  finger or face that doesn't match: it asks again, until Android locks
+  the sensor out.
 - **The policy** is the desktop's, in `kpa-core`'s `password_cache`, and
-  `enclave.rs` maps each way the sheet ends onto it. The time runs from
+  `enclave.rs` maps each way the dialog ends onto it. The time runs from
   the last unlock with the password, which seals the password anew, and a
   recall doesn't move it. Cancel falls to the password field and starts a
-  30 second cooldown with no fingerprint offered, which a typed password
+  30 second cooldown with no biometric dialog, which a typed password
   ends. A lockout, no strong biometric enrolled, or the system ending the
-  sheet falls to the password field too, and keeps the password. A key
+  dialog falls to the password field too, and keeps the password. A key
   Android invalidated, a password the database rejects, and any other
-  error of the sheet or the key discard it, after which the password field
-  asks. A lock of the database while the sheet is up discards it too, and
+  error of the dialog or the key discard it, after which the password field
+  asks. A lock of the database while the dialog is up discards it too, and
   ends the request, as the desktop's policy rules, although here the key
-  outlasts the sheet. The desktop's count of sheets that end with a finger
-  that doesn't match, three of which discard, never moves: Android's sheet
-  doesn't end that way, and its lockout, which counts as none, bounds the
+  outlasts the dialog. The desktop's count of Touch ID sheets that end with
+  a finger that doesn't match, three of which discard, never moves:
+  Android's dialog doesn't end that way, and its lockout, which counts as none, bounds the
   tries in its place.
 
 What happens to the sealed password is G-5.12's table, with the phone's
@@ -354,17 +364,17 @@ events, decided by the cause each lock names (§ 5.3):
 | Event | Sealed password |
 | --- | --- |
 | The time runs out | no longer offered, and deleted at the next unlock of that database |
-| A fingerprint or face enrolled, the screen lock removed | discarded: Android invalidates the key |
+| A finger or face enrolled, the screen lock removed | discarded: Android invalidates the key |
 | The process ending | kept |
 | A reboot | discarded |
-| The screen turning off, the idle timeout, with no fingerprint sheet up | kept |
-| A lock of the database while its fingerprint sheet is up | discarded |
+| The screen turning off, the idle timeout, with no biometric dialog up | kept |
+| A lock of the database while its biometric dialog is up | discarded |
 | The app's Lock, for one database or all | discarded |
 | The database file changes | kept; discarded if the password no longer opens it |
-| The user cancels the fingerprint | kept; no fingerprint for 30 seconds, or until the password is typed |
-| A finger that doesn't match | kept: the sheet asks again |
-| A lockout, no strong biometric enrolled, the system ending the sheet | kept |
-| Any other error of the sheet or the key | discarded |
+| The user cancels the biometric dialog | kept; no dialog for 30 seconds, or until the password is typed |
+| A finger or face that doesn't match | kept: the dialog asks again |
+| A lockout, no strong biometric enrolled, the system ending the dialog | kept |
+| Any other error of the dialog or the key | discarded |
 | Quick unlock turned off for the database | discarded |
 
 This is the one way A-1 is persisted on Android (G-4): sealed to a key
@@ -406,7 +416,7 @@ sign-in picked before the lock fails.
 
 The system names the app each request is for. For a fill, it is the
 package of the activity whose form is being filled. For Credential
-Manager, it is the caller's package and signing certificates.
+Manager, it is the requester's package and signing certificates.
 
 **Browsers.** kpa ships the list of browsers Google publishes for
 credential providers: each browser's package and its signing certificates.
@@ -441,7 +451,7 @@ fields hold the username, the password and a one-time code, trying hints
 first, then the input type, then the HTML attributes. A form with none of
 them gets no answer, and the system shows nothing.
 
-**Which entries match** depends on the caller:
+**Which entries match** depends on the requester:
 
 - **A listed browser**: the entries [`browser.md`](./browser.md) § 4.3's
   rule matches to the page's scheme and host. Android reports no port, so
@@ -492,7 +502,7 @@ screen, and the user's pick starts the second.
   moves into `passkeys`: one entry per candidate account, at most 20, named
   by the account and its database, and one `Unlock <database>` action per
   locked database whose cache of hashes has the site. Which passkeys count
-  depends on the caller:
+  depends on the requester:
   - **A listed browser**: its origin is checked against the site's id by
     [`passkeys.md`](./passkeys.md) § 6.4's rules, and one that fails gets
     nothing.
@@ -505,15 +515,15 @@ screen, and the user's pick starts the second.
     hashes holds, beside each passkey's two hashes, a hash of each package
     its entry names, so its `Unlock <database>` is offered only to an app
     one of them names.
-- **A password**: the entries that match the caller by § 6.2's rules, and
+- **A password**: the entries that match the requester by § 6.2's rules, and
   one `Unlock <database>` action per locked database that serves logins.
 
-A request kpa has nothing for gets an empty answer, and the system's sheet
+A request kpa has nothing for gets an empty answer, and the sign-in sheet
 lists the phone's other providers alone. As on the desktop, a site kpa
 holds no passkey for sees no kpa.
 
 **Second phase.** The pick opens the request screen with what was picked.
-It reads the request again, checks the caller and the origin again, and
+It reads the request again, checks the requester and the origin again, and
 checks that the database is still in the unlock the entry came from. Then:
 
 - **A passkey sign-in** runs the device check, then answers with the
@@ -534,7 +544,7 @@ or the phone's screen lock, the counterpart of a Mac's Touch ID approval
 with `device_check = true` ([`portability.md`](./portability.md) § Seams,
 Prompts). Unlike a Mac's, it
 takes the screen lock in place of a biometric, which the system draws as it
-draws the biometric sheet, so a phone without a biometric still signs in.
+draws the biometric dialog, so a phone without a biometric still signs in.
 Every passkey sign-in asks it, after the pick, unless the same request's
 unlock has just asked (a quick unlock, or the master password). So the
 "user verified" flag rests on a check made for that sign-in, not only on
@@ -543,22 +553,22 @@ the unlocked database as on the desktop.
 On a Mac the check is opt-in, and an approval is otherwise the
 `confirm_prompt` program's `Allow`, a question of its own. Android has no
 prompt program: without the check, a sign-in would ask nothing beyond the
-pick in the system's sheet. Google Password Manager checks the screen lock
+pick in the sign-in sheet. Google Password Manager checks the screen lock
 for each passkey sign-in, and kpa checks as much, so the check has no
 setting.
 
 There is no `confirm` setting on Android, and no `autofill` one. The pick
-in the system's sheet is the approval, and nothing can skip the check. A
+in the sign-in sheet is the approval, and nothing can skip the check. A
 page that waits for a passkey gets kpa's accounts only where the system
 shows them, and nothing is signed until the user picks one, which is what
 the desktop's `autofill` guards. Nor is there a `Use another
-authenticator`: the system's sheet lists the phone's other providers
+authenticator`: the sign-in sheet lists the phone's other providers
 beside kpa.
 
 **Apps get only the passkeys that name them.** Android leaves it to the
 provider to check that an app may use a site's passkeys. Without that
 check, any app could ask for a sign-in to any site, and the user's pick of
-an account in the sheet would sign it in to that account. An app that no
+an account in the sign-in sheet would sign it in to that account. An app that no
 entry names gets nothing from kpa, and the phone's other providers answer
 it.
 
@@ -569,12 +579,12 @@ intents kpa hands the system can start it, so no app can open it directly.
 Its window is secure.
 
 It shows only what a request needs: an unlock (a quick unlock's
-fingerprint, or the password), the search list, or the device check. A pick that needs no question is answered without drawing
+biometric dialog, or the password), the search list, or the device check. A pick that needs no question is answered without drawing
 anything. It ends when its database locks or when the user backs out, and
 the request then fails. kpa ends it for nothing else: it has no connection
 to the app that asked, only the system's request, and watches no
 requester. So kpa never takes a password field from the user as they type,
-as on the desktop, where an unlock prompt outlives a requester that leaves
+as on the desktop, where a password prompt outlives a requester that leaves
 (G-5.10).
 
 It opens only from the user's pick in the system's own UI, on an unlocked
@@ -624,7 +634,7 @@ phone. Nothing in kpa opens a screen by itself (G-12).
   Like every job, it can only read the repository, keeps no token after
   the checkout, and uses actions pinned to a commit.
 - **The release.** A job of the release workflow builds the APK and signs
-  it with kpa's release key, the one secret it is given, and hands it over
+  it with kpa's release key, the one repository secret it is given, and hands it over
   as a workflow artifact. It can only read the repository, as the jobs
   that build the Linux and macOS binaries and the extension's packages
   can. The `publish` job, which builds nothing, attaches it to the GitHub
@@ -700,21 +710,21 @@ and a compromised secure element are NG-2.
   G-9, G-10), with the document's metadata in place of `stat`.
 - **No screen where nobody can see it** (G-12), **and no password field
   taken from the user as they type** (G-5.10): § 6.4.
-- **A quick unlock never skips a fingerprint, and unlocks only what the
-  password does** (G-18). It holds as on a Mac, with a Keystore key that
+- **A quick unlock never skips the biometric check, and unlocks only what
+  the master password does** (G-18). It holds as on a Mac, with a Keystore key that
   opens once per strong biometric in place of the Secure Enclave's
   (ASM-12), the same limit of 30 days and the same policy. Two parts
   differ: the sealed password outlasts the process ending, but not a reboot
-  (G-18.2), and the fingerprint is offered only on kpa's own screens, which
+  (G-18.2), and the biometric dialog is shown only on kpa's own screens, which
   open from the user's pick on an unlocked phone (G-18.3, § 6.4). What
   discards it is § 5.2's table, G-5.12's with the phone's events. A
   cancel, a lockout and every error fall to the password field of the same
-  request (G-18.4), and Android's lockout bounds the fingers tried in place
-  of G-18.4's count of three.
+  request (G-18.4), and Android's lockout bounds the tries in place of
+  G-18.4's count of three.
 - **No notifications** (G-19). The desktop posts one for each use of a
   secret, so that a use the user didn't make gets noticed (T-16). On
   Android every fill and sign-in follows the user's own pick, in
-  suggestions or a sheet the system draws, so kpa posts none. The log has
+  suggestions or the sign-in sheet the system draws, so kpa posts none. The log has
   a line for each use, as on the desktop.
 - **A passkey signs only for the origin a listed browser reported, or for
   an app its entry names, from an unlocked database that opts in, after
@@ -779,10 +789,10 @@ crates/
     source.rs           the document source, over the Kotlin callback
     enclave.rs          quick unlock's Keystore seal, over the Kotlin callback, and its
                         record in the app's storage
-    callers.rs          the list of browsers, checking a caller against it, and the
+    requesters.rs       the list of browsers, checking a requester against it, and the
                         origin of an app's certificate
-    unlock.rs           the four steps of an unlock, around the fingerprint and the
-                        request screen's question
+    unlock.rs           the four steps of an unlock, around the biometric dialog and
+                        the request screen's question
     frontends/
       fill/             the fill service's decisions: fields, matches, the response
       credentials/      the credential service's: options, entries, answers
@@ -803,7 +813,7 @@ fuzz/                   its own package, as now
 ```
 
 The four front ends don't use each other. What they share is in
-`callers.rs`, `unlock.rs` and `kpa-core`: `logins`, `passkeys` and
+`requesters.rs`, `unlock.rs` and `kpa-core`: `logins`, `passkeys` and
 `password_cache`.
 
 **Testing**
@@ -817,13 +827,13 @@ The four front ends don't use each other. What they share is in
   matching and of the sign-in's parts changes nothing it answers.
 - **`kpa-android`'s decisions** on the host, with no device: forms as
   Kotlin flattens them, recorded from real apps and browsers; Credential
-  Manager requests as JSON; the caller and origin rules, an app's passkey
+  Manager requests as JSON; the requester and origin rules, an app's passkey
   offered only to the package its entry names, and the client data naming
   that app's certificate; assertions checked against the public key, with
   the throwaway keys of `passkeys::testing`; a request past the idle
   timeout that no tick has seen, as after a frozen process, finding its
-  database locked; `enclave.rs`'s reading of each way the fingerprint
-  sheet ends (a cancel, a lockout, the system's close, an invalidated key,
+  database locked; `enclave.rs`'s reading of each way the biometric
+  dialog ends (a cancel, a lockout, the system's close, an invalidated key,
   an error it doesn't know) as the policy's outcome;
   and the races: a lock between the pick and the answer, and a file that
   changes between two reads.
@@ -834,7 +844,7 @@ The four front ends don't use each other. What they share is in
   instrumented tests with a test app that has a login form and one that
   calls Credential Manager. `android/dev install` sets the emulator up
   through `adb`: kpa as the autofill service and a credential provider, a
-  PIN and a simulated fingerprint for the device check and quick unlock,
+  PIN and a simulated finger for the device check and quick unlock,
   and the databases `tests/fixture.sh` makes. A passkey sign-in in Chrome
   runs against a test site on the host, which the emulator reaches as
   `localhost` (`adb reverse`), a secure origin without TLS. Debug builds
