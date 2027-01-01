@@ -22,7 +22,7 @@ use crate::web_origin::{Host, Origin, Scheme};
 /// browser doesn't let a page use a public suffix as its site's id, so no
 /// passkey a browser made has one, and one a database holds for it was made by
 /// whoever wrote the entry, whose signature gives nothing away.
-pub(super) fn serves(origin: &Origin, top_origin: &Origin, site: &str) -> bool {
+pub fn serves(origin: &Origin, top_origin: &Origin, site: &str) -> bool {
     let Host::Domain(host) = origin.host() else {
         return false;
     };
