@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.nio.CharBuffer
+import uniffi.kpa_android.MasterPassword
 import java.nio.charset.StandardCharsets
 
 /** The hint, and the accessibility label, of the password field. */
@@ -76,16 +77,25 @@ fun PasswordQuestion(question: Question) {
     }
 }
 
-/** The typed password as UTF-8, with the view's buffer and ours cleared. */
-private fun takePassword(field: EditText): ByteArray {
+/**
+ * The typed password as a Rust `MasterPassword`, its UTF-8 pushed in a byte at
+ * a time, so that no buffer of UniFFI's ever holds it. The view's text and
+ * every array of ours are wiped before this returns.
+ */
+private fun takePassword(field: EditText): MasterPassword {
     val typed = field.text
     val chars = CharArray(typed.length)
     android.text.TextUtils.getChars(typed, 0, typed.length, chars, 0)
     typed.clear()
     val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
+    val password = MasterPassword()
     val bytes = ByteArray(encoded.remaining())
     encoded.get(bytes)
+    for (byte in bytes) {
+        if (!password.push(byte.toUByte())) break
+    }
+    bytes.fill(0)
     chars.fill('\u0000')
     if (encoded.hasArray()) encoded.array().fill(0)
-    return bytes
+    return password
 }

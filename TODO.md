@@ -14,6 +14,7 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 - [x] The dev shell (`nix develop .#android`) and `android/dev`: the emulator, its test setup, and the dev build on a phone
 - [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app's three builds
 - [ ] The app: databases and their documents, unlock, lock, and each lock's cause
+- [ ] On Android, a change of the app's settings (a database added or removed, a file picked again, what a database serves, the idle timeout) keeps the databases it doesn't touch unlocked: `kpa-core`'s `Databases` needs to change its set of databases without a rebuild, and the app's `session` builds a new one and locks the old today
 - [ ] Quick unlock on Android: the Keystore seal, the biometric dialog before the password field, and its record across process ends
 - [ ] The fill service, and a check of whether the app it fills can end kpa's request screen, which Android starts from that app's window, while the user types the password (`docs/threat-model.md` G-5.10)
 - [ ] The credential service: passwords, then passkeys for listed browsers, then for the apps an entry names

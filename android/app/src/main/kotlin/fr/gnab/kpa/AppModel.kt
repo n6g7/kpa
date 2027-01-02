@@ -13,6 +13,7 @@ import uniffi.kpa_android.AppException
 import uniffi.kpa_android.AppListener
 import uniffi.kpa_android.DatabaseState
 import uniffi.kpa_android.DocumentKind
+import uniffi.kpa_android.MasterPassword
 import uniffi.kpa_android.PasswordScreen
 import uniffi.kpa_android.UnlockResult
 
@@ -20,7 +21,7 @@ import uniffi.kpa_android.UnlockResult
 data class MissingFile(val database: String, val file: DocumentKind)
 
 /** The password question that is up: the database it is for, and where the answer goes. */
-class Question(val database: String, val answer: CompletableFuture<ByteArray?>)
+class Question(val database: String, val answer: CompletableFuture<MasterPassword?>)
 
 /**
  * What the app's screen shows, and what its buttons do. The decisions are
@@ -53,14 +54,14 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
     private val unlocks = Executors.newCachedThreadPool()
 
     // The question that is up, and whether a lock ended the next one before it was up.
-    private val pending = AtomicReference<CompletableFuture<ByteArray?>?>(null)
+    private val pending = AtomicReference<CompletableFuture<MasterPassword?>?>(null)
     private val dismissed = AtomicBoolean(false)
 
     // One unlock at a time: the screen shows one question.
     private val unlocking = AtomicBoolean(false)
 
-    // What the screen handed back last; wiped when the unlock that asked for it returns.
-    private var typed: ByteArray? = null
+    // What the screen handed back last; Rust moved the bytes out, and this is wiped and released when the unlock returns.
+    private var typed: MasterPassword? = null
 
     init {
         app.watch(this)
@@ -94,7 +95,10 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
             } finally {
                 dismissed.set(false)
                 // The password's bytes are ours to wipe once Rust has them.
-                typed?.fill(0)
+                typed?.let {
+                    it.wipe()
+                    it.close()
+                }
                 typed = null
                 unlocking.set(false)
             }
@@ -226,8 +230,8 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
 
     // The secure password screen, which Rust asks in the thread of an unlock.
 
-    override fun ask(database: String): ByteArray? {
-        val answer = CompletableFuture<ByteArray?>()
+    override fun ask(database: String): MasterPassword? {
+        val answer = CompletableFuture<MasterPassword?>()
         val shown = Question(database, answer)
         pending.set(answer)
         question = shown

@@ -10,6 +10,7 @@ uniffi::setup_scaffolding!();
 #[cfg(test)]
 mod fixtures;
 pub mod frontends;
+mod master_password;
 mod session;
 mod settings;
 mod source;
@@ -19,6 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use frontends::app::App;
+pub use master_password::MasterPassword;
 pub use source::{DocumentError, DocumentMetadata, Documents};
 
 /// kpa's core, which the app creates once when its process starts and keeps

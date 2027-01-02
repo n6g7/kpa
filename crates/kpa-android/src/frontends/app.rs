@@ -11,8 +11,8 @@ use kpa_core::cancel::CancelToken;
 use kpa_core::databases::FileKind;
 use kpa_core::lock_cause::LockCause;
 use rustix::event::{PollFd, PollFlags, poll};
-use zeroize::Zeroizing;
 
+use crate::master_password::MasterPassword;
 use crate::session::{ChangeError, Session};
 use crate::settings::{self, Invalid};
 use crate::unlock::{self, Answer, Ask, Failure, Outcome, Question};
@@ -21,10 +21,11 @@ use crate::unlock::{self, Answer, Ask, Failure, Outcome, Question};
 #[uniffi::export(with_foreign)]
 pub trait PasswordScreen: Send + Sync {
     /// Shows the screen for `database` and returns once the user has typed the
-    /// master password, as UTF-8 (empty for a keyfile alone), or `None` once
-    /// the user backed out or [`PasswordScreen::dismiss`] was called. Runs in
-    /// the thread that called [`App::unlock`], which it holds until then.
-    fn ask(&self, database: String) -> Option<Vec<u8>>;
+    /// master password (empty for a keyfile alone), pushed into a fresh
+    /// [`MasterPassword`] a byte at a time, or `None` once the user backed out
+    /// or [`PasswordScreen::dismiss`] was called. Runs in the thread that
+    /// called [`App::unlock`], which it holds until then.
+    fn ask(&self, database: String) -> Option<Arc<MasterPassword>>;
 
     /// A lock of the database ends the question: the screen goes, and `ask`
     /// returns `None`. Runs in a thread of its own.
@@ -314,16 +315,10 @@ impl Ask for OnScreen {
             drop(answered_wake);
             typed
         });
-        match typed {
+        // What isn't UTF-8 is not what a text field gives: declined, and wiped.
+        match typed.and_then(|password| password.take()) {
+            Some(password) => Answer::Password(password),
             None => Answer::Declined,
-            Some(bytes) => match String::from_utf8(bytes) {
-                Ok(password) => Answer::Password(Zeroizing::new(password)),
-                Err(err) => {
-                    // Not what the screen's text field gives; wiped all the same.
-                    drop(Zeroizing::new(err.into_bytes()));
-                    Answer::Declined
-                }
-            },
         }
     }
 }
@@ -339,22 +334,22 @@ mod tests {
 
     /// A screen that answers from a closure.
     struct Screen {
-        answer: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>,
+        answer: Box<dyn Fn() -> Option<Arc<MasterPassword>> + Send + Sync>,
         closed: Mutex<usize>,
     }
 
     impl Screen {
         fn typing(password: &str) -> Arc<Screen> {
-            let bytes = password.as_bytes().to_vec();
+            let password = password.to_string();
             Arc::new(Screen {
-                answer: Box::new(move || Some(bytes.clone())),
+                answer: Box::new(move || Some(MasterPassword::of(&password))),
                 closed: Mutex::new(0),
             })
         }
     }
 
     impl PasswordScreen for Screen {
-        fn ask(&self, _database: String) -> Option<Vec<u8>> {
+        fn ask(&self, _database: String) -> Option<Arc<MasterPassword>> {
             (self.answer)()
         }
         fn dismiss(&self) {
@@ -510,7 +505,7 @@ mod tests {
             close: mpsc::Sender<()>,
         }
         impl PasswordScreen for Waiting {
-            fn ask(&self, _database: String) -> Option<Vec<u8>> {
+            fn ask(&self, _database: String) -> Option<Arc<MasterPassword>> {
                 self.up.send(()).unwrap();
                 // Returns once `close` is called, as Kotlin's does.
                 self.closed.lock().unwrap().recv().ok();
@@ -544,7 +539,7 @@ mod tests {
             answer: Box::new(move || {
                 // While the screen is up, the user changes a setting.
                 app.set_serves("personal".into(), false, false).unwrap();
-                Some(PASSWORD.as_bytes().to_vec())
+                Some(MasterPassword::of(PASSWORD))
             }),
             closed: Mutex::new(0),
         });
