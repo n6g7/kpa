@@ -20,7 +20,6 @@ use std::io;
 use super::candidates::Candidate;
 use super::client_data::ClientData;
 use super::prompts::{Ask, Menu, Pick, lone_unlock, menu, unlock_question, without_asking};
-use super::site;
 use crate::authn::Requester;
 use crate::cancel::CancelToken;
 use crate::config::Confirm;
@@ -31,7 +30,7 @@ use crate::frontends::browser::unlock::NotUnlocked;
 use crate::log;
 use crate::notify::{Asking, Kind, Notice};
 use crate::output::{quoted, shown_host};
-use crate::passkeys::Assertion;
+use crate::passkeys::{self, Assertion};
 use crate::prompt::Declined;
 
 /// The passkey a sign-in goes ahead with, and whether the user was asked
@@ -114,7 +113,7 @@ impl From<NotSigned> for Error {
 impl Api {
     /// One `passkey_sign_in` request, which has passed the gate, to its answer.
     ///
-    /// - `site_mismatch` for a request kpa doesn't serve (`site::serves`),
+    /// - `site_mismatch` for a request kpa doesn't serve (`passkeys::serves`),
     ///   decided from the request alone;
     /// - `not_found` if no unlocked database that serves passkeys has a
     ///   passkey that answers it, and no locked one is offered, with no prompt.
@@ -168,7 +167,7 @@ impl Api {
             challenge,
             waiting,
         } = request;
-        if !site::serves(origin, top_origin, site) {
+        if !passkeys::serves(origin, top_origin, site) {
             log::debug(format_args!(
                 "passkey sign-in handed back: not a request kpa serves"
             ));

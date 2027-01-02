@@ -44,7 +44,7 @@ rows list the non-test uses.
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, the format, size and dimension checks on a custom image, and the budget of image data an answer carries | `databases` (reads only) |
 | `web_origin` | where a page is: `Origin` (an `http` or `https` scheme, a host in the one form two are compared in, a port), read from text | `host_name` |
 | `logins` | login matching: an entry's URLs, the rule that says which entries are offered for a page origin and how closely each matches, which entries a typed query finds, and the order they are shown in | `databases` (reads only, the entries it is handed), `otp` (whether an entry has a seed), `web_origin` |
-| `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths`, `stack_wipe` |
+| `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site (the candidates, a credential id once), whether a page origin is served for a site's id, which locked databases to offer, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds | `databases` (reads only, and hears of an unlock), `config`, `host_name`, `paths`, `stack_wipe`, `web_origin` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `grants` (grants and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `lock_cause`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `notify`, `transport`, `config` |
 | `frontends::browser` | the browser socket: its protocol, the listing of logins, the search, their icons and the budget of the images they carry, the fill, the unlock, the passkey sign-in and the grants it keeps under `confirm = "once"`; the native messaging host's relay (`host`), and the host manifests `kpa browser register` writes (`register`) | `databases`, `icons`, `otp`, `logins`, `web_origin`, `passkeys`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `display_session`, `notify`, `transport` (its request cap, `Handler` and `Departure`), `config`, `host_name`, `paths` |
@@ -129,7 +129,7 @@ src/
   main.rs, bin/kpa-browser-host.rs   the two binaries
   daemon/        wiring: builds everything, starts the threads
   databases/     the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
-  passkeys/      finding and signing with passkeys; the cache of hashes
+  passkeys/      finding and signing with passkeys; the candidates, the origin check, the locked databases on offer; the cache of hashes
   ssh/           what control and ssh_agent share about SSH: keys, grants
   otp.rs         the code of the moment from an entry's seed
   stack_wipe.rs  clears the stack after a private key's decode or signature
