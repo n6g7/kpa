@@ -62,7 +62,7 @@ class RequestActivity : ComponentActivity() {
     private var searching by mutableStateOf(false)
 
     /** The databases whose locking ends the screen. */
-    private var watched = emptySet<String>()
+    private var watched by mutableStateOf(emptySet<String>())
 
     private val model get() = (application as KpaApplication).model
     private val fill get() = (application as KpaApplication).fill
@@ -116,7 +116,7 @@ class RequestActivity : ComponentActivity() {
         }
         // A lock of what the screen lists ends it.
         val unlocked = model.databases.filter { it.unlocked }.map { it.name }.toSet()
-        LaunchedEffect(unlocked) {
+        LaunchedEffect(unlocked, watched) {
             if (watched.any { it !in unlocked }) fail()
         }
     }
@@ -162,6 +162,8 @@ class RequestActivity : ComponentActivity() {
     private fun unlock(database: String) {
         asked = true
         model.unlock(database) { result ->
+            // Another unlock's question isn't this screen's to cancel.
+            if (result == UnlockResult.InProgress) asked = false
             if (result != UnlockResult.Unlocked) return@unlock fail()
             val offer = fill.offer(request.toULong()) ?: return@unlock fail()
             val mine = offer.matches.filter { it.database == database }

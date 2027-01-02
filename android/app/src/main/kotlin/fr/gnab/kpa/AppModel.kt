@@ -93,7 +93,10 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
 
     /** Unlocks `name` on the secure password screen; `then` hears how it ended, in the unlock's thread. */
     fun unlock(name: String, then: (UnlockResult) -> Unit = {}) {
-        if (!unlocking.compareAndSet(false, true)) return
+        if (!unlocking.compareAndSet(false, true)) {
+            then(UnlockResult.InProgress)
+            return
+        }
         message = null
         missing = null
         unlocks.execute {

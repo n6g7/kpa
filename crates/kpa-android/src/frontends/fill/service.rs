@@ -104,9 +104,10 @@ pub enum FillError {
     /// process began again.
     #[error("the request is gone")]
     Gone,
-    /// The database was locked, its file changed, or it doesn't serve logins.
-    #[error("the database is locked")]
-    Locked,
+    /// The database isn't there to read: it is locked, its file changed, or it
+    /// doesn't serve logins.
+    #[error("the database is not available")]
+    Unavailable,
     /// There is no such entry, or it isn't one this request may fill.
     #[error("no such entry")]
     NotFound,
@@ -115,7 +116,11 @@ pub enum FillError {
     NothingToFill,
 }
 
-/// The fill service's front end.
+/// The fill service's front end. A form's request is made by [`Fill::respond`]
+/// and named by its number from then on; the last 16 are held, each with what
+/// the form is for and its detected fields and no secret, and the oldest goes
+/// when another comes. Nothing ends a request: a request that isn't asked
+/// about again is forgotten in its turn.
 #[derive(uniffi::Object)]
 pub struct Fill {
     session: Arc<Session>,
@@ -140,10 +145,11 @@ impl Fill {
 
 #[uniffi::export]
 impl Fill {
-    /// What the form is offered, or `None` for a form that has none of the
-    /// fields, is for no page or app, or for which no database serves
-    /// logins: the system is shown nothing. `certificates` are the SHA-256
-    /// digests of the signing certificates of `form.package`.
+    /// Makes a request for the form and says what it is offered, or `None`,
+    /// with no request made, for a form that has none of the fields, is for
+    /// no page or app, or for which no database serves logins: the system is
+    /// shown nothing. `certificates` are the SHA-256 digests of the signing
+    /// certificates of `form.package_name`.
     pub fn respond(&self, form: FlatForm, certificates: Vec<Vec<u8>>) -> Option<Offer> {
         let fields = detect(&form.fields)?;
         let target = form.target(&certificates)?;
@@ -159,8 +165,9 @@ impl Fill {
         self.offer(request)
     }
 
-    /// The offer of a request again, as the databases are now: after an
-    /// unlock, the entries of the database unlocked are in it.
+    /// The offer of a request `respond` made, again, as the databases are now:
+    /// after an unlock, the entries of the database unlocked are in it. `None`
+    /// if the request is gone.
     pub fn offer(&self, request: u64) -> Option<Offer> {
         let held = self.held(request)?;
         let databases = self.session.databases();
@@ -225,8 +232,9 @@ impl Fill {
 
     /// The values of the form's fields that the entry has, if the entry is
     /// one the request may fill: it still matches what the request is for, or
-    /// `from_search` says the user picked it from the search list, which skips
-    /// that and nothing else. Only the fields the form has leave: never the
+    /// `from_search` says the user picked it from [`Fill::search`]'s list (as
+    /// the browser extension's fill says it), which skips that and nothing
+    /// else. Only the fields the form has leave: never the
     /// notes, another field, an attachment or the seed. The answer counts as
     /// activity for its database, and is logged: the fields, the entry's
     /// title and the database, never the page or the app.
@@ -248,12 +256,12 @@ impl Fill {
             .iter()
             .any(|db| db.name == database && db.serves.logins)
         {
-            return Err(FillError::Locked);
+            return Err(FillError::Unavailable);
         }
         let uuid = Uuid::parse_str(&entry).map_err(|_| FillError::NotFound)?;
         let mut open = databases.open(&database).map_err(|err| match err {
             OpenError::UnknownDb => FillError::NotFound,
-            OpenError::Locked | OpenError::Stale => FillError::Locked,
+            OpenError::Locked | OpenError::Stale => FillError::Unavailable,
         })?;
         let (values, title) = {
             let entry = open.entry(uuid).ok_or(FillError::NotFound)?;

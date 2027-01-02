@@ -2,6 +2,10 @@
 //! (G-10): an entry chooses its title and username, and they must not bend
 //! the line they are drawn in.
 
+// The desktop's `kpa::output::escape` does the same for its own lines, with its
+// own list of characters; `kpa-android` can't use it, and the two lists change
+// together.
+
 /// The longest title or username shown, in characters.
 const MAX_SHOWN: usize = 48;
 

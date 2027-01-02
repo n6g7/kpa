@@ -361,7 +361,7 @@ fn a_locked_database_gives_no_values_and_an_unlock_adds_its_entries() {
     let uuid = uuid::Uuid::new_v4().to_string();
     assert_eq!(
         fx.fill.answer(offer.request, "work".into(), uuid, false),
-        Err(FillError::Locked)
+        Err(FillError::Unavailable)
     );
 
     fx.session
@@ -383,7 +383,7 @@ fn a_lock_between_the_offer_and_the_pick_gives_no_values() {
     assert_eq!(
         fx.fill
             .answer(offer.request, "personal".into(), uuid, false),
-        Err(FillError::Locked)
+        Err(FillError::Unavailable)
     );
 }
 
@@ -405,12 +405,12 @@ fn a_request_that_is_gone_or_an_entry_that_is_none_is_refused() {
     assert_eq!(
         fx.fill
             .answer(offer.request, "nope".into(), uuid.clone(), false),
-        Err(FillError::Locked)
+        Err(FillError::Unavailable)
     );
     // A database that serves no logins gives nothing, though it has the entry.
     assert_eq!(
         fx.fill.answer(offer.request, "notes".into(), uuid, false),
-        Err(FillError::Locked)
+        Err(FillError::Unavailable)
     );
 }
 
