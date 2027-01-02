@@ -22,7 +22,8 @@ let
       # Android 17's platform and images are versioned 37.0 in the SDK's repository.
       "37.0"
     ];
-    buildToolsVersions = [ "34.0.0" ];
+    # The Android Gradle plugin (android/build.gradle.kts) wants at least this.
+    buildToolsVersions = [ "36.0.0" ];
     includeEmulator = true;
     includeNDK = true;
     includeSystemImages = true;

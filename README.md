@@ -202,6 +202,12 @@ the same reason. `android/dev emulator` starts an emulator in it, and
 nix develop .#android -c android/dev emulator --headless --api 37
 ```
 
+`android/dev install` builds the debug app and installs it on the running
+emulator, and `android/dev test` runs the emulator tests. `android/dev phone`
+builds the dev app (`kpa dev`, signed with a key that `android/dev key` makes
+outside the repository) and installs it on the phone `adb` reaches; it refuses
+a debug build.
+
 ## Try it
 
 [`config.example.toml`](./config.example.toml) points at the throwaway test

@@ -24,6 +24,7 @@ jobs:
       extension: ${{ steps.filter.outputs.extension }}
       browser-e2e: ${{ steps.filter.outputs.browser-e2e }}
       android: ${{ steps.filter.outputs.android }}
+      android-app: ${{ steps.filter.outputs.android-app }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,6 +58,7 @@ jobs:
           flag extension "^(extension/|nix/extension[^/]*\.nix$|Cargo\.toml$)|$common"
           flag browser-e2e "^(crates/kpa(-core)?/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
           flag android "^(crates/kpa-(core|android)/|Cargo\.)|$common"
+          flag android-app "^(android/|crates/kpa-(core|android)/|Cargo\.|nix/android-sdk\.nix$)|$common"
 
           # The other way round: `core` runs unless every changed file is one
           # the Rust build and its tests never read, so a file this list
@@ -70,7 +72,7 @@ jobs:
             while IFS= read -r f; do
               case "$f" in
                 extension/manifest*.json | README.md) core=true ;;
-                docs/* | assets/icon/* | extension/*) ;;
+                docs/* | assets/icon/* | extension/* | android/*) ;;
                 CHANGELOG.md | CLAUDE.md | REVIEW.md | ROADMAP.md | TODO.md) ;;
                 .github/workflows/ci.yml) core=true ;;
                 .github/*) ;;
@@ -187,6 +189,51 @@ jobs:
             cargo check --locked -p kpa-core -p kpa-android --target "$target"
           done
 
+  # Runs when the Android app, `kpa-core`, `kpa-android`, the Cargo files, the
+  # SDK's Nix file or the flake change. Builds the app's three builds in the
+  # Android dev shell, checks what the merged manifest of each asks for, and
+  # runs the emulator tests on the oldest Android kpa supports. The SDK is a
+  # few gigabytes and the emulator wants KVM, which the runner has but a user
+  # of it has no access to until a rule says so.
+  android-app:
+    needs: changes
+    if: needs.changes.outputs.android-app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # The SDK and the emulator's images need the room the runner's own
+      # copies of Android, .NET and Haskell take.
+      - name: free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-gha-cache: disabled
+      # A key of the job's own, as a developer makes one on their machine.
+      - name: the dev key
+        run: |
+          echo "KPA_ANDROID_DEV_KEYSTORE=$RUNNER_TEMP/dev.keystore" >> "$GITHUB_ENV"
+          KPA_ANDROID_DEV_KEYSTORE="$RUNNER_TEMP/dev.keystore" nix develop .#android -c android/dev key
+      - name: the debug, dev and release builds
+        run: |
+          nix develop .#android -c gradle --project-dir android --console=plain \
+            :app:assembleDebug :app:assembleDev :app:assembleRelease
+      - name: no permission beyond USE_BIOMETRIC
+        run: nix develop .#android -c android/dev permissions
+      - name: the emulator
+        run: nix develop .#android -c android/dev emulator --headless --api 34
+      - name: the emulator tests
+        run: nix develop .#android -c android/dev test
+
   # Runs when the generator, the icon files, the check or the flake change.
   # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
   # extension ships them), but drawn by assets/icon/generate.py. The check
@@ -275,7 +322,7 @@ jobs:
   # job keeps renames and matrix changes from breaking the ruleset, and a
   # skipped job from blocking a merge.
   ci:
-    needs: [changes, core, android, icons, extension, browser-e2e]
+    needs: [changes, core, android, android-app, icons, extension, browser-e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:

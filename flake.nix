@@ -200,7 +200,7 @@
             })
             pkgs.cargo-ndk
             pkgs.jdk17
-            (pkgs.gradle.override { java = pkgs.jdk17; })
+            (pkgs.gradle_9.override { java = pkgs.jdk17; })
             androidSdk.sdk
           ];
 
