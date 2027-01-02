@@ -52,8 +52,16 @@ class RequestActivity : ComponentActivity() {
     private var request = 0L
     private var fromSearch = false
 
-    /** Whether this screen asked a password question. */
-    private var asked = false
+    /** The database whose password question this screen is waiting on, if any. */
+    @Volatile private var asking: String? = null
+
+    /** Runs `block` off the main thread, unless the screen is gone: a late answer goes nowhere. */
+    private fun background(block: () -> Unit) {
+        try {
+            work.execute(block)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        }
+    }
 
     /** The entries to pick from, when the screen lists any. */
     private var entries by mutableStateOf<List<Suggestion>?>(null)
@@ -96,7 +104,8 @@ class RequestActivity : ComponentActivity() {
     override fun onDestroy() {
         work.shutdown()
         // A password question this screen asked goes with it: the user who backed out unlocked nothing.
-        if (asked && !isChangingConfigurations) model.question?.answer?.complete(null)
+        val question = model.question
+        if (question != null && question.database == asking) question.answer.complete(null)
         super.onDestroy()
     }
 
@@ -130,7 +139,7 @@ class RequestActivity : ComponentActivity() {
                     value = query,
                     onValueChange = {
                         query = it
-                        work.execute { entries = fill.search(request.toULong(), it) }
+                        background { entries = fill.search(request.toULong(), it) }
                     },
                     label = { Text("Search kpa") },
                     modifier = Modifier.fillMaxWidth().testTag("query"),
@@ -152,7 +161,7 @@ class RequestActivity : ComponentActivity() {
 
     private fun startSearch() {
         searching = true
-        work.execute {
+        background {
             val found = fill.search(request.toULong(), "")
             watched = found.map { it.database }.toSet()
             entries = found
@@ -160,10 +169,10 @@ class RequestActivity : ComponentActivity() {
     }
 
     private fun unlock(database: String) {
-        asked = true
+        asking = database
         model.unlock(database) { result ->
-            // Another unlock's question isn't this screen's to cancel.
-            if (result == UnlockResult.InProgress) asked = false
+            // The question is over, and if another unlock's was up, it was never this screen's.
+            asking = null
             if (result != UnlockResult.Unlocked) return@unlock fail()
             val offer = fill.offer(request.toULong()) ?: return@unlock fail()
             val mine = offer.matches.filter { it.database == database }
@@ -179,11 +188,11 @@ class RequestActivity : ComponentActivity() {
     /** Gives the values of `entry` to the system and ends the screen, or fails the request. */
     private fun answer(database: String, entry: String, fromSearch: Boolean) {
         this.fromSearch = fromSearch
-        work.execute {
+        background {
             val values = try {
                 fill.answer(request.toULong(), database, entry, fromSearch)
             } catch (_: FillException) {
-                return@execute runOnUiThread { toast("kpa can't fill that login now"); fail() }
+                return@background runOnUiThread { toast("kpa can't fill that login now"); fail() }
             }
             val dataset = Dataset.Builder()
             for (value in values) dataset.setValue(ids[value.autofillId.toInt()], AutofillValue.forText(value.value))

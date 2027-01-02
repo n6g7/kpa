@@ -130,7 +130,9 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
                 UnlockResult.Io -> "The file's provider failed."
                 UnlockResult.Changed -> "The file changed while it was read."
             }
-            refresh()
+            // The screens that hear `then` see the databases as the unlock left them.
+            databases = app.databases()
+            idleTimeoutSeconds = app.idleTimeoutSeconds().toLong()
             then(result)
         }
     }

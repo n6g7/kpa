@@ -46,6 +46,21 @@ struct Requests {
 }
 
 impl Requests {
+    /// Numbers start from a random point for each process: the system keeps
+    /// suggestions that name a request past kpa's process, and a number a new
+    /// process hands out again must not reach a request it wasn't made for.
+    fn new() -> Self {
+        use std::hash::{BuildHasher, Hasher};
+        let start = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        Self {
+            // Room to count up from, and never 0.
+            next: (start >> 2) | 1,
+            held: VecDeque::new(),
+        }
+    }
+
     fn hold(&mut self, held: Held) -> u64 {
         self.next += 1;
         if self.held.len() == MAX_HELD {
@@ -131,7 +146,7 @@ impl Fill {
     pub(crate) fn new(session: Arc<Session>) -> Arc<Fill> {
         Arc::new(Fill {
             session,
-            requests: Mutex::new(Requests::default()),
+            requests: Mutex::new(Requests::new()),
         })
     }
 

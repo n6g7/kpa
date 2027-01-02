@@ -467,3 +467,19 @@ fn an_entry_url_that_names_a_port_matches_no_page_but_search_finds_it() {
     let found = fx.fill.search(offer.request, String::new());
     assert_eq!(titles_of(&found), ["dev server", "plain"]);
 }
+
+/// The system keeps suggestions past kpa's process: a request number from
+/// another process must not name a request of this one.
+#[test]
+fn a_request_number_of_another_process_is_gone() {
+    let (a, b) = (
+        fx(vec![site("a", "example.com")]),
+        fx(vec![site("a", "example.com")]),
+    );
+
+    let from_a = chrome(&a, "https", "example.com").unwrap().request;
+    let from_b = chrome(&b, "https", "example.com").unwrap().request;
+
+    assert_ne!(from_a, from_b);
+    assert!(b.fill.offer(from_a).is_none());
+}
