@@ -1322,7 +1322,6 @@ name = "kpa"
 version = "0.7.0"
 dependencies = [
  "aes",
- "base32",
  "base64 0.22.1",
  "block2",
  "cbc",
@@ -1330,9 +1329,9 @@ dependencies = [
  "clap",
  "dispatch2",
  "ed25519-dalek",
- "flate2",
  "humantime-serde",
  "keepass",
+ "kpa-core",
  "ksni",
  "libc",
  "objc2",
@@ -1341,11 +1340,9 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-local-authentication",
- "objc2-security",
  "objc2-user-notifications",
  "p256",
  "png",
- "quick-xml 0.42.0",
  "rsa",
  "rustix",
  "serde",
@@ -1363,6 +1360,45 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "kpa-android"
+version = "0.7.0"
+dependencies = [
+ "kpa-core",
+]
+
+[[package]]
+name = "kpa-core"
+version = "0.7.0"
+dependencies = [
+ "aes",
+ "base32",
+ "base64 0.22.1",
+ "cbc",
+ "chrono",
+ "ed25519-dalek",
+ "flate2",
+ "keepass",
+ "libc",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-local-authentication",
+ "objc2-security",
+ "p256",
+ "quick-xml 0.42.0",
+ "rsa",
+ "rustix",
+ "serde",
+ "sha2 0.11.0",
+ "signature",
+ "tempfile",
+ "thiserror",
+ "url",
+ "uuid",
  "zeroize",
 ]
 

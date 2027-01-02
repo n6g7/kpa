@@ -5,8 +5,8 @@ use libfuzzer_sys::fuzz_target;
 use ssh_key::PublicKey;
 use ssh_key::public::{Ed25519PublicKey, KeyData};
 
-// Exercises the three pure modules under `src/frontends/ssh_agent/`, the
-// same way `decode_request` exercises `src/frontends/control/proto/`: the
+// Exercises the three pure modules under `crates/kpa/src/frontends/ssh_agent/`, the
+// same way `decode_request` exercises `crates/kpa/src/frontends/control/proto/`: the
 // property checked is that arbitrary bytes only ever produce a value or a
 // refusal, never a panic and never a hang. None of `wire`, `classify` or
 // `bind` does I/O or holds unbounded state, so there's nothing here that

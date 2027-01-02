@@ -26,7 +26,7 @@
 # `allowed_extensions` for Firefox), so changing either breaks the link between
 # the browser and kpa.
 let
-  version = (lib.importTOML ../Cargo.toml).package.version;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
 
   # What ships: the tests beside it don't, so editing them rebuilds nothing.
   src = lib.fileset.toSource {

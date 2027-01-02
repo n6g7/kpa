@@ -21,7 +21,10 @@ keepass = { version = "0.18.9", default-features = false, features = ["totp", "s
 zeroize = "1"
 
 [dependencies.kpa]
-path = ".."
+path = "../crates/kpa"
+
+[dependencies.kpa-core]
+path = "../crates/kpa-core"
 
 [[bin]]
 name = "decode_request"

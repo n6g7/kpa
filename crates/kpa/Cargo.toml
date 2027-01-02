@@ -1,0 +1,70 @@
+[package]
+name = "kpa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small read-only KeePass agent"
+default-run = "kpa"
+
+[dependencies]
+kpa-core.workspace = true
+serde.workspace = true
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "1"
+humantime-serde = "1"
+thiserror.workspace = true
+clap = { version = "4", features = ["derive"] }
+libc.workspace = true
+rustix.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+base64.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "p256", "p384", "rsa", "alloc", "std", "serde"] }
+signature = { version = "3", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
+url.workspace = true
+
+# What only Linux has: D-Bus (logind, the service manager, the tray), the
+# Wayland clipboard and the tray's icons. Each is used by the Linux file of
+# one seam (`docs/portability.md`).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+png = "0.17"
+
+# What only macOS has: AppKit's event loop and notifications, the session
+# dictionary, the power messages and the device check's LocalAuthentication
+# (`docs/portability.md`). Each is used by the macOS file of one seam.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSDistributedNotificationCenter", "NSString", "NSObject", "NSError", "NSEnumerator", "NSData", "NSGeometry", "NSBundle", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFError", "CFNumber", "CFString", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGSession"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "UNNotificationSettings", "UNError"] }
+block2 = "0.6"
+
+[dev-dependencies]
+# Tests write real databases (`databases::testing`); kpa itself never saves.
+kpa-core = { workspace = true, features = ["testing"] }
+keepass = { workspace = true, features = ["save_kdbx4"] }
+tempfile.workspace = true
+rustix = { version = "1", features = ["stdio", "pty"] }
+p256 = { version = "0.14", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+
+# `tests/databases/kdb.rs` builds a KeePass 1.x file, which `keepass` can read but not write.
+aes = "0.9"
+cbc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The server end of the Wayland protocol, for a compositor of our own in
+# `clipboard::wayland`'s tests. Already built for `wayland-client`.
+wayland-backend = "0.3"

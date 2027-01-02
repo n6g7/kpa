@@ -93,7 +93,7 @@
             clippy
             rustfmt
             rust-analyzer
-            # Neither of these is a Rust dependency — tests/fixture.sh shells
+            # Neither of these is a Rust dependency — crates/kpa/tests/fixture.sh shells
             # out to both to build throwaway .kdbx fixtures rather than
             # hand-rolling the KDBX format in a test helper. keepassxc-cli
             # only ever produces KDBX3 (no CLI flag controls this — verified
@@ -102,7 +102,7 @@
             # support are actually exercised by the test suite.
             keepassxc
             (python3.withPackages (ps: [ ps.pykeepass ]))
-            # ssh-keygen and ssh-add: tests/fixture.sh generates the SSH
+            # ssh-keygen and ssh-add: crates/kpa/tests/fixture.sh generates the SSH
             # agent fixture's keys with ssh-keygen, and the SSH agent's
             # integration tests drive kpa with ssh-add and ssh-keygen -Y.
             openssh
@@ -120,11 +120,11 @@
           ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (
             with pkgs;
             [
-              # tests/logind.rs starts a private dbus-daemon for its mock logind.
+              # crates/kpa/tests/logind.rs starts a private dbus-daemon for its mock logind.
               dbus
               # wl-copy/wl-paste, for driving the clipboard by hand and in
-              # tests/clipboard.rs — kpa itself doesn't use them (its own
-              # client is src/clipboard/wayland/).
+              # crates/kpa/tests/clipboard.rs — kpa itself doesn't use them (its own
+              # client is crates/kpa/src/clipboard/wayland/).
               wl-clipboard
               # A StatusNotifierItem host, for trying the tray by hand — not a
               # Rust dependency (that's ksni, in Cargo.toml). Any host that advertises

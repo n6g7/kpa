@@ -95,7 +95,7 @@ jobs:
             fi
           }
           common='^(flake\.nix|flake\.lock|\.github/workflows/release\.yml)$'
-          flag binaries "^(src/|build\.rs$|build_support/|assets/tray/|assets/icon/kpa\.icns$|extension/manifest[^/]*\.json$|config\.example\.toml$|LICENSE$|README\.md$|Cargo\.)|$common"
+          flag binaries "^(crates/kpa(-core)?/|assets/tray/|assets/icon/kpa\.icns$|extension/manifest[^/]*\.json$|config\.example\.toml$|LICENSE$|README\.md$|Cargo\.)|$common"
           flag extension "^(extension/|nix/extension\.nix$|Cargo\.toml$)|$common"
 
   # kpa and kpa-browser-host for each platform, as one archive per platform:
@@ -142,12 +142,12 @@ jobs:
           use-gha-cache: disabled
 
       - name: Build
-        run: nix develop .#binaries -c cargo build --release --locked --target ${{ matrix.target }}
+        run: nix develop .#binaries -c cargo build --release --locked --package kpa --target ${{ matrix.target }}
 
       # The dev shell's linker points the binaries at its own libiconv, which
       # the hardened runtime refuses to load (another signer) and which a Mac
       # without Nix lacks: they are pointed at the system's copy. Then kpa is
-      # put in its app bundle (build_support/make-bundle.sh), and the bundle
+      # put in its app bundle (crates/kpa/build_support/make-bundle.sh), and the bundle
       # and `kpa-browser-host` are signed ad hoc with the hardened runtime, as
       # the Nix package's are. Anything left that isn't a system library fails
       # the build.
@@ -162,8 +162,8 @@ jobs:
             done
           done
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          sh build_support/make-bundle.sh "$DIR/kpa.app" "$DIR/kpa" assets/icon/kpa.icns "$version"
-          sh build_support/codesign-adhoc.sh "$DIR/kpa.app" "$DIR/kpa-browser-host"
+          sh crates/kpa/build_support/make-bundle.sh "$DIR/kpa.app" "$DIR/kpa" assets/icon/kpa.icns "$version"
+          sh crates/kpa/build_support/codesign-adhoc.sh "$DIR/kpa.app" "$DIR/kpa-browser-host"
           for signed in "$DIR/kpa.app" "$DIR/kpa-browser-host"; do
             codesign --verify --strict "$signed"
             codesign -dv "$signed" 2>&1 | grep -E 'flags=.*runtime'

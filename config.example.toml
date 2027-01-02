@@ -3,7 +3,7 @@
 #
 # Build the fixtures first (they are generated, not committed):
 #
-#     sh tests/fixture.sh
+#     sh crates/kpa/tests/fixture.sh
 #
 # Then, from the repository root:
 #
@@ -55,7 +55,7 @@ log_level = "info"
 # and logging". The confirm prompt below gets both variables too.
 #
 # An empty stdout means "no password" — which is how a keyfile-only
-# database (tests/fixtures/fixture-kf.kdbx) gets unlocked.
+# database (crates/kpa/tests/fixtures/fixture-kf.kdbx) gets unlocked.
 # `password_prompt` is a single global setting, so one prompt can't serve
 # both that and a password database at once.
 password_prompt = ["/bin/sh", "-c", "printf %s testpass123"]
@@ -195,11 +195,11 @@ password_prompt_timeout = "60s"
 # with no argument locking both at once.
 [[database]]
 name = "personal"
-path = "tests/fixtures/fixture.kdbx"
+path = "crates/kpa/tests/fixtures/fixture.kdbx"
 
 [[database]]
 name = "work"
-path = "tests/fixtures/fixture.kdbx"
+path = "crates/kpa/tests/fixtures/fixture.kdbx"
 # quick_unlock_ttl = "8h"
 # serve_logins = false
 # serve_passkeys = true

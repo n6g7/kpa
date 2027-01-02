@@ -7,12 +7,12 @@ use std::time::Duration;
 use keepass::config::KdfConfig;
 use keepass::{Database, DatabaseKey};
 use kpa::config::DatabaseConfig;
-use kpa::databases::{Begin, Databases};
-use kpa::passkeys::Assertion;
+use kpa_core::databases::{Begin, Databases, Settings};
+use kpa_core::passkeys::Assertion;
 use libfuzzer_sys::fuzz_target;
 use zeroize::Zeroizing;
 
-// Scans a database for passkeys (`kpa::passkeys::scan`) as the daemon does:
+// Scans a database for passkeys (`kpa_core::passkeys::scan`) as the daemon does:
 // one entry holding the attributes a KeePass client writes for a passkey,
 // whose values are what the fuzzer makes of them, saved as a real database,
 // unlocked, and read through its guard. The text of the private key, the ids
@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 // database that can't be written or opened with those values (a character
 // XML can't hold) is not an input of this target.
 //
-// The sign-in reads the same entry: `kpa::passkeys::answering` for the site the
+// The sign-in reads the same entry: `kpa_core::passkeys::answering` for the site the
 // entry names and for the site the fuzzer names, with the entry's credential id
 // on the allow list and without, and `Assertion::sign` for what it finds. A
 // key the fuzzer makes is rarely one that parses, so part of the inputs has its
@@ -58,7 +58,10 @@ const PASSWORD: &str = "fuzz";
 fn database_path() -> &'static PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
-        std::env::temp_dir().join(format!("kpa-fuzz-passkey-entry-{}.kdbx", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "kpa-fuzz-passkey-entry-{}.kdbx",
+            std::process::id()
+        ))
     })
 }
 
@@ -172,21 +175,24 @@ fuzz_target!(|input: Entry<'_>| {
     }
     drop(file);
 
-    let databases = Databases::new(
-        vec![DatabaseConfig {
-            name: "fuzz".to_string(),
-            path: path.clone(),
-            keyfile: None,
-            serve_ssh_keys: false,
-            serve_passkeys: false,
-            autofill_passkeys: false,
-            quick_unlock_ttl: None,
-            serve_logins: false,
-            ssh_keys: Vec::new(),
-            passkeys: Vec::new(),
-        }],
-        Duration::from_secs(3600),
-    );
+    let databases = Databases::new(Settings {
+        databases: vec![
+            DatabaseConfig {
+                name: "fuzz".to_string(),
+                path: path.clone(),
+                keyfile: None,
+                serve_ssh_keys: false,
+                serve_passkeys: false,
+                autofill_passkeys: false,
+                quick_unlock_ttl: None,
+                serve_logins: false,
+                ssh_keys: Vec::new(),
+                passkeys: Vec::new(),
+            }
+            .settings(),
+        ],
+        idle_timeout: Duration::from_secs(3600),
+    });
     let password = Zeroizing::new(PASSWORD.to_string());
     let Ok(Begin::Started(unlocking)) = databases.begin_unlock("fuzz") else {
         return;
@@ -196,7 +202,7 @@ fuzz_target!(|input: Entry<'_>| {
     }
     let open = databases.open("fuzz").expect("it was just unlocked");
 
-    let scan = kpa::passkeys::scan(&open);
+    let scan = kpa_core::passkeys::scan(&open);
     assert!(scan.found.len() + scan.skipped.len() <= 1);
     for found in &scan.found {
         // What is shown of a site id is never one the user marked protected.
@@ -210,14 +216,14 @@ fuzz_target!(|input: Entry<'_>| {
         // allow list names of its credential id, and what it finds signs
         // without a panic.
         if let Some(site) = found.passkey.shown_relying_party() {
-            let answering = kpa::passkeys::answering(&open, site, &[]);
+            let answering = kpa_core::passkeys::answering(&open, site, &[]);
             assert!(
                 answering
                     .iter()
                     .any(|passkey| passkey.entry == found.passkey.entry)
             );
             let allow = [found.passkey.credential_id.to_vec()];
-            assert!(!kpa::passkeys::answering(&open, site, &allow).is_empty());
+            assert!(!kpa_core::passkeys::answering(&open, site, &allow).is_empty());
             for passkey in &answering {
                 let _ = Assertion::sign(&open, passkey, &[7; 32]);
             }
@@ -225,11 +231,19 @@ fuzz_target!(|input: Entry<'_>| {
     }
     // Whatever site a request names and whatever it lists, nothing answers
     // that the scan did not find.
-    for allow in [vec![], vec![credential_id.as_bytes().to_vec()], vec![Vec::new()]] {
-        let answering = kpa::passkeys::answering(&open, &relying_party, &allow);
+    for allow in [
+        vec![],
+        vec![credential_id.as_bytes().to_vec()],
+        vec![Vec::new()],
+    ] {
+        let answering = kpa_core::passkeys::answering(&open, &relying_party, &allow);
         assert!(answering.len() <= scan.found.len());
         for passkey in &answering {
-            assert!(scan.found.iter().any(|found| found.passkey.entry == passkey.entry));
+            assert!(
+                scan.found
+                    .iter()
+                    .any(|found| found.passkey.entry == passkey.entry)
+            );
             let _ = Assertion::sign(&open, passkey, &[0; 32]);
         }
     }

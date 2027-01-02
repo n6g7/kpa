@@ -1,0 +1,59 @@
+[package]
+name = "kpa-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What kpa's Linux and macOS daemon and its Android app both serve from: databases, logins, passkeys and quick unlock"
+publish = false
+
+[features]
+# The helpers the other crates' tests build their fixtures with: in-memory
+# databases (`databases::testing`), throwaway passkeys (`passkeys::testing`)
+# and a fake `Enclave` (`password_cache::testing`). The crates that use them
+# turn it on for their tests only.
+testing = ["dep:tempfile", "keepass/save_kdbx4", "p256/alloc", "ed25519-dalek/alloc"]
+
+[dependencies]
+keepass.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+libc.workspace = true
+rustix.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+base64.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+url.workspace = true
+tempfile = { workspace = true, optional = true }
+# `databases::attachments` reads the XML and the gzip the way `keepass` does, to bound
+# what it will inflate: the same versions and features.
+flate2 = "1"
+quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
+base32 = "0.5"
+signature = { version = "3", default-features = false }
+# The keys of passkeys, which KeePass clients store as PKCS#8, and what signs
+# with them. `p256`'s `ecdsa` is its ECDSA with SHA-256, `rsa`'s `encoding` its
+# PKCS#8 support and `pkcs1v15` its RS256, and `ed25519-dalek` wipes a key it
+# drops only with `zeroize`.
+p256 = { version = "0.14", default-features = false, features = ["pkcs8", "ecdsa"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["pkcs8", "zeroize"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
+
+# What only macOS has: quick unlock's Secure Enclave keys and the device
+# check's LocalAuthentication (`docs/portability.md`), used by the macOS file
+# of `password_cache`.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSError", "NSData", "NSEnumerator", "NSArray"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFError", "CFNumber", "CFString"] }
+objc2-security = { version = "0.3", default-features = false, features = ["std", "objc2", "SecAccessControl", "SecBase", "SecItem", "SecKey"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+keepass = { workspace = true, features = ["save_kdbx4"] }
+p256 = { version = "0.14", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+aes = "0.9"
+cbc = "0.2"

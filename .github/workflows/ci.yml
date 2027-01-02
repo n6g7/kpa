@@ -23,6 +23,7 @@ jobs:
       icons: ${{ steps.filter.outputs.icons }}
       extension: ${{ steps.filter.outputs.extension }}
       browser-e2e: ${{ steps.filter.outputs.browser-e2e }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -54,7 +55,8 @@ jobs:
           common='^(flake\.nix|flake\.lock|\.github/workflows/ci\.yml)$'
           flag icons "^(assets/icon/|assets/tray/|extension/icons/|nix/icons-check\.nix$)|$common"
           flag extension "^(extension/|nix/extension[^/]*\.nix$|Cargo\.toml$)|$common"
-          flag browser-e2e "^(src/|build\.rs$|build_support/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
+          flag browser-e2e "^(crates/kpa(-core)?/|assets/tray/|config\.example\.toml$|Cargo\.|nix/|extension/)|$common"
+          flag android "^(crates/kpa-(core|android)/|Cargo\.)|$common"
 
           # The other way round: `core` runs unless every changed file is one
           # the Rust build and its tests never read, so a file this list
@@ -104,7 +106,7 @@ jobs:
 
       # Nix is the single source of truth for the toolchain (see
       # flake.nix): cargo/rustc/clippy/rustfmt, plus keepassxc-cli and
-      # python3+pykeepass for tests/fixture.sh. Using `nix develop` here
+      # python3+pykeepass for crates/kpa/tests/fixture.sh. Using `nix develop` here
       # instead of a separate Rust-only action means CI runs the exact
       # same versions as `nix develop -c cargo test` locally — nothing to
       # keep in sync by hand.
@@ -132,16 +134,16 @@ jobs:
           key: cargo-nodebug-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
       - name: cargo fmt --check
-        run: nix develop -c cargo fmt -- --check
+        run: nix develop -c cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: nix develop -c cargo clippy --all-targets -- -D warnings
+        run: nix develop -c cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test
-        run: nix develop -c cargo test
+        run: nix develop -c cargo test --workspace
 
       - name: cargo build --release
-        run: nix develop -c cargo build --release
+        run: nix develop -c cargo build --release --workspace
 
       # The home-manager module, evaluated for the leg's own OS: the systemd
       # unit on Linux, the launch agent on macOS (nix/hm-module-check.nix).
@@ -163,6 +165,27 @@ jobs:
       - name: android dev shell evaluates on macOS
         if: runner.os == 'macOS'
         run: nix eval --raw .#devShells.aarch64-darwin.android.drvPath
+
+  # Runs when `kpa-core` or `kpa-android`, the Cargo files or the flake change.
+  # What the Android app is built from compiles for both of its targets: the
+  # runner's own Rust and NDK, not the dev shell's, whose SDK is gigabytes
+  # that a `cargo check` has no use for. What it checks includes
+  # `zeroize::zeroize_stack`, which `stack_wipe` calls.
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: the Android targets' standard libraries
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+      - name: cargo check for Android
+        run: |
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo check --locked -p kpa-core -p kpa-android --target "$target"
+          done
 
   # Runs when the generator, the icon files, the check or the flake change.
   # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
@@ -252,7 +275,7 @@ jobs:
   # job keeps renames and matrix changes from breaking the ruleset, and a
   # skipped job from blocking a merge.
   ci:
-    needs: [changes, core, icons, extension, browser-e2e]
+    needs: [changes, core, android, icons, extension, browser-e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:

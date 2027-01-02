@@ -390,7 +390,7 @@ for a channel and G-4 for anything persistent:
      icon is not served by `icons`, since a favicon would name the hidden
      site. Entries can be written by other people, so a custom icon is named
      and sent only if it is a PNG, JPEG or GIF by its magic bytes, at most
-     64 KiB and 256 by 256 pixels (`src/icons/`): SVG, which is markup, and
+     64 KiB and 256 by 256 pixels (`crates/kpa/src/icons/`): SVG, which is markup, and
      anything else never reaches a client. The checks read headers and bound
      their own walk (a JPEG's in 256 steps, so the check costs a small
      time whatever the image holds, and a lock never waits long behind a
