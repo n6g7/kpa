@@ -20,11 +20,15 @@ Commands:
 
   install [--dev] [--serial emulator-<port>]
       Build the debug app (with --dev, the dev app) and install it on an
-      emulator. Without --serial, the emulator that is running must be the
+      emulator. It sets the PIN and
+      enrols the finger first, as test does. Without --serial, the emulator that is running must be the
       only one. It never reaches a device that isn't an emulator.
 
   test [--serial emulator-<port>]
-      Run the instrumented tests of the debug app on an emulator.
+      Run the instrumented tests of the debug app on an emulator. It sets
+      the emulator's screen lock PIN and enrols a simulated fingerprint first
+      if it has none (quick unlock and the device check need them), and
+      touches the finger whenever a test asks in the log.
 
   phone [--serial <adb serial>] [--apk <file>]
       Build the dev app of the checked-out branch and install it on the
