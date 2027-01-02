@@ -41,6 +41,15 @@ Commands:
       $KPA_ANDROID_DEV_KEYSTORE (default $XDG_DATA_HOME/kpa/android/dev.keystore,
       or ~/.local/share/kpa/android/dev.keystore).
 
+  browsers
+      Download Google's list of browsers that credential providers trust
+      with a page's origin and write it to
+      crates/kpa-android/src/browsers.json, with its source URL, the date and
+      its SHA-256 beside it in browsers.source. The one command that uses the
+      network, run by hand, e.g. before a release. A test fails on any edit
+      of the list that browsers.source doesn't record, so the diff it leaves
+      is reviewed like any other change to who is trusted.
+
   permissions
       Check that the merged manifest of each build, as the last Gradle build
       needs, asks for the permission USE_BIOMETRIC and for nothing else
@@ -333,6 +342,24 @@ permissions_cmd() {
   echo "The debug, dev and release builds ask for USE_BIOMETRIC and nothing else, and keep backup off."
 }
 
+browsers_cmd() {
+  local dir url tmp digest
+  dir="$(repo_root)/crates/kpa-android/src"
+  url="https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json"
+  tmp="$(mktemp -t kpa-browsers.XXXXXX)"
+  trap 'rm -f "$tmp"' RETURN
+  curl --fail --silent --show-error --location "$url" --output "$tmp" \
+    || die "browsers: could not download $url"
+  # The file is a list of apps or it is not the list: refuse to write anything else.
+  python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["apps"]' "$tmp" \
+    || die "browsers: $url is not a list of apps"
+  digest="$(sha256sum "$tmp" 2>/dev/null || shasum -a 256 "$tmp")"
+  digest="${digest%% *}"
+  cp "$tmp" "$dir/browsers.json"
+  printf 'url = %s\nfetched = %s\nsha256 = %s\n' "$url" "$(date -u +%F)" "$digest" >"$dir/browsers.source"
+  echo "Wrote $dir/browsers.json ($digest)"
+}
+
 case "${1:-}" in
   emulator)
     shift
@@ -352,6 +379,9 @@ case "${1:-}" in
     ;;
   key)
     key_cmd
+    ;;
+  browsers)
+    browsers_cmd
     ;;
   permissions)
     permissions_cmd

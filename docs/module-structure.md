@@ -15,7 +15,7 @@ and the rest of its crate sees only the API it exports.
 |---|---|---|
 | `kpa-core` | what the daemon and the Android app both serve from: the subsystems `databases`, `otp`, `passkeys`, `logins` and `password_cache`, and below them `web_origin`, `lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | nothing in kpa |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem in the table below | `kpa-core` |
-| `kpa-android` | a `cdylib` the Android app loads (`libkpa_android.so`). It holds no code yet: the app's front ends are not built | `kpa-core` |
+| `kpa-android` | a `cdylib` (and an `rlib`, for the host's tests and fuzz targets) the Android app loads (`libkpa_android.so`). It holds the fill service's decisions so far (`frontends::fill`: which fields of a form hold the username, the password and a one-time code, and what a request is for) and `requesters`, the list of browsers whose web domain it trusts; the rest of the app's front ends are not built | `kpa-core` |
 
 Cargo enforces this graph between crates: `kpa-core` cannot reach up into
 either app, and `kpa-android` cannot reach into the daemon. The rules of
@@ -62,7 +62,7 @@ rows list the non-test uses.
 | `otp` | the code of the moment, made from the seed an entry stores | `databases` (reads only) |
 | `icons` | the icon an entry shows, for a front end to name and send: standard or custom, none for a protected title or URL, the format, size and dimension checks on a custom image, and the budget of image data an answer carries | `databases` (reads only) |
 | `web_origin` | where a page is: `Origin` (an `http` or `https` scheme, a host in the one form two are compared in, a port), read from text | `host_name` |
-| `logins` | login matching: an entry's URLs, the rule that says which entries are offered for a page origin and how closely each matches, which entries a typed query finds, and the order they are shown in | `databases` (reads only, the entries it is handed), `otp` (whether an entry has a seed), `web_origin` |
+| `logins` | login matching: an entry's URLs, the rule that says which entries are offered for a page origin and how closely each matches, the packages an entry names and which entries are offered to an Android app by its package, which entries a typed query finds, and the order they are shown in | `databases` (reads only, the entries it is handed), `otp` (whether an entry has a seed), `web_origin` |
 | `passkeys` | the passkeys of an open database: finding them, the ones that answer a request for one site (the candidates, a credential id once), whether a page origin is served for a site's id, which locked databases to offer, why an entry is skipped, and the assertion a private key signs; and the cache of hashes, which says what a locked database holds, in the directory it is given | `databases` (reads only, and hears of an unlock), `host_name`, `stack_wipe`, `web_origin` |
 | `ssh` | what `control` and `ssh_agent` share about SSH: `keys` (finding keys in a database, their config, the public-key cache) and `grants` (grants and pending requests, per database and per unlock) | `databases` (reads only), `config`, `paths`, `stack_wipe` |
 | `frontends::control` | kpa's own socket: its handlers, `CopyState`, the wire types (`proto`) and the CLI's client | `databases`, `lock_cause`, `icons`, `otp`, `passkeys`, `ssh`, `authz`, `authn`, `prompt`, `password_cache`, `password_unlock`, `clipboard`, `display_session`, `notify`, `transport`, `config` |
@@ -152,7 +152,7 @@ crates/
   kpa-core/src/
     databases/      the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
     passkeys/       finding and signing with passkeys; the candidates, the origin check, the locked databases on offer; the cache of hashes
-    logins/         login matching: an entry's URLs, the rule, the search, the order
+    logins/         login matching: an entry's URLs, the rule, the packages an entry names, the search, the order
     password_cache/ the master password sealed by the OS for a TTL, and Touch ID that opens it
     otp.rs          the code of the moment from an entry's seed
     web_origin.rs   where a page is: the page origin and its reading
@@ -185,7 +185,7 @@ crates/
       config.rs  spawn_gate.rs  output/
     tests/           integration tests, each named for what it drives
     build.rs  build_support/   the version, and the Mac's app bundle
-  kpa-android/src/   the Android app's library, empty so far
+  kpa-android/src/   the Android app's library: `requesters.rs` (the list of browsers and what a request is for) and `frontends/fill/` (form fields), so far
 fuzz/                the fuzz targets, their own package
 ```
 

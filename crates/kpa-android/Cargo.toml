@@ -7,7 +7,8 @@ description = "kpa's Android app: the library its Kotlin side loads"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+# `rlib` is for the host: the fuzz targets and the tests link the decisions.
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 # Generates the Kotlin bindings from the built library (`android/app/build.gradle.kts`).
@@ -20,4 +21,9 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 kpa-core.workspace = true
+serde.workspace = true
+serde_json = "1"
 uniffi = "0.33"
+
+[dev-dependencies]
+sha2.workspace = true

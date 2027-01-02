@@ -208,6 +208,11 @@ builds the dev app (`kpa dev`, signed with a key that `android/dev key` makes
 outside the repository) and installs it on the phone `adb` reaches; it refuses
 a debug build.
 
+`android/dev browsers` refreshes, by hand, the list of browsers kpa trusts with
+a page's origin (Google's published list, in `crates/kpa-android/src/browsers.json`,
+with its source and date in `browsers.source`); run it before a release. A test
+fails on any edit of the list that `browsers.source` doesn't record.
+
 ## Try it
 
 [`config.example.toml`](./config.example.toml) points at the throwaway test
