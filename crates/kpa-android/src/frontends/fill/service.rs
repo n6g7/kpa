@@ -106,10 +106,20 @@ pub struct Offer {
 }
 
 /// One field's value, for the system to fill.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FilledField {
     pub autofill_id: u32,
     pub value: String,
+}
+
+// The value is a password or a code: a log line or a failed test doesn't print it.
+impl std::fmt::Debug for FilledField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilledField")
+            .field("autofill_id", &self.autofill_id)
+            .field("value", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Why no values were given.
@@ -255,8 +265,9 @@ impl Fill {
     /// title and the database, never the page or the app.
     ///
     /// The values come from the entry at this moment, and the seed's code is
-    /// the one of now. They are text Kotlin hands the system and drops;
-    /// Rust wipes the copies it made, and can't wipe the one it hands over.
+    /// the one of now. They are text Kotlin hands the system and drops. The
+    /// copies Rust keeps while it reads the entry are wiped; the ones in the
+    /// record it returns, and the buffer that carries them to Kotlin, are not.
     pub fn answer(
         &self,
         request: u64,

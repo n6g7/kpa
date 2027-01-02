@@ -94,13 +94,6 @@ class RequestActivity : ComponentActivity() {
         }
     }
 
-    // What is asked of the user goes away with the screen: a user who leaves it
-    // doesn't leave a question up behind the form.
-    override fun onStop() {
-        super.onStop()
-        if (!isChangingConfigurations && !isFinishing) fail()
-    }
-
     override fun onDestroy() {
         work.shutdown()
         // A password question this screen asked goes with it: the user who backed out unlocked nothing.

@@ -15,6 +15,10 @@ class Flattened(val form: FlatForm, val ids: List<AutofillId>, val certificates:
 
 /** The fields of one form that are read; Rust reads no more. */
 private const val MAX_FIELDS = 512
+private const val MAX_HINTS = 16
+private const val MAX_ATTRIBUTES = 64
+private const val MAX_DEPTH = 128
+private const val MAX_NODES = 20_000
 
 /**
  * Flattens what the system gives a fill request (docs/android.md § 6.2): the
@@ -43,9 +47,10 @@ fun flatten(structure: AssistStructure, focused: AutofillId?, packages: PackageM
         fields = kept.mapIndexed { index, node ->
             FormField(
                 autofillId = index.toUInt(),
-                hints = node.autofillHints?.toList() ?: emptyList(),
+                hints = node.autofillHints?.take(MAX_HINTS) ?: emptyList(),
                 inputType = node.inputType,
-                attributes = node.htmlInfo?.attributes?.map { HtmlAttribute(it.first, it.second) } ?: emptyList(),
+                attributes = node.htmlInfo?.attributes?.take(MAX_ATTRIBUTES)?.map { HtmlAttribute(it.first, it.second) }
+                    ?: emptyList(),
             )
         },
     )
@@ -55,10 +60,12 @@ fun flatten(structure: AssistStructure, focused: AutofillId?, packages: PackageM
 private data class Origin(val scheme: String?, val domain: String?)
 
 // A node with no web domain of its own is of the page that its nearest ancestor with one names.
-private fun walk(node: ViewNode, inherited: Origin, out: MutableList<Pair<ViewNode, Origin>>) {
+// The limits come before the work: an app or a page chooses how deep and how wide its tree is.
+private fun walk(node: ViewNode, inherited: Origin, out: MutableList<Pair<ViewNode, Origin>>, depth: Int = 0) {
+    if (depth > MAX_DEPTH || out.size >= MAX_NODES) return
     val origin = if (node.webDomain != null) Origin(node.webScheme, node.webDomain) else inherited
     out += node to origin
-    for (i in 0 until node.childCount) walk(node.getChildAt(i), origin, out)
+    for (i in 0 until node.childCount) walk(node.getChildAt(i), origin, out, depth + 1)
 }
 
 /** SHA-256 digests of the certificates `pkg` is signed with, or none if the system doesn't show it to kpa. */

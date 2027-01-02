@@ -109,7 +109,7 @@ class FillService : AutofillService() {
                 context,
                 code,
                 intent,
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_CANCEL_CURRENT,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT,
             )
         }
 
