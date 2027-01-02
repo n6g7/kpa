@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/n6g7/kpa/compare/v0.7.0...v0.7.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **macos:** give kpa.app an icon macOS draws without a plate ([#318](https://github.com/n6g7/kpa/issues/318)) ([a26f842](https://github.com/n6g7/kpa/commit/a26f84223cd4f0ebfb7f369abbcc9014836af908))
+
 ## [0.7.0](https://github.com/n6g7/kpa/compare/v0.6.0...v0.7.0) (2026-12-31)
 
 
