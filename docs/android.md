@@ -181,21 +181,20 @@ handed in by the code that calls `password_cache`.
 ### 3.4 What the front ends share
 
 The Android front ends serve what the browser front end serves, by the
-same rules, and front ends don't use each other. So what they share moves
-below them, into `kpa-core`:
+same rules, and front ends don't use each other. So what they share sits
+below them, and goes into `kpa-core`:
 
-- **Login matching**, as a `logins` subsystem: the page's origin, an
+- **Login matching**, the `logins` subsystem: the page's origin, an
   entry's URLs, the rule, which entries are offered and their order
-  ([`browser.md`](./browser.md) §§ 4.1 to 4.5, now
-  `frontends/browser/matching.rs` and `origin.rs`). It takes an origin, or
-  an app's package (§ 6.2), and an open database's entries, and returns
-  the matches. It knows nothing of the browser socket's wire types. The
-  reading of an origin is `web_origin`, below both `logins` and the passkey
-  origin check, so neither of those uses the other.
-- **The parts of a passkey sign-in that aren't the browser's**, into
+  ([`browser.md`](./browser.md) §§ 4.1 to 4.5). It takes an origin, and on
+  Android an app's package (§ 6.2), and an open database's entries, and
+  returns the matches. It knows nothing of the browser socket's wire types.
+  The reading of an origin is `web_origin`, below both `logins` and the
+  passkey origin check, so neither of those uses the other.
+- **The parts of a passkey sign-in that aren't the browser's**, in
   `passkeys`: the origin against the site's id (`site.rs`), the candidates
   without the `confirm` rule (`candidates.rs`), and the locked databases on
-  offer (`locked.rs`), all now in `frontends/browser/passkeys/`.
+  offer (`locked.rs`).
 - **Quick unlock's store**, `password_cache`, with `lock_cause` below it:
   sealing, recalling and forgetting a database's password, its policy (the
   time, the cooldown, the strikes) and the one table of which lock causes
@@ -205,7 +204,7 @@ below them, into `kpa-core`:
   screens (§ 5.2).
 
 What stays in `frontends::browser` is the browser's own: its gate, its
-prompts and their lines, `confirm` and the approvals `"once"` keeps, the
+prompts and their lines, `confirm` and the grants `"once"` leaves, the
 client data kpa writes, and the flow. `passkeys` already knows nothing of
 browsers ([`passkeys.md`](./passkeys.md) § 11): it takes a site's id, a
 hash and an allow list, and returns an assertion. Notifications stay in
