@@ -40,20 +40,28 @@ class QuickUnlock(private val context: Context) : Keystore {
     // The system shows one dialog at a time.
     private val dialogs = ReentrantLock()
 
-    @Volatile private var up: Up? = null
+    // The dialog that is up, and whether Rust closed one before it was up. Both under `closing`.
+    private val closing = Any()
+    private var up: Up? = null
+    private var closeBeforeUp = false
 
     private class Up(val signal: CancellationSignal) {
         @Volatile var closedByRust = false
     }
 
-    /** Android's count of boots, which tells a boot's sealed passwords from an earlier one's. */
-    fun bootCount(): Long = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0).toLong()
+    /**
+     * Android's count of boots, which tells a boot's sealed passwords from an
+     * earlier one's; negative if Android doesn't say, and Rust keeps nothing then.
+     */
+    fun bootCount(): Long = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1).toLong()
 
     override fun createKey(alias: String) {
         try {
-            generate(alias, strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
-        } catch (e: StrongBoxUnavailableException) {
-            generate(alias, strongBox = false)
+            try {
+                generate(alias, strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
+            } catch (e: StrongBoxUnavailableException) {
+                generate(alias, strongBox = false)
+            }
         } catch (e: java.security.InvalidAlgorithmParameterException) {
             // No strong biometric is enrolled: Keystore won't make a key that needs one.
             throw KeystoreException.NoBiometric()
@@ -124,11 +132,17 @@ class QuickUnlock(private val context: Context) : Keystore {
         } catch (_: java.security.GeneralSecurityException) {
             null
         } ?: return DialogEnd.KeyInvalidated
+        // A close that came for an earlier dialog is no close of this one.
+        synchronized(closing) { closeBeforeUp = false }
         dialogs.lock()
         try {
             val ended = CompletableFuture<DialogEnd>()
             val shown = Up(CancellationSignal())
-            up = shown
+            synchronized(closing) {
+                // Rust closed the dialog while this waited for another, or before it was up.
+                if (closeBeforeUp) return DialogEnd.Closed
+                up = shown
+            }
             val executor = context.mainExecutor
             val prompt = BiometricPrompt.Builder(context)
                 .setTitle("kpa")
@@ -163,17 +177,25 @@ class QuickUnlock(private val context: Context) : Keystore {
                     override fun onAuthenticationFailed() {}
                 },
             )
+            // Closed between `up` and `authenticate`: the system calls nothing back for a signal that was cancelled already.
+            if (shown.signal.isCanceled) ended.complete(DialogEnd.Closed)
             return ended.get()
         } finally {
-            up = null
+            synchronized(closing) { up = null }
             dialogs.unlock()
         }
     }
 
     override fun closeDialog() {
-        val shown = up ?: return
-        shown.closedByRust = true
-        shown.signal.cancel()
+        synchronized(closing) {
+            val shown = up
+            if (shown == null) {
+                closeBeforeUp = true
+            } else {
+                shown.closedByRust = true
+                shown.signal.cancel()
+            }
+        }
     }
 
     private companion object {

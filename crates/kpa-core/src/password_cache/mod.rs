@@ -255,7 +255,14 @@ impl PasswordCache {
         }
         let mut slots = self.slots();
         match (ttl, slots.get_mut(db)) {
-            (Some(ttl), Some(slot)) => slot.ttl = ttl,
+            (Some(ttl), Some(slot)) => {
+                // What ran out under the old TTL doesn't come back with a longer one.
+                let held = slot.held.as_ref().map(|held| &held.record);
+                if policy::offer(held, Moment::now(), slot.ttl) == Err(Skip::Expired) {
+                    slot.discard();
+                }
+                slot.ttl = ttl;
+            }
             (Some(ttl), None) => {
                 let epoch = self.next_epoch.fetch_add(1 << 32, Ordering::Relaxed);
                 slots.insert(
@@ -276,7 +283,7 @@ impl PasswordCache {
     /// Installs `sealed`, which an earlier process sealed for `db` at
     /// `sealed_at`, as what [`PasswordCache::remember`] would have held since
     /// then. It is installed only for a database that has a TTL, nothing held
-    /// yet and a TTL that hasn't run out; the answer says whether it was, and
+    /// yet, a TTL that hasn't run out and a time that isn't in the future; the answer says whether it was, and
     /// the caller deletes the record it came from if not.
     pub fn seed(&self, db: &str, sealed: Box<dyn Sealed>, sealed_at: Moment) -> bool {
         let now = Moment::now();
@@ -285,7 +292,12 @@ impl PasswordCache {
             return false;
         };
         let record = Record::new(sealed_at);
-        if slot.held.is_some() || policy::offer(Some(&record), now, slot.ttl).is_err() {
+        // One dated after now, as after a clock that restarted, is no seal of
+        // this boot's.
+        if sealed_at > now
+            || slot.held.is_some()
+            || policy::offer(Some(&record), now, slot.ttl).is_err()
+        {
             return false;
         }
         slot.generation = slot.generation.wrapping_add(1);

@@ -64,7 +64,7 @@ pub enum Failure {
     Changed,
 }
 
-/// What the biometric dialog says, and what the password question is for.
+/// What the biometric dialog says.
 fn reason_of(question: &Question<'_>) -> String {
     format!("Unlock {}", question.database)
 }

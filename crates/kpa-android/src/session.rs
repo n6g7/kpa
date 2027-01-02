@@ -18,7 +18,7 @@ use kpa_core::log;
 use kpa_core::password_cache::PasswordCache;
 
 use crate::enclave::{
-    self, DIALOG_TIMEOUT, DialogTurn, Keystore, KeystoreEnclave, KeystoreError, Records,
+    DIALOG_TIMEOUT, DialogTurn, Keystore, KeystoreEnclave, KeystoreError, Records,
 };
 use crate::settings::{Invalid, Settings, Store};
 use crate::source::Documents;
@@ -29,8 +29,10 @@ pub enum ChangeError {
     Invalid(Invalid),
     /// The settings could not be written to the app's storage.
     Storage,
+    /// A quick unlock needs a strong biometric enrolled and a screen lock.
+    NoBiometric,
     /// Keystore could not make the key pair of a quick unlock.
-    Keystore(KeystoreError),
+    Keystore,
 }
 
 impl From<Invalid> for ChangeError {
@@ -47,7 +49,7 @@ pub struct Session {
     /// change of the settings that builds another leaves it be, and the locks
     /// that change makes discard what they say.
     cache: Arc<PasswordCache>,
-    keystore: Arc<dyn Keystore>,
+    enclave: KeystoreEnclave,
     state: Mutex<State>,
 }
 
@@ -134,7 +136,7 @@ impl Session {
             documents,
             changes,
             cache,
-            keystore,
+            enclave,
             state: Mutex::new(State {
                 settings,
                 databases,
@@ -197,7 +199,7 @@ impl Session {
                     && !settings.databases.iter().any(|d| d.name == old.name)
             }) {
                 self.cache.set_ttl(&gone.name, None);
-                self.keystore.delete_key(enclave::alias_of(&gone.name));
+                self.enclave.disable(&gone.name);
             }
             state.settings = settings;
             (result, std::mem::replace(&mut state.databases, databases))
@@ -220,23 +222,24 @@ impl Session {
             .iter()
             .any(|d| d.name == name && d.quick_unlock().is_some());
         settings.set_quick_unlock(name, time)?;
-        let alias = enclave::alias_of(name);
-        if time.is_some() && !was_on {
-            self.keystore
-                .create_key(alias.clone())
-                .map_err(ChangeError::Keystore)?;
+        let turning_on = time.is_some() && !was_on;
+        if turning_on {
+            self.enclave.enable(name).map_err(|err| match err {
+                KeystoreError::NoBiometric => ChangeError::NoBiometric,
+                KeystoreError::Failed => ChangeError::Keystore,
+            })?;
         }
         if let Err(err) = self.store.save(&settings) {
             log::warn(format_args!("settings not saved: {}", err.kind()));
-            if time.is_some() && !was_on {
-                self.keystore.delete_key(alias);
+            if turning_on {
+                self.enclave.disable(name);
             }
             return Err(ChangeError::Storage);
         }
         state.settings = settings;
         self.cache.set_ttl(name, time);
         if time.is_none() && was_on {
-            self.keystore.delete_key(alias);
+            self.enclave.disable(name);
         }
         Ok(())
     }

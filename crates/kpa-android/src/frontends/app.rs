@@ -12,7 +12,6 @@ use kpa_core::databases::FileKind;
 use kpa_core::lock_cause::LockCause;
 use rustix::event::{PollFd, PollFlags, poll};
 
-use crate::enclave::KeystoreError;
 use crate::master_password::MasterPassword;
 use crate::session::{ChangeError, Session};
 use crate::settings::{self, Invalid};
@@ -136,8 +135,8 @@ impl From<ChangeError> for AppError {
             ChangeError::Invalid(Invalid::IdleTimeout) => AppError::InvalidIdleTimeout,
             ChangeError::Invalid(Invalid::QuickUnlockTime) => AppError::InvalidQuickUnlockTime,
             ChangeError::Storage => AppError::Storage,
-            ChangeError::Keystore(KeystoreError::NoBiometric) => AppError::NoBiometric,
-            ChangeError::Keystore(KeystoreError::Failed) => AppError::Keystore,
+            ChangeError::NoBiometric => AppError::NoBiometric,
+            ChangeError::Keystore => AppError::Keystore,
         }
     }
 }

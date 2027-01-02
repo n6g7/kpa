@@ -8,8 +8,8 @@ use std::time::Duration;
 use kpa_core::lock_cause::LockCause;
 use zeroize::Zeroizing;
 
+use crate::enclave::DialogEnd;
 use crate::enclave::testing::{Dialog, FakeKeystore};
-use crate::enclave::{DialogEnd, KeystoreError, alias_of};
 use crate::fixtures::{PASSWORD, database_bytes};
 use crate::session::{ChangeError, Session};
 use crate::settings::Database;
@@ -104,7 +104,7 @@ impl Setup {
 #[test]
 fn turning_it_on_makes_the_key_and_off_deletes_it_without_locking() {
     let s = setup();
-    assert!(s.keystore.keys().contains(&alias_of("one")));
+    assert_eq!(s.keystore.keys().len(), 1);
     assert_eq!(s.unlock_typing(PASSWORD), Outcome::Unlocked);
     assert!(s.sealed());
 
@@ -122,6 +122,18 @@ fn turning_it_on_makes_the_key_and_off_deletes_it_without_locking() {
 }
 
 #[test]
+fn a_boot_count_android_did_not_give_keeps_nothing() {
+    let s = setup();
+    s.unlock_typing(PASSWORD);
+    assert!(s.sealed());
+    let s = s.restart(-1);
+    assert!(!s.sealed(), "nothing tells this boot from another");
+    s.lock(LockCause::ScreenLock);
+    s.unlock_typing(PASSWORD);
+    assert!(!s.sealed(), "and nothing is sealed");
+}
+
+#[test]
 fn a_phone_with_no_strong_biometric_refuses_it_and_nothing_changes() {
     let s = setup();
     s.session.set_quick_unlock("one", None).unwrap();
@@ -129,7 +141,7 @@ fn a_phone_with_no_strong_biometric_refuses_it_and_nothing_changes() {
 
     assert_eq!(
         s.session.set_quick_unlock("one", Some(HOUR)),
-        Err(ChangeError::Keystore(KeystoreError::NoBiometric))
+        Err(ChangeError::NoBiometric)
     );
     assert_eq!(s.session.settings().databases[0].quick_unlock_secs, None);
     assert_eq!(s.unlock_typing(PASSWORD), Outcome::Unlocked);

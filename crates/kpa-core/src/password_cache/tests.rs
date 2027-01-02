@@ -415,6 +415,27 @@ fn a_ttl_is_set_changed_and_taken_away_at_run_time() {
 }
 
 #[test]
+fn a_longer_ttl_does_not_bring_back_a_password_that_ran_out_under_the_old_one() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", Duration::from_nanos(1))]);
+    quick.remember("personal", &password("hunter2"), &token());
+    thread::sleep(Duration::from_millis(5));
+
+    quick.set_ttl("personal", Some(TTL));
+
+    assert_eq!(recalled(&quick), None);
+}
+
+#[test]
+fn a_seal_dated_in_the_future_is_not_seeded() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", TTL)]);
+    let sealed = fake.seal("personal", &password("hunter2")).unwrap();
+
+    assert!(!quick.seed("personal", sealed, Moment::now() + Duration::from_secs(60)));
+}
+
+#[test]
 fn a_recall_out_while_the_ttl_is_taken_away_and_set_again_puts_nothing_back() {
     let fake = Fake::new();
     let quick = Arc::new(fake.password_cache(&[("personal", TTL)]));
