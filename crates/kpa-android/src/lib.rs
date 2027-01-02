@@ -9,7 +9,6 @@ uniffi::setup_scaffolding!();
 
 #[cfg(test)]
 mod fixtures;
-pub mod frontends;
 mod master_password;
 mod session;
 mod settings;
