@@ -52,6 +52,9 @@ class RequestActivity : ComponentActivity() {
     private var request = 0L
     private var fromSearch = false
 
+    /** Whether this screen asked a password question. */
+    private var asked = false
+
     /** The entries to pick from, when the screen lists any. */
     private var entries by mutableStateOf<List<Suggestion>?>(null)
 
@@ -92,6 +95,8 @@ class RequestActivity : ComponentActivity() {
 
     override fun onDestroy() {
         work.shutdown()
+        // A password question this screen asked goes with it: the user who backed out unlocked nothing.
+        if (asked && !isChangingConfigurations) model.question?.answer?.complete(null)
         super.onDestroy()
     }
 
@@ -105,7 +110,7 @@ class RequestActivity : ComponentActivity() {
                 }
                 val question = model.question
                 if (question != null) {
-                    Surface(Modifier.fillMaxSize()) { PasswordQuestion(question) }
+                    Surface(Modifier.fillMaxSize()) { PasswordQuestion(question, tooLong = model::passwordTooLong) }
                 }
             }
         }
@@ -155,6 +160,7 @@ class RequestActivity : ComponentActivity() {
     }
 
     private fun unlock(database: String) {
+        asked = true
         model.unlock(database) { result ->
             if (result != UnlockResult.Unlocked) return@unlock fail()
             val offer = fill.offer(request.toULong()) ?: return@unlock fail()

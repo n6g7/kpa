@@ -78,6 +78,7 @@ rows list the non-test uses.
 | `session` (`kpa-android`) | the app process's `Databases` and the settings it was built from: a settings change builds a new `Databases` and locks the old one; tells one listener of every unlock and lock | `databases` (`Observer`), `lock_cause`, `cancel`, `settings`, `source` |
 | `unlock` (`kpa-android`) | the steps of an unlock every Android front end that unlocks follows: claim, ask, finish, and the labels of how it ended (`Ask` is the caller's) | `databases`, `cancel` |
 | `frontends::app` (`kpa-android`) | the app's own screen: each database's state, adding, changing and removing one, unlock on the secure password screen, lock one or all | `session`, `unlock`, `databases`, `lock_cause`, `cancel`, `settings` |
+| `frontends::fill` (`kpa-android`) | the fill service: detects the fields of a flattened form, offers the entries that match the requester (an app by package, a listed browser's page), searches every entry, answers a pick with the values of the fields the form has and the seed's code; holds the last requests | `session`, `requesters`, `databases`, `logins`, `otp`, `log` |
 
 ## Between subsystems
 
@@ -191,7 +192,7 @@ crates/
     tests/           integration tests, each named for what it drives
     build.rs  build_support/   the version, and the Mac's app bundle
   kpa-android/src/   the Android app's library: lib.rs (the exported API), session.rs, settings.rs,
-                     source.rs, unlock.rs, requesters.rs (the list of browsers and what a request is for), frontends/app.rs, frontends/fill/ (fields of a form)
+                     source.rs, unlock.rs, requesters.rs (the list of browsers and what a request is for), frontends/app.rs, frontends/fill/ (fields of a form, the fill service: offers, search, the values of a pick)
 fuzz/                the fuzz targets, their own package
 ```
 

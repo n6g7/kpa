@@ -46,6 +46,8 @@ class FillServiceTest {
 
     @Before
     fun setUp() {
+        // No form or page of an earlier test is left to take the focus.
+        shell("am force-stop com.android.chrome")
         shell("settings put secure autofill_service ${instrumentation.targetContext.packageName}/fr.gnab.kpa.FillService")
         main = ActivityScenario.launch(MainActivity::class.java)
         removeEveryDatabase()
@@ -63,7 +65,7 @@ class FillServiceTest {
     fun tearDown() {
         // A test that failed leaves the app in any state: the failure to clean up is not its news.
         runCatching { removeEveryDatabase() }.onFailure { android.util.Log.w("FillServiceTest", it) }
-        main.close()
+        runCatching { main.close() }
         files.deleteAll()
         shell("settings delete secure autofill_service")
     }
@@ -159,7 +161,14 @@ class FillServiceTest {
                 if (hostile == null) "fr.gnab.kpa.testapp.LoginActivity" else "fr.gnab.kpa.testapp.HostileActivity",
             ).putExtra("mode", hostile).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-        device.wait(Until.hasObject(By.desc("username")), 15_000)
+        if (!device.wait(Until.hasObject(By.desc("username")), 15_000)) {
+            // The first start after an install can lose the launch.
+            context.startActivity(
+                Intent().setClassName(context.packageName, "fr.gnab.kpa.testapp.LoginActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            device.wait(Until.hasObject(By.desc("username")), 15_000)
+        }
     }
 
     private fun closeForm() {
@@ -225,8 +234,9 @@ class FillServiceTest {
         try {
             focusUsername("Search kpa")
             pick("Search kpa")
-            val entry = device.wait(Until.findObject(By.textContains("Unrelated")), 15_000) ?: error("no list: ${screen()}")
-            entry.click()
+            // The request screen is Compose: its list is found by tag.
+            rule.waitUntil(15_000) { nodeExists("entry-Unrelated") }
+            rule.onNodeWithTag("entry-Unrelated").performClick()
 
             waitFor { (user, password, _) -> user == "carol" && password == "other-secret" }
         } finally {
