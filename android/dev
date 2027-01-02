@@ -10,22 +10,25 @@ Usage: android/dev <command> [options]
 Run it in the Android dev shell: nix develop .#android
 
 Commands:
-  emulator [--headless]
+  emulator [--headless] [--port <even number, 5554-5682>]
       Start an Android 17 (API 37) emulator with Google Play and wait
-      until it has booted. With a window unless --headless. The virtual device
+      until it has booted. With a window unless --headless. Its serial is
+      emulator-<port>; the default port is 5554, the developer's own
+      emulator. It stops before starting anything if the port is taken. An
+      agent passes a port of its own, 5580 or above. The virtual device
       is made on the first run, in $KPA_ANDROID_AVD_HOME (default
       $XDG_DATA_HOME/kpa/android/avd, or ~/.local/share/kpa/android/avd),
       outside the repository. The host's keyboard types into the emulator
       (set at the device's next start). Stop it with: adb -s emulator-<port> emu kill
-      The emulator's serial is printed once it is up.
 
   install [--dev] [--serial emulator-<port>]
       Build the debug app (with --dev, the dev app) and install it on an
-      emulator. Without --serial, the emulator that is running must be the
-      only one. It never reaches a device that isn't an emulator.
+      emulator. Without --serial, it uses $ANDROID_SERIAL if that is set, else
+      emulator-5554. It never reaches a device that isn't an emulator.
 
   test [--serial emulator-<port>]
-      Run the instrumented tests of the debug app on an emulator.
+      Run the instrumented tests of the debug app on an emulator, chosen as
+      install chooses it.
 
   phone [--serial <adb serial>] [--apk <file>]
       Build the dev app of the checked-out branch and install it on the
@@ -88,10 +91,15 @@ set_avd_keyboard() {
 }
 
 emulator_cmd() {
-  local headless=false
+  local headless=false port=5554
   while [ $# -gt 0 ]; do
     case "$1" in
       --headless) headless=true ;;
+      --port)
+        [ $# -ge 2 ] || die "emulator: --port needs a port"
+        port="$2"
+        shift
+        ;;
       -h | --help)
         usage
         return 0
@@ -101,6 +109,17 @@ emulator_cmd() {
     shift
   done
   need_shell
+  # The emulator takes even console ports from 5554 to 5682; its adb port is
+  # the next one up.
+  case "$port" in
+    '' | *[!0-9]*) die "emulator: --port $port is not an even number from 5554 to 5682" ;;
+  esac
+  { [ "$port" -ge 5554 ] && [ "$port" -le 5682 ] && [ $((port % 2)) -eq 0 ]; } \
+    || die "emulator: --port $port is not an even number from 5554 to 5682"
+  local serial="emulator-$port"
+  if adb devices | awk -v s="$serial" '$1 == s {f=1} END {exit !f}'; then
+    die "emulator: $serial is already running; stop it with: adb -s $serial emu kill, or pass --port"
+  fi
 
   local avd_home="${KPA_ANDROID_AVD_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/kpa/android/avd}"
   local name="kpa-api37"
@@ -119,15 +138,10 @@ emulator_cmd() {
   # reach nothing. Set on every run, for devices made before this was.
   set_avd_keyboard "$avd_home/$name.avd/config.ini"
 
-  local -a flags=(-avd "$name" -no-snapshot -no-boot-anim -no-audio)
+  local -a flags=(-avd "$name" -port "$port" -no-snapshot -no-boot-anim -no-audio)
   if $headless; then
     flags+=(-no-window -gpu swiftshader_indirect)
   fi
-
-  # The new emulator is the serial that wasn't there before. Only
-  # `emulator-*` serials are looked at, so a phone on USB is never touched.
-  local before
-  before="$(adb devices | awk '/^emulator-/ {print $1}' | sort)"
 
   local log
   log="$(mktemp -t kpa-emulator.XXXXXX)"
@@ -138,29 +152,8 @@ emulator_cmd() {
   # script: a half-started one would hold the virtual device's lock.
   trap 'kill "$pid" 2>/dev/null || true' EXIT INT TERM
 
-  local serial="" tries=0
-  while [ -z "$serial" ]; do
-    kill -0 "$pid" 2>/dev/null || {
-      tail -n 20 "$log" >&2
-      die "the emulator exited; see $log"
-    }
-    # Another `android/dev emulator` may have started too: the serial is
-    # ours if its virtual device is.
-    local candidate
-    serial=""
-    for candidate in $(comm -13 <(printf '%s\n' "$before") <(adb devices | awk '/^emulator-/ {print $1}' | sort)); do
-      if [ "$(adb -s "$candidate" emu avd name 2>/dev/null | head -n 1 | tr -d '\r')" = "$name" ]; then
-        serial="$candidate"
-        break
-      fi
-    done
-    tries=$((tries + 1))
-    [ "$tries" -lt 120 ] || die "no emulator showed up in adb; see $log"
-    [ -n "$serial" ] || sleep 1
-  done
-
+  local tries=0
   echo "Waiting for $serial to boot"
-  tries=0
   until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
     kill -0 "$pid" 2>/dev/null || die "the emulator exited; see $log"
     tries=$((tries + 1))
@@ -210,26 +203,23 @@ key_cmd() {
   echo "$store"
 }
 
-# The serial of the one emulator that is running, or of the one named with
-# --serial. Only `emulator-*` serials are looked at, so a phone on USB is
-# never touched.
+# The serial of the emulator to use: the one named with --serial, else
+# $ANDROID_SERIAL, else emulator-5554. Only `emulator-*` serials are
+# accepted, so a phone on USB is never touched.
 emulator_serial() {
-  local wanted="$1" serials
-  if [ -n "$wanted" ]; then
-    case "$wanted" in
-      emulator-*) ;;
-      *) die "$wanted is not an emulator" ;;
-    esac
-    adb devices | awk -v s="$wanted" '$1 == s && $2 == "device" {f=1} END {exit !f}' \
-      || die "$wanted isn't running; start one with: android/dev emulator"
-    echo "$wanted"
-    return
+  local wanted="${1:-${ANDROID_SERIAL:-emulator-5554}}" running
+  case "$wanted" in
+    emulator-*) ;;
+    *) die "$wanted is not an emulator" ;;
+  esac
+  running="$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1}')"
+  if ! grep -qx "$wanted" <<<"$running"; then
+    if [ -n "$running" ]; then
+      die "$wanted isn't running; the emulators that are: $(tr '\n' ' ' <<<"$running")(say which with --serial or ANDROID_SERIAL, or start it with: android/dev emulator)"
+    fi
+    die "$wanted isn't running, and no emulator is; start one with: android/dev emulator"
   fi
-  serials="$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1}')"
-  [ -n "$serials" ] || die "no emulator is running; start one with: android/dev emulator"
-  [ "$(wc -l <<<"$serials")" -eq 1 ] \
-    || die "more than one emulator is running ($(tr '\n' ' ' <<<"$serials")); say which with --serial"
-  echo "$serials"
+  echo "$wanted"
 }
 
 # Sets serial_arg from `--serial X`.
