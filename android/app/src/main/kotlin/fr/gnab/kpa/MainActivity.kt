@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -150,6 +151,7 @@ private fun DatabaseCard(state: DatabaseState, model: AppModel) {
                 Checkbox(state.servesPasskeys, { model.setServes(state.name, state.servesLogins, it) })
                 Text("Passkeys", Modifier.padding(top = 12.dp))
             }
+            QuickUnlockRow(state, model)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.unlocked) {
                     Button(onClick = { model.lock(state.name) }, modifier = Modifier.testTag("lock-${state.name}")) {
@@ -167,6 +169,34 @@ private fun DatabaseCard(state: DatabaseState, model: AppModel) {
         }
     }
 }
+
+/** Quick unlock of one database: on or off, and for how many days (at most 30). */
+@Composable
+private fun QuickUnlockRow(state: DatabaseState, model: AppModel) {
+    val on = state.quickUnlockSecs != null
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Checkbox(on, { model.setQuickUnlock(state.name, it) }, Modifier.testTag("quick-${state.name}"))
+        Text("Quick unlock", Modifier.padding(top = 12.dp))
+        if (on) {
+            var days by remember(state.quickUnlockSecs) {
+                mutableStateOf(((state.quickUnlockSecs ?: 0uL) / SECONDS_PER_DAY.toULong()).toString())
+            }
+            OutlinedTextField(
+                days,
+                { days = it.filter(Char::isDigit).take(2) },
+                label = { Text("days") },
+                singleLine = true,
+                modifier = Modifier.width(88.dp).testTag("quick-days-${state.name}"),
+            )
+            TextButton(
+                onClick = { days.toLongOrNull()?.let { model.setQuickUnlock(state.name, true, it * SECONDS_PER_DAY) } },
+                modifier = Modifier.testTag("quick-set-${state.name}"),
+            ) { Text("Set") }
+        }
+    }
+}
+
+private const val SECONDS_PER_DAY = 24L * 60 * 60
 
 @Composable
 private fun AddDatabase(

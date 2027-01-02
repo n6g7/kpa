@@ -207,6 +207,16 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
         }
     }
 
+    /** Turns quick unlock on for a database for `seconds` (the default time if null), or off. */
+    fun setQuickUnlock(name: String, on: Boolean, seconds: Long? = null) {
+        calls.execute {
+            change {
+                app.setQuickUnlock(name, if (on) (seconds ?: app.defaultQuickUnlockSeconds().toLong()).toULong() else null)
+            }
+            refresh()
+        }
+    }
+
     fun setIdleTimeoutMinutes(minutes: Long) {
         calls.execute {
             change { app.setIdleTimeoutSeconds((minutes * 60).toULong()) }
@@ -227,6 +237,10 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
             is AppException.TooManyDatabases -> "Too many databases."
             is AppException.InvalidIdleTimeout -> "The idle timeout can't be zero."
             is AppException.Storage -> "kpa could not store its settings."
+            is AppException.InvalidQuickUnlockTime -> "A quick unlock lasts from 1 second to 30 days."
+            is AppException.NoBiometric ->
+                "Quick unlock needs a screen lock and a fingerprint or face enrolled in the phone's settings."
+            is AppException.Keystore -> "Android's Keystore could not make the key for a quick unlock."
         }
         false
     }

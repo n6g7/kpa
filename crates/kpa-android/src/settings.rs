@@ -23,6 +23,11 @@ const MAX_DATABASES: usize = 64;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_URI_BYTES: usize = 4096;
 
+/// How long a quick unlock lasts unless the user picks a time, and the
+/// longest they can pick: the desktop's limit (`quick_unlock_ttl`).
+pub const DEFAULT_QUICK_UNLOCK: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+const MAX_QUICK_UNLOCK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const FILE_NAME: &str = "settings.json";
 
@@ -41,6 +46,10 @@ pub struct Database {
     pub keyfile: Option<String>,
     pub serves_logins: bool,
     pub serves_passkeys: bool,
+    /// How long a quick unlock lasts, in seconds, when it is on for the
+    /// database.
+    #[serde(default)]
+    pub quick_unlock_secs: Option<u64>,
 }
 
 /// A change the settings refuse.
@@ -58,6 +67,8 @@ pub enum Invalid {
     TooMany,
     #[error("the idle timeout is zero or above a week")]
     IdleTimeout,
+    #[error("the time of a quick unlock is zero or above 30 days")]
+    QuickUnlockTime,
 }
 
 impl Default for Settings {
@@ -82,6 +93,7 @@ impl Settings {
         if self.databases.len() >= MAX_DATABASES {
             return Err(Invalid::TooMany);
         }
+        check_quick_unlock(database.quick_unlock())?;
         self.databases.push(database);
         Ok(())
     }
@@ -113,6 +125,14 @@ impl Settings {
             return Err(Invalid::IdleTimeout);
         }
         self.idle_timeout_secs = timeout.as_secs();
+        Ok(())
+    }
+
+    /// Turns quick unlock on for `name` for `time`, or off (`None`).
+    pub fn set_quick_unlock(&mut self, name: &str, time: Option<Duration>) -> Result<(), Invalid> {
+        check_quick_unlock(time)?;
+        let index = self.index(name)?;
+        self.databases[index].quick_unlock_secs = time.map(|time| time.as_secs());
         Ok(())
     }
 
@@ -148,6 +168,22 @@ impl Settings {
                 .collect(),
             idle_timeout: self.idle_timeout(),
         }
+    }
+}
+
+impl Database {
+    /// How long a quick unlock lasts, if it is on.
+    pub fn quick_unlock(&self) -> Option<Duration> {
+        self.quick_unlock_secs.map(Duration::from_secs)
+    }
+}
+
+fn check_quick_unlock(time: Option<Duration>) -> Result<(), Invalid> {
+    match time {
+        Some(time) if time.as_secs() == 0 || time > MAX_QUICK_UNLOCK => {
+            Err(Invalid::QuickUnlockTime)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -268,6 +304,7 @@ mod tests {
             keyfile: None,
             serves_logins: true,
             serves_passkeys: false,
+            quick_unlock_secs: None,
         }
     }
 
@@ -372,6 +409,58 @@ mod tests {
             settings.databases[0].keyfile.as_deref(),
             Some("content://docs/k")
         );
+    }
+
+    #[test]
+    fn a_quick_unlock_is_on_for_a_time_up_to_30_days_or_off() {
+        let mut settings = Settings::default();
+        settings.add(database("x")).unwrap();
+        let days = |n: u64| Duration::from_secs(n * 24 * 60 * 60);
+        settings
+            .set_quick_unlock("x", Some(DEFAULT_QUICK_UNLOCK))
+            .unwrap();
+        assert_eq!(settings.databases[0].quick_unlock(), Some(days(3)));
+        settings.set_quick_unlock("x", Some(days(30))).unwrap();
+        assert_eq!(
+            settings.set_quick_unlock("x", Some(days(31))),
+            Err(Invalid::QuickUnlockTime)
+        );
+        assert_eq!(
+            settings.set_quick_unlock("x", Some(Duration::ZERO)),
+            Err(Invalid::QuickUnlockTime)
+        );
+        assert_eq!(settings.databases[0].quick_unlock(), Some(days(30)));
+        assert_eq!(
+            settings.set_quick_unlock("y", None),
+            Err(Invalid::UnknownDatabase)
+        );
+        settings.set_quick_unlock("x", None).unwrap();
+        assert_eq!(settings.databases[0].quick_unlock(), None);
+    }
+
+    #[test]
+    fn a_settings_file_from_before_quick_unlock_reads_with_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE_NAME),
+            br#"{"databases":[{"name":"a","document":"content://d/a","keyfile":null,"serves_logins":true,"serves_passkeys":false}],"idle_timeout_secs":60}"#,
+        )
+        .unwrap();
+        let settings = Store::new(dir.path()).load();
+        assert_eq!(settings.databases[0].quick_unlock_secs, None);
+    }
+
+    #[test]
+    fn a_file_with_a_quick_unlock_time_out_of_range_is_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.databases.push(Database {
+            quick_unlock_secs: Some(0),
+            ..database("x")
+        });
+        let store = Store::new(dir.path());
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), Settings::default());
     }
 
     #[test]

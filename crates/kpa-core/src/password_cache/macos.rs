@@ -67,7 +67,7 @@ pub(super) fn system() -> Option<Box<dyn Enclave>> {
 struct SecureEnclave;
 
 impl Enclave for SecureEnclave {
-    fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
+    fn seal(&self, _db: &str, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
         let material = Material::seal(password.as_bytes()).map_err(|failure| failure.io())?;
         Ok(Box::new(SealedPassword {
             material: Arc::new(material),

@@ -15,7 +15,7 @@ and the rest of its crate sees only the API it exports.
 |---|---|---|
 | `kpa-core` | what the daemon and the Android app both serve from: the subsystems `databases`, `otp`, `passkeys`, `logins` and `password_cache`, and below them `web_origin`, `lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | nothing in kpa |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem in the table below | `kpa-core` |
-| `kpa-android` | a `cdylib` (and an `rlib`, for the host's tests and fuzz targets) the Android app loads (`libkpa_android.so`): its subsystems are in the table below (`session`, `settings`, `source`, `unlock`, `requesters`, `frontends::app`, `frontends::fill`); the credential front end and `auto_lock` are not built yet | `kpa-core` |
+| `kpa-android` | a `cdylib` (and an `rlib`, for the host's tests and fuzz targets) the Android app loads (`libkpa_android.so`): its subsystems are in the table below (`session`, `settings`, `source`, `enclave`, `unlock`, `requesters`, `frontends::app`, `frontends::fill`); the credential front end and `auto_lock` are not built yet | `kpa-core` |
 
 Cargo enforces this graph between crates: `kpa-core` cannot reach up into
 either app, and `kpa-android` cannot reach into the daemon. The rules of
@@ -49,7 +49,7 @@ rows list the non-test uses.
 | `display_session` | `DisplaySession`, its opaque `SessionId`, its one writer (`DisplayWriter`) and read-only `DisplayHandle`s | nothing |
 | `notify` | the notification of a use of a secret: `Notice` (a front end's finished words), `Notifier` (which kinds and uses it posts, the flood cap, the gate that says whether a detail may be shown, the worker thread, the withdrawal), and its OS backend inside (`linux.rs`, `macos.rs`) | `display_session` (read-only) |
 | `prompt` | the askers (a password, a confirmation, a choice), the one prompt queue they share, the programs that answer a question, where a password is asked (`Surfaces`), outcomes, `PromptOn` | nothing |
-| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by Touch ID: `PasswordCache` (`remember`, `recall`, `forget`, `on_lock`), the TTL, cooldown and strike policy and the one table of which lock causes discard (`policy`, pure), and the OS's side, a seam another crate can implement (`Enclave`, `Sealed`, `Opened`, `Verdict`; `macos.rs`: a Secure Enclave key; `linux.rs` has none). The Touch ID sheet's turn among the prompts and the sanitizing of its reason are the caller's (`TouchIdSheetTurn`). It seals, recalls and forgets, and knows nothing of unlocking a database, of `databases` or of `prompt` | `clock`, `lock_cause` |
+| `password_cache` | the master password of a database that sets `quick_unlock_ttl`, sealed by the OS for the TTL and opened by Touch ID: `PasswordCache` (`remember`, `recall`, `forget`, `on_lock`, and for an enclave whose records outlast the process, `seed` and `set_ttl`), the TTL, cooldown and strike policy and the one table of which lock causes discard (`policy`, pure), and the OS's side, a seam another crate can implement (`Enclave`, `Sealed`, `Opened`, `Verdict`; `macos.rs`: a Secure Enclave key; `linux.rs` has none). The Touch ID sheet's turn among the prompts and the sanitizing of its reason are the caller's (`TouchIdSheetTurn`). It seals, recalls and forgets, and knows nothing of unlocking a database, of `databases` or of `prompt` | `clock`, `lock_cause` |
 | `password_unlock` | the steps of unlocking a database with a password that the four unlocking front ends share: Touch ID or the prompt, the front end's own `finish`, and what the result means for the cache (`retrying`, `run`, `Unlock`), and the cache's `TouchIdSheetTurn` over the prompt queue (`password_cache()`, which the daemon builds the cache with). It drives no database: `finish` is the front end's closure | `password_cache`, `prompt` |
 | `authn` | `Requester`: who is on the other end of a socket, where it runs (`Origin`, opaque) and where it asked to be prompted; `check_peer_uid`, a client's check that the socket it connected to is the daemon's user's | `prompt` |
 | `authz` | the checks every front end shares: `may_connect`, `on_desktop`, `display_allows_prompt`, `may_prompt_on_screen`, `may_receive_secret` | `authn`, `display_session` |
@@ -75,9 +75,10 @@ rows list the non-test uses.
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
 | `source` (`kpa-android`) | the document source: `Documents`, the callback into Kotlin that opens a picked document read-only and describes it, and `DocumentSource`, which implements `databases::Source` over it | `databases` (the `Source` trait) |
 | `settings` (`kpa-android`) | the app's settings in its private storage: the databases, their document and keyfile URIs, what each serves, the idle timeout, the rules a change and a stored file are held to, and what `databases` is built from | `databases` (`Settings`), `source` |
-| `session` (`kpa-android`) | the app process's `Databases` and the settings it was built from: a settings change builds a new `Databases` and locks the old one; tells one listener of every unlock and lock | `databases` (`Observer`), `lock_cause`, `cancel`, `settings`, `source` |
-| `unlock` (`kpa-android`) | the steps of an unlock every Android front end that unlocks follows: claim, ask, finish, and the labels of how it ended (`Ask` is the caller's) | `databases`, `cancel` |
-| `frontends::app` (`kpa-android`) | the app's own screen: each database's state, adding, changing and removing one, unlock on the secure password screen, lock one or all | `session`, `unlock`, `databases`, `lock_cause`, `cancel`, `settings` |
+| `enclave` (`kpa-android`) | quick unlock's Keystore enclave: `Keystore`, the callback into Kotlin that makes a key pair, wraps an AES key with its public half and unwraps it in the biometric dialog; the `Enclave` that seals a password under an AES key of its own, the reading of each way the dialog ends as a `Verdict`, and the records a sealed password leaves in the app's storage, with the boot they belong to | `password_cache`, `clock`, `cancel` |
+| `session` (`kpa-android`) | the app process's `Databases` and the settings it was built from: a settings change builds a new `Databases` and locks the old one; the quick unlock (`PasswordCache`) that outlives them, seeded from the records at start, and the observer that discards its sealed passwords for the locks that say so; tells one listener of every unlock and lock | `databases` (`Observer`), `lock_cause`, `cancel`, `settings`, `source`, `enclave`, `password_cache` |
+| `unlock` (`kpa-android`) | the steps of an unlock every Android front end that unlocks follows: claim, the biometric dialog if the database has a quick unlock, ask, finish, what the result means for the quick unlock, and the labels of how it ended (`Ask` is the caller's) | `databases`, `cancel`, `password_cache` |
+| `frontends::app` (`kpa-android`) | the app's own screen: each database's state, adding, changing and removing one, turning quick unlock on and off, unlock on the secure password screen, lock one or all | `session`, `unlock`, `enclave`, `databases`, `lock_cause`, `cancel`, `settings` |
 
 ## Between subsystems
 
@@ -190,7 +191,7 @@ crates/
       config.rs  spawn_gate.rs  output/
     tests/           integration tests, each named for what it drives
     build.rs  build_support/   the version, and the Mac's app bundle
-  kpa-android/src/   the Android app's library: lib.rs (the exported API), session.rs, settings.rs,
+  kpa-android/src/   the Android app's library: lib.rs (the exported API), session.rs, settings.rs, enclave/,
                      source.rs, unlock.rs, requesters.rs (the list of browsers and what a request is for), frontends/app.rs, frontends/fill/ (fields of a form)
 fuzz/                the fuzz targets, their own package
 ```

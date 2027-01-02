@@ -9,6 +9,7 @@
 use kpa_core::cancel::CancelToken;
 use kpa_core::databases::{Begin, BeginError, Databases, FileError, FileKind, UnlockFailure};
 use kpa_core::log;
+use kpa_core::password_cache::{PasswordCache, Recalled};
 use zeroize::Zeroizing;
 
 /// What the user is asked, and for what.
@@ -63,27 +64,93 @@ pub enum Failure {
     Changed,
 }
 
-/// Unlocks `name`: begin, ask, finish.
-pub fn unlock(databases: &Databases, name: &str, asker: &dyn Ask) -> Outcome {
+/// What the biometric dialog says, and what the password question is for.
+fn reason_of(question: &Question<'_>) -> String {
+    format!("Unlock {}", question.database)
+}
+
+/// How one attempt ended.
+enum Attempt {
+    Done(Outcome),
+    /// The database rejected the password the biometric dialog brought, which
+    /// is discarded: the attempt runs again, with no dialog.
+    TypeAgain,
+}
+
+/// Unlocks `name`: begin, the biometric dialog if the database has a quick
+/// unlock, then ask, finish. What the password's use means for the quick
+/// unlock is `cache`'s: a typed password that unlocked is sealed, a recalled
+/// one that the database rejects is discarded and asked for again.
+pub fn unlock(
+    databases: &Databases,
+    cache: &PasswordCache,
+    name: &str,
+    asker: &dyn Ask,
+) -> Outcome {
+    match attempt(databases, cache, name, asker, true) {
+        Attempt::Done(outcome) => outcome,
+        // Each attempt takes its own claim, since `finish` takes the old one.
+        // A password that was typed is never recalled, so this is the last.
+        Attempt::TypeAgain => match attempt(databases, cache, name, asker, false) {
+            Attempt::Done(outcome) => outcome,
+            Attempt::TypeAgain => Outcome::Declined,
+        },
+    }
+}
+
+fn attempt(
+    databases: &Databases,
+    cache: &PasswordCache,
+    name: &str,
+    asker: &dyn Ask,
+    offer_dialog: bool,
+) -> Attempt {
     let unlocking = match databases.begin_unlock(name) {
-        Err(BeginError::UnknownDb) => return Outcome::Failed(Failure::UnknownDatabase),
-        Err(BeginError::InProgress) => return Outcome::Failed(Failure::InProgress),
-        Ok(Begin::AlreadyUnlocked) => return Outcome::Unlocked,
+        Err(BeginError::UnknownDb) => {
+            return Attempt::Done(Outcome::Failed(Failure::UnknownDatabase));
+        }
+        Err(BeginError::InProgress) => return Attempt::Done(Outcome::Failed(Failure::InProgress)),
+        Ok(Begin::AlreadyUnlocked) => return Attempt::Done(Outcome::Unlocked),
         Ok(Begin::Started(unlocking)) => unlocking,
     };
-    log::debug(format_args!("asking for {name:?}"));
     let token = unlocking.unlock_token().clone();
-    let answer = asker.ask(&Question { database: name }, &token);
-    // A lock that came in while the question was up wins, whatever was typed.
-    if token.is_cancelled() {
-        return Outcome::Failed(Failure::Locked);
-    }
-    let Answer::Password(password) = answer else {
-        return Outcome::Declined;
+    let question = Question { database: name };
+    let recalled = if offer_dialog {
+        cache.recall(name, &reason_of(&question), &token)
+    } else {
+        Recalled::AskPassword
+    };
+    let (password, was_recalled) = match recalled {
+        Recalled::Password(password) => (password, true),
+        // A lock ended the dialog.
+        Recalled::Interrupted => return Attempt::Done(Outcome::Failed(Failure::Locked)),
+        Recalled::TimedOut => return Attempt::Done(Outcome::Declined),
+        Recalled::AskPassword => {
+            log::debug(format_args!("asking for {name:?}"));
+            let answer = asker.ask(&question, &token);
+            // A lock that came in while the question was up wins, whatever
+            // was typed.
+            if token.is_cancelled() {
+                return Attempt::Done(Outcome::Failed(Failure::Locked));
+            }
+            match answer {
+                Answer::Password(password) => (password, false),
+                Answer::Declined => return Attempt::Done(Outcome::Declined),
+            }
+        }
     };
     match unlocking.finish(Some(&password).filter(|password| !password.is_empty())) {
-        Ok(()) => Outcome::Unlocked,
-        Err(failure) => Outcome::Failed(failure_of(failure)),
+        Ok(()) => {
+            if !was_recalled {
+                cache.remember(name, &password, &token);
+            }
+            Attempt::Done(Outcome::Unlocked)
+        }
+        Err(UnlockFailure::File(FileError::WrongCredentials)) if was_recalled => {
+            cache.forget(name);
+            Attempt::TypeAgain
+        }
+        Err(failure) => Attempt::Done(Outcome::Failed(failure_of(failure))),
     }
 }
 
@@ -156,12 +223,12 @@ mod tests {
         let fx = Fixture::with(&["personal"]);
         let script = Script::default();
         assert_eq!(
-            unlock(&fx.databases, "nope", &script),
+            unlock(&fx.databases, &PasswordCache::off(), "nope", &script),
             Outcome::Failed(Failure::UnknownDatabase)
         );
         fx.unlock_with_password("personal");
         assert_eq!(
-            unlock(&fx.databases, "personal", &script),
+            unlock(&fx.databases, &PasswordCache::off(), "personal", &script),
             Outcome::Unlocked
         );
         assert!(script.asked.borrow().is_empty());
@@ -172,7 +239,7 @@ mod tests {
         let fx = Fixture::with(&["personal"]);
         let script = Script::default().typed(PASSWORD);
         assert_eq!(
-            unlock(&fx.databases, "personal", &script),
+            unlock(&fx.databases, &PasswordCache::off(), "personal", &script),
             Outcome::Unlocked
         );
         assert_eq!(*script.asked.borrow(), ["personal"]);
@@ -185,7 +252,7 @@ mod tests {
         let fx = Fixture::with(&["personal"]);
         let script = Script::default().typed("nope");
         assert_eq!(
-            unlock(&fx.databases, "personal", &script),
+            unlock(&fx.databases, &PasswordCache::off(), "personal", &script),
             Outcome::Failed(Failure::WrongCredentials)
         );
         assert!(fx.databases.snapshot()[0].is_locked());
@@ -196,7 +263,12 @@ mod tests {
     fn a_question_the_user_backs_out_of_is_no_failure() {
         let fx = Fixture::with(&["personal"]);
         assert_eq!(
-            unlock(&fx.databases, "personal", &Script::default()),
+            unlock(
+                &fx.databases,
+                &PasswordCache::off(),
+                "personal",
+                &Script::default()
+            ),
             Outcome::Declined
         );
         assert!(!fx.databases.unlock_in_progress("personal"));
@@ -209,7 +281,12 @@ mod tests {
             panic!("expected an unlock to start");
         };
         assert_eq!(
-            unlock(&fx.databases, "personal", &Script::default()),
+            unlock(
+                &fx.databases,
+                &PasswordCache::off(),
+                "personal",
+                &Script::default()
+            ),
             Outcome::Failed(Failure::InProgress)
         );
         drop(first);
@@ -224,7 +301,7 @@ mod tests {
             Answer::Password(Zeroizing::new(PASSWORD.to_string()))
         });
         assert_eq!(
-            unlock(&fx.databases, "personal", &script),
+            unlock(&fx.databases, &PasswordCache::off(), "personal", &script),
             Outcome::Failed(Failure::Locked)
         );
         assert!(fx.databases.snapshot()[0].is_locked());
@@ -238,6 +315,7 @@ mod tests {
         assert_eq!(
             unlock(
                 &fx.databases,
+                &PasswordCache::off(),
                 "personal",
                 &Script::default().typed(PASSWORD)
             ),
@@ -247,7 +325,12 @@ mod tests {
         let fx = Fixture::with_keyfile("vault");
         fx.documents.delete(&fx.keyfile("vault"));
         assert_eq!(
-            unlock(&fx.databases, "vault", &Script::default().typed(PASSWORD)),
+            unlock(
+                &fx.databases,
+                &PasswordCache::off(),
+                "vault",
+                &Script::default().typed(PASSWORD)
+            ),
             Outcome::Failed(Failure::MissingFile(FileKind::Keyfile))
         );
         assert!(!fx.databases.unlock_in_progress("vault"));
@@ -257,7 +340,12 @@ mod tests {
     fn a_database_with_a_keyfile_unlocks_through_its_grant() {
         let fx = Fixture::with_keyfile("vault");
         assert_eq!(
-            unlock(&fx.databases, "vault", &Script::default().typed(PASSWORD)),
+            unlock(
+                &fx.databases,
+                &PasswordCache::off(),
+                "vault",
+                &Script::default().typed(PASSWORD)
+            ),
             Outcome::Unlocked
         );
     }
@@ -270,6 +358,7 @@ mod tests {
         assert_eq!(
             unlock(
                 &fx.databases,
+                &PasswordCache::off(),
                 "personal",
                 &Script::default().typed(PASSWORD)
             ),

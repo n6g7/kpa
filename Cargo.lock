@@ -1511,6 +1511,9 @@ dependencies = [
 name = "kpa-android"
 version = "0.7.1"
 dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "getrandom",
  "keepass",
  "kpa-core",
  "rustix",

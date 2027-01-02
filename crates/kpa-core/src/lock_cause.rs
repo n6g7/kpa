@@ -28,7 +28,7 @@ pub enum LockCause {
 
 impl LockCause {
     /// Every cause, for a test that must cover each.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub const ALL: [LockCause; 7] = [
         LockCause::UserRequest,
         LockCause::UserSwitch,
