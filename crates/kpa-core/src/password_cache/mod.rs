@@ -8,8 +8,10 @@
 //! key for each database that sets the TTL. The key is the OS's, made for the
 //! purpose and never stored (`macos.rs`: a Secure Enclave key, opened through
 //! LocalAuthentication); nothing is written to disk, so nothing survives the
-//! process. Material comes from one place: a successful unlock with a typed
-//! master password, in this process ([`remember`]).
+//! process. An enclave of another crate may keep a record of what it sealed
+//! and hand it back to a later process with [`seed`] (Android's does, for the
+//! length of a boot). Material comes from one place: a successful unlock with
+//! a typed master password ([`remember`]), or a record [`seed`] installs.
 //!
 //! This subsystem seals, recalls and forgets a password per database, and
 //! knows nothing of prompts' answers or of unlocking a database: that is
@@ -29,6 +31,7 @@
 //!
 //! [`recall`]: PasswordCache::recall
 //! [`remember`]: PasswordCache::remember
+//! [`seed`]: PasswordCache::seed
 //! [`forget`]: PasswordCache::forget
 //! [`on_lock`]: PasswordCache::on_lock
 
@@ -44,6 +47,7 @@ pub mod testing;
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -64,8 +68,11 @@ pub const SUPPORTED: bool = imp::SUPPORTED;
 
 /// The OS's way to seal a password to the user's Touch ID.
 pub trait Enclave: Send + Sync {
-    /// Seals `password` to a new key. Needs no Touch ID.
-    fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>>;
+    /// Seals `password`, which unlocked database `db`, to a new key. Needs no
+    /// Touch ID. `db` is for an enclave that keeps a key of its own for each
+    /// database; the Secure Enclave's keys are made new for each seal and
+    /// ignore it.
+    fn seal(&self, db: &str, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>>;
 }
 
 /// A sealed password: opaque, with no way to read it but [`Sealed::open`].
@@ -164,6 +171,10 @@ pub struct PasswordCache {
     /// How long the sheet may stay up from the moment its turn comes.
     timeout: Duration,
     slots: Mutex<HashMap<String, Slot>>,
+    /// Where the [`Slot::generation`] of the next new slot begins, so that a
+    /// recall that is out when its database's TTL is taken away and set again
+    /// can't put its material back into the new slot.
+    next_epoch: AtomicU64,
     /// Called each time Touch ID on the sheet opens a recall.
     on_touch_id: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -225,12 +236,76 @@ impl PasswordCache {
             turn,
             timeout,
             slots: Mutex::new(slots),
+            next_epoch: AtomicU64::new(1 << 32),
             on_touch_id: std::sync::OnceLock::new(),
         }
     }
 
     fn slots(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets the TTL of `db` to `ttl`, or takes it away (`None`), which
+    /// discards what is sealed for `db`. A database that has a sealed password
+    /// keeps it under a new TTL: the time still runs from the unlock that
+    /// sealed it. It does nothing where there is no way to seal.
+    pub fn set_ttl(&self, db: &str, ttl: Option<Duration>) {
+        if self.enclave.is_none() {
+            return;
+        }
+        let mut slots = self.slots();
+        match (ttl, slots.get_mut(db)) {
+            (Some(ttl), Some(slot)) => {
+                // What ran out under the old TTL doesn't come back with a longer one.
+                let held = slot.held.as_ref().map(|held| &held.record);
+                if policy::offer(held, Moment::now(), slot.ttl) == Err(Skip::Expired) {
+                    slot.discard();
+                }
+                slot.ttl = ttl;
+            }
+            (Some(ttl), None) => {
+                let epoch = self.next_epoch.fetch_add(1 << 32, Ordering::Relaxed);
+                slots.insert(
+                    db.to_string(),
+                    Slot {
+                        ttl,
+                        generation: epoch,
+                        held: None,
+                    },
+                );
+            }
+            (None, _) => {
+                slots.remove(db);
+            }
+        }
+    }
+
+    /// Installs `sealed`, which an earlier process sealed for `db` at
+    /// `sealed_at`, as what [`PasswordCache::remember`] would have held since
+    /// then. It is installed only for a database that has a TTL, nothing held
+    /// yet, a TTL that hasn't run out and a time that isn't in the future; the answer says whether it was, and
+    /// the caller deletes the record it came from if not.
+    pub fn seed(&self, db: &str, sealed: Box<dyn Sealed>, sealed_at: Moment) -> bool {
+        let now = Moment::now();
+        let mut slots = self.slots();
+        let Some(slot) = slots.get_mut(db) else {
+            return false;
+        };
+        let record = Record::new(sealed_at);
+        // One dated after now, as after a clock that restarted, is no seal of
+        // this boot's.
+        if sealed_at > now
+            || slot.held.is_some()
+            || policy::offer(Some(&record), now, slot.ttl).is_err()
+        {
+            return false;
+        }
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.held = Some(Held {
+            record,
+            sealed: Some(sealed),
+        });
+        true
     }
 
     /// Seals `password`, which has just unlocked `db`, for `db`'s TTL, in
@@ -245,7 +320,7 @@ impl PasswordCache {
         if password.is_empty() || !self.slots().contains_key(db) {
             return;
         }
-        let sealed = match enclave.seal(password) {
+        let sealed = match enclave.seal(db, password) {
             Ok(sealed) => sealed,
             Err(err) => {
                 log::warn(format_args!("quick unlock of {db:?} not set up: {err}"));

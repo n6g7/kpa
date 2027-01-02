@@ -36,6 +36,21 @@ impl Moment {
         Moment(imp::counting_sleep())
     }
 
+    /// This moment as the clock's reading: the time since the clock began
+    /// counting. It is for a record that outlasts the process and is read
+    /// again by one that starts before the machine restarts, with
+    /// [`Moment::from_reading`]. After a restart the clock began again and a
+    /// reading means nothing, so the record says which start it belongs to.
+    pub fn reading(self) -> Duration {
+        self.0
+    }
+
+    /// The moment a reading of the clock, taken since the machine last
+    /// started counting, names.
+    pub fn from_reading(reading: Duration) -> Moment {
+        Moment(reading)
+    }
+
     /// How long after `earlier` this is, zero if `earlier` is later.
     pub fn saturating_duration_since(self, earlier: Moment) -> Duration {
         self.0.saturating_sub(earlier.0)
@@ -74,5 +89,6 @@ mod tests {
         assert_eq!(early.saturating_duration_since(late), Duration::ZERO);
         assert_eq!(late - Duration::from_secs(5), early);
         assert_eq!(early - Duration::from_secs(60), Moment(Duration::ZERO));
+        assert_eq!(Moment::from_reading(late.reading()), late);
     }
 }

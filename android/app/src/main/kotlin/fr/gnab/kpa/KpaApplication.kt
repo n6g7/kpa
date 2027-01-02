@@ -20,7 +20,10 @@ class KpaApplication : Application() {
         super.onCreate()
         documents = Documents(this)
         // The no-backup directory: backups leave it out (data_extraction_rules.xml).
-        core = KpaCore(noBackupFilesDir.path, documents)
+        // The no-backup directory also holds quick unlock's sealed passwords,
+        // which outlast the process and not the boot.
+        val quickUnlock = QuickUnlock(this)
+        core = KpaCore(noBackupFilesDir.path, documents, quickUnlock, quickUnlock.bootCount())
         model = AppModel(core.app(), documents)
     }
 }

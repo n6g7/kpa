@@ -346,3 +346,108 @@ fn touch_id_is_told_only_when_it_opened_the_sheet_and_no_lock_ended_it() {
     assert_eq!(told(Touch::Broken, token()), 0);
     assert_eq!(told(Touch::Match, cancelled()), 0);
 }
+
+#[test]
+fn a_sealed_password_an_earlier_process_left_is_seeded_within_its_ttl() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", TTL)]);
+    let sealed = fake.seal("personal", &password("hunter2")).unwrap();
+
+    // A moment a little ago: the clock may have run for little longer.
+    let a_while_ago = Moment::now() - Duration::from_secs(2);
+    assert!(quick.seed("personal", sealed, a_while_ago));
+
+    assert_eq!(recalled(&quick).as_deref(), Some("hunter2"));
+    // The time runs from the seal, and the recall didn't move it.
+    let left = quick.expires_in("personal").unwrap();
+    assert!(left <= TTL - Duration::from_secs(2), "{left:?}");
+}
+
+#[test]
+fn a_sealed_password_past_its_ttl_for_no_ttl_or_over_a_held_one_is_not_seeded() {
+    let fake = Fake::new();
+    let short = Duration::from_secs(5);
+    let quick = fake.password_cache(&[("personal", short)]);
+    let seal = |text: &str| fake.seal("personal", &password(text)).unwrap();
+
+    let long_ago = Moment::now() - Duration::from_secs(6);
+    assert!(!quick.seed("personal", seal("old"), long_ago));
+    assert!(!quick.seed("other", seal("other"), Moment::now()));
+    assert_eq!(recalled(&quick), None);
+
+    quick.remember("personal", &password("typed"), &token());
+    assert!(!quick.seed("personal", seal("seeded"), Moment::now()));
+    assert_eq!(recalled(&quick).as_deref(), Some("typed"));
+}
+
+#[test]
+fn a_seeded_password_is_discarded_as_a_remembered_one_is() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", TTL)]);
+    let sealed = fake.seal("personal", &password("hunter2")).unwrap();
+    assert!(quick.seed("personal", sealed, Moment::now()));
+
+    quick.on_lock("personal", LockCause::ScreenLock);
+    assert_eq!(recalled(&quick).as_deref(), Some("hunter2"));
+    quick.on_lock("personal", LockCause::UserRequest);
+    assert_eq!(recalled(&quick), None);
+}
+
+#[test]
+fn a_ttl_is_set_changed_and_taken_away_at_run_time() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[]);
+    quick.remember("personal", &password("early"), &token());
+    assert_eq!(recalled(&quick), None, "no TTL, nothing sealed");
+
+    quick.set_ttl("personal", Some(TTL));
+    quick.remember("personal", &password("hunter2"), &token());
+    assert_eq!(recalled(&quick).as_deref(), Some("hunter2"));
+
+    // A TTL shorter than the time gone by ends it.
+    quick.set_ttl("personal", Some(Duration::from_nanos(1)));
+    thread::sleep(Duration::from_millis(5));
+    assert_eq!(recalled(&quick), None);
+
+    quick.set_ttl("personal", Some(TTL));
+    quick.remember("personal", &password("again"), &token());
+    quick.set_ttl("personal", None);
+    quick.set_ttl("personal", Some(TTL));
+    assert_eq!(recalled(&quick), None, "taking the TTL away discards");
+}
+
+#[test]
+fn a_longer_ttl_does_not_bring_back_a_password_that_ran_out_under_the_old_one() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", Duration::from_nanos(1))]);
+    quick.remember("personal", &password("hunter2"), &token());
+    thread::sleep(Duration::from_millis(5));
+
+    quick.set_ttl("personal", Some(TTL));
+
+    assert_eq!(recalled(&quick), None);
+}
+
+#[test]
+fn a_seal_dated_in_the_future_is_not_seeded() {
+    let fake = Fake::new();
+    let quick = fake.password_cache(&[("personal", TTL)]);
+    let sealed = fake.seal("personal", &password("hunter2")).unwrap();
+
+    assert!(!quick.seed("personal", sealed, Moment::now() + Duration::from_secs(60)));
+}
+
+#[test]
+fn a_recall_out_while_the_ttl_is_taken_away_and_set_again_puts_nothing_back() {
+    let fake = Fake::new();
+    let quick = Arc::new(fake.password_cache(&[("personal", TTL)]));
+    quick.remember("personal", &password("old"), &token());
+    let again = Arc::clone(&quick);
+    fake.while_up(move || {
+        again.set_ttl("personal", None);
+        again.set_ttl("personal", Some(TTL));
+    });
+
+    assert_eq!(recalled(&quick).as_deref(), Some("old"));
+    assert_eq!(quick.expires_in("personal"), None);
+}

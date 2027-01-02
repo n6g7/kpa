@@ -82,7 +82,7 @@ impl Fake {
 }
 
 impl Enclave for Fake {
-    fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
+    fn seal(&self, _db: &str, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
         self.lock().sealed.push(password.to_string());
         Ok(Box::new(FakeSealed {
             fake: self.clone(),

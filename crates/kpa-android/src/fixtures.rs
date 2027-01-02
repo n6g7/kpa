@@ -75,6 +75,7 @@ impl Fixture {
                     keyfile: keyfile.then_some(key_uri),
                     serves_logins: true,
                     serves_passkeys: false,
+                    quick_unlock_secs: None,
                 })
                 .expect("valid");
         }
@@ -96,7 +97,12 @@ impl Fixture {
 
     /// Unlocks `name` with [`PASSWORD`].
     pub(crate) fn unlock_with_password(&self, name: &str) {
-        let outcome = unlock::unlock(&self.databases, name, &Script::default().typed(PASSWORD));
+        let outcome = unlock::unlock(
+            &self.databases,
+            &kpa_core::password_cache::PasswordCache::off(),
+            name,
+            &Script::default().typed(PASSWORD),
+        );
         assert_eq!(outcome, unlock::Outcome::Unlocked);
     }
 }

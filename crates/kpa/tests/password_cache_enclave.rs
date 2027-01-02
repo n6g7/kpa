@@ -16,7 +16,7 @@ struct Holding;
 struct Held(Zeroizing<String>);
 
 impl Enclave for Holding {
-    fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
+    fn seal(&self, _db: &str, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>> {
         Ok(Box::new(Held(password.clone())))
     }
 }

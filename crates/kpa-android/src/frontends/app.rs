@@ -68,6 +68,12 @@ pub struct DatabaseState {
     pub entries: Option<u32>,
     pub serves_logins: bool,
     pub serves_passkeys: bool,
+    /// How long a quick unlock lasts, in seconds, when it is on.
+    pub quick_unlock_secs: Option<u64>,
+    /// How long the biometric dialog would still be offered, in seconds: none
+    /// when nothing is sealed, the time has run out or the user cancelled the
+    /// dialog a moment ago.
+    pub quick_unlock_left_secs: Option<u64>,
 }
 
 /// How an unlock ended.
@@ -109,6 +115,13 @@ pub enum AppError {
     InvalidIdleTimeout,
     #[error("the settings could not be stored")]
     Storage,
+    #[error("the time of a quick unlock is zero or above 30 days")]
+    InvalidQuickUnlockTime,
+    /// A quick unlock needs a strong biometric enrolled and a screen lock.
+    #[error("no strong biometric is enrolled")]
+    NoBiometric,
+    #[error("Keystore failed")]
+    Keystore,
 }
 
 impl From<ChangeError> for AppError {
@@ -120,7 +133,10 @@ impl From<ChangeError> for AppError {
             ChangeError::Invalid(Invalid::Document) => AppError::InvalidDocument,
             ChangeError::Invalid(Invalid::TooMany) => AppError::TooManyDatabases,
             ChangeError::Invalid(Invalid::IdleTimeout) => AppError::InvalidIdleTimeout,
+            ChangeError::Invalid(Invalid::QuickUnlockTime) => AppError::InvalidQuickUnlockTime,
             ChangeError::Storage => AppError::Storage,
+            ChangeError::NoBiometric => AppError::NoBiometric,
+            ChangeError::Keystore => AppError::Keystore,
         }
     }
 }
@@ -153,11 +169,17 @@ impl App {
             .map(|(stored, state)| DatabaseState {
                 unlocked: state.entries.is_some(),
                 entries: state.entries.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-                name: stored.name,
                 document: stored.document,
                 keyfile: stored.keyfile,
                 serves_logins: stored.serves_logins,
                 serves_passkeys: stored.serves_passkeys,
+                quick_unlock_secs: stored.quick_unlock_secs,
+                quick_unlock_left_secs: self
+                    .session
+                    .password_cache()
+                    .expires_in(&stored.name)
+                    .map(|left| left.as_secs()),
+                name: stored.name,
             })
             .collect()
     }
@@ -179,6 +201,7 @@ impl App {
                 keyfile,
                 serves_logins,
                 serves_passkeys,
+                quick_unlock_secs: None,
             })
         })?)
     }
@@ -219,6 +242,22 @@ impl App {
         })?)
     }
 
+    /// How long a quick unlock lasts unless the user picks another time.
+    pub fn default_quick_unlock_seconds(&self) -> u64 {
+        settings::DEFAULT_QUICK_UNLOCK.as_secs()
+    }
+
+    /// Turns quick unlock on for `name` for `seconds` (at most 30 days), or
+    /// off (`None`). Turning it on makes the database's key pair in Keystore,
+    /// which needs a strong biometric enrolled; it seals at the next unlock
+    /// with the password. Turning it off discards the sealed password. No
+    /// database is locked by it.
+    pub fn set_quick_unlock(&self, name: String, seconds: Option<u64>) -> Result<(), AppError> {
+        Ok(self
+            .session
+            .set_quick_unlock(&name, seconds.map(Duration::from_secs))?)
+    }
+
     pub fn idle_timeout_seconds(&self) -> u64 {
         self.session.settings().idle_timeout_secs
     }
@@ -234,7 +273,12 @@ impl App {
     /// thread that isn't the screen's.
     pub fn unlock(&self, name: String, screen: Arc<dyn PasswordScreen>) -> UnlockResult {
         let databases = self.session.databases();
-        let outcome = unlock::unlock(&databases, &name, &OnScreen { screen });
+        let outcome = unlock::unlock(
+            &databases,
+            self.session.password_cache(),
+            &name,
+            &OnScreen { screen },
+        );
         // A settings change while the screen was up or the key was derived
         // locked `databases` and built another: what this unlock made
         // can't be reached, so it doesn't stay.
@@ -367,7 +411,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let documents = Arc::new(FakeDocuments::default());
         documents.put("content://docs/personal", &database_bytes("p", None));
-        let app = App::new(Session::new(dir.path(), documents.clone()));
+        let keystore = Arc::new(crate::enclave::testing::FakeKeystore::default());
+        let app = App::new(Session::new(dir.path(), documents.clone(), keystore, 1));
         Setup {
             app,
             documents,

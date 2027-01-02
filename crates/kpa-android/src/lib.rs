@@ -7,9 +7,12 @@ pub mod requesters;
 
 uniffi::setup_scaffolding!();
 
+mod enclave;
 #[cfg(test)]
 mod fixtures;
 mod master_password;
+#[cfg(test)]
+mod quick_unlock_tests;
 mod session;
 mod settings;
 mod source;
@@ -18,6 +21,7 @@ mod unlock;
 use std::path::Path;
 use std::sync::Arc;
 
+pub use enclave::{DialogEnd, Keystore, KeystoreError};
 pub use frontends::app::App;
 pub use master_password::MasterPassword;
 pub use source::{DocumentError, DocumentMetadata, Documents};
@@ -33,11 +37,19 @@ pub struct KpaCore {
 impl KpaCore {
     /// Reads the app's settings from `storage`, its private directory that
     /// backups leave out, and builds the core with every database locked.
-    /// `documents` is how the core reaches the documents the user picked.
+    /// `documents` is how the core reaches the documents the user picked,
+    /// `keystore` is quick unlock's Keystore and biometric dialog, and
+    /// `boot_count` is Android's count of boots, which tells the sealed
+    /// passwords of an earlier boot from this one's.
     #[uniffi::constructor]
-    pub fn new(storage: String, documents: Arc<dyn Documents>) -> Arc<Self> {
+    pub fn new(
+        storage: String,
+        documents: Arc<dyn Documents>,
+        keystore: Arc<dyn Keystore>,
+        boot_count: i64,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            session: session::Session::new(Path::new(&storage), documents),
+            session: session::Session::new(Path::new(&storage), documents, keystore, boot_count),
         })
     }
 
@@ -64,6 +76,8 @@ mod tests {
         let core = KpaCore::new(
             dir.path().to_str().unwrap().to_string(),
             Arc::new(FakeDocuments::default()),
+            Arc::new(crate::enclave::testing::FakeKeystore::default()),
+            1,
         );
         assert_eq!(core.kpa_version(), env!("CARGO_PKG_VERSION"));
         assert!(core.app().databases().is_empty());

@@ -27,6 +27,11 @@ serde_json = "1"
 thiserror.workspace = true
 zeroize.workspace = true
 rustix.workspace = true
+sha2.workspace = true
+base64.workspace = true
+# Quick unlock encrypts the password under a key Keystore then wraps.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+getrandom = "0.4"
 
 [dev-dependencies]
 kpa-core = { workspace = true, features = ["testing"] }
