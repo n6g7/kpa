@@ -9,10 +9,8 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use super::policy::Verdict;
-use super::{Enclave, Opened, PasswordCache, Sealed};
+use super::{Enclave, Opened, PasswordCache, Sealed, TouchIdSheetTurn, Verdict};
 use crate::cancel::CancelToken;
-use crate::prompt::PromptQueue;
 
 /// What the user does at the sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,9 +73,9 @@ impl Fake {
     /// A quick unlock over this enclave for the databases `ttls` names.
     pub(crate) fn password_cache(&self, ttls: &[(&str, Duration)]) -> PasswordCache {
         PasswordCache::with_enclave(
-            Some(Box::new(self.clone())),
+            Box::new(self.clone()),
             ttls.iter().map(|(name, ttl)| (name.to_string(), *ttl)),
-            Arc::new(PromptQueue::new()),
+            Box::new(ImmediateTurn),
             Duration::from_secs(60),
         )
     }
@@ -129,5 +127,26 @@ impl Sealed for FakeSealed {
             password,
             usable,
         })
+    }
+}
+
+/// A turn that is always there, unless the token is cancelled, and a reason
+/// escaped to one line.
+pub(crate) struct ImmediateTurn;
+
+impl TouchIdSheetTurn for ImmediateTurn {
+    fn in_turn(
+        &self,
+        cancel: &CancelToken,
+        show: &mut dyn FnMut() -> io::Result<Opened>,
+    ) -> io::Result<Option<Opened>> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        show().map(Some)
+    }
+
+    fn sanitize(&self, reason: &str) -> String {
+        crate::output::escape_one_line(reason, 320)
     }
 }

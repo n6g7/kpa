@@ -21,8 +21,11 @@
 //!   forgets when its cause says to.
 //! - `policy`: what is decided, as pure functions: the TTL, the cooldown
 //!   after a cancel, the strikes.
-//! - The OS's side is [`Enclave`] and [`Sealed`]: `macos.rs` has one, and
-//!   `linux.rs` has none, so the setting is refused there.
+//! - The OS's side is [`Enclave`], [`Sealed`] and [`Opened`], which another
+//!   crate can implement: `macos.rs` has one, and `linux.rs` has none, so the
+//!   setting is refused there. [`PasswordCache::with_enclave`] takes one.
+//! - The Touch ID sheet's place on screen is the caller's: a [`TouchIdSheetTurn`] gives it
+//!   its turn among the prompts and sanitizes what it says.
 //!
 //! [`recall`]: PasswordCache::recall
 //! [`remember`]: PasswordCache::remember
@@ -41,30 +44,30 @@ pub(crate) mod testing;
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use self::policy::{Record, Skip, Then, Verdict};
+pub use self::policy::Verdict;
+use self::policy::{Record, Skip, Then};
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
 use crate::lock_cause::LockCause;
 use crate::log;
-use crate::prompt::{PromptQueue, sanitize_message};
 
 /// Whether this OS has a quick unlock. `quick_unlock_ttl` is a setting only
 /// where it does.
 pub const SUPPORTED: bool = imp::SUPPORTED;
 
 /// The OS's way to seal a password to the user's Touch ID.
-trait Enclave: Send + Sync {
+pub trait Enclave: Send + Sync {
     /// Seals `password` to a new key. Needs no Touch ID.
     fn seal(&self, password: &Zeroizing<String>) -> io::Result<Box<dyn Sealed>>;
 }
 
 /// A sealed password: opaque, with no way to read it but [`Sealed::open`].
-trait Sealed: Send {
+pub trait Sealed: Send {
     /// Shows the sheet for `reason` and waits for it. It ends as
     /// [`Verdict::TimedOut`] at `until` (`None`: never) and as
     /// [`Verdict::Interrupted`] once `cancel` is cancelled, with the sheet
@@ -78,16 +81,33 @@ trait Sealed: Send {
     ) -> io::Result<Opened>;
 }
 
-/// How a recall ended. Only an OS's own sealed password makes one, so where
-/// there is none, as on Linux, tests alone build them.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-struct Opened {
-    verdict: Verdict,
+/// How a recall ended, as [`Sealed::open`] returns it. It has no `Debug`: it can
+/// hold the password.
+pub struct Opened {
+    pub verdict: Verdict,
     /// The password, for [`Verdict::Opened`] alone.
-    password: Option<Zeroizing<String>>,
+    pub password: Option<Zeroizing<String>>,
     /// Whether the sealed password can be opened again: not after the sheet
     /// was ended from outside, which ends its key too.
-    usable: bool,
+    pub usable: bool,
+}
+
+/// Where the Touch ID sheet stands among what else is on screen, and how its
+/// text is made safe to show. The caller's, so that this subsystem knows
+/// nothing of the prompts that queue with the sheet.
+pub trait TouchIdSheetTurn: Send + Sync {
+    /// Runs `show` once it is the sheet's turn, and gives the turn back when
+    /// `show` returns. `Ok(None)` if `cancel` is cancelled before the turn
+    /// comes, with `show` never called.
+    fn in_turn(
+        &self,
+        cancel: &CancelToken,
+        show: &mut dyn FnMut() -> io::Result<Opened>,
+    ) -> io::Result<Option<Opened>>;
+
+    /// `reason` made safe to show on the sheet, as the text of any other
+    /// prompt is.
+    fn sanitize(&self, reason: &str) -> String;
 }
 
 /// One database that sets a TTL.
@@ -138,7 +158,7 @@ pub enum Recalled {
 pub struct PasswordCache {
     /// `None` where there is no way to seal.
     enclave: Option<Box<dyn Enclave>>,
-    queue: Arc<PromptQueue>,
+    turn: Box<dyn TouchIdSheetTurn>,
     /// How long the sheet may stay up from the moment its turn comes.
     timeout: Duration,
     slots: Mutex<HashMap<String, Slot>>,
@@ -156,21 +176,31 @@ impl PasswordCache {
     }
 
     /// The quick unlock of the databases that have a TTL (`ttls`: a database's
-    /// name and its TTL), whose sheet takes its turn in `queue` and stays up
-    /// for `timeout` at most. With no TTL, or on an OS with no quick unlock,
-    /// it offers nothing.
+    /// name and its TTL), whose sheet takes its turn as `turn` says and stays
+    /// up for `timeout` at most. With no TTL, or on an OS with no quick
+    /// unlock, it offers nothing.
     pub fn new(
         ttls: impl IntoIterator<Item = (String, Duration)>,
-        queue: Arc<PromptQueue>,
+        turn: Box<dyn TouchIdSheetTurn>,
         timeout: Duration,
     ) -> PasswordCache {
-        PasswordCache::with_enclave(imp::system(), ttls, queue, timeout)
+        PasswordCache::build(imp::system(), ttls, turn, timeout)
     }
 
-    fn with_enclave(
+    /// As [`PasswordCache::new`], over `enclave` in place of the OS's own.
+    pub fn with_enclave(
+        enclave: Box<dyn Enclave>,
+        ttls: impl IntoIterator<Item = (String, Duration)>,
+        turn: Box<dyn TouchIdSheetTurn>,
+        timeout: Duration,
+    ) -> PasswordCache {
+        PasswordCache::build(Some(enclave), ttls, turn, timeout)
+    }
+
+    fn build(
         enclave: Option<Box<dyn Enclave>>,
         ttls: impl IntoIterator<Item = (String, Duration)>,
-        queue: Arc<PromptQueue>,
+        turn: Box<dyn TouchIdSheetTurn>,
         timeout: Duration,
     ) -> PasswordCache {
         let slots = if enclave.is_some() {
@@ -189,7 +219,7 @@ impl PasswordCache {
         };
         PasswordCache {
             enclave,
-            queue,
+            turn,
             timeout,
             slots: Mutex::new(slots),
             on_touch_id: std::sync::OnceLock::new(),
@@ -252,8 +282,8 @@ impl PasswordCache {
         let Some((mut sealed, mut record, generation, ttl)) = self.check_out(db) else {
             return Recalled::AskPassword;
         };
-        let reason = sanitize_message(reason);
-        let shown = self.queue.in_turn(unlock_token, || {
+        let reason = self.turn.sanitize(reason);
+        let shown = self.turn.in_turn(unlock_token, &mut || {
             let until = Instant::now().checked_add(self.timeout);
             sealed.open(&reason, until, unlock_token)
         });
@@ -376,10 +406,10 @@ impl PasswordCache {
 impl PasswordCache {
     /// A quick unlock that offers nothing.
     pub(crate) fn off() -> PasswordCache {
-        PasswordCache::with_enclave(
+        PasswordCache::build(
             None,
             [],
-            Arc::new(PromptQueue::new()),
+            Box::new(testing::ImmediateTurn),
             Duration::from_secs(60),
         )
     }

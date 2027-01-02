@@ -12,12 +12,43 @@
 mod tests;
 
 use std::io;
+use std::sync::Arc;
+use std::time::Duration;
 
 use zeroize::Zeroizing;
 
 use crate::cancel::CancelToken;
-use crate::password_cache::{PasswordCache, Recalled};
-use crate::prompt::{Declined, PromptEnds, PromptOutcome};
+use crate::password_cache::{Opened, PasswordCache, Recalled, TouchIdSheetTurn};
+use crate::prompt::{Declined, PromptEnds, PromptOutcome, PromptQueue, sanitize_message};
+
+/// The quick unlock of the databases that have a TTL (`ttls`: a database's
+/// name and its TTL), whose Touch ID sheet takes its turn in `queue`, with the
+/// prompts, and stays up for `timeout` at most.
+pub fn password_cache(
+    ttls: impl IntoIterator<Item = (String, Duration)>,
+    queue: Arc<PromptQueue>,
+    timeout: Duration,
+) -> PasswordCache {
+    PasswordCache::new(ttls, Box::new(QueueTurn(queue)), timeout)
+}
+
+/// The sheet's turn is the prompt queue's, and what it says is a prompt's
+/// message.
+struct QueueTurn(Arc<PromptQueue>);
+
+impl TouchIdSheetTurn for QueueTurn {
+    fn in_turn(
+        &self,
+        cancel: &CancelToken,
+        show: &mut dyn FnMut() -> io::Result<Opened>,
+    ) -> io::Result<Option<Opened>> {
+        self.0.in_turn(cancel, show)
+    }
+
+    fn sanitize(&self, reason: &str) -> String {
+        sanitize_message(reason)
+    }
+}
 
 /// What an unlock came to, where `E` is the front end's own failure.
 #[derive(Debug)]

@@ -57,6 +57,12 @@ enum Wake {
     Cancelled,
 }
 
+impl Default for CancelSource {
+    fn default() -> CancelSource {
+        CancelSource::new()
+    }
+}
+
 impl CancelSource {
     pub fn new() -> CancelSource {
         CancelSource {
