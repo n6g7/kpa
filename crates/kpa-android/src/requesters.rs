@@ -14,12 +14,12 @@ use serde::Deserialize;
 /// published.
 const PUBLISHED: &str = include_str!("browsers.json");
 
-/// The builds of a listed browser kpa doesn't trust: the ones signed for
-/// development devices.
-const UNTRUSTED_BUILD: &str = "userdebug";
+/// The only build of a listed browser kpa trusts: the release one. The
+/// others (`userdebug`, signed for development devices) are treated as an app.
+const TRUSTED_BUILD: &str = "release";
 
 /// The length of a signing certificate's SHA-256 digest.
-pub const DIGEST_LEN: usize = 32;
+const DIGEST_LEN: usize = 32;
 
 #[derive(Deserialize)]
 struct Published {
@@ -65,7 +65,7 @@ fn browsers() -> &'static [Browser] {
                     .info
                     .signatures
                     .iter()
-                    .filter(|signature| signature.build != UNTRUSTED_BUILD)
+                    .filter(|signature| signature.build == TRUSTED_BUILD)
                     .filter_map(|signature| digest(&signature.cert_fingerprint_sha256))
                     .collect(),
             })
@@ -90,7 +90,7 @@ fn digest(text: &str) -> Option<[u8; DIGEST_LEN]> {
 /// Whether `package` is a listed browser, signed with one of the
 /// certificates whose SHA-256 digests are `certificates`: the package and
 /// a certificate of the app both match one entry of the list.
-pub fn is_listed_browser(package: &str, certificates: &[Vec<u8>]) -> bool {
+fn is_listed_browser(package: &str, certificates: &[Vec<u8>]) -> bool {
     browsers()
         .iter()
         .filter(|browser| browser.package == package)
@@ -133,8 +133,8 @@ pub fn target(
 }
 
 /// The page a listed browser names by `webScheme` and `webDomain`. The
-/// system reports no port. Only a name or an IPv4 address is accepted, in
-/// the form a browser writes a host, and the origin is made from what was
+/// system reports no port. Only letters, digits, `-` and `.` are accepted, in
+/// the form a browser writes a host; `Origin` then decides what is a host. The origin is made from what was
 /// checked, never from the text the request carried.
 fn page(scheme: &str, domain: &str) -> Option<Origin> {
     let scheme = match scheme {
@@ -176,7 +176,7 @@ mod tests {
             .apps
             .iter()
             .flat_map(|app| &app.info.signatures)
-            .filter(|signature| signature.build != UNTRUSTED_BUILD)
+            .filter(|signature| signature.build == TRUSTED_BUILD)
             .count();
         let parsed: usize = browsers().iter().map(|browser| browser.digests.len()).sum();
         assert_eq!(parsed, fingerprints);

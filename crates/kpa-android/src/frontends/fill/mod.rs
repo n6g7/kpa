@@ -6,7 +6,6 @@
 mod detect;
 mod form;
 
-pub use detect::detect;
 pub use form::{DetectedFields, FlatForm, FormField, HtmlAttribute};
 
 /// Which of the form's fields hold the username, the password and a
@@ -14,5 +13,5 @@ pub use form::{DetectedFields, FlatForm, FormField, HtmlAttribute};
 /// is shown nothing for.
 #[uniffi::export]
 pub fn detect_fields(form: FlatForm) -> Option<DetectedFields> {
-    detect(&form.fields)
+    detect::detect(&form.fields)
 }

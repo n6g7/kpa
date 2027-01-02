@@ -77,6 +77,10 @@ pub fn detect(fields: &[FormField]) -> Option<DetectedFields> {
 }
 
 fn classify(field: &FormField) -> Option<(Role, Evidence)> {
+    // A field the page hides is no field to fill, whatever else it says.
+    if attribute(field, "visibility").is_some_and(|v| v.eq_ignore_ascii_case("invisible")) {
+        return Some((Role::Other, Evidence::Attributes));
+    }
     by_hints(field)
         .map(|role| (role, Evidence::Hints))
         .or_else(|| by_input_type(field).map(|role| (role, Evidence::InputType)))
@@ -139,9 +143,6 @@ fn attribute<'a>(field: &'a FormField, name: &str) -> Option<&'a str> {
 const TEXT_TYPES: [&str; 6] = ["text", "email", "tel", "number", "url", "password"];
 
 fn by_attributes(field: &FormField) -> Option<Role> {
-    if attribute(field, "visibility").is_some_and(|v| v.eq_ignore_ascii_case("invisible")) {
-        return Some(Role::Other);
-    }
     let autocomplete = attribute(field, "autocomplete").unwrap_or_default();
     if let Some(role) = autocomplete.split_whitespace().find_map(role_of_token) {
         return Some(role);
@@ -468,6 +469,18 @@ mod tests {
     }
 
     /// A WebView's password field reports `textWebPassword`.
+    #[test]
+    fn a_hidden_field_with_a_hint_does_not_outrank_a_visible_one() {
+        let mut hidden = chrome_field(1, "username", "u", "text", "");
+        hidden.attributes.retain(|a| a.name != "visibility");
+        hidden.attributes.push(HtmlAttribute {
+            name: "visibility".into(),
+            value: "invisible".into(),
+        });
+        let form = [hidden, chrome_field(2, "username", "u", "text", "")];
+        assert_eq!(found(&form), Some((Some(2), None, None)));
+    }
+
     #[test]
     fn a_webview_password_field_by_its_input_type() {
         assert_eq!(

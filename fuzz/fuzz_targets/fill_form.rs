@@ -1,6 +1,6 @@
 #![no_main]
 
-use kpa_android::frontends::fill::{FlatForm, FormField, HtmlAttribute, detect};
+use kpa_android::frontends::fill::{FlatForm, FormField, HtmlAttribute, detect_fields};
 use libfuzzer_sys::arbitrary::{Arbitrary, Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(form) = form(&mut u) else { return };
     let certificates: Vec<Vec<u8>> = Vec::arbitrary(&mut u).unwrap_or_default();
 
-    if let Some(found) = detect(&form.fields) {
+    if let Some(found) = detect_fields(form.clone()) {
         for id in [found.username, found.password, found.one_time_code]
             .into_iter()
             .flatten()
