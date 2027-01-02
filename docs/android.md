@@ -289,9 +289,11 @@ among recent apps. The field uses the password keyboard, with the
 keyboard's personalized learning off, and is excluded from autofill, so no
 other autofill service sees it. The keyfile is read through its grant.
 
-The password goes to Rust as bytes and is held in a zeroizing buffer for
-the unlock (G-3.1). On the way it passes through the UI toolkit's own
-strings, which kpa can't zeroize (§ 10).
+The password goes to Rust a byte at a time, into a zeroizing buffer Rust
+holds for the unlock (G-3.1), so no buffer of the bridge between Kotlin
+and Rust keeps a copy; kpa wipes its own Kotlin arrays once they are
+handed over. On the way it passes through the UI toolkit's own strings,
+the field's text among them, which kpa can't zeroize (§ 10).
 
 **Unlock on demand** is a fill or a sign-in whose user picked `Unlock
 <database>`. It follows the four steps every front end follows
@@ -751,8 +753,10 @@ and a compromised secure element are NG-2.
 - **A listed browser writes the client data kpa signs.** One that names
   another origin in it than the one it reported gets a signature for that
   origin. kpa trusts it as ASM-9 trusts the desktop browser.
-- **The master password passes through the UI toolkit's strings**, which
-  kpa can't zeroize (NG-4).
+- **The master password passes through the UI toolkit's strings**, the
+  password field's text among them, which kpa can't zeroize (NG-4). kpa
+  empties the field once it has the password, which doesn't wipe the
+  memory the text was in.
 - **A stopped process isn't zeroized by kpa**: its memory goes back to the
   kernel as it was.
 - **The system's autofill and credential services see what kpa answers**,
