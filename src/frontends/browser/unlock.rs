@@ -157,7 +157,7 @@ fn unlock_failed(name: &str, err: FileError) -> Error {
             db,
             detail: Some(refused.to_string()),
         },
-        FileError::NotFound(_) | FileError::KeyfileNotFound(_) => Error::UnlockFailed {
+        FileError::NotFound(_) => Error::UnlockFailed {
             db,
             detail: Some("the database file or its keyfile was not found".to_string()),
         },

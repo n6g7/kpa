@@ -1268,11 +1268,11 @@ them); hangs or panics.
 
 
 **T-12 · Stale data after the file changes** (T) — ACT-3 · TB-2 · A-2, A-3, A-6 → G-8  
-Response: `(dev, ino, size, mtime, ctime)`, with nanoseconds, recorded by
-`fstat` on the fd that was read, before and after the read (a difference
-fails the unlock), together with the SHA-256 of the bytes read. Before
-serving or signing, the file is checked by `stat` on the path, and if the
-tuple matches, read again, the way unlock reads it, and its digest
+Response: `(dev, ino, size, mtime, ctime)`, with nanoseconds, which is the
+file source's metadata, recorded by `stat` on the path before and after the
+read (a difference fails the unlock), together with the SHA-256 of the bytes
+read. Before serving or signing, the source's metadata is taken again, and
+if it matches, the content is read again, the way unlock reads it, and its digest
 compared: any difference drops the database and answers `stale`. The
 tuple is compared first, so an obvious change costs no read; the digest
 exists because ctime does not move on every write: a store through a
@@ -1280,7 +1280,8 @@ shared writable mapping to a page that is already dirty moves neither
 mtime nor ctime. The check runs without the core's lock, on a thread per
 file, under a 2 s deadline, and a file that has not answered by then
 counts as changed: a mount that stops answering cannot hold up a lock. A
-check that finds the tuple unchanged costs a read of the whole file
+check that finds the tuple unchanged costs a read of the whole file, into
+one buffer of up to 128 MiB per check in flight, wiped on drop
 (a few milliseconds for a database of a few MiB and tens of milliseconds at
 the 128 MiB limit, from a warm page cache), and a file whose read takes
 longer than the deadline is locked on every check. Residual: the check

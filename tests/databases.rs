@@ -270,7 +270,7 @@ fn missing_file_errors_cleanly() {
     let missing = common::password_db().with_file_name("does-not-exist.kdbx");
 
     match file_error(&missing, Some(common::PASSWORD), None) {
-        FileError::NotFound(path) => assert_eq!(path, missing),
+        FileError::NotFound(file) => assert_eq!(file, FileKind::Database),
         other => panic!("expected NotFound, got a different error: {other}"),
     }
 }

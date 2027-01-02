@@ -77,7 +77,7 @@ const WRONG_CREDENTIALS: &str = "wrong_credentials";
 /// out of the database file.
 fn failure_label(failure: UnlockFailure) -> &'static str {
     match failure {
-        UnlockFailure::File(FileError::NotFound(_) | FileError::KeyfileNotFound(_)) => "not_found",
+        UnlockFailure::File(FileError::NotFound(_)) => "not_found",
         UnlockFailure::File(FileError::WrongCredentials) => WRONG_CREDENTIALS,
         UnlockFailure::File(
             FileError::Corrupt(_)
@@ -265,14 +265,13 @@ mod tests {
     fn every_failure_has_a_short_label_and_never_its_text() {
         use crate::databases::{FileKind, KdfCeiling};
 
-        let path = || std::path::PathBuf::from("/secret/path");
         let cases: [(UnlockFailure, &str); 11] = [
             (
-                UnlockFailure::File(FileError::NotFound(path())),
+                UnlockFailure::File(FileError::NotFound(FileKind::Database)),
                 "not_found",
             ),
             (
-                UnlockFailure::File(FileError::KeyfileNotFound(path())),
+                UnlockFailure::File(FileError::NotFound(FileKind::Keyfile)),
                 "not_found",
             ),
             (

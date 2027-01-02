@@ -103,7 +103,7 @@ impl Api {
 fn unlock_error(name: &str, err: FileError) -> UnlockError {
     let db = name.to_string();
     match err {
-        FileError::NotFound(_) | FileError::KeyfileNotFound(_) => UnlockError::NotFound { db },
+        FileError::NotFound(_) => UnlockError::NotFound { db },
         FileError::WrongCredentials => UnlockError::WrongCredentials { db },
         FileError::Corrupt(_) => UnlockError::Corrupt { db, detail: None },
         // These say what is wrong in words kpa wrote: which file, which
