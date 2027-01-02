@@ -45,6 +45,14 @@ on:
         required: false
         type: string
 
+# A newer push supersedes the read-only build of a pull request's older one. A
+# release's or a manual run's build publishes, so it is never cancelled: its
+# group is its own run, because a run waiting in a shared group is replaced by
+# a newer waiting run even where `cancel-in-progress` is false.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Each job asks for what it needs.
 permissions: {}
 
