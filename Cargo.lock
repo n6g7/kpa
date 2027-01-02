@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "kpa"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -1365,14 +1365,14 @@ dependencies = [
 
 [[package]]
 name = "kpa-android"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "kpa-core",
 ]
 
 [[package]]
 name = "kpa-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aes",
  "base32",
