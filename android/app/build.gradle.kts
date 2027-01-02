@@ -48,6 +48,10 @@ abstract class BuildKpaLibrary @Inject constructor(private val exec: ExecOperati
 
     @TaskAction
     fun build() {
+        // The newest platform the NDK has libraries to link against (NDK 29 stops
+        // at 35). The library calls nothing newer, so on a newer minSdk it links
+        // against this one.
+        val ndkNewestPlatform = 35
         val root = repoRoot.get().asFile
         val profile = if (release.get()) listOf("--release") else emptyList()
         exec.exec {
@@ -55,7 +59,7 @@ abstract class BuildKpaLibrary @Inject constructor(private val exec: ExecOperati
             commandLine(
                 listOf("cargo", "ndk") +
                     abis.get().flatMap { listOf("--target", it) } +
-                    listOf("--platform", minSdk.get().toString(), "--output-dir", jniLibs.get().asFile.path) +
+                    listOf("--platform", minOf(minSdk.get(), ndkNewestPlatform).toString(), "--output-dir", jniLibs.get().asFile.path) +
                     listOf("build", "--locked", "--package", "kpa-android") + profile
             )
         }
@@ -78,8 +82,8 @@ android {
     defaultConfig {
         // The release's id; the debug and dev builds add a suffix.
         applicationId = "fr.gnab.kpa"
-        // Android 14, kpa's oldest.
-        minSdk = 34
+        // Android 17 is the only Android kpa runs on.
+        minSdk = 37
         targetSdk = 37
         versionName = kpaVersion
         versionCode = kpaVersion.split(".").let { (major, minor, patch) ->

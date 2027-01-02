@@ -199,7 +199,7 @@ the same reason. `android/dev emulator` starts an emulator in it, and
 `android/dev --help` says how:
 
 ```sh
-nix develop .#android -c android/dev emulator --headless --api 37
+nix develop .#android -c android/dev emulator --headless
 ```
 
 `android/dev install` builds the debug app and installs it on the running

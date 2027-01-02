@@ -192,7 +192,7 @@ jobs:
   # Runs when the Android app, `kpa-core`, `kpa-android`, the Cargo files, the
   # SDK's Nix file or the flake change. Builds the app's three builds in the
   # Android dev shell, checks what the merged manifest of each asks for, and
-  # runs the emulator tests on the oldest Android kpa supports. The SDK is a
+  # runs the emulator tests on Android 17, the only Android kpa runs on. The SDK is a
   # few gigabytes and the emulator wants KVM, which the runner has but a user
   # of it has no access to until a rule says so.
   android-app:
@@ -230,7 +230,7 @@ jobs:
       - name: no permission beyond USE_BIOMETRIC
         run: nix develop .#android -c android/dev permissions
       - name: the emulator
-        run: nix develop .#android -c android/dev emulator --headless --api 34
+        run: nix develop .#android -c android/dev emulator --headless
       - name: the emulator tests
         run: nix develop .#android -c android/dev test
 

@@ -10,8 +10,8 @@ Usage: android/dev <command> [options]
 Run it in the Android dev shell: nix develop .#android
 
 Commands:
-  emulator [--headless] [--api 34|37]
-      Start an Android emulator with Google Play (default API 37) and wait
+  emulator [--headless]
+      Start an Android 17 (API 37) emulator with Google Play and wait
       until it has booted. With a window unless --headless. The virtual device
       is made on the first run, in $KPA_ANDROID_AVD_HOME (default
       $XDG_DATA_HOME/kpa/android/avd, or ~/.local/share/kpa/android/avd),
@@ -64,15 +64,10 @@ need_shell() {
 }
 
 emulator_cmd() {
-  local headless=false api=37
+  local headless=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --headless) headless=true ;;
-      --api)
-        [ $# -ge 2 ] || die "--api needs 34 or 37"
-        api="$2"
-        shift
-        ;;
       -h | --help)
         usage
         return 0
@@ -81,18 +76,12 @@ emulator_cmd() {
     esac
     shift
   done
-  case "$api" in
-    34 | 37) ;;
-    *) die "--api must be 34 or 37, not $api" ;;
-  esac
   need_shell
 
   local avd_home="${KPA_ANDROID_AVD_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/kpa/android/avd}"
-  local name="kpa-api$api"
+  local name="kpa-api37"
   # The SDK's repository versions Android 17 as 37.0.
-  local level="$api"
-  [ "$api" != 37 ] || level=37.0
-  local image="system-images;android-$level;google_apis_playstore;$KPA_ANDROID_ABI"
+  local image="system-images;android-37.0;google_apis_playstore;$KPA_ANDROID_ABI"
   mkdir -p "$avd_home"
   export ANDROID_AVD_HOME="$avd_home"
 
@@ -153,7 +142,7 @@ emulator_cmd() {
   done
 
   trap - EXIT INT TERM
-  echo "Booted: $serial (API $api, pid $pid)"
+  echo "Booted: $serial (API 37, pid $pid)"
   echo "Stop it with: adb -s $serial emu kill"
 }
 
