@@ -35,6 +35,7 @@ use crate::lock_cause::LockCause;
 use crate::notify::{self, Notifier};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
+use crate::password_unlock;
 use crate::paths::Paths;
 use crate::prompt::{
     ChoiceProgram, ConfirmAsker, ConfirmProgram, MenuAsker, PasswordAsker, PasswordProgram,
@@ -115,7 +116,7 @@ pub fn build(
     // its turn in the same queue. Nothing is sealed until a typed password has
     // unlocked in this process.
     let prompts = Arc::new(PromptQueue::new());
-    let password_cache = Arc::new(PasswordCache::new(
+    let password_cache = Arc::new(password_unlock::password_cache(
         config
             .databases
             .iter()

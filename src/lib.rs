@@ -7,7 +7,7 @@
 pub mod authn;
 pub mod authz;
 mod cache_file;
-mod cancel;
+pub mod cancel;
 pub mod clipboard;
 pub mod clock;
 pub mod config;

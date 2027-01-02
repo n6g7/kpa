@@ -65,10 +65,9 @@ pub(super) fn offer(record: Option<&Record>, now: Moment, ttl: Duration) -> Resu
     Ok(())
 }
 
-/// How a recall ended, as the OS side maps it.
+/// How a recall ended, as an [`Enclave`](super::Enclave) maps it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) enum Verdict {
+pub enum Verdict {
     /// Touch ID matched and the password came out.
     Opened,
     /// The user dismissed the sheet.

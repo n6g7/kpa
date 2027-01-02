@@ -381,7 +381,9 @@ password.
   password prompt, when the request is asked on
   screen: the same gate as the prompt (`may_prompt_on_screen`,
   `may_receive_secret` or `display_allows_prompt`), and not for a request that
-  prefers the terminal. The sheet takes its turn in the prompt queue and ends
+  prefers the terminal. The sheet takes its turn in the prompt queue, which
+  `password_unlock` hands the store as a `TouchIdSheetTurn` along with the sanitizing of
+  the reason, so that the store knows nothing of `prompt`. It ends
   with the unlock's token, `password_prompt_timeout` and a lock of the database.
   It reads `"kpa" wants to unlock "personal"`, and for an on-demand unlock for
   a signature or a page the same pieces as the password prompt's message
