@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/n6g7/kpa/compare/v0.7.1...v0.8.0) (2027-01-02)
+
+
+### Features
+
+* **android:** add the app's frame ([#316](https://github.com/n6g7/kpa/issues/316)) ([813a46a](https://github.com/n6g7/kpa/commit/813a46a33cf5372842a1a66d4dc1ee0398b77f78))
+* **android:** fill service, first layer: apps by package, listed browsers, field detection ([#317](https://github.com/n6g7/kpa/issues/317)) ([dbfd724](https://github.com/n6g7/kpa/commit/dbfd7248a180fd1e48b712d2b8ecef6b28a0f59b))
+* **android:** the app front end and the unlock (T8) ([#320](https://github.com/n6g7/kpa/issues/320)) ([e545c2d](https://github.com/n6g7/kpa/commit/e545c2d53bd3ff51432f1efd85e8a1dc6ffd63a3))
+
+
+### Bug Fixes
+
+* **android:** let the host's keyboard type into the emulator ([#325](https://github.com/n6g7/kpa/issues/325)) ([15bfa5f](https://github.com/n6g7/kpa/commit/15bfa5f6ba475e8567ec8247350dc792f4dc639a))
+
 ## [0.7.1](https://github.com/n6g7/kpa/compare/v0.7.0...v0.7.1) (2027-01-02)
 
 
