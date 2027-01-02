@@ -408,40 +408,38 @@ def overview():
     return "\n".join(out)
 
 
-# The macOS app icon: the locked padlock on an opaque squircle, on Apple's
-# 1024 px grid (the squircle is 824 px, centred). macOS 26 puts an icon that
-# doesn't fill its own squircle, one with transparent corners or soft edges,
-# on a grey plate; an opaque one is shown as drawn.
+# The macOS app icon: the locked padlock on an opaque rounded square, on
+# Apple's 1024 px grid (the square is 824 px, centred). macOS 26 puts, on a grey
+# plate, an icon with a superellipse outline, a full-bleed square, or corners smoothed over 283 px.
+# A rounded square with circular corners is drawn as it is,
+# with a rim and shadow macOS adds.
 APP_SIZE = 1024
 APP_BODY = 824
-# The squircle's outline is a superellipse of this exponent.
-APP_CURVE = 5
+# The radius of the square's corners.
+APP_CORNER = 185
 APP_BACKGROUND = ("#30364C", "#151927")
 # The padlock is brighter than the tray's and its shackle lighter, so that both
 # stand out from the dark background.
 APP_COLOURS = {SHACKLE: "#DCE3EC", BODY["locked"][0]: "#3D7DF0", BODY["locked"][1]: "#2F6FDE"}
-# How many times the master's padlock is magnified on the squircle.
+# How many times the master's padlock is magnified on the rounded square.
 APP_PADLOCK_SCALE = 2.5
 
 
-def squircle():
-    """The outline of the app icon's squircle."""
-    r = APP_BODY / 2
-    c = APP_SIZE / 2
-    points = []
-    steps = 360
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        cos, sin = math.cos(t), math.sin(t)
-        x = c + r * math.copysign(abs(cos) ** (2 / APP_CURVE), cos)
-        y = c + r * math.copysign(abs(sin) ** (2 / APP_CURVE), sin)
-        points.append(f"{num(x)},{num(y)}")
-    return "M" + " L".join(points) + " Z"
+def outline():
+    """The outline of the app icon's rounded square."""
+    lo = (APP_SIZE - APP_BODY) / 2
+    hi = lo + APP_BODY
+    r = APP_CORNER
+    arc = f"A{r} {r} 0 0 1"
+    return (
+        f"M{lo + r},{lo} H{hi - r} {arc} {hi},{lo + r} V{hi - r} {arc} {hi - r},{hi} "
+        f"H{lo + r} {arc} {lo},{hi - r} V{lo + r} {arc} {lo + r},{lo} Z"
+    )
 
 
 def app_icon():
     """The app icon's SVG: the master's locked padlock, recoloured, centred on
-    the squircle."""
+    the rounded square."""
     defs, shapes = draw(MASTER, "locked")
     body = "\n".join(shapes)
     for old, new in APP_COLOURS.items():
@@ -456,7 +454,7 @@ def app_icon():
             f"<defs>{''.join(defs)}"
             f'<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
             f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>',
-            f'<path d="{squircle()}" fill="url(#bg)"/>',
+            f'<path d="{outline()}" fill="url(#bg)"/>',
             f'<g transform="{move}">',
             body,
             "</g>",
