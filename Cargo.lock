@@ -1511,11 +1511,16 @@ dependencies = [
 name = "kpa-android"
 version = "0.7.1"
 dependencies = [
+ "keepass",
  "kpa-core",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "tempfile",
+ "thiserror",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]

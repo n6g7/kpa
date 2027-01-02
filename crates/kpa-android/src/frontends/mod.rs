@@ -1,5 +1,4 @@
-//! The Android front ends: each is one way the system asks kpa for a
-//! secret, and none uses another (`docs/module-structure.md`). What they
-//! share is in `requesters`, `unlock` and `kpa-core`.
+//! The Android front ends, which don't use each other (`docs/android.md` § 3.1).
 
+pub mod app;
 pub mod fill;
