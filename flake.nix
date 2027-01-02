@@ -27,6 +27,7 @@
             overlays = [ rust-overlay.overlays.default ];
           }).rust-bin;
         extension = pkgs.callPackage ./nix/extension.nix { };
+        androidSdk = import ./nix/android-sdk.nix { inherit nixpkgs system; };
       in
       {
         packages.default = pkgs.callPackage ./nix/package.nix {
@@ -172,6 +173,52 @@
                   ];
             })
           ];
+        };
+
+        # The Android app's tools: `nix develop .#android`, then
+        # `android/dev emulator`. Kept apart from `devShells.default` as
+        # `.#fuzz` is: nobody building the daemon downloads the SDK. Rust
+        # comes with the Android targets and `cargo-ndk`, then JDK 17 and
+        # Gradle, and the SDK of nix/android-sdk.nix, whose licence only this
+        # shell accepts. The shell adds its SDK to the garbage collector's
+        # roots, one per SDK under ~/.local/state/kpa/android, so
+        # `nix-collect-garbage` keeps the gigabytes it downloaded. Delete a
+        # root there to let an old SDK go. The emulator needs Apple silicon
+        # or x86_64 Linux with KVM.
+        devShells.android = androidSdk.pkgs.mkShell {
+          packages = [
+            (rustBin.stable.${pkgs.rustc.version}.minimal.override {
+              extensions = [
+                "clippy"
+                "rustfmt"
+                "rust-src"
+              ];
+              targets = [
+                "aarch64-linux-android"
+                "x86_64-linux-android"
+              ];
+            })
+            pkgs.cargo-ndk
+            pkgs.jdk17
+            (pkgs.gradle.override { java = pkgs.jdk17; })
+            androidSdk.sdk
+          ];
+
+          JAVA_HOME = "${pkgs.jdk17}";
+          ANDROID_HOME = androidSdk.root;
+          ANDROID_SDK_ROOT = androidSdk.root;
+          ANDROID_NDK_ROOT = "${androidSdk.root}/ndk-bundle";
+          # The ABI of the system images on this OS, for android/dev.
+          KPA_ANDROID_ABI = androidSdk.abi;
+
+          shellHook = ''
+            state="''${XDG_STATE_HOME:-$HOME/.local/state}/kpa/android"
+            mkdir -p "$state"
+            if command -v nix-store >/dev/null; then
+              nix-store --add-root "$state/sdk-$(basename ${androidSdk.sdk})" --indirect --realise ${androidSdk.sdk} >/dev/null 2>&1 || true
+            fi
+            unset state
+          '';
         };
 
         # fuzz/: `nix develop .#fuzz -c cargo fuzz run

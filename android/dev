@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# The script a developer runs in the Android dev shell: `nix develop .#android`.
+# `android/dev --help` says what it does.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: android/dev <command> [options]
+
+Run it in the Android dev shell: nix develop .#android
+
+Commands:
+  emulator [--headless] [--api 34|37]
+      Start an Android emulator with Google Play (default API 37) and wait
+      until it has booted. With a window unless --headless. The virtual device
+      is made on the first run, in $KPA_ANDROID_AVD_HOME (default
+      $XDG_DATA_HOME/kpa/android/avd, or ~/.local/share/kpa/android/avd),
+      outside the repository. Stop it with: adb -s emulator-<port> emu kill
+      The emulator's serial is printed once it is up.
+
+  install, test, phone
+      Not there yet.
+
+Options:
+  -h, --help   Show this help.
+EOF
+}
+
+die() {
+  echo "android/dev: $*" >&2
+  exit 1
+}
+
+need_shell() {
+  [ -n "${ANDROID_HOME:-}" ] && [ -n "${KPA_ANDROID_ABI:-}" ] \
+    || die "run it in the Android dev shell: nix develop .#android"
+}
+
+emulator_cmd() {
+  local headless=false api=37
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --headless) headless=true ;;
+      --api)
+        [ $# -ge 2 ] || die "--api needs 34 or 37"
+        api="$2"
+        shift
+        ;;
+      -h | --help)
+        usage
+        return 0
+        ;;
+      *) die "emulator: unknown option $1" ;;
+    esac
+    shift
+  done
+  case "$api" in
+    34 | 37) ;;
+    *) die "--api must be 34 or 37, not $api" ;;
+  esac
+  need_shell
+
+  local avd_home="${KPA_ANDROID_AVD_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/kpa/android/avd}"
+  local name="kpa-api$api"
+  # The SDK's repository versions Android 17 as 37.0.
+  local level="$api"
+  [ "$api" != 37 ] || level=37.0
+  local image="system-images;android-$level;google_apis_playstore;$KPA_ANDROID_ABI"
+  mkdir -p "$avd_home"
+  export ANDROID_AVD_HOME="$avd_home"
+
+  local existing
+  existing="$(avdmanager list avd -c 2>/dev/null)"
+  if ! grep -qx "$name" <<<"$existing"; then
+    echo "Creating the virtual device $name in $avd_home"
+    echo no | avdmanager create avd --name "$name" --package "$image" --device pixel_6 >/dev/null
+  fi
+
+  local -a flags=(-avd "$name" -no-snapshot -no-boot-anim -no-audio)
+  if $headless; then
+    flags+=(-no-window -gpu swiftshader_indirect)
+  fi
+
+  # The new emulator is the serial that wasn't there before. Only
+  # `emulator-*` serials are looked at, so a phone on USB is never touched.
+  local before
+  before="$(adb devices | awk '/^emulator-/ {print $1}' | sort)"
+
+  local log
+  log="$(mktemp -t kpa-emulator.XXXXXX)"
+  echo "Starting $name (log: $log)"
+  nohup emulator "${flags[@]}" >"$log" 2>&1 &
+  pid=$! # global: the trap below runs after this function has returned
+  # Until it has booted, an error or Ctrl-C takes the emulator down with the
+  # script: a half-started one would hold the virtual device's lock.
+  trap 'kill "$pid" 2>/dev/null || true' EXIT INT TERM
+
+  local serial="" tries=0
+  while [ -z "$serial" ]; do
+    kill -0 "$pid" 2>/dev/null || {
+      tail -n 20 "$log" >&2
+      die "the emulator exited; see $log"
+    }
+    # Another `android/dev emulator` may have started too: the serial is
+    # ours if its virtual device is.
+    local candidate
+    serial=""
+    for candidate in $(comm -13 <(printf '%s\n' "$before") <(adb devices | awk '/^emulator-/ {print $1}' | sort)); do
+      if [ "$(adb -s "$candidate" emu avd name 2>/dev/null | head -n 1 | tr -d '\r')" = "$name" ]; then
+        serial="$candidate"
+        break
+      fi
+    done
+    tries=$((tries + 1))
+    [ "$tries" -lt 120 ] || die "no emulator showed up in adb; see $log"
+    [ -n "$serial" ] || sleep 1
+  done
+
+  echo "Waiting for $serial to boot"
+  tries=0
+  until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+    kill -0 "$pid" 2>/dev/null || die "the emulator exited; see $log"
+    tries=$((tries + 1))
+    [ "$tries" -lt 300 ] || die "$serial did not boot in 5 minutes; see $log"
+    sleep 1
+  done
+
+  trap - EXIT INT TERM
+  echo "Booted: $serial (API $api, pid $pid)"
+  echo "Stop it with: adb -s $serial emu kill"
+}
+
+case "${1:-}" in
+  emulator)
+    shift
+    emulator_cmd "$@"
+    ;;
+  install | test | phone)
+    die "$1 is not there yet"
+    ;;
+  -h | --help | help | "")
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
