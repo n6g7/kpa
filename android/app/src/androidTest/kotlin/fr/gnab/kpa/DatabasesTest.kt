@@ -125,6 +125,16 @@ class DatabasesTest {
     }
 
     @Test
+    fun aPasswordThatDoesNotFitIsRefusedNotCut() {
+        val file = files.put("personal.kdbx", "personal-$run.kdbx")
+        add("personal", file)
+        unlock("personal", "a".repeat(5000))
+        rule.waitUntil(15_000) { nodeExists("message") }
+        rule.onNodeWithTag("message").assertTextContains("4096", substring = true)
+        assertState("personal", "Locked")
+    }
+
+    @Test
     fun aDatabaseWithAKeyfileUnlocksThroughItsGrant() {
         val database = files.put("vault.kdbx", "vault-$run.kdbx")
         val keyfile = files.put("vault.key", "vault-$run.key")

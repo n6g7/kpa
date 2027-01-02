@@ -51,7 +51,9 @@ class MainActivity : ComponentActivity() {
                     Databases(application, version)
                     val question = application.model.question
                     if (question != null) {
-                        Surface(Modifier.fillMaxSize()) { PasswordQuestion(question) }
+                        Surface(Modifier.fillMaxSize()) {
+                            PasswordQuestion(question, tooLong = application.model::passwordTooLong)
+                        }
                     }
                 }
             }

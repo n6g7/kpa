@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import uniffi.kpa_android.MasterPassword
 import java.nio.charset.StandardCharsets
@@ -36,7 +37,7 @@ const val PASSWORD_HINT = "Master password"
  * password is taken, and never becomes a `String` of ours.
  */
 @Composable
-fun PasswordQuestion(question: Question) {
+fun PasswordQuestion(question: Question, tooLong: () -> Unit) {
     val field = remember { arrayOfNulls<EditText>(1) }
     // Whatever ends the question, a lock included, the typed text goes with the screen.
     DisposableEffect(Unit) { onDispose { field[0]?.text?.clear() } }
@@ -53,7 +54,7 @@ fun PasswordQuestion(question: Question) {
                         EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                     setOnEditorActionListener { _, _, _ ->
-                        question.answer.complete(takePassword(this))
+                        submit(question, this, tooLong)
                         true
                     }
                     field[0] = this
@@ -63,7 +64,7 @@ fun PasswordQuestion(question: Question) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { field[0]?.let { question.answer.complete(takePassword(it)) } },
+                onClick = { field[0]?.let { submit(question, it, tooLong) } },
                 modifier = Modifier.testTag("unlock"),
             ) { Text("Unlock") }
             TextButton(
@@ -78,24 +79,60 @@ fun PasswordQuestion(question: Question) {
 }
 
 /**
- * The typed password as a Rust `MasterPassword`, its UTF-8 pushed in a byte at
- * a time, so that no buffer of UniFFI's ever holds it. The view's text and
- * every array of ours are wiped before this returns.
+ * Answers the question with what is typed. An answer that lost to an earlier
+ * one (a lock dismissed the question, or a second tap) is wiped here, since
+ * nothing else holds it.
  */
-private fun takePassword(field: EditText): MasterPassword {
+private fun submit(question: Question, field: EditText, tooLong: () -> Unit) {
+    if (question.answer.isDone) {
+        field.text.clear()
+        return
+    }
+    val password = takePassword(field)
+    if (password == null) {
+        // Refused as a whole, as the desktop's prompt refuses one: never a prefix.
+        tooLong()
+        question.answer.complete(null)
+    } else if (!question.answer.complete(password)) {
+        password.wipe()
+        password.close()
+    }
+}
+
+/**
+ * The typed password as a Rust `MasterPassword`, its UTF-8 pushed in a byte at
+ * a time, so that no buffer of UniFFI's ever holds it, or null if it doesn't
+ * fit (`MasterPassword.push` says so). The view's text and every array of
+ * ours, the encoder's output included, are wiped before this returns: the
+ * output buffer is allocated whole, since an encoder that has to grow leaves
+ * the first buffer behind.
+ */
+private fun takePassword(field: EditText): MasterPassword? {
     val typed = field.text
     val chars = CharArray(typed.length)
-    android.text.TextUtils.getChars(typed, 0, typed.length, chars, 0)
-    typed.clear()
-    val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
+    // UTF-8 takes at most 3 bytes for a UTF-16 unit.
+    val out = ByteBuffer.allocate(chars.size * 3)
     val password = MasterPassword()
-    val bytes = ByteArray(encoded.remaining())
-    encoded.get(bytes)
-    for (byte in bytes) {
-        if (!password.push(byte.toUByte())) break
+    var fits = false
+    try {
+        android.text.TextUtils.getChars(typed, 0, typed.length, chars, 0)
+        typed.clear()
+        val encoder = StandardCharsets.UTF_8.newEncoder()
+        encoder.encode(CharBuffer.wrap(chars), out, true)
+        encoder.flush(out)
+        out.flip()
+        var pushedAll = true
+        while (out.hasRemaining() && pushedAll) {
+            pushedAll = password.push(out.get().toUByte())
+        }
+        fits = pushedAll
+        return if (fits) password else null
+    } finally {
+        out.array().fill(0)
+        chars.fill('\u0000')
+        if (!fits) {
+            password.wipe()
+            password.close()
+        }
     }
-    bytes.fill(0)
-    chars.fill('\u0000')
-    if (encoded.hasArray()) encoded.array().fill(0)
-    return password
 }

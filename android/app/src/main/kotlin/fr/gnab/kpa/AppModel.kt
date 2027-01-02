@@ -84,6 +84,13 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
         message = text
     }
 
+    // The screen refused a password that doesn't fit; the unlock that asked ends declined.
+    private val refusedAsTooLong = AtomicBoolean(false)
+
+    fun passwordTooLong() {
+        refusedAsTooLong.set(true)
+    }
+
     fun unlock(name: String) {
         if (!unlocking.compareAndSet(false, true)) return
         message = null
@@ -103,7 +110,9 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
                 unlocking.set(false)
             }
             message = when (result) {
-                UnlockResult.Unlocked, UnlockResult.Declined -> null
+                UnlockResult.Unlocked -> null
+                UnlockResult.Declined ->
+                    if (refusedAsTooLong.getAndSet(false)) "A master password is at most 4096 bytes long." else null
                 UnlockResult.UnknownDatabase -> "No such database."
                 UnlockResult.InProgress -> "$name is being unlocked already."
                 UnlockResult.Locked -> "$name was locked meanwhile."
