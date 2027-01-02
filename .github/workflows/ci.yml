@@ -154,6 +154,16 @@ jobs:
         if: runner.os == 'macOS'
         run: nix build .#checks.aarch64-darwin.hm-module-browsers -L --no-link
 
+      # The Android dev shell, evaluated for the leg's own OS and not built:
+      # building it downloads the SDK, gigabytes that no job here needs.
+      - name: android dev shell evaluates on Linux
+        if: runner.os == 'Linux'
+        run: nix eval --raw .#devShells.x86_64-linux.android.drvPath
+
+      - name: android dev shell evaluates on macOS
+        if: runner.os == 'macOS'
+        run: nix eval --raw .#devShells.aarch64-darwin.android.drvPath
+
   # Runs when the generator, the icon files, the check or the flake change.
   # The icon's SVGs and PNGs are committed (the tray embeds the PNGs, the
   # extension ships them), but drawn by assets/icon/generate.py. The check

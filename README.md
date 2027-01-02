@@ -193,6 +193,15 @@ saves the input to `fuzz/artifacts/decode_request/crash-*`; rerun the same
 command with that path appended to reproduce it outside libFuzzer's loop.
 `fuzz/corpus/` (the saved inputs) is git-ignored and grows across runs.
 
+The Android app's tools (Rust with the Android targets, JDK 17, Gradle and the
+Android SDK with its emulator) are in the `android` dev shell, kept apart for
+the same reason. `android/dev emulator` starts an emulator in it, and
+`android/dev --help` says how:
+
+```sh
+nix develop .#android -c android/dev emulator --headless --api 37
+```
+
 ## Try it
 
 [`config.example.toml`](./config.example.toml) points at the throwaway test
