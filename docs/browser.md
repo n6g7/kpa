@@ -7,8 +7,8 @@ logins whose URL matches the page; picking one fills it. The extension
 reaches `kpa serve` through a native messaging host: a small program the
 browser starts, which relays each request to kpa's browser socket.
 
-The browser socket and the host's relay are `frontends::browser` in `src/`,
-the host is `src/bin/kpa-browser-host.rs`, and the extension is
+The browser socket and the host's relay are `frontends::browser` in `crates/kpa/src/`,
+the host is `crates/kpa/src/bin/kpa-browser-host.rs`, and the extension is
 `extension/`. § 11 lists the files and how each is tested.
 
 It follows `copy`'s rules ([`headless.md`](./headless.md) § 5): a secret
@@ -1255,7 +1255,7 @@ extension's origin in Chromium, the manifest's path and the extension's
 id in Firefox. A manifest can't add arguments of its own, so the host
 can't be a `kpa` subcommand, whose parser would refuse the browser's. It
 is a second binary of kpa's one Cargo package, `kpa-browser-host`:
-`src/bin/kpa-browser-host.rs` beside `src/main.rs`, both built on the
+`crates/kpa/src/bin/kpa-browser-host.rs` beside `crates/kpa/src/main.rs`, both built on the
 `kpa` library, so one build and one package carry both. It takes no
 arguments of its own and ignores the browser's, since any process of the
 user could start it with any.
@@ -1407,7 +1407,7 @@ protected. A search is a read: it counts as no activity. The gate is
 
 **Icons.** An entry's `icon` in a `logins` or `search` answer is `{"standard": n}`
 or `{"custom": "<id>"}`, under the rules of `list`'s (`protocol.md` § Icons,
-decided by `src/icons/`): left out for no icon, for the default key, for a
+decided by `crates/kpa/src/icons/`): left out for no icon, for the default key, for a
 protected title or URL, a protected URL that matched the page included, and
 for an image kpa doesn't serve. The answer's `icons` is one map for all its
 entries, by id, of the custom images they name, each `{"mime": "image/png",
@@ -2197,7 +2197,7 @@ subsystem.
 | `frontends::browser` | the browser socket and its protocol, the listing, the fill and the unlock from the popup, the passkey sign-in (and the unlock of a database that holds the passkey), the host's relay, and `kpa browser register` | `databases`, `otp`, `logins`, `web_origin`, `passkeys`, `authn`, `authz`, `prompt`, `display_session`, `transport`, `config`, `paths` |
 
 ```
-src/
+crates/kpa/src/
   bin/kpa-browser-host.rs   hardening, then the host's relay
   logins/               login matching, which no front end owns
     urls.rs             an entry's URLs: which fields hold them, and what each says of a page
@@ -2322,7 +2322,7 @@ nix/
   without regard to case, all of them needed, nothing found by a protected
   value, `matches_origin` by closeness, and which host is shown.
 - **The front end** against a real `Databases`, with scripted prompts,
-  through its socket (`tests/browser.rs`): the gate on every refused
+  through its socket (`crates/kpa/tests/browser.rs`): the gate on every refused
   combination, a database that opts out, a fill asking for a field the
   entry lacks, an entry that stops matching, a changed file, a version
   mismatch, the unlock's prompt and its data, a search's results, order,
@@ -2350,7 +2350,7 @@ nix/
   time, no `XDG_RUNTIME_DIR`, and that its `/proc/<pid>/mem` can't be
   opened.
 - **Registering**: the real `kpa` against a scratch home and `PATH`
-  (`tests/browser_register.rs`): only the browsers present get manifests,
+  (`crates/kpa/tests/browser_register.rs`): only the browsers present get manifests,
   each in its own directory, a configuration home of its own moves the
   Chromium-based ones, the contents of each manifest with the Chromium id
   derived from the extension manifest's key, a link on `PATH` kept as a
@@ -2369,7 +2369,7 @@ nix/
   and the next prompt is asked afresh), one whose approval comes as it
   leaves, one that waits for the user and is answered, a requester watched
   only when there is a prompt to end, and the log lines
-  (`src/frontends/browser/passkeys/`, `tests/browser.rs`, `tests/log.rs`).
+  (`crates/kpa/src/frontends/browser/passkeys/`, `crates/kpa/tests/browser.rs`, `crates/kpa/tests/log.rs`).
   And for `confirm`: each value (`"never"` signs with no prompt for each
   algorithm, `"always"` asks every time, `"once"` asks until the user approves
   and then signs with no prompt, a refusal and another authenticator keep
@@ -2405,7 +2405,7 @@ nix/
   another and is never shown; an unlock nobody
   answers in time; and a cache that can't be written (the warning, and the
   unlock goes on).
-- **A requester leaving** (`src/transport/`, `tests/departure.rs`): a
+- **A requester leaving** (`crates/kpa/src/transport/`, `crates/kpa/tests/departure.rs`): a
   handler is told when its requester closes the connection, or its end for
   writing, and not before; bytes sent after the request are not a departure
   and don't hide one; the connection closes with the request, not after; a

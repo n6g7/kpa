@@ -944,7 +944,7 @@ additions to the others. [`module-structure.md`](./module-structure.md) has
 every subsystem and what it uses.
 
 ```
-src/
+crates/kpa/src/
   passkeys/                   what `control` and `browser` share about passkeys
     mod.rs                    Passkey and the subsystem's exports
     find.rs                   scan, answering: finding passkeys in an open database; the one
@@ -1031,30 +1031,30 @@ extension/
 
 **Tests**
 
-- **Unit tests** sit beside the code: `src/passkeys/` (entries as each client
+- **Unit tests** sit beside the code: `crates/kpa-core/src/passkeys/` (entries as each client
   writes them, every skip reason, assertions checked against the public key,
-  the cache, with the fixed keys of `src/passkeys/testing.rs`),
-  `src/frontends/browser/passkeys/` (the origin rules, the client data's bytes,
+  the cache, with the fixed keys of `crates/kpa-core/src/passkeys/testing.rs`),
+  `crates/kpa/src/frontends/browser/passkeys/` (the origin rules, the client data's bytes,
   candidates, the prompts and their lines, the flow),
-  `src/frontends/control/passkeys.rs` and `client/passkeys_report.rs`, and
-  `src/config.rs` for the settings and their errors.
-- **`tests/browser.rs`** drives `passkey_sign_in` through the browser socket in
+  `crates/kpa/src/frontends/control/passkeys.rs` and `client/passkeys_report.rs`, and
+  `crates/kpa/src/config.rs` for the settings and their errors.
+- **`crates/kpa/tests/browser.rs`** drives `passkey_sign_in` through the browser socket in
   process, with scripted prompts, against a real `Databases`: each step of
   [`browser.md`](./browser.md) § 7.5, each `confirm`, a page that waits, unlock
   on demand, and the races (a lock while a prompt is up or before the
-  signature, a requester that leaves). `tests/common/passkeys.rs` has its
+  signature, a requester that leaves). `crates/kpa/tests/common/passkeys.rs` has its
   throwaway passkeys, its prompt programs and `Answer::verifies`, the check of
   a signature against the public key; `assert_signed` in the test file checks
   the rest of an assertion as a site would (the hash of the site's id, the
-  flags, the counter). `tests/fixture.sh` makes the keys and
-  `fixture-passkeys.kdbx`, which `tests/browser.rs`, `tests/log.rs` and
-  `tests/control.rs` use.
-- **`tests/log.rs`** pins the sign-in's log lines and that `kpa passkeys` leaves
-  database content out of the log. **`tests/control.rs`** covers `kpa passkeys`
+  flags, the counter). `crates/kpa/tests/fixture.sh` makes the keys and
+  `fixture-passkeys.kdbx`, which `crates/kpa/tests/browser.rs`, `crates/kpa/tests/log.rs` and
+  `crates/kpa/tests/control.rs` use.
+- **`crates/kpa/tests/log.rs`** pins the sign-in's log lines and that `kpa passkeys` leaves
+  database content out of the log. **`crates/kpa/tests/control.rs`** covers `kpa passkeys`
   (what it lists, the count of a locked database, `--json`), `list` and
   `copy` leaving the private key out, and `kpa serve` with only passkeys.
-  **`tests/browser_host.rs`** covers the host closing its connection when
-  stdin closes while kpa takes its time, and **`tests/departure.rs`** a requester
+  **`crates/kpa/tests/browser_host.rs`** covers the host closing its connection when
+  stdin closes while kpa takes its time, and **`crates/kpa/tests/departure.rs`** a requester
   that can't be watched.
 - **Fuzzing**: `fuzz/fuzz_targets/passkey_entry.rs` reads passkey attributes
   and keys, `browser_request.rs` the socket's decoder, and

@@ -39,11 +39,18 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "kpa";
-  version = (lib.importTOML ../Cargo.toml).package.version;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
 
   src = lib.cleanSource ../.;
 
   cargoLock.lockFile = ../Cargo.lock;
+
+  # The workspace's other crates are the Android app's, which this package
+  # doesn't build.
+  cargoBuildFlags = [
+    "--package"
+    "kpa"
+  ];
 
   nativeBuildInputs = [ jq ] ++ lib.optionals stdenv.hostPlatform.isDarwin [ sigtool ];
 
@@ -102,10 +109,10 @@ rustPlatform.buildRustPackage {
       done
     done
     mkdir -p $out/lib/kpa
-    sh ${../build_support/make-bundle.sh} $out/${bundle} $out/bin/kpa \
-      ${../assets/icon/kpa.icns} ${lib.escapeShellArg (lib.importTOML ../Cargo.toml).package.version}
+    sh ${../crates/kpa/build_support/make-bundle.sh} $out/${bundle} $out/bin/kpa \
+      ${../assets/icon/kpa.icns} ${lib.escapeShellArg (lib.importTOML ../Cargo.toml).workspace.package.version}
     ln -sf ../${bundleExecutable} $out/bin/kpa
-    sh ${../build_support/codesign-adhoc.sh} $out/${bundle} $out/bin/kpa-browser-host
+    sh ${../crates/kpa/build_support/codesign-adhoc.sh} $out/${bundle} $out/bin/kpa-browser-host
   '';
 
   # Where the program is, relative to the package: what the home-manager

@@ -2,7 +2,7 @@
 
 What the CLI and any other client say to `kpa serve` on kpa's own socket.
 [`design.md`](./design.md) § Protocol is the summary; this is the reference.
-The types are in `src/frontends/control/proto/`, and the SSH agent's socket
+The types are in `crates/kpa/src/frontends/control/proto/`, and the SSH agent's socket
 speaks a different protocol ([`ssh-agent.md`](./ssh-agent.md)).
 
 ## Connections

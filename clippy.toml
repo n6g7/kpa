@@ -3,5 +3,5 @@
 # place that derives from one allows the call with a comment that says what it
 # derives; any other caller fails `clippy -D warnings`.
 disallowed-methods = [
-    { path = "kpa::databases::Opaque::reveal", reason = "a seed or a key only derives something (a code, a signature): derive from it, never hand it out" },
+    { path = "kpa_core::databases::Opaque::reveal", reason = "a seed or a key only derives something (a code, a signature): derive from it, never hand it out" },
 ]

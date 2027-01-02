@@ -1,0 +1,13 @@
+[package]
+name = "kpa-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "kpa's Android app: the library its Kotlin side loads"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kpa-core.workspace = true

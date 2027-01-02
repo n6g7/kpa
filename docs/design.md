@@ -45,9 +45,9 @@ browser extension that fills a login from the toolbar and never saves one.
 **Read-only is the defining property.** It is what makes this design safe to
 run alongside any KeePass client that already has write access to the same
 files. The guarantee is structural: the
-protocol's op enum (`Op`, in `src/frontends/control/proto/request.rs`) has no
+protocol's op enum (`Op`, in `crates/kpa/src/frontends/control/proto/request.rs`) has no
 write variants, the browser socket's request enum (`Request`, in
-`src/frontends/browser/proto.rs`) has none either, the agent's wire layer
+`crates/kpa/src/frontends/browser/proto.rs`) has none either, the agent's wire layer
 answers every message that adds, removes, locks or unlocks keys with a failure,
 and `keepass` is built without its `save_kdbx4` feature, so no code path can
 modify a database.
@@ -198,7 +198,7 @@ to a program in a bundle, and keys the user's allowance of notifications by
 the bundle identifier, so it survives a rebuild and a new path. The answer to
 a protected folder's question (§ Files and sockets) is tied to the build's
 signature, which an ad hoc one makes the build's own hash.
-`build_support/make-bundle.sh` makes the bundle for the Nix package and for the
+`crates/kpa/build_support/make-bundle.sh` makes the bundle for the Nix package and for the
 release archive. Nothing opens it as an app: the launch agent runs
 `Contents/MacOS/kpa` by its path, and the CLI is `bin/kpa`, a link to that
 file, so every `kpa` subcommand is as on Linux. A process started through the
@@ -755,7 +755,7 @@ A KeePass client and kpa can both have the file open at once. Clients write
 through a temp file and a rename, and there is no per-database lock file. So:
 
 1. **Never create a lock file. Never hold an fd.** `databases` reads a
-   database, and its keyfile, through a `Source` (`src/databases/source.rs`):
+   database, and its keyfile, through a `Source` (`crates/kpa-core/src/databases/source.rs`):
    the whole content under a ceiling, 128 MiB for a database and 16 MiB for a
    keyfile, and the content's current metadata, a value two of which compare.
    The trait names bytes and that value, never a path or a descriptor type;
@@ -789,7 +789,7 @@ through a temp file and a rename, and there is no per-database lock file. So:
 
 ## Clipboard
 
-kpa's own Wayland client (`src/clipboard/wayland/`), in-process — **not** by
+kpa's own Wayland client (`crates/kpa/src/clipboard/wayland/`), in-process — **not** by
 spawning `wl-copy`. The Wayland clipboard is pull-based: the owning client must
 stay alive to serve bytes on paste, and kpa is already long-lived, so it owns the
 offer. It speaks `ext-data-control`, falling back to `wlr-data-control`, so it
@@ -821,7 +821,7 @@ still being handed to the compositor, where the selection is set before the
 offer is returned. A lock doesn't wait for that thread, so a paste whose answer
 had already begun when the lock landed may finish.
 
-**On macOS** the clipboard is the general pasteboard (`src/clipboard/macos/`),
+**On macOS** the clipboard is the general pasteboard (`crates/kpa/src/clipboard/macos/`),
 and `copy`'s gate is the same: a requester on the desktop, and a display
 session that is active and unlocked. A `copy` is written on the main thread,
 which the daemon's event loop runs, in three steps:
@@ -867,7 +867,7 @@ What differs from Wayland, where kpa answers each paste itself:
 
 `kpa pick [QUERY...]` picks an entry in a terminal and copies one of its
 fields. It is a client subcommand of the `control` front end
-(`src/frontends/control/client/`) and adds no op: it asks `status`, `list`
+(`crates/kpa/src/frontends/control/client/`) and adds no op: it asks `status`, `list`
 and `copy`. `QUERY` is fzf's initial query.
 
 1. It reads `status`. If a `copy` from this requester couldn't land (its
@@ -907,7 +907,7 @@ is never written to (fzf may still create it, empty) and a `--preview` named
 there never runs. The rest of those defaults, colours and key bindings
 included, apply, and a binding that runs a program is the user's own (threat
 model T-5, T-24). Every string `pick` shows is database text, so each goes
-through kpa's own escaping (`src/output/escape.rs`, the one the other
+through kpa's own escaping (`crates/kpa/src/output/escape.rs`, the one the other
 subcommands use, [`protocol.md`](./protocol.md) § CLI output) before it
 reaches fzf (T-13). The line `pick` prints once it has copied, which names
 the field, the entry's title and the database, writes each of them quoted with
@@ -1196,7 +1196,7 @@ mode that prints the typed text both come to the front and take the keystrokes
 without a click, whether started from a shell or by a launch agent.
 
 **The device check**, on with `device_check = true`, is
-LocalAuthentication's (`src/prompt/device_check/`): Touch ID,
+LocalAuthentication's (`crates/kpa/src/prompt/device_check/`): Touch ID,
 or a tap on the user's watch. The system draws its
 sheet, which names the program (`kpa`) and goes on with kpa's reason, so it
 reads as `"kpa" wants to use key "github" to log in to git@github.com`. The

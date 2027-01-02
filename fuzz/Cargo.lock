@@ -1334,17 +1334,15 @@ dependencies = [
 
 [[package]]
 name = "kpa"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
- "base32",
  "base64 0.22.1",
  "block2",
  "chrono",
  "clap",
  "dispatch2",
- "ed25519-dalek",
  "humantime-serde",
- "keepass",
+ "kpa-core",
  "ksni",
  "libc",
  "objc2",
@@ -1353,9 +1351,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-local-authentication",
- "objc2-security",
  "objc2-user-notifications",
- "p256",
  "png",
  "rsa",
  "rustix",
@@ -1376,11 +1372,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "kpa-core"
+version = "0.7.0"
+dependencies = [
+ "base32",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek",
+ "flate2",
+ "keepass",
+ "libc",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-local-authentication",
+ "objc2-security",
+ "p256",
+ "quick-xml 0.42.0",
+ "rsa",
+ "rustix",
+ "serde",
+ "sha2 0.11.1",
+ "signature",
+ "thiserror",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "kpa-fuzz"
 version = "0.0.0"
 dependencies = [
  "keepass",
  "kpa",
+ "kpa-core",
  "libfuzzer-sys",
  "ssh-key",
  "zeroize",

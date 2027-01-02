@@ -156,7 +156,7 @@ nix develop -c cargo test
 (`.github/workflows/ci.yml`) runs the same commands on every push and PR, on a
 Linux and a macOS runner.
 
-On Linux, three tests in `tests/clipboard.rs` drive the live Wayland clipboard, which
+On Linux, three tests in `crates/kpa/tests/clipboard.rs` drive the live Wayland clipboard, which
 anything else in your session can interfere with, so `cargo test` skips them.
 They need a compositor that exports `WAYLAND_DISPLAY` to the service
 manager, and a logind display session. Run them when you change the
@@ -166,7 +166,7 @@ clipboard logic:
 nix develop -c cargo test --test clipboard -- --ignored
 ```
 
-[`fuzz/`](./fuzz) fuzzes request decoding (`src/frontends/control/proto/`) with `cargo-fuzz`,
+[`fuzz/`](./fuzz) fuzzes request decoding (`crates/kpa/src/frontends/control/proto/`) with `cargo-fuzz`,
 in its own Cargo workspace so it's not part of the commands above.
 `cargo-fuzz` needs a nightly rustc, which lives in its own `fuzz` dev shell
 (`devShells.fuzz` in `flake.nix`) rather than the default one, so it never
@@ -210,7 +210,7 @@ one-liner, so this needs no GUI and nothing to type. Build the fixtures
 first — they're generated, not committed:
 
 ```sh
-sh tests/fixture.sh
+sh crates/kpa/tests/fixture.sh
 ```
 
 (These assume the dev shell, via `direnv allow` or `nix develop`; otherwise

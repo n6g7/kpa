@@ -33,16 +33,17 @@ the rules above hold for it where they apply.
   sides of the seams a `kpa-core` crate holds (`clock`, `log`), chosen with
   `#[cfg(target_os = "android")]` at the module boundary like the others.
 - No Android code goes in the `kpa` crate.
-- `kpa-core`, `kpa` and `kpa-android` come with the workspace split, a task
-  in `TODO.md`. Until then kpa is one crate and there is no Android code to
-  write; use the rules as a design constraint on what the split will move.
+- `kpa-core`, `kpa` and `kpa-android` are the workspace's crates, each a
+  directory under `crates/` (`docs/module-structure.md`). `kpa-android` holds
+  no code yet: the Android front ends are later tasks in `TODO.md`.
 - Android's words (fill service, credential service, request screen,
   sign-in sheet, biometric dialog) are defined in `docs/android.md` § 1.
 
 ## Keep subsystem dependencies a DAG
 
-A subsystem is a top-level module (declared in `src/lib.rs`) with
-everything below it; each module under `src/frontends/` is one too.
+A subsystem is a top-level module (declared in a crate's `lib.rs`) with
+everything below it; each module under `crates/kpa/src/frontends/` is one too.
+Between crates, Cargo enforces the direction: `kpa-core` uses neither app.
 Subsystems depend on each other in one direction only, even though Rust
 compiles cycles. Read
 [`docs/module-structure.md`](docs/module-structure.md) before adding a
@@ -50,11 +51,11 @@ subsystem or a dependency between two.
 
 - No cycles between subsystems. Inside one, files and their `mod.rs` use
   each other freely.
-- Front ends (`src/frontends/*`) don't use each other: what two of them
-  share lives in a subsystem below them (`src/ssh/`).
-- Only front ends drive `databases` (unlock, lock). `src/ssh/` may read it
-  through a guard it is handed, `src/passkeys/` through the open database it
-  is handed, and `src/otp.rs` an entry it is handed; `src/daemon/` builds
+- Front ends (`crates/kpa/src/frontends/*`) don't use each other: what two of them
+  share lives in a subsystem below them (`crates/kpa/src/ssh/`).
+- Only front ends drive `databases` (unlock, lock). `ssh/` may read it
+  through a guard it is handed, `passkeys/` through the open database it
+  is handed, and `otp.rs` an entry it is handed; `daemon/` builds
   and wires it.
 - A `DeriveOnly` value is read only through `Opaque::reveal`, under an
   `#[allow(clippy::disallowed_methods)]` that says what it derives; anything

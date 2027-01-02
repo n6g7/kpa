@@ -1,14 +1,30 @@
 # kpa — module structure
 
-kpa is one library crate and two binaries, divided into **subsystems**.
-Rust has no term for this, so this doc defines it: a subsystem is a
-top-level module (one declared in `src/lib.rs`) together with everything
-below it, such as `ssh/`, `clipboard/`, `databases/` or `prompt/`.
-Each module under `src/frontends/` (`control/`, `ssh_agent/`, `tray`,
-`auto_lock/`) is a subsystem too: a front end is one way in to kpa. A
-subsystem is kpa's unit of encapsulation, much like a Go package: its files
-work together freely, and the rest of the crate sees only the API it
-exports.
+kpa is a Cargo workspace of three crates, divided into **subsystems**. Rust
+has no term for this, so this doc defines it: a subsystem is a top-level
+module (one declared in a crate's `lib.rs`) together with everything below
+it, such as `ssh/`, `clipboard/`, `databases/` or `prompt/`. Each module under
+`crates/kpa/src/frontends/` (`control/`, `ssh_agent/`, `tray`, `auto_lock/`) is
+a subsystem too: a front end is one way in to kpa. A subsystem is kpa's unit
+of encapsulation, much like a Go package: its files work together freely,
+and the rest of its crate sees only the API it exports.
+
+## The crates
+
+| Crate | Is | Uses |
+|---|---|---|
+| `kpa-core` | what the daemon and the Android app both serve from: the subsystems `databases`, `otp`, `passkeys`, `logins` and `password_cache`, and below them `web_origin`, `lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | nothing in kpa |
+| `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem in the table below | `kpa-core` |
+| `kpa-android` | a `cdylib` the Android app loads (`libkpa_android.so`). It holds no code yet: the app's front ends are not built | `kpa-core` |
+
+Cargo enforces this graph between crates: `kpa-core` cannot reach up into
+either app, and `kpa-android` cannot reach into the daemon. The rules of
+[Between subsystems](#between-subsystems) hold within each crate and across
+`kpa-core`'s boundary. The root `Cargo.toml` is the workspace alone: its
+members, and the version, edition and dependencies they share, so the three
+crates are released at one version. `kpa-core` builds for Linux, macOS and
+Android, and what only one OS has sits behind a seam with a file per OS
+([`portability.md`](./portability.md)).
 
 ## The subsystems
 
@@ -16,7 +32,10 @@ Each row lists what the subsystem uses from the rest of kpa, besides `log`,
 `output`, `cancel`, `clock`, `cache_file` and `spawn_gate` (logging,
 terminal-safe text, cancel tokens, time that counts sleep, writing a cache
 file, the lock a child's start takes), which any
-subsystem may use and which use nothing in kpa. Read together, the rows
+subsystem may use and which use nothing in kpa. The subsystems of `kpa-core`
+are `databases`, `otp`, `passkeys`, `logins`, `password_cache`, `web_origin`,
+`lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and
+`log`; the rest are `kpa`'s. Read together, the rows
 are the dependency graph; there is no arrow between two front ends. A test may name `lock_cause::LockCause` wherever it locks a database; the
 rows list the non-test uses.
 
@@ -59,8 +78,7 @@ rows list the non-test uses.
 
 - **Dependencies form a DAG.** A subsystem never uses anything from a
   subsystem that, directly or through others, uses it. Cargo forbids
-  cycles only between crates, so within kpa's single crate only review
-  enforces this.
+  cycles between crates, and within a crate only review enforces this.
 - **Front ends don't use each other.** `control/`, `ssh_agent/`, `tray` and
   `auto_lock/` share what they need through the subsystems below them, such
   as `ssh/` for what `control/` and `ssh_agent/` both know about SSH keys
@@ -117,58 +135,74 @@ to follow them. The graph above has no cycles.
 
 ## Layout
 
-kpa is one Cargo package with three crates: the library (`src/lib.rs`), which
-holds every module above but the binaries' own, and two binaries. `src/main.rs`
-is `kpa`: it parses arguments, hardens the process and dispatches: `kpa serve`
-goes to `daemon::serve`, and every client subcommand goes to `control`'s client.
-`src/bin/kpa-browser-host.rs` is the native messaging host the browser starts
-(`docs/browser.md` § 7.1): it hardens the process, then runs the relay.
+The root `Cargo.toml` is the workspace; each crate is a directory under
+`crates/`, named as the crate is.
+
+`kpa` is a library (`crates/kpa/src/lib.rs`) that holds every module of its
+own, and two binaries. `src/main.rs` is `kpa`: it parses arguments, hardens
+the process and dispatches: `kpa serve` goes to `daemon::serve`, and every
+client subcommand goes to `control`'s client. `src/bin/kpa-browser-host.rs` is
+the native messaging host the browser starts (`docs/browser.md` § 7.1): it
+hardens the process, then runs the relay. `build.rs` and `build_support/` embed
+the version `kpa version` reports and build the Mac's app bundle.
 
 ```
-src/
-  main.rs, bin/kpa-browser-host.rs   the two binaries
-  daemon/        wiring: builds everything, starts the threads
-  databases/     the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
-  passkeys/      finding and signing with passkeys; the candidates, the origin check, the locked databases on offer; the cache of hashes
-  ssh/           what control and ssh_agent share about SSH: keys, grants
-  otp.rs         the code of the moment from an entry's seed
-  stack_wipe.rs  clears the stack after a private key's decode or signature
-  logins/        login matching: an entry's URLs, the rule, the search, the order
-  web_origin.rs  where a page is: the page origin and its reading
-  icons/         the icon an entry shows, and the checks on a custom image
-  frontends/
-    control/     kpa's own socket, its handlers, wire types (`proto/`) and the CLI's client
-    browser/     the browser socket, the native messaging host (`host.rs`) and its manifests (`register.rs`)
-    ssh_agent/   the SSH agent's socket: wire, policy, the sign flow
-    tray/        the tray and its menu
-    auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
-  prompt/        the askers, the prompt queue, the programs and outcomes
-  password_cache/   the master password sealed by the OS for a TTL, and Touch ID that opens it
-  password_unlock/  the steps of unlocking with a password that the front ends share
-  clipboard/     the clipboard: `Backend`, `Offer`
-  notify/        the notification of a use of a secret: `Notice`, `Notifier`, `Backend`
-  main_thread/   macOS only: work run on AppKit's thread
-  transport/     one line in, one answer out, per connection
-  authn/  authz/ who is on the other end of a socket, and what they may do
-  display_session.rs   DisplaySession, its writer and read-only handles
-  lock_cause.rs        why a database was locked
-  socket/  paths/  clock/  hardening/   OS seams
-  config.rs  host_name.rs  cache_file.rs  cancel.rs  spawn_gate.rs  log.rs  output/
-tests/           integration tests, each named for what it drives
-fuzz/            the fuzz targets, their own package
+Cargo.toml          the workspace: its members, their version and shared dependencies
+crates/
+  kpa-core/src/
+    databases/      the core: databases, their lifecycle, entries, `database` (reading a .kdbx)
+    passkeys/       finding and signing with passkeys; the candidates, the origin check, the locked databases on offer; the cache of hashes
+    logins/         login matching: an entry's URLs, the rule, the search, the order
+    password_cache/ the master password sealed by the OS for a TTL, and Touch ID that opens it
+    otp.rs          the code of the moment from an entry's seed
+    web_origin.rs   where a page is: the page origin and its reading
+    lock_cause.rs   why a database was locked
+    stack_wipe.rs   clears the stack after a private key's decode or signature
+    host_name.rs  cache_file.rs  cancel.rs
+    clock/          time that counts sleep: linux.rs, macos.rs, android.rs
+    log/            the log: stderr on Linux and macOS, logcat on Android
+  kpa/
+    src/
+      main.rs, bin/kpa-browser-host.rs   the two binaries
+      daemon/        wiring: builds everything, starts the threads
+      ssh/           what control and ssh_agent share about SSH: keys, grants
+      icons/         the icon an entry shows, and the checks on a custom image
+      frontends/
+        control/     kpa's own socket, its handlers, wire types (`proto/`) and the CLI's client
+        browser/     the browser socket, the native messaging host (`host.rs`) and its manifests (`register.rs`)
+        ssh_agent/   the SSH agent's socket: wire, policy, the sign flow
+        tray/        the tray and its menu
+        auto_lock/   what locks without a request: the OS watcher, the sleep hold, the idle tick
+      prompt/        the askers, the prompt queue, the programs and outcomes
+      password_unlock/  the steps of unlocking with a password that the front ends share
+      clipboard/     the clipboard: `Backend`, `Offer`
+      notify/        the notification of a use of a secret: `Notice`, `Notifier`, `Backend`
+      main_thread/   macOS only: work run on AppKit's thread
+      transport/     one line in, one answer out, per connection
+      authn/  authz/ who is on the other end of a socket, and what they may do
+      display_session.rs   DisplaySession, its writer and read-only handles
+      socket/  paths/  hardening/   OS seams
+      config.rs  spawn_gate.rs  output/
+    tests/           integration tests, each named for what it drives
+    build.rs  build_support/   the version, and the Mac's app bundle
+  kpa-android/src/   the Android app's library, empty so far
+fuzz/                the fuzz targets, their own package
 ```
 
-A seam (`authn/`, `authz/`, `socket/`, `paths/`, `clock/`, `hardening/`,
+A seam (`authn/`, `authz/`, `socket/`, `paths/`, `clock/`, `log/`, `hardening/`,
 `daemon/`, `clipboard/`, `notify/`, `frontends/tray/`, `frontends/auto_lock/`, `password_cache/`) is a
 module with one OS-neutral API and a file per OS behind it
 ([`portability.md`](./portability.md)).
 
-There is no `states/`, `util/` or `os/` directory. It is one package rather
-than a workspace: the dependency rules between subsystems are kept by review
-rather than by crate boundaries, and the test fakes (`prompt::Scripted`,
-`clipboard::RecordingBackend`, `notify::Recorder`, `Databases::for_test`) stay usable from every
-subsystem's unit tests, which separate crates would put behind a feature or a
-test-support crate.
+There is no `states/`, `util/` or `os/` directory. The crates split kpa where
+Cargo can keep a rule: what the Android app may use, and what it may not. The
+subsystems inside a crate keep to the dependency rules by review rather than
+by crate boundaries. The test fakes (`prompt::Scripted`,
+`clipboard::RecordingBackend`, `notify::Recorder`) stay usable from every
+subsystem's unit tests in `kpa`. The test helpers of `kpa-core`
+(`Databases::for_test`, `databases::testing`, `passkeys::testing`,
+`password_cache::testing`) are behind its `testing` feature, which `kpa` turns
+on for its tests and `kpa-core`'s own tests don't need.
 
 ## Testing
 
@@ -195,9 +229,9 @@ test-support crate.
   mutex standing in for the service's lock, since a unit test has no session bus.
 - **`browser` and `passkeys`** are tested against a real `Databases` too, the
   first through its socket with scripted prompts and the second alone, with
-  the fixed throwaway keys of `src/passkeys/testing.rs`. `tests/fixture.sh`
-  makes a passkey database and keys for each run, for `tests/browser.rs`,
-  `tests/log.rs` and `tests/control.rs` ([`browser.md`](./browser.md) § 11
+  the fixed throwaway keys of `crates/kpa-core/src/passkeys/testing.rs`. `crates/kpa/tests/fixture.sh`
+  makes a passkey database and keys for each run, for `crates/kpa/tests/browser.rs`,
+  `crates/kpa/tests/log.rs` and `crates/kpa/tests/control.rs` ([`browser.md`](./browser.md) § 11
   lists the tests).
 - **`notify`** is tested with the `Recorder`: which kinds and uses post, the
   cap (its `Limiter` takes the time as an argument), the headline alone under a
@@ -209,7 +243,7 @@ test-support crate.
   and on a desktop before a release.
 - **`auto_lock`** is tested by unit tests of `react`, `watch_idle` and
   `SleepHold` on a `Databases` with an `Event` channel the test reads; the logind
-  watcher and `auto_lock::start` by `tests/logind.rs` against a private bus,
+  watcher and `auto_lock::start` by `crates/kpa/tests/logind.rs` against a private bus,
   under the system bus's stock default policy. On macOS the dictionary's
   reading is a pure function (`session.rs`) tested over a dictionary the test
   builds, and the shared watch (`watch.rs`) over a fake read; the
@@ -217,7 +251,7 @@ test-support crate.
 - **`password_cache`** is tested by `policy.rs`'s pure table, and by
   `PasswordCache` against a fake `Enclave` (`password_cache/testing.rs`): a
   fresh process has nothing to recall, the TTL, the cooldown, the strikes, and
-  a forget that a recall can't undo, and which lock causes discard, and by an `Enclave` and a `TouchIdSheetTurn` written outside the module (`tests/password_cache_enclave.rs`). **`password_unlock`** is tested over the
+  a forget that a recall can't undo, and which lock causes discard, and by an `Enclave` and a `TouchIdSheetTurn` written outside the module (`crates/kpa/tests/password_cache_enclave.rs`). **`password_unlock`** is tested over the
   same fake: the fingerprint before the prompt, the empty answer, a rejected
   recalled password asking again, and a prompt that declines or fails. The
   front ends' tests fill the fake too: the first unlock asks the password, a
