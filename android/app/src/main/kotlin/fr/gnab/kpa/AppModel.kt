@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.kpa_android.App
 import uniffi.kpa_android.AppException
 import uniffi.kpa_android.AppListener
@@ -50,7 +52,15 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
     // An unlock waits for the user and must not hold the calls behind it.
     private val unlocks = Executors.newCachedThreadPool()
 
-    private val pending = java.util.concurrent.atomic.AtomicReference<CompletableFuture<ByteArray?>?>(null)
+    // The question that is up, and whether a lock ended the next one before it was up.
+    private val pending = AtomicReference<CompletableFuture<ByteArray?>?>(null)
+    private val dismissed = AtomicBoolean(false)
+
+    // One unlock at a time: the screen shows one question.
+    private val unlocking = AtomicBoolean(false)
+
+    // What the screen handed back last; wiped when the unlock that asked for it returns.
+    private var typed: ByteArray? = null
 
     init {
         app.watch(this)
@@ -68,11 +78,26 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
     // The core says a database was unlocked or locked.
     override fun changed() = refresh()
 
+    /** Says something on the screen: a refusal, or what the last action came to. */
+    fun report(text: String) {
+        message = text
+    }
+
     fun unlock(name: String) {
+        if (!unlocking.compareAndSet(false, true)) return
         message = null
         missing = null
         unlocks.execute {
-            val result = app.unlock(name, this)
+            dismissed.set(false)
+            val result = try {
+                app.unlock(name, this)
+            } finally {
+                dismissed.set(false)
+                // The password's bytes are ours to wipe once Rust has them.
+                typed?.fill(0)
+                typed = null
+                unlocking.set(false)
+            }
             message = when (result) {
                 UnlockResult.Unlocked, UnlockResult.Declined -> null
                 UnlockResult.UnknownDatabase -> "No such database."
@@ -92,15 +117,20 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
         }
     }
 
+    // Locking doesn't wait behind a refresh, which may wait on a provider.
     fun lock(name: String) {
-        calls.execute {
-            app.lock(name)
+        unlocks.execute {
+            try {
+                app.lock(name)
+            } catch (_: AppException) {
+                // Removed meanwhile: nothing to lock.
+            }
             refresh()
         }
     }
 
     fun lockAll() {
-        calls.execute {
+        unlocks.execute {
             app.lockAll()
             refresh()
         }
@@ -115,11 +145,9 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
         then: (Boolean) -> Unit,
     ) {
         calls.execute {
+            // A refusal leaves the form up with its files, and their grants.
             val added = change {
                 app.addDatabase(name, document.toString(), keyfile?.toString(), servesLogins, servesPasskeys)
-            }
-            if (!added) {
-                releaseUnused(listOfNotNull(document.toString(), keyfile?.toString()))
             }
             then(added)
             refresh()
@@ -200,18 +228,22 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
 
     override fun ask(database: String): ByteArray? {
         val answer = CompletableFuture<ByteArray?>()
+        val shown = Question(database, answer)
         pending.set(answer)
-        question = Question(database, answer)
+        question = shown
+        // A lock that came before the question was up ends it at once.
+        if (dismissed.getAndSet(false)) answer.complete(null)
         try {
-            return answer.get()
+            return answer.get().also { typed = it }
         } finally {
             pending.compareAndSet(answer, null)
-            question = null
+            if (question === shown) question = null
         }
     }
 
     /** A lock ended the question. */
     override fun dismiss() {
-        pending.get()?.complete(null)
+        val up = pending.get()
+        if (up != null) up.complete(null) else dismissed.set(true)
     }
 }

@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -168,6 +169,28 @@ class DatabasesTest {
         pickInSystemPicker(file)
         rule.waitUntil(10_000) { !nodeExists("pick-again") }
 
+        unlock("personal")
+        assertState("personal", "Unlocked, 1 entries")
+    }
+
+    @Test
+    fun aRefusedAddKeepsTheGrantOfTheFormAndTheDatabaseOutlastsTheActivity() {
+        val file = files.put("personal.kdbx", "personal-$run.kdbx")
+        rule.onNodeWithTag("add").performClick()
+        // A name with a trailing space is refused.
+        rule.onNodeWithTag("name").performTextInput("personal ")
+        rule.onNodeWithTag("pick-database").performClick()
+        pickInSystemPicker(file)
+        rule.waitUntil(10_000) { nodeExists("picked-database") }
+        rule.onNodeWithTag("add-confirm").performClick()
+        rule.waitUntil(10_000) { nodeExists("message") }
+        rule.onNodeWithTag("name").performTextReplacement("personal")
+        rule.onNodeWithTag("add-confirm").performClick()
+        rule.waitUntil(10_000) { application.model.databases.any { it.name == "personal" } }
+
+        // The picker's own grant ends with the activity; the kept one stays.
+        scenario.close()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
         unlock("personal")
         assertState("personal", "Unlocked, 1 entries")
     }

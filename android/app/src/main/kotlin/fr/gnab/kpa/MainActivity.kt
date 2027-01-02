@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,12 +46,12 @@ class MainActivity : ComponentActivity() {
         val version = application.core.kpaVersion()
         setContent {
             MaterialTheme {
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    // The list stays composed under the question, and with it the form being filled.
+                    Databases(application, version)
                     val question = application.model.question
                     if (question != null) {
-                        PasswordQuestion(question)
-                    } else {
-                        Databases(application, version)
+                        Surface(Modifier.fillMaxSize()) { PasswordQuestion(question) }
                     }
                 }
             }
@@ -75,8 +77,7 @@ class MainActivity : ComponentActivity() {
         val pick = rememberLauncherForActivityResult(PickDocument()) { uri ->
             val target = model.missing
             if (uri != null && target != null) {
-                application.documents.keep(uri)
-                model.repick(target, uri)
+                if (application.documents.keep(uri)) model.repick(target, uri) else model.report(CANNOT_KEEP)
             }
         }
         // Read here, in the composition, so that a change recomposes the list.
@@ -181,8 +182,16 @@ private fun AddDatabase(
     var choosingKeyfile by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(PickDocument()) { uri ->
         if (uri != null) {
-            documents.keep(uri)
-            if (choosingKeyfile) keyfile = uri else document = uri
+            if (!documents.keep(uri)) {
+                model.report(CANNOT_KEEP)
+            } else {
+                // Picking again replaces the file, and gives up the grant of the one before.
+                val before = if (choosingKeyfile) keyfile else document
+                if (before != null && before != uri && before != (if (choosingKeyfile) document else keyfile)) {
+                    documents.release(before.toString())
+                }
+                if (choosingKeyfile) keyfile = uri else document = uri
+            }
         }
     }
     // Grants taken for a form that is abandoned are given up.
@@ -258,3 +267,5 @@ private fun IdleTimeout(model: AppModel) {
         ) { Text("Set") }
     }
 }
+
+private const val CANNOT_KEEP = "That file's provider can't keep access to it. Pick the file from another place."

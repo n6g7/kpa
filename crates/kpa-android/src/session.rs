@@ -1,4 +1,4 @@
-//! The core of the app's process: its settings and the `Databases` built from
+//! The session of the app's process: its settings and the `Databases` built from
 //! them (`docs/android.md` § 3.1). The front ends call it directly.
 //!
 //! `Databases` is built once from its settings and doesn't change after. A
@@ -32,7 +32,7 @@ impl From<Invalid> for ChangeError {
     }
 }
 
-pub struct Core {
+pub struct Session {
     store: Store,
     documents: Arc<dyn Documents>,
     changes: Arc<Changes>,
@@ -72,15 +72,15 @@ impl Observer for Changes {
     }
 }
 
-impl Core {
+impl Session {
     /// Reads the settings from `storage` and builds the databases, all
     /// locked.
-    pub fn new(storage: &Path, documents: Arc<dyn Documents>) -> Arc<Core> {
+    pub fn new(storage: &Path, documents: Arc<dyn Documents>) -> Arc<Session> {
         let store = Store::new(storage);
         let settings = store.load();
         let changes = Arc::new(Changes::default());
         let databases = build(&settings, &documents, &changes);
-        Arc::new(Core {
+        Arc::new(Session {
             store,
             documents,
             changes,
@@ -96,13 +96,27 @@ impl Core {
     }
 
     /// The databases as of now. A change of the settings gives the next call
-    /// another, so a front end takes it for one request and doesn't keep it.
+    /// another and locks this one: a front end that holds it across a wait
+    /// asks [`Session::is_current`] when the wait ends.
     pub fn databases(&self) -> Arc<Databases> {
         Arc::clone(&self.state().databases)
     }
 
     pub fn settings(&self) -> Settings {
         self.state().settings.clone()
+    }
+
+    /// The databases and the settings they were built from, as of one
+    /// moment: the i-th of one is the i-th of the other.
+    pub fn current(&self) -> (Arc<Databases>, Settings) {
+        let state = self.state();
+        (Arc::clone(&state.databases), state.settings.clone())
+    }
+
+    /// Whether `databases` is still the session's: a settings change since
+    /// it was taken has built another, and locked this one.
+    pub fn is_current(&self, databases: &Arc<Databases>) -> bool {
+        Arc::ptr_eq(&self.state().databases, databases)
     }
 
     /// Runs `change` on a copy of the settings, stores the result and makes
@@ -156,11 +170,11 @@ mod tests {
     use crate::settings::Database;
     use crate::source::testing::FakeDocuments;
 
-    fn core() -> (Arc<Core>, Arc<FakeDocuments>, tempfile::TempDir) {
+    fn core() -> (Arc<Session>, Arc<FakeDocuments>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let documents = Arc::new(FakeDocuments::default());
         documents.put("content://docs/a", &database_bytes("a", None));
-        let core = Core::new(dir.path(), documents.clone());
+        let core = Session::new(dir.path(), documents.clone());
         (core, documents, dir)
     }
 
@@ -180,7 +194,7 @@ mod tests {
         core.change(|s| s.add(database("one"))).unwrap();
         assert_eq!(core.databases().served().len(), 1);
 
-        let next = Core::new(dir.path(), documents);
+        let next = Session::new(dir.path(), documents);
         assert_eq!(next.settings(), core.settings());
         assert_eq!(next.databases().served()[0].name, "one");
     }

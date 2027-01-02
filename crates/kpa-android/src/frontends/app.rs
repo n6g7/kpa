@@ -13,7 +13,7 @@ use kpa_core::lock_cause::LockCause;
 use rustix::event::{PollFd, PollFlags, poll};
 use zeroize::Zeroizing;
 
-use crate::core::{ChangeError, Core};
+use crate::session::{ChangeError, Session};
 use crate::settings::{self, Invalid};
 use crate::unlock::{self, Answer, Ask, Failure, Outcome, Question};
 
@@ -127,12 +127,12 @@ impl From<ChangeError> for AppError {
 /// The app's screen.
 #[derive(uniffi::Object)]
 pub struct App {
-    core: Arc<Core>,
+    session: Arc<Session>,
 }
 
 impl App {
-    pub(crate) fn new(core: Arc<Core>) -> Arc<App> {
-        Arc::new(App { core })
+    pub(crate) fn new(session: Arc<Session>) -> Arc<App> {
+        Arc::new(App { session })
     }
 }
 
@@ -142,8 +142,7 @@ impl App {
     /// one's file is as it was read, and locks one that changed or that its
     /// provider doesn't answer for (`docs/android.md` § 4.2).
     pub fn databases(&self) -> Vec<DatabaseState> {
-        let databases = self.core.databases();
-        let settings = self.core.settings();
+        let (databases, settings) = self.session.current();
         databases.drop_stale(settings.databases.iter().map(|d| d.name.as_str()));
         let snapshot = databases.snapshot();
         settings
@@ -163,7 +162,7 @@ impl App {
     }
 
     /// Adds a database read from `document` (and `keyfile`), which the picker
-    /// gave. Every database is locked by this: see [`Core::change`].
+    /// gave. Every database is locked by this: see [`Session::change`].
     pub fn add_database(
         &self,
         name: String,
@@ -172,7 +171,7 @@ impl App {
         serves_logins: bool,
         serves_passkeys: bool,
     ) -> Result<(), AppError> {
-        Ok(self.core.change(|settings| {
+        Ok(self.session.change(|settings| {
             settings.add(settings::Database {
                 name,
                 document,
@@ -185,13 +184,13 @@ impl App {
 
     pub fn remove_database(&self, name: String) -> Result<(), AppError> {
         Ok(self
-            .core
+            .session
             .change(|settings| settings.remove(&name).map(drop))?)
     }
 
     /// Reads `name` from a document the user picked again.
     pub fn replace_document(&self, name: String, document: String) -> Result<(), AppError> {
-        Ok(self.core.change(|settings| {
+        Ok(self.session.change(|settings| {
             settings.change(&name, |database| {
                 database.document = document;
                 Ok(())
@@ -201,7 +200,7 @@ impl App {
 
     /// Reads `name`'s keyfile from a document the user picked again, or none.
     pub fn replace_keyfile(&self, name: String, keyfile: Option<String>) -> Result<(), AppError> {
-        Ok(self.core.change(|settings| {
+        Ok(self.session.change(|settings| {
             settings.change(&name, |database| {
                 database.keyfile = keyfile;
                 Ok(())
@@ -210,7 +209,7 @@ impl App {
     }
 
     pub fn set_serves(&self, name: String, logins: bool, passkeys: bool) -> Result<(), AppError> {
-        Ok(self.core.change(|settings| {
+        Ok(self.session.change(|settings| {
             settings.change(&name, |database| {
                 database.serves_logins = logins;
                 database.serves_passkeys = passkeys;
@@ -220,12 +219,12 @@ impl App {
     }
 
     pub fn idle_timeout_seconds(&self) -> u64 {
-        self.core.settings().idle_timeout_secs
+        self.session.settings().idle_timeout_secs
     }
 
     pub fn set_idle_timeout_seconds(&self, seconds: u64) -> Result<(), AppError> {
         Ok(self
-            .core
+            .session
             .change(|settings| settings.set_idle_timeout(Duration::from_secs(seconds)))?)
     }
 
@@ -233,8 +232,16 @@ impl App {
     /// while the screen is up and while the key is derived: call it from a
     /// thread that isn't the screen's.
     pub fn unlock(&self, name: String, screen: Arc<dyn PasswordScreen>) -> UnlockResult {
-        let databases = self.core.databases();
-        match unlock::unlock(&databases, &name, &OnScreen { screen }) {
+        let databases = self.session.databases();
+        let outcome = unlock::unlock(&databases, &name, &OnScreen { screen });
+        // A settings change while the screen was up or the key was derived
+        // locked `databases` and built another: what this unlock made
+        // can't be reached, so it doesn't stay.
+        if !self.session.is_current(&databases) {
+            databases.lock_all(LockCause::UserRequest);
+            return UnlockResult::Locked;
+        }
+        match outcome {
             Outcome::Unlocked => UnlockResult::Unlocked,
             Outcome::Declined => UnlockResult::Declined,
             Outcome::Failed(failure) => match failure {
@@ -253,19 +260,19 @@ impl App {
     /// Locks `name`, unlocked or not (which ends a question that waits on
     /// it). The app's Lock button, so the cause is the user's request.
     pub fn lock(&self, name: String) -> Result<(), AppError> {
-        self.core
+        self.session
             .databases()
             .lock(&name, LockCause::UserRequest)
             .map_err(|_| AppError::UnknownDatabase)
     }
 
     pub fn lock_all(&self) {
-        self.core.databases().lock_all(LockCause::UserRequest);
+        self.session.databases().lock_all(LockCause::UserRequest);
     }
 
     /// `listener` replaces the one before.
     pub fn watch(&self, listener: Arc<dyn AppListener>) {
-        self.core.listen(Arc::new(move || listener.changed()));
+        self.session.listen(Arc::new(move || listener.changed()));
     }
 }
 
@@ -365,7 +372,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let documents = Arc::new(FakeDocuments::default());
         documents.put("content://docs/personal", &database_bytes("p", None));
-        let app = App::new(Core::new(dir.path(), documents.clone()));
+        let app = App::new(Session::new(dir.path(), documents.clone()));
         Setup {
             app,
             documents,
@@ -526,6 +533,26 @@ mod tests {
         // A lock of the database, even a locked one, ends the question.
         setup.app.lock("personal".into()).unwrap();
         assert_eq!(unlocking.join().unwrap(), UnlockResult::Locked);
+    }
+
+    #[test]
+    fn an_unlock_that_a_settings_change_overtakes_leaves_nothing_unlocked() {
+        let setup = setup();
+        add(&setup, "personal");
+        let app = Arc::clone(&setup.app);
+        let screen = Arc::new(Screen {
+            answer: Box::new(move || {
+                // While the screen is up, the user changes a setting.
+                app.set_serves("personal".into(), false, false).unwrap();
+                Some(PASSWORD.as_bytes().to_vec())
+            }),
+            closed: Mutex::new(0),
+        });
+        assert_eq!(
+            setup.app.unlock("personal".into(), screen),
+            UnlockResult::Locked
+        );
+        assert!(!setup.app.databases()[0].unlocked);
     }
 
     #[test]

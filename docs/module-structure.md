@@ -15,7 +15,7 @@ and the rest of its crate sees only the API it exports.
 |---|---|---|
 | `kpa-core` | what the daemon and the Android app both serve from: the subsystems `databases`, `otp`, `passkeys`, `logins` and `password_cache`, and below them `web_origin`, `lock_cause`, `stack_wipe`, `host_name`, `clock`, `cache_file`, `cancel` and `log` | nothing in kpa |
 | `kpa` | `kpa serve`, the CLI and `kpa-browser-host`, for Linux and macOS: every other subsystem in the table below | `kpa-core` |
-| `kpa-android` | a `cdylib` (and an `rlib`, for the host's tests and fuzz targets) the Android app loads (`libkpa_android.so`). It holds the fill service's decisions so far (`frontends::fill`: which fields of a form hold the username, the password and a one-time code, and what a request is for) and `requesters`, the list of browsers whose web domain it trusts; the rest of the app's front ends are not built | `kpa-core` |
+| `kpa-android` | a `cdylib` (and an `rlib`, for the host's tests and fuzz targets) the Android app loads (`libkpa_android.so`): its subsystems are in the table below (`session`, `settings`, `source`, `unlock`, `requesters`, `frontends::app`, `frontends::fill`); the credential front end and `auto_lock` are not built yet | `kpa-core` |
 
 Cargo enforces this graph between crates: `kpa-core` cannot reach up into
 either app, and `kpa-android` cannot reach into the daemon. The rules of
@@ -73,6 +73,11 @@ rows list the non-test uses.
 | `daemon` | wiring: builds the core, registers its observers in order (the first, `ForgetOnLock`, discards a quick unlock's sealed password for each lock whose cause says so), starts the threads | everything above it |
 | `main` (the `kpa` binary) | arguments, hardening, dispatch | `daemon`, `config`, `hardening`, `paths`, `socket`, `frontends::control` (its client and wire types), `frontends::browser` (the socket's path, `cli`) |
 | `kpa-browser-host` (the host binary) | hardening, then the relay between the browser's stdin and stdout and the browser socket | `hardening`, `paths`, `frontends::browser` (the socket's path and `host`) |
+| `source` (`kpa-android`) | the document source: `Documents`, the callback into Kotlin that opens a picked document read-only and describes it, and `DocumentSource`, which implements `databases::Source` over it | `databases` (the `Source` trait) |
+| `settings` (`kpa-android`) | the app's settings in its private storage: the databases, their document and keyfile URIs, what each serves, the idle timeout, the rules a change and a stored file are held to, and what `databases` is built from | `databases` (`Settings`), `source` |
+| `session` (`kpa-android`) | the app process's `Databases` and the settings it was built from: a settings change builds a new `Databases` and locks the old one; tells one listener of every unlock and lock | `databases` (`Observer`), `lock_cause`, `cancel`, `settings`, `source` |
+| `unlock` (`kpa-android`) | the steps of an unlock every Android front end that unlocks follows: claim, ask, finish, and the labels of how it ended (`Ask` is the caller's) | `databases`, `cancel` |
+| `frontends::app` (`kpa-android`) | the app's own screen: each database's state, adding, changing and removing one, unlock on the secure password screen, lock one or all | `session`, `unlock`, `databases`, `lock_cause`, `cancel`, `settings` |
 
 ## Between subsystems
 
@@ -185,7 +190,8 @@ crates/
       config.rs  spawn_gate.rs  output/
     tests/           integration tests, each named for what it drives
     build.rs  build_support/   the version, and the Mac's app bundle
-  kpa-android/src/   the Android app's library: `requesters.rs` (the list of browsers and what a request is for) and `frontends/fill/` (form fields), so far
+  kpa-android/src/   the Android app's library: lib.rs (the exported API), session.rs, settings.rs,
+                     source.rs, unlock.rs, requesters.rs (the list of browsers and what a request is for), frontends/app.rs, frontends/fill/ (fields of a form)
 fuzz/                the fuzz targets, their own package
 ```
 

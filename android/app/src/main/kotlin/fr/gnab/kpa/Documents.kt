@@ -45,10 +45,15 @@ class Documents(context: Context) : DocumentsCallback {
 
     /**
      * Keeps the read grant of a document the picker returned, across
-     * restarts. The grant is read-only: kpa never asks for write access.
+     * restarts, and says whether the provider allowed it. The grant is
+     * read-only: kpa never asks for write access.
      */
-    fun keep(uri: Uri) {
+    fun keep(uri: Uri): Boolean = try {
         resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        true
+    } catch (_: SecurityException) {
+        // The provider offers no grant that outlasts this screen.
+        false
     }
 
     /** Gives up the grant of a document the app no longer reads. */

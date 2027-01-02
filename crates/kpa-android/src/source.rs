@@ -134,7 +134,23 @@ fn read_bounded(file: &mut File, limit: u64) -> Result<Zeroizing<Vec<u8>>, Sourc
     }
     let capacity = usize::try_from(known.unwrap_or(0).min(limit)).unwrap_or(0);
     let mut data = Zeroizing::new(Vec::with_capacity(capacity));
-    file.by_ref().take(limit + 1).read_to_end(&mut data)?;
+    let mut chunk = Zeroizing::new([0u8; 8192]);
+    let mut reader = file.by_ref().take(limit + 1);
+    loop {
+        let read = reader.read(&mut chunk[..])?;
+        if read == 0 {
+            break;
+        }
+        if data.capacity() - data.len() < read {
+            // Grown by hand: `Vec` frees the buffer it leaves without
+            // wiping it, and what is read can be a keyfile.
+            let wanted = (data.len() + read).max(data.capacity().saturating_mul(2));
+            let mut bigger = Zeroizing::new(Vec::with_capacity(wanted));
+            bigger.extend_from_slice(&data);
+            data = bigger;
+        }
+        data.extend_from_slice(&chunk[..read]);
+    }
     if data.len() as u64 > limit {
         return Err(SourceError::TooLarge);
     }
@@ -284,6 +300,31 @@ mod tests {
             source(&documents, "content://a").read(16).unwrap().len(),
             16
         );
+    }
+
+    #[test]
+    fn a_stream_is_read_whole_and_bounded() {
+        // A pipe has no size to read ahead, so the buffer grows as it reads.
+        for (len, limit, ok) in [
+            (100_000usize, 200_000u64, true),
+            (100_000, 99_999, false),
+            (0, 10, true),
+        ] {
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            let bytes = vec![7u8; len];
+            let feeder = std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = writer.write_all(&bytes);
+            });
+            let mut file = File::from(OwnedFd::from(reader));
+            let result = read_bounded(&mut file, limit);
+            feeder.join().unwrap();
+            match (ok, result) {
+                (true, Ok(data)) => assert_eq!(data.len(), len),
+                (false, Err(SourceError::TooLarge)) => {}
+                (_, other) => panic!("{len} under {limit}: {other:?}"),
+            }
+        }
     }
 
     #[test]

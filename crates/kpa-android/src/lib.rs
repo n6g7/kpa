@@ -7,10 +7,10 @@ pub mod requesters;
 
 uniffi::setup_scaffolding!();
 
-mod core;
 #[cfg(test)]
 mod fixtures;
 pub mod frontends;
+mod session;
 mod settings;
 mod source;
 mod unlock;
@@ -25,7 +25,7 @@ pub use source::{DocumentError, DocumentMetadata, Documents};
 /// until the process ends.
 #[derive(uniffi::Object)]
 pub struct KpaCore {
-    core: Arc<core::Core>,
+    session: Arc<session::Session>,
 }
 
 #[uniffi::export]
@@ -36,7 +36,7 @@ impl KpaCore {
     #[uniffi::constructor]
     pub fn new(storage: String, documents: Arc<dyn Documents>) -> Arc<Self> {
         Arc::new(Self {
-            core: core::Core::new(Path::new(&storage), documents),
+            session: session::Session::new(Path::new(&storage), documents),
         })
     }
 
@@ -48,7 +48,7 @@ impl KpaCore {
 
     /// The app's own screen.
     pub fn app(&self) -> Arc<App> {
-        App::new(Arc::clone(&self.core))
+        App::new(Arc::clone(&self.session))
     }
 }
 

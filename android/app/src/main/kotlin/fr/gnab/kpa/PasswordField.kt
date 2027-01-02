@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -36,6 +37,8 @@ const val PASSWORD_HINT = "Master password"
 @Composable
 fun PasswordQuestion(question: Question) {
     val field = remember { arrayOfNulls<EditText>(1) }
+    // Whatever ends the question, a lock included, the typed text goes with the screen.
+    DisposableEffect(Unit) { onDispose { field[0]?.text?.clear() } }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Unlock ${question.database}", style = MaterialTheme.typography.titleMedium)
         AndroidView(

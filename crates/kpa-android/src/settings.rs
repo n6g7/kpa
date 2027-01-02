@@ -23,6 +23,7 @@ const MAX_DATABASES: usize = 64;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_URI_BYTES: usize = 4096;
 
+const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const FILE_NAME: &str = "settings.json";
 
 /// Every database and the idle timeout, as stored.
@@ -55,7 +56,7 @@ pub enum Invalid {
     Document,
     #[error("too many databases")]
     TooMany,
-    #[error("the idle timeout is zero")]
+    #[error("the idle timeout is zero or above a week")]
     IdleTimeout,
 }
 
@@ -108,7 +109,7 @@ impl Settings {
     }
 
     pub fn set_idle_timeout(&mut self, timeout: Duration) -> Result<(), Invalid> {
-        if timeout.is_zero() {
+        if timeout.is_zero() || timeout > MAX_IDLE_TIMEOUT {
             return Err(Invalid::IdleTimeout);
         }
         self.idle_timeout_secs = timeout.as_secs();
@@ -177,6 +178,9 @@ pub fn check_document(uri: &str) -> Result<(), Invalid> {
 /// The settings file in the app's private storage.
 pub struct Store {
     path: PathBuf,
+    /// The file exists and couldn't be read for a reason that may pass: a
+    /// save would overwrite what it holds.
+    blocked: std::sync::atomic::AtomicBool,
 }
 
 impl Store {
@@ -184,19 +188,27 @@ impl Store {
     pub fn new(dir: &Path) -> Store {
         Store {
             path: dir.join(FILE_NAME),
+            blocked: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     /// The stored settings, or the defaults if there are none. A file that
-    /// can't be read is moved aside, not deleted, and the defaults are
-    /// returned: the next save would overwrite it.
+    /// isn't settings is moved aside, not deleted, and the defaults are
+    /// returned: the next save would overwrite it. A file that can't be read
+    /// for another reason (the storage failed) is left as it is, and saving
+    /// is refused until the next process reads it.
     pub fn load(&self) -> Settings {
         match self.read() {
             Ok(settings) => settings,
             Err(err) if err.kind() == io::ErrorKind::NotFound => Settings::default(),
             Err(err) => {
                 kpa_core::log::warn(format_args!("settings unreadable: {}", err.kind()));
-                let _ = fs::rename(&self.path, self.path.with_extension("json.unreadable"));
+                if err.kind() == io::ErrorKind::InvalidData {
+                    let _ = fs::rename(&self.path, self.path.with_extension("json.unreadable"));
+                } else {
+                    self.blocked
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 Settings::default()
             }
         }
@@ -207,7 +219,10 @@ impl Store {
         let mut bytes = Vec::new();
         file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(io::Error::other("settings file too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "settings file too large",
+            ));
         }
         let settings: Settings = serde_json::from_slice(&bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "settings file"))?;
@@ -230,6 +245,9 @@ impl Store {
     /// Writes the file whole, then renames it over the old one, so a crash
     /// leaves one or the other.
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        if self.blocked.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(io::Error::other("the stored settings were not read"));
+        }
         let json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
         let temporary = self.path.with_extension("json.new");
         let mut file = fs::File::create(&temporary)?;
@@ -280,6 +298,17 @@ mod tests {
         assert_eq!(store.load(), Settings::default());
         assert!(dir.path().join("settings.json.unreadable").exists());
         assert!(!dir.path().join(FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_left_and_blocks_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        // Not a failure of the file's content: reading a directory fails otherwise.
+        fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+        let store = Store::new(dir.path());
+        assert_eq!(store.load(), Settings::default());
+        assert!(dir.path().join(FILE_NAME).is_dir());
+        assert!(store.save(&Settings::default()).is_err());
     }
 
     #[test]
@@ -346,12 +375,18 @@ mod tests {
     }
 
     #[test]
-    fn the_idle_timeout_is_not_zero() {
+    fn the_idle_timeout_is_between_zero_and_a_week() {
         let mut settings = Settings::default();
         assert_eq!(
             settings.set_idle_timeout(Duration::ZERO),
             Err(Invalid::IdleTimeout)
         );
+        assert_eq!(
+            settings.set_idle_timeout(MAX_IDLE_TIMEOUT + Duration::from_secs(1)),
+            Err(Invalid::IdleTimeout)
+        );
+        settings.set_idle_timeout(MAX_IDLE_TIMEOUT).unwrap();
+        settings.set_idle_timeout(DEFAULT_IDLE_TIMEOUT).unwrap();
         assert_eq!(settings.idle_timeout(), DEFAULT_IDLE_TIMEOUT);
     }
 }
