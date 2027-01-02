@@ -32,8 +32,9 @@ loads as a native library. It has four parts:
 | The credential service | a `CredentialProviderService` | offers passkeys and logins to apps and browsers that ask Credential Manager |
 | The request screen | an activity no other app can start | unlocks, lets the user search for an entry, runs the device check (§ 6.3), and returns what a fill or a sign-in needs |
 
-kpa runs on Android 14 (API 34) and later, the first version that lets an
-app other than Google's provide passkeys.
+kpa runs on Android 17 (API 37) and later. Android 14 is the first version
+that lets an app other than Google's provide passkeys; kpa asks for the
+version it is built and tested on, so it carries no code for older ones.
 
 The Android app has no SSH agent (unscheduled on the roadmap), no search
 and copy (not planned on the roadmap), no way to create or save anything
@@ -628,8 +629,10 @@ phone. Nothing in kpa opens a screen by itself (G-12).
 - **No network, checked.** CI fails the build if the merged manifest of any
   build asks for a permission beyond `USE_BIOMETRIC`, `INTERNET` above all
   (§ 7).
-- **CI.** A job builds the three and runs the emulator tests (§ 11). Like
-  the other slow jobs, it runs only for a change to what it builds from.
+- **CI.** A job builds the three and runs the emulator tests (§ 11) on the
+  oldest Android kpa supports and on the one it targets: API 37 for both,
+  so one run. Like the other slow jobs, it runs only for a change to what
+  it builds from.
   Like every job, it can only read the repository, keeps no token after
   the checkout, and uses actions pinned to a commit.
 - **The release.** A job of the release workflow builds the APK and signs
@@ -642,9 +645,9 @@ phone. Nothing in kpa opens a screen by itself (G-12).
 - **The dev shell.** `nix develop .#android`, kept apart from the default
   shell as `.#fuzz` is: Rust with the Android targets and `cargo-ndk`,
   JDK 17 and Gradle, and from nixpkgs' `androidenv` the SDK, the NDK, the
-  platform tools, the emulator, and Google Play images (so Chrome is on
-  them) for API 34, kpa's oldest, and API 37, Android 17. The flake accepts
-  the SDK's licence for that shell only.
+  platform tools, the emulator, and a Google Play image (so Chrome is on
+  it) for each API level CI tests. The flake accepts the SDK's licence for
+  that shell only.
 - **`android/dev`**, the script a developer runs in that shell:
   - `emulator` starts the emulator, with a window or headless;
   - `install` builds the debug app and the test apps, installs them,
