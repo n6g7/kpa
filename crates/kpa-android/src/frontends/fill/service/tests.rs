@@ -78,7 +78,7 @@ fn app_form(package: &str) -> FlatForm {
         ..FormField::default()
     };
     FlatForm {
-        package: package.into(),
+        package_name: package.into(),
         web_scheme: Some("https".into()),
         web_domain: Some("example.com".into()),
         fields: vec![
@@ -98,7 +98,7 @@ fn chrome_form(scheme: &str, domain: &str) -> FlatForm {
         ..FormField::default()
     };
     FlatForm {
-        package: "com.android.chrome".into(),
+        package_name: "com.android.chrome".into(),
         web_scheme: Some(scheme.into()),
         web_domain: Some(domain.into()),
         fields: vec![
@@ -171,7 +171,7 @@ fn an_app_that_names_a_domain_is_offered_nothing_for_it() {
     let offer = fx.fill.respond(form.clone(), vec![]).unwrap();
     assert!(offer.matches.is_empty());
     // The browser's package without its certificate is an app too.
-    form.package = "com.android.chrome".into();
+    form.package_name = "com.android.chrome".into();
     assert!(
         fx.fill
             .respond(form, vec![vec![7; 32]])

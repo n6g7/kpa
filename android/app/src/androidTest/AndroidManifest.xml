@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The test app: a login form of an app other than kpa, which kpa fills by its package. -->
+        <activity
+            android:name="fr.gnab.kpa.testapp.LoginActivity"
+            android:exported="true" />
+    </application>
+</manifest>

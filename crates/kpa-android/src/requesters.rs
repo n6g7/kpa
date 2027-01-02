@@ -213,6 +213,20 @@ mod tests {
         assert_eq!(parsed, fingerprints);
     }
 
+    /// kpa reads a listed browser's certificates only if the manifest's
+    /// `<queries>` shows it the package.
+    #[test]
+    fn the_manifest_declares_every_listed_browser_and_no_other_app() {
+        let manifest = include_str!("../../../android/app/src/main/AndroidManifest.xml");
+        let queried: Vec<&str> = manifest
+            .split("<package android:name=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let listed: Vec<&str> = browsers().iter().map(|b| b.package.as_str()).collect();
+        assert_eq!(queried, listed);
+    }
+
     #[test]
     fn a_fingerprint_is_32_colon_separated_bytes() {
         assert_eq!(digest(CHROME_DIGEST).unwrap()[..2], [0xF0, 0xFD]);
