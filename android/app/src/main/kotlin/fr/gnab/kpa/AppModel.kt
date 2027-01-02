@@ -1,0 +1,217 @@
+package fr.gnab.kpa
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import uniffi.kpa_android.App
+import uniffi.kpa_android.AppException
+import uniffi.kpa_android.AppListener
+import uniffi.kpa_android.DatabaseState
+import uniffi.kpa_android.DocumentKind
+import uniffi.kpa_android.PasswordScreen
+import uniffi.kpa_android.UnlockResult
+
+/** A file the app can't read, which the user is asked to pick again. */
+data class MissingFile(val database: String, val file: DocumentKind)
+
+/** The password question that is up: the database it is for, and where the answer goes. */
+class Question(val database: String, val answer: CompletableFuture<ByteArray?>)
+
+/**
+ * What the app's screen shows, and what its buttons do. The decisions are
+ * Rust's (`App`); this holds the state Compose draws and moves the calls off
+ * the main thread.
+ */
+class AppModel(private val app: App, private val documents: Documents) : AppListener, PasswordScreen {
+    var databases by mutableStateOf<List<DatabaseState>>(emptyList())
+        private set
+
+    /** The password question that is up, if any. */
+    var question by mutableStateOf<Question?>(null)
+        private set
+
+    /** What the last action came to, in words, or null. */
+    var message by mutableStateOf<String?>(null)
+        private set
+
+    /** A file the last unlock couldn't read. */
+    var missing by mutableStateOf<MissingFile?>(null)
+        private set
+
+    var idleTimeoutSeconds by mutableStateOf(app.idleTimeoutSeconds().toLong())
+        private set
+
+    // One thread for every call into the core that waits: a screen's action
+    // never blocks the main thread, and two of them don't overlap.
+    private val calls = Executors.newSingleThreadExecutor()
+    // An unlock waits for the user and must not hold the calls behind it.
+    private val unlocks = Executors.newCachedThreadPool()
+
+    private val pending = java.util.concurrent.atomic.AtomicReference<CompletableFuture<ByteArray?>?>(null)
+
+    init {
+        app.watch(this)
+        refresh()
+    }
+
+    /** Lists the databases again; a file that changed underneath locks its database. */
+    fun refresh() {
+        calls.execute {
+            databases = app.databases()
+            idleTimeoutSeconds = app.idleTimeoutSeconds().toLong()
+        }
+    }
+
+    // The core says a database was unlocked or locked.
+    override fun changed() = refresh()
+
+    fun unlock(name: String) {
+        message = null
+        missing = null
+        unlocks.execute {
+            val result = app.unlock(name, this)
+            message = when (result) {
+                UnlockResult.Unlocked, UnlockResult.Declined -> null
+                UnlockResult.UnknownDatabase -> "No such database."
+                UnlockResult.InProgress -> "$name is being unlocked already."
+                UnlockResult.Locked -> "$name was locked meanwhile."
+                is UnlockResult.MissingFile -> {
+                    missing = MissingFile(name, result.file)
+                    val what = if (result.file == DocumentKind.KEYFILE) "keyfile" else "database file"
+                    "kpa can't read the $what of $name. Pick it again."
+                }
+                UnlockResult.WrongCredentials -> "Wrong password or keyfile, or the file changed."
+                UnlockResult.Unreadable -> "That file is not a database kpa reads."
+                UnlockResult.Io -> "The file's provider failed."
+                UnlockResult.Changed -> "The file changed while it was read."
+            }
+            refresh()
+        }
+    }
+
+    fun lock(name: String) {
+        calls.execute {
+            app.lock(name)
+            refresh()
+        }
+    }
+
+    fun lockAll() {
+        calls.execute {
+            app.lockAll()
+            refresh()
+        }
+    }
+
+    fun add(
+        name: String,
+        document: Uri,
+        keyfile: Uri?,
+        servesLogins: Boolean,
+        servesPasskeys: Boolean,
+        then: (Boolean) -> Unit,
+    ) {
+        calls.execute {
+            val added = change {
+                app.addDatabase(name, document.toString(), keyfile?.toString(), servesLogins, servesPasskeys)
+            }
+            if (!added) {
+                releaseUnused(listOfNotNull(document.toString(), keyfile?.toString()))
+            }
+            then(added)
+            refresh()
+        }
+    }
+
+    fun remove(state: DatabaseState) {
+        calls.execute {
+            if (change { app.removeDatabase(state.name) }) {
+                releaseUnused(listOfNotNull(state.document, state.keyfile))
+            }
+            refresh()
+        }
+    }
+
+    /** The user picked `uri` again for a file of `database` that the app couldn't read. */
+    fun repick(missing: MissingFile, uri: Uri) {
+        calls.execute {
+            val before = databases.firstOrNull { it.name == missing.database }
+            val changed = change {
+                when (missing.file) {
+                    DocumentKind.DATABASE -> app.replaceDocument(missing.database, uri.toString())
+                    DocumentKind.KEYFILE -> app.replaceKeyfile(missing.database, uri.toString())
+                }
+            }
+            if (changed) {
+                this.missing = null
+                val old = when (missing.file) {
+                    DocumentKind.DATABASE -> before?.document
+                    DocumentKind.KEYFILE -> before?.keyfile
+                }
+                releaseUnused(listOfNotNull(old))
+            } else {
+                releaseUnused(listOf(uri.toString()))
+            }
+            refresh()
+        }
+    }
+
+    fun setServes(name: String, logins: Boolean, passkeys: Boolean) {
+        calls.execute {
+            change { app.setServes(name, logins, passkeys) }
+            refresh()
+        }
+    }
+
+    fun setIdleTimeoutMinutes(minutes: Long) {
+        calls.execute {
+            change { app.setIdleTimeoutSeconds((minutes * 60).toULong()) }
+            refresh()
+        }
+    }
+
+    /** Runs a change of the settings; says why in the message if it is refused. */
+    private fun change(block: () -> Unit): Boolean = try {
+        block()
+        true
+    } catch (e: AppException) {
+        message = when (e) {
+            is AppException.InvalidName -> "A name is 1 to 64 characters, with no control character."
+            is AppException.NameTaken -> "Another database has that name."
+            is AppException.UnknownDatabase -> "No such database."
+            is AppException.InvalidDocument -> "That is not a file the system's picker gave."
+            is AppException.TooManyDatabases -> "Too many databases."
+            is AppException.InvalidIdleTimeout -> "The idle timeout can't be zero."
+            is AppException.Storage -> "kpa could not store its settings."
+        }
+        false
+    }
+
+    /** Gives up the grants of `uris` that no database reads any more. */
+    private fun releaseUnused(uris: List<String>) {
+        val inUse = app.databases().flatMap { listOfNotNull(it.document, it.keyfile) }.toSet()
+        uris.filter { it !in inUse }.forEach(documents::release)
+    }
+
+    // The secure password screen, which Rust asks in the thread of an unlock.
+
+    override fun ask(database: String): ByteArray? {
+        val answer = CompletableFuture<ByteArray?>()
+        pending.set(answer)
+        question = Question(database, answer)
+        try {
+            return answer.get()
+        } finally {
+            pending.compareAndSet(answer, null)
+            question = null
+        }
+    }
+
+    /** A lock ended the question. */
+    override fun dismiss() {
+        pending.get()?.complete(null)
+    }
+}

@@ -22,13 +22,13 @@ use crate::unlock::{self, Answer, Ask, Failure, Outcome, Question};
 pub trait PasswordScreen: Send + Sync {
     /// Shows the screen for `database` and returns once the user has typed the
     /// master password, as UTF-8 (empty for a keyfile alone), or `None` once
-    /// the user backed out or [`PasswordScreen::close`] was called. Runs in
+    /// the user backed out or [`PasswordScreen::dismiss`] was called. Runs in
     /// the thread that called [`App::unlock`], which it holds until then.
     fn ask(&self, database: String) -> Option<Vec<u8>>;
 
     /// A lock of the database ends the question: the screen goes, and `ask`
     /// returns `None`. Runs in a thread of its own.
-    fn close(&self);
+    fn dismiss(&self);
 }
 
 /// Told when a database is unlocked or locked, whoever did it, in the thread
@@ -299,7 +299,7 @@ impl Ask for OnScreen {
                 // Either end of file: the lock, or the answer.
                 while poll(&mut fds, None).is_err() {}
                 if !answered.load(Ordering::SeqCst) {
-                    self.screen.close();
+                    self.screen.dismiss();
                 }
             });
             let typed = self.screen.ask(question.database.to_string());
@@ -350,7 +350,7 @@ mod tests {
         fn ask(&self, _database: String) -> Option<Vec<u8>> {
             (self.answer)()
         }
-        fn close(&self) {
+        fn dismiss(&self) {
             *self.closed.lock().unwrap() += 1;
         }
     }
@@ -509,7 +509,7 @@ mod tests {
                 self.closed.lock().unwrap().recv().ok();
                 None
             }
-            fn close(&self) {
+            fn dismiss(&self) {
                 self.close.send(()).unwrap();
             }
         }

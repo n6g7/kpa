@@ -172,5 +172,7 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     // 3.7 is the first to run on API 37.
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    // Drives the system's document picker.
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
