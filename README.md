@@ -202,8 +202,10 @@ the same reason. `android/dev emulator` starts an emulator in it, and
 nix develop .#android -c android/dev emulator --headless
 ```
 
-`android/dev install` builds the debug app and installs it on the running
-emulator, and `android/dev test` runs the emulator tests. `android/dev phone`
+`android/dev emulator` runs as `emulator-5554` unless `--port` says another
+(the serial is `emulator-<port>`). `android/dev install` builds the debug app
+and installs it on that emulator, or on the one `--serial` or `ANDROID_SERIAL`
+names, and `android/dev test` runs the emulator tests on the same one. `android/dev phone`
 builds the dev app (`kpa dev`, signed with a key that `android/dev key` makes
 outside the repository) and installs it on the phone `adb` reaches; it refuses
 a debug build.

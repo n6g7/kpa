@@ -41,6 +41,12 @@ the rules above hold for it where they apply.
 - The emulator tests run on the oldest Android kpa supports (`minSdk`) and on
   the one it targets (`targetSdk`), both API 37 today. A change that raises
   `targetSdk` above `minSdk` adds the other level to CI and to the dev shell.
+- The developer's emulator is `emulator-5554`. An agent runs its emulator
+  with its own `KPA_ANDROID_AVD_HOME` and `--port` 5580 or above, passes
+  `--serial` to `install` and `test`, and stops only its own emulator
+  (`adb -s <serial> emu kill`). It never runs `adb kill-server`,
+  `gradle --stop` or a pattern kill: the developer and other agents share the
+  adb server and the Gradle daemons.
 
 ## Keep subsystem dependencies a DAG
 
