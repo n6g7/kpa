@@ -45,9 +45,6 @@ pub enum Level {
 }
 
 impl Level {
-    /// The names [`name`](Level::name) gives, most severe first.
-    pub const NAMES: [&'static str; 4] = ["error", "warn", "info", "debug"];
-
     /// The name the config and `--log-level` give it.
     pub fn name(self) -> &'static str {
         match self {
@@ -126,7 +123,8 @@ pub enum Status {
 /// one row per fact, its label right-aligned so the values line up. Every line
 /// is an ordinary `info` one, with the prefix of any other, and all share one
 /// timestamp. On a terminal a value is coloured by its [`Status`]. Written in
-/// one piece (on Android, one entry per row), so nothing else lands inside it. What a row says follows the
+/// one piece, so nothing else lands inside it. That holds on stderr; logcat takes
+/// one entry per row, so an entry of another thread can land between rows. What a row says follows the
 /// rule for every line: names and kinds, never what a database holds.
 pub fn intro(heading: &str, rows: &[(&str, &str, Status)]) {
     if enabled(Level::Info) {
@@ -159,8 +157,8 @@ mod tests {
 
     #[test]
     fn a_level_is_read_back_from_its_name() {
-        for name in Level::NAMES {
-            assert_eq!(name.parse::<Level>().unwrap().name(), name);
+        for level in [Level::Error, Level::Warn, Level::Info, Level::Debug] {
+            assert_eq!(level.name().parse::<Level>(), Ok(level));
         }
         assert!("loud".parse::<Level>().is_err());
     }

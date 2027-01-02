@@ -7,11 +7,11 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 ### 0.8.0: Android
 
 - [ ] Design: the app, its fill service and its credential service, per `docs/android.md` (in review)
-- [ ] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
-- [ ] `databases` reads through a `Source`, with the file source beside it
-- [ ] Quick unlock's store below `prompt`: `password_cache` takes the prompt queue's turn from the code that calls it and seals through an `Enclave` another crate can implement, so it moves to `kpa-core` with `lock_cause`
-- [ ] Split the crate into a workspace under `crates/`: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`, and release-please, the Nix package, the Mac's app bundle and CI reading the workspace
-- [ ] The dev shell (`nix develop .#android`) and `android/dev`: the emulator, its test setup, and the dev build on a phone
+- [x] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
+- [x] `databases` reads through a `Source`, with the file source beside it
+- [x] Quick unlock's store below `prompt`: `password_cache` takes the prompt queue's turn from the code that calls it and seals through an `Enclave` another crate can implement, so it moves to `kpa-core` with `lock_cause`
+- [x] Split the crate into a workspace under `crates/`: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`, and release-please, the Nix package, the Mac's app bundle and CI reading the workspace
+- [x] The dev shell (`nix develop .#android`) and `android/dev`: the emulator, its test setup, and the dev build on a phone
 - [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app's three builds
 - [ ] The app: databases and their documents, unlock, lock, and each lock's cause
 - [ ] Quick unlock on Android: the Keystore seal, the biometric dialog before the password field, and its record across process ends

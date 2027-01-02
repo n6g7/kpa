@@ -24,6 +24,7 @@ fn main() {
     // `dirty` depends on the working tree, which cargo can't see through git.
     for path in [
         "src",
+        "../kpa-core/src",
         "build_support",
         "../../Cargo.toml",
         "../../Cargo.lock",
