@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to a branch supersedes the run of the one before it, so that
+# run stops instead of spending runner time on a result nobody reads.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Every job only reads the repository; none builds with a token that can write
 # to it.
 permissions:

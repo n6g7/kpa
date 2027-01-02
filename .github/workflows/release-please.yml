@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
 
+# A run is never cancelled: one stopped between creating a release's tag and
+# the release itself would leave a tag without a release. Runs queue instead
+# of overlapping.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
