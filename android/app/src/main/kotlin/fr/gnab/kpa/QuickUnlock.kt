@@ -136,7 +136,7 @@ class QuickUnlock(private val context: Context) : Keystore {
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 // The one other way out.
                 .setNegativeButton("Cancel", executor) { _, _ ->
-                    ended.complete(DialogEnd.Error(BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON))
+                    ended.complete(DialogEnd.Error(ERROR_NEGATIVE_BUTTON))
                 }
                 .build()
             prompt.authenticate(
@@ -178,6 +178,9 @@ class QuickUnlock(private val context: Context) : Keystore {
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
+
+        // BiometricPrompt's error for the negative button, which the platform class has no constant for.
+        const val ERROR_NEGATIVE_BUTTON = 13
         const val TRANSFORMATION = "RSA/ECB/OAEPPadding"
 
         // Keystore's OAEP uses SHA-1 for the mask whatever the digest, and the software cipher must agree.

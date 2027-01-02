@@ -328,7 +328,7 @@ test_cmd() {
   serial="$(emulator_serial "$serial_arg")"
   secure_device "$serial"
   touch_on_request "$serial" &
-  local toucher=$!
+  toucher=$! # global: the trap below runs after this function has returned
   # The watcher, and the logcat it reads, end with the tests.
   trap 'pkill -P "$toucher" 2>/dev/null; kill "$toucher" 2>/dev/null || true' EXIT
   # Gradle runs the tests on every device it sees unless ANDROID_SERIAL says which.

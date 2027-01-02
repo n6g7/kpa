@@ -107,6 +107,9 @@ class QuickUnlockTest : AppTest() {
         rule.onNodeWithTag("unlock-personal").performClick()
         rule.waitUntil(10_000) { nodeExists("password") }
         assertNoDialog()
+        // The question covers the screen, and the cleanup needs it.
+        rule.onNodeWithTag("cancel").performClick()
+        rule.waitUntil(10_000) { !nodeExists("password") }
     }
 
     @Test
@@ -118,6 +121,9 @@ class QuickUnlockTest : AppTest() {
         rule.onNodeWithTag("unlock-personal").performClick()
         rule.waitUntil(10_000) { nodeExists("password") }
         assertNoDialog()
+        // The question covers the screen, and the cleanup needs it.
+        rule.onNodeWithTag("cancel").performClick()
+        rule.waitUntil(10_000) { !nodeExists("password") }
     }
 
     /**
