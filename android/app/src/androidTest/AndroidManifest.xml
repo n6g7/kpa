@@ -6,5 +6,9 @@
         <activity
             android:name="fr.gnab.kpa.testapp.LoginActivity"
             android:exported="true" />
+        <!-- The same form, from an app that tries to end kpa's request screen. -->
+        <activity
+            android:name="fr.gnab.kpa.testapp.HostileActivity"
+            android:exported="true" />
     </application>
 </manifest>

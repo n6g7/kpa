@@ -23,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -150,11 +151,13 @@ class FillServiceTest {
     }
 
     /** Shows the test app's form. It runs in the test APK's process, as another app would. */
-    private fun showForm() {
+    private fun showForm(hostile: String? = null) {
         val context = instrumentation.context
         context.startActivity(
-            Intent().setClassName(context.packageName, "fr.gnab.kpa.testapp.LoginActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent().setClassName(
+                context.packageName,
+                if (hostile == null) "fr.gnab.kpa.testapp.LoginActivity" else "fr.gnab.kpa.testapp.HostileActivity",
+            ).putExtra("mode", hostile).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         device.wait(Until.hasObject(By.desc("username")), 15_000)
     }
@@ -230,4 +233,64 @@ class FillServiceTest {
             closeForm()
         }
     }
+
+    /** What is up after a hostile form has tried to end the request screen: who has the window, and what is typed. */
+    private fun hostileTry(mode: String): String {
+        lockInTheApp()
+        showForm(mode)
+        try {
+            focusUsername("Unlock logins")
+            device.findObject(By.text("Unlock logins")).click()
+            rule.waitUntil(15_000) { nodeExists("password") }
+            // The attack runs 1.5 s after the screen took the focus.
+            Thread.sleep(6_000)
+            var resumed = emptyList<String>()
+            instrumentation.runOnMainSync {
+                resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .map { it.javaClass.simpleName }
+            }
+            val question = application.model.question != null
+            shell("input text typed-after-the-attack")
+            Thread.sleep(1_500)
+            return "resumed=$resumed question=$question form=${filled()} screen=${screen()}"
+        } finally {
+            closeForm()
+        }
+    }
+
+    @Test
+    fun aFormThatFinishesActivitiesByRequestCodeCannotEndTheRequestScreen() {
+        val seen = hostileTry("codes")
+        android.util.Log.w("G510", "codes: $seen")
+        assertTrue(seen, seen.contains("RequestActivity"))
+    }
+
+    @Test
+    fun aFormThatFinishesItselfWhileTheRequestScreenIsUp() {
+        val seen = hostileTry("finish")
+        android.util.Log.w("G510", "finish: $seen")
+        assertTrue(seen, seen.contains("RequestActivity"))
+    }
+
+    /**
+     * A page in Chrome, served by the host at `localhost:8731` (`android/test-site`):
+     * `python3 -m http.server 8731 --bind 127.0.0.1 --directory android/test-site` and
+     * `adb -s <emulator> reverse tcp:8731 tcp:8731`. The test runs only when the runner is
+     * given `site=true`. Chrome must be set to "Autofill using another service" once.
+     */
+    @Test
+    fun aPageInChromeFillsFromAnEntryThatNamesItsOrigin() {
+        assumeTrue("no test site: pass site=true", siteIsUp())
+        unlockInTheApp()
+        shell("am start -a android.intent.action.VIEW -d http://localhost:8731/ com.android.chrome")
+        val field = device.wait(Until.findObject(By.clazz("android.widget.EditText").enabled(true)), 20_000)
+        assertTrue(screen(), field != null)
+        field.click()
+        assertTrue(screen(), device.wait(Until.hasObject(By.textContains("Local page")), 20_000))
+        device.findObject(By.textContains("Local page")).click()
+        assertTrue(screen(), device.wait(Until.hasObject(By.text("bob")), 20_000))
+    }
+
+    /** Whether the runner was told the test site is served: `-Pandroid.testInstrumentationRunnerArguments.site=true`. */
+    private fun siteIsUp() = InstrumentationRegistry.getArguments().getString("site") == "true"
 }

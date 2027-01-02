@@ -450,3 +450,20 @@ fn what_an_entry_says_of_itself_is_escaped_and_cut() {
     );
     assert!(offer.matches.iter().all(|m| !m.title.contains("secret")));
 }
+
+/// The system reports a page's scheme and host, never its port, so a URL that
+/// names no port matches the page whatever its real port is, and a URL that
+/// names one matches no page; `Search kpa` still finds it.
+#[test]
+fn an_entry_url_that_names_a_port_matches_no_page_but_search_finds_it() {
+    let fx = fx(vec![
+        site("plain", "http://localhost"),
+        site("dev server", "http://localhost:8731"),
+    ]);
+
+    let offer = chrome(&fx, "http", "localhost").unwrap();
+
+    assert_eq!(titles(&offer), ["plain"]);
+    let found = fx.fill.search(offer.request, String::new());
+    assert_eq!(titles_of(&found), ["dev server", "plain"]);
+}
