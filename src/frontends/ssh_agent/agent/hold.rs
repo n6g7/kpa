@@ -124,14 +124,16 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::ssh::testing::{database, key_entry, test_key};
+    use crate::config::DatabaseConfigs;
+    use crate::ssh::testing::{database, key_entry, settings_of, test_key};
 
     const IDLE: Duration = Duration::from_secs(3600);
     const BACKOFF: Duration = Duration::from_secs(120);
 
     fn fixture() -> (Databases, Arc<SshState>) {
-        let mut databases = Databases::for_test(vec![database("personal", vec![])], IDLE);
-        let state = Arc::new(SshState::new(None, BACKOFF));
+        let configs = vec![database("personal", vec![])];
+        let mut databases = Databases::for_test(settings_of(&configs), IDLE);
+        let state = Arc::new(SshState::new(None, BACKOFF, DatabaseConfigs::new(configs)));
         databases.observe(state.clone());
         (databases, state)
     }
@@ -170,8 +172,9 @@ mod tests {
     /// and doesn't keep the core's lock.
     #[test]
     fn an_unlocked_database_that_is_not_scanned_reads_as_locked() {
-        let databases = Databases::for_test(vec![database("personal", vec![])], IDLE);
-        let state = SshState::new(None, BACKOFF);
+        let configs = vec![database("personal", vec![])];
+        let databases = Databases::for_test(settings_of(&configs), IDLE);
+        let state = SshState::new(None, BACKOFF, DatabaseConfigs::new(configs));
         // The state isn't registered: the unlock goes by unnoticed.
         databases.install_for_test("personal", vec![key_entry("github", &test_key(1))]);
 

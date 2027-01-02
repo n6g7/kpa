@@ -953,7 +953,7 @@ src/
     decode.rs                 base64 and base64url, as clients write them
     key.rs                    the private key: PKCS#8 in, Algorithm, a signing key
     assertion.rs              Assertion::sign: authenticator data and signature
-    cache.rs                  HashCache: the cache of hashes and its observer
+    cache.rs                  HashCache: the cache of hashes, in the directory it is given, and its observer
     site.rs                   serves: the page's origin against the site's id
     candidates.rs             asks_about, candidates: which databases are asked and which of
                               their passkeys can answer, a credential id once, at most 20
@@ -977,6 +977,7 @@ src/
       candidates.rs           each database's candidates, and what decides whether each asks
       locked.rs               which locked databases to offer, with what the Api knows of them
       grants.rs               PasskeyGrants: the "once" grants, ended by a lock
+      overrides.rs            warn_unmatched: the warning for an override that matches no passkey
       prompts.rs              the questions, what each line means, and whether anything is asked
       sign_in.rs              the flow, and the log lines
       testing.rs              fixtures (tests only)
@@ -987,7 +988,7 @@ src/
   prompt/                     ChoiceProgram, Choice with lines to pick among, distinct lines
   cancel.rs                   CancelToken::any: a prompt ends with any of several
   transport/departure/        Departure: a token cancelled when the requester leaves
-  daemon/mod.rs               wires HashCache and PasskeyGrants as observers, and the prompt
+  daemon/mod.rs               wires HashCache (with warn_unmatched) and PasskeyGrants as observers, and the prompt
   main.rs                     the `passkeys` subcommand (alias `pk`)
 extension/
   passkey-page.js             the page script, in the page's world

@@ -39,7 +39,6 @@ pub fn locked_on_offer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::Paths;
 
     fn locked(name: &str, unlocking: bool) -> LockedDatabase {
         LockedDatabase {
@@ -51,7 +50,7 @@ mod tests {
     /// Nothing is known of a database without a cache.
     #[test]
     fn a_database_with_no_cache_is_not_offered() {
-        let cache = HashCache::new(&Paths::default());
+        let cache = HashCache::new(None);
         let offered = locked_on_offer(
             &cache,
             [locked("work", false), locked("archive", true)],

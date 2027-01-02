@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::{Api, PasskeyGrants};
 use crate::authn::{self, Requester};
-use crate::config::{Confirm, DatabaseConfig, PasskeyConfig, PasskeySettings};
+use crate::config::{Confirm, DatabaseConfig, DatabaseConfigs, PasskeyConfig, PasskeySettings};
 use crate::databases::fields;
 use crate::databases::testing::{PASSWORD, TestEntry};
 use crate::databases::{Begin, Databases};
@@ -19,7 +19,6 @@ use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
 use crate::passkeys::testing::{self as passkey_testing, Armour};
 use crate::passkeys::{Algorithm, HashCache};
 use crate::password_cache::PasswordCache;
-use crate::paths::Paths;
 use crate::prompt::{MenuAsker, PasswordAsker, PromptQueue, Scripted};
 use crate::web_origin::Origin;
 
@@ -203,11 +202,14 @@ pub(super) fn fixture_with_quick(
     password_cache: Arc<PasswordCache>,
 ) -> Fixture {
     let cache_dir = tempfile::tempdir().expect("a temp dir");
-    let cache = Arc::new(HashCache::new(&Paths {
-        cache_dir: with_a_cache_directory.then(|| cache_dir.path().to_path_buf()),
-        ..Paths::default()
-    }));
-    let mut databases = Databases::for_test(configs, Duration::from_secs(3600));
+    let cache = Arc::new(HashCache::new(
+        with_a_cache_directory.then(|| cache_dir.path().join("kpa/passkeys")),
+    ));
+    let mut databases = Databases::for_test(
+        configs.iter().map(DatabaseConfig::settings).collect(),
+        Duration::from_secs(3600),
+    );
+    let configs = DatabaseConfigs::new(configs);
     let grants = Arc::new(PasskeyGrants::new());
     databases.observe(grants.clone());
     databases.observe(cache.clone());
@@ -240,6 +242,7 @@ pub(super) fn fixture_with_quick(
     Fixture {
         api: Api::new(
             Arc::clone(&databases),
+            configs.clone(),
             handle,
             screen_unlock,
             password_cache,

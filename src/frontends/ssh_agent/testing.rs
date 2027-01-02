@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use super::wire::SessionBind;
 use super::{Agent, SshState};
 use crate::authn::{Origin, Requester};
-use crate::config::{Confirm, DatabaseConfig, SshKeyConfig};
+use crate::config::{Confirm, DatabaseConfig, DatabaseConfigs, SshKeyConfig};
 use crate::databases::Databases;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::notify::{Notifier, Recorder, Settings, Shown, ShownHandle};
@@ -228,9 +228,11 @@ impl Fixture {
         let state = Arc::new(SshState::new(
             cache_dir.as_ref().and_then(cache_under),
             options.backoff,
+            DatabaseConfigs::new(configs.clone()),
         ));
         let grants = Arc::new(Grants::new());
-        let mut databases = Databases::for_test(configs, IDLE);
+        let mut databases =
+            Databases::for_test(configs.iter().map(DatabaseConfig::settings).collect(), IDLE);
         databases.observe(grants.clone());
         databases.observe(state.clone());
         let databases = Arc::new(databases);

@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn the_loop_is_told_of_every_unlock_and_lock() {
         let (sender, wake) = mpsc::channel();
-        let mut databases = Databases::for_test(configs(&["personal", "work"]), Duration::ZERO);
+        let mut databases = Databases::for_test(databases(&["personal", "work"]), Duration::ZERO);
         databases.observe(Arc::new(Changed::new(sender)));
         let told = || wake.try_iter().count();
 
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn a_core_with_no_tray_left_to_tell_still_locks() {
         let (sender, wake) = mpsc::channel();
-        let mut databases = Databases::for_test(configs(&["personal"]), Duration::from_secs(60));
+        let mut databases = Databases::for_test(databases(&["personal"]), Duration::from_secs(60));
         databases.observe(Arc::new(Changed::new(sender)));
         drop(wake);
 

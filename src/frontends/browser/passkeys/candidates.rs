@@ -64,21 +64,30 @@ impl Api {
     ) -> (Vec<Candidate>, Vec<String>) {
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut locked = Vec::new();
-        for config in self
-            .databases
-            .configs()
-            .iter()
-            .filter(|config| passkeys::asks_about(config, site, waiting))
-        {
-            match self.candidates_in(&config.name, site, allow) {
+        for database in self.databases.served().iter().filter(|database| {
+            passkeys::asks_about(
+                database.serves,
+                self.autofills(&database.name, site),
+                waiting,
+            )
+        }) {
+            match self.candidates_in(&database.name, site, allow) {
                 Ok(found) => {
                     passkeys::add_candidates(&mut candidates, found, |candidate| &candidate.passkey)
                 }
-                Err(OpenError::Locked | OpenError::Stale) => locked.push(config.name.clone()),
+                Err(OpenError::Locked | OpenError::Stale) => locked.push(database.name.clone()),
                 Err(OpenError::UnknownDb) => {}
             }
         }
         (candidates, locked)
+    }
+
+    /// Whether a page of `site` that waits for a passkey is answered by `db`'s
+    /// (its `autofill_passkeys`, or its override's `autofill`).
+    fn autofills(&self, db: &str, site: &str) -> bool {
+        self.configs
+            .get(db)
+            .is_some_and(|config| config.passkey_settings(site).autofill)
     }
 
     /// The passkeys of the database `db` that can answer, as [`Api::candidates`]
@@ -94,10 +103,8 @@ impl Api {
         allow: &[Vec<u8>],
     ) -> Result<Vec<Candidate>, OpenError> {
         let confirm = self
-            .databases
-            .configs()
-            .iter()
-            .find(|config| config.name == db)
+            .configs
+            .get(db)
             .ok_or(OpenError::UnknownDb)?
             .passkey_settings(site)
             .confirm;
@@ -454,10 +461,16 @@ mod tests {
 
         let counted = |site: &str, waiting: bool| -> Vec<String> {
             fx.databases
-                .configs()
+                .served()
                 .iter()
-                .filter(|config| counts(config, site, waiting))
-                .map(|config| config.name.clone())
+                .filter(|database| {
+                    counts(
+                        database.serves,
+                        fx.api.autofills(&database.name, site),
+                        waiting,
+                    )
+                })
+                .map(|database| database.name.clone())
                 .collect()
         };
 

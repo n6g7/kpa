@@ -9,14 +9,13 @@ use zeroize::Zeroizing;
 use super::{Api, CopyState};
 use crate::authn::{Origin, Requester};
 use crate::clipboard::{OfferHandles, RecordingBackend};
-use crate::config::Config;
+use crate::config::{Config, DatabaseConfig};
 use crate::databases::Databases;
 use crate::databases::testing::LockCauses;
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::notify::{Notifier, Recorder, Shown, ShownHandle};
 use crate::passkeys::HashCache;
 use crate::password_cache::PasswordCache;
-use crate::paths::Paths;
 use crate::prompt::{PasswordAsker, PromptQueue, Scripted};
 use crate::ssh::grants::Grants;
 
@@ -87,12 +86,16 @@ pub(super) fn fixture_with_quick(config: &str, password_cache: PasswordCache) ->
     let copies = Arc::new(CopyState::new(Some(Box::new(backend))));
     let grants = Arc::new(Grants::new());
     let cache_dir = tempfile::tempdir().expect("temp dir");
-    let passkey_cache = Arc::new(HashCache::new(&Paths {
-        cache_dir: Some(cache_dir.path().to_path_buf()),
-        ..Paths::default()
-    }));
+    let passkey_cache = Arc::new(HashCache::new(Some(cache_dir.path().join("kpa/passkeys"))));
     let password_cache = Arc::new(password_cache);
-    let mut core = Databases::for_test(config.databases.clone(), config.idle_timeout);
+    let mut core = Databases::for_test(
+        config
+            .databases
+            .iter()
+            .map(DatabaseConfig::settings)
+            .collect(),
+        config.idle_timeout,
+    );
     let causes = Arc::new(LockCauses::default());
     core.observe(causes.clone());
     core.observe(copies.clone());

@@ -2,7 +2,7 @@
 //! locked, so that a sign-in can tell that a locked database holds one for the
 //! site and offer to unlock it.
 //!
-//! [`HashCache`] is a directory, `kpa/passkeys` under the cache directory, with
+//! [`HashCache`] is a directory the app gives it, with
 //! a file for each database that serves passkeys, named for it. The file holds
 //! one line for each passkey the database's last unlock found that kpa can
 //! sign with: two SHA-256 digests as 64 lowercase hex digits each, the site's
@@ -26,10 +26,8 @@ use sha2::{Digest, Sha256};
 use super::{Found, Passkey, scan};
 use crate::cache_file;
 use crate::cancel::CancelToken;
-use crate::config::PasskeyConfig;
 use crate::databases::{Databases, Observer};
 use crate::log;
-use crate::paths::Paths;
 
 /// The most of a file that is read: 4 MiB, which holds 32 000 passkeys of 130
 /// bytes each. A number chosen, not one derived from a measurement, and far
@@ -39,11 +37,24 @@ const MAX_CACHE_LEN: u64 = 4 * 1024 * 1024;
 /// A digest, as the file holds it.
 type Digest32 = [u8; 32];
 
+/// What an app says of a scan at each unlock: the database's name and what
+/// the scan found.
+type ScanReport = Box<dyn Fn(&str, &[Found]) + Send + Sync>;
+
 /// The cache of hashes: where its files are, or that there is nowhere.
-#[derive(Debug)]
 pub struct HashCache {
     /// `None`: no cache directory, so nothing is written or read.
     dir: Option<PathBuf>,
+    /// Told of every scan the cache makes, before it writes.
+    report: Option<ScanReport>,
+}
+
+impl fmt::Debug for HashCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HashCache")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A passkey as the cache holds it: the hashes of its site's id and of its
@@ -85,12 +96,20 @@ impl CachedPasskey {
 }
 
 impl HashCache {
-    /// The cache under `paths`' cache directory: `kpa/passkeys`, beside the
-    /// SSH key cache's `kpa/ssh-keys`. Without a cache directory it holds
-    /// nothing and writes nothing.
-    pub fn new(paths: &Paths) -> HashCache {
+    /// The cache in `dir`, which holds nothing but its files. With `None`
+    /// it holds nothing and writes nothing.
+    pub fn new(dir: Option<PathBuf>) -> HashCache {
+        HashCache { dir, report: None }
+    }
+
+    /// The same cache, which tells `report` what each of its scans found, so
+    /// that an app can say what it knows of the passkeys (which of its
+    /// settings for a site match none) without scanning the database again.
+    /// Told whether or not there is a directory to write to.
+    pub fn reporting(self, report: impl Fn(&str, &[Found]) + Send + Sync + 'static) -> HashCache {
         HashCache {
-            dir: paths.cache_dir.as_ref().map(|dir| dir.join("kpa/passkeys")),
+            report: Some(Box::new(report)),
+            ..self
         }
     }
 
@@ -135,20 +154,19 @@ impl HashCache {
 
 impl Observer for HashCache {
     /// Scans the database that unlocked, if it serves passkeys, says what the
-    /// scan skipped and which of the database's `[[database.passkey]]`
-    /// overrides found no passkey, and writes the file once the core's guard is
-    /// released: the scan is made where there is nowhere to write. A lock since,
-    /// or a newer unlock, makes this notification late and says and writes
+    /// scan skipped, and writes the file once the core's guard is released:
+    /// the scan is made where there is nowhere to write. A lock since, or a
+    /// newer unlock, makes this notification late and says and writes
     /// nothing: the newer unlock's own notification does. A failed write is
     /// logged and the database is served all the same.
     fn unlocked(&self, databases: &Databases, db: &str, unlock: &CancelToken) {
-        let Some(config) = databases
-            .configs()
+        if !databases
+            .served()
             .iter()
-            .find(|config| config.name == db && config.serve_passkeys)
-        else {
+            .any(|served| served.name == db && served.serves.passkeys)
+        {
             return;
-        };
+        }
         let Ok(open) = databases.open(db) else {
             return;
         };
@@ -163,7 +181,9 @@ impl Observer for HashCache {
                 skipped.entry, skipped.reason
             ));
         }
-        warn_unmatched(db, &config.passkeys, &scan.found);
+        if let Some(report) = &self.report {
+            report(db, &scan.found);
+        }
         let Some(dir) = &self.dir else {
             return;
         };
@@ -176,35 +196,6 @@ impl Observer for HashCache {
             log::warn(format_args!("passkey cache: failed to write {db:?}: {err}"));
         }
     }
-}
-
-/// Says at `warn`, for each of `db`'s `overrides` that finds no passkey among
-/// `found`, which site it is for and where: the site as the config has it, and
-/// nothing of the database.
-fn warn_unmatched(db: &str, overrides: &[PasskeyConfig], found: &[Found]) {
-    let sites = overrides
-        .iter()
-        .map(|passkey| passkey.relying_party.as_str());
-    for site in unmatched(sites, found) {
-        log::warn(format_args!(
-            "passkey scan: [[database.passkey]] for {site:?} in {db:?} matches no passkey \
-             kpa can sign with"
-        ));
-    }
-}
-
-/// The sites of `overrides`, a database's `[[database.passkey]]` overrides,
-/// that none of `found` is a passkey for, in their order: an override that does
-/// nothing, since it is matched byte for byte against the site a passkey stores.
-/// A passkey kpa can't sign with isn't in `found`, so it doesn't count. Pure.
-fn unmatched<'a>(overrides: impl Iterator<Item = &'a str>, found: &[Found]) -> Vec<&'a str> {
-    overrides
-        .filter(|site| {
-            !found
-                .iter()
-                .any(|found| found.passkey.relying_party.as_str() == *site)
-        })
-        .collect()
 }
 
 /// Whether `cached` holds a passkey for `site`, with its credential id on
@@ -265,13 +256,12 @@ fn nibble(digit: u8) -> Option<u8> {
 mod tests {
     use crate::lock_cause::LockCause;
     use std::os::unix::fs::PermissionsExt as _;
-    use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
 
     use super::*;
-    use crate::config::DatabaseConfig;
-    use crate::databases::testing::TestEntry;
+    use crate::databases::testing::{TestEntry, database_for_test};
+    use crate::databases::{DatabaseSettings, Serves};
     use crate::passkeys::testing::{self, Armour};
     use crate::passkeys::{Algorithm, answering};
 
@@ -301,19 +291,14 @@ mod tests {
             .protected_field("KPEX_PASSKEY_PRIVATE_KEY_PEM", key)
     }
 
-    fn config(name: &str, serve_passkeys: bool) -> DatabaseConfig {
-        DatabaseConfig {
-            name: name.to_string(),
-            path: PathBuf::new(),
-            keyfile: None,
-            serve_ssh_keys: false,
-            serve_passkeys,
-            autofill_passkeys: false,
-            quick_unlock_ttl: None,
-            serve_logins: true,
-            ssh_keys: Vec::new(),
-            passkeys: Vec::new(),
-        }
+    fn database(name: &str, passkeys: bool) -> DatabaseSettings {
+        database_for_test(
+            name,
+            Serves {
+                logins: true,
+                passkeys,
+            },
+        )
     }
 
     struct Fixture {
@@ -328,12 +313,9 @@ mod tests {
         /// of its own.
         fn new() -> Fixture {
             let dir = tempfile::tempdir().expect("tempdir");
-            let cache = Arc::new(HashCache::new(&Paths {
-                cache_dir: Some(dir.path().to_path_buf()),
-                ..Paths::default()
-            }));
+            let cache = Arc::new(HashCache::new(Some(dir.path().join("kpa/passkeys"))));
             let mut databases = Databases::for_test(
-                vec![config("personal", true), config("private", false)],
+                vec![database("personal", true), database("private", false)],
                 Duration::from_secs(3600),
             );
             databases.observe(cache.clone());
@@ -586,8 +568,8 @@ mod tests {
     #[test]
     fn without_a_cache_directory_there_is_nothing() {
         let mut databases =
-            Databases::for_test(vec![config("personal", true)], Duration::from_secs(3600));
-        let cache = Arc::new(HashCache::new(&Paths::default()));
+            Databases::for_test(vec![database("personal", true)], Duration::from_secs(3600));
+        let cache = Arc::new(HashCache::new(None));
         databases.observe(cache.clone());
 
         databases.install_for_test(
@@ -745,20 +727,6 @@ mod tests {
         assert_eq!(format!("{cached:?}"), "CachedPasskey { .. }");
     }
 
-    #[test]
-    fn the_cache_lives_under_the_cache_directory() {
-        let paths = Paths {
-            cache_dir: Some(PathBuf::from("/home/me/.cache")),
-            ..Paths::default()
-        };
-
-        assert_eq!(
-            HashCache::new(&paths).dir.as_deref(),
-            Some(Path::new("/home/me/.cache/kpa/passkeys"))
-        );
-        assert_eq!(HashCache::new(&Paths::default()).dir, None);
-    }
-
     /// Every algorithm's passkey is listed, as the scan finds it.
     #[test]
     fn a_passkey_of_each_algorithm_is_listed() {
@@ -800,48 +768,5 @@ mod tests {
         assert_eq!(unhex(b"zz"), None);
         assert_eq!(unhex(&[b'0'; 63]), None);
         assert_eq!(unhex(&[b'0'; 65]), None);
-    }
-
-    /// An override is unmatched unless a passkey kpa can sign with is for exactly
-    /// its site: not a subdomain's, not another case, not a parent's, and not one
-    /// that is skipped.
-    #[test]
-    fn an_override_is_unmatched_unless_a_passkey_kpa_can_sign_with_is_for_its_site() {
-        let fx = Fixture::new();
-        fx.databases.install_for_test(
-            "personal",
-            vec![
-                passkey("Entry", "github.com", "id-ok", "alice"),
-                passkey_with_key("Garbage", "garbage.example", "id-bad", "alice", "not a key"),
-                passkey("Not a host", "Upper.Example", "id-upper", "alice"),
-                passkey("Subdomain", "app.example.org", "id-sub", "alice"),
-            ],
-        );
-        let found = scan(&fx.databases.open("personal").expect("unlocked")).found;
-
-        assert_eq!(
-            unmatched(
-                [
-                    "github.com",
-                    "garbage.example",
-                    "upper.example",
-                    "example.org",
-                    "app.example.org",
-                    "git.example.org",
-                    "hub.com",
-                ]
-                .into_iter(),
-                &found
-            ),
-            [
-                "garbage.example",
-                "upper.example",
-                "example.org",
-                "git.example.org",
-                "hub.com"
-            ]
-        );
-        assert!(unmatched(std::iter::empty(), &found).is_empty());
-        assert_eq!(unmatched(["github.com"].into_iter(), &[]), ["github.com"]);
     }
 }

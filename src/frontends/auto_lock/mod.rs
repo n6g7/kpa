@@ -281,32 +281,23 @@ fn watch_idle(databases: &Databases, idle_timeout: Duration) {
 mod lock_cause_tests;
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Instant;
 
     use super::*;
-    use crate::config::DatabaseConfig;
+    use crate::databases::Serves;
+    use crate::databases::testing::database_for_test;
     use crate::display_session::{DisplayHandle, channel};
 
     const HOUR: Duration = Duration::from_secs(3600);
 
-    fn config(name: &str) -> DatabaseConfig {
-        DatabaseConfig {
-            name: name.to_string(),
-            path: PathBuf::new(),
-            keyfile: None,
-            serve_ssh_keys: false,
-            serve_passkeys: false,
-            autofill_passkeys: false,
-            quick_unlock_ttl: None,
-            serve_logins: true,
-            ssh_keys: Vec::new(),
-            passkeys: Vec::new(),
-        }
-    }
-
     fn databases(idle_timeout: Duration) -> Databases {
-        Databases::for_test(vec![config("personal"), config("work")], idle_timeout)
+        Databases::for_test(
+            vec![
+                database_for_test("personal", Serves::LOGINS),
+                database_for_test("work", Serves::LOGINS),
+            ],
+            idle_timeout,
+        )
     }
 
     /// Both databases unlocked.

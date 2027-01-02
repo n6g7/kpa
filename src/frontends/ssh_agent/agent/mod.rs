@@ -84,9 +84,9 @@ impl Agent {
         notifier: Arc<Notifier>,
     ) -> Agent {
         let turns = databases
-            .configs()
+            .served()
             .iter()
-            .map(|config| (config.name.clone(), Mutex::new(())))
+            .map(|served| (served.name.clone(), Mutex::new(())))
             .collect();
         Agent {
             databases,

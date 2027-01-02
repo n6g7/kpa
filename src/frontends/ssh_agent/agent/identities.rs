@@ -36,7 +36,7 @@ impl Agent {
     /// dropped, with a warning.
     pub fn identities(&self, class: &ConnectionClass, requester: &Requester) -> Vec<Identity> {
         let per_database: Vec<Vec<keys::ServedKey>> = self
-            .databases
+            .state
             .configs()
             .iter()
             .filter(|cfg| cfg.serve_ssh_keys)
@@ -97,7 +97,7 @@ impl Agent {
     /// and the decision need. The sign flow looks the key up again in that
     /// database's hold, under the hold that signs.
     pub(super) fn find_key(&self, fingerprint: Fingerprint) -> Option<keys::ServedKey> {
-        self.databases
+        self.state
             .configs()
             .iter()
             .filter(|cfg| cfg.serve_ssh_keys)

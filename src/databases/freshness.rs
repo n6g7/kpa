@@ -220,7 +220,7 @@ impl Databases {
     pub(super) fn logged(&self, index: usize, ended: Ended) -> Covered {
         log::info(format_args!(
             "locked {:?} ({})",
-            self.configs[index].name, ended.why
+            self.served[index].name, ended.why
         ));
         self.covered(index, ended.token)
     }

@@ -14,29 +14,32 @@ use std::time::Duration;
 
 use kpa::config::DatabaseConfig;
 use kpa::databases::{
-    Begin, Databases, Entry, FileError, FileKind, KdfCeiling, Open, OpenError, UnlockFailure,
-    Unlocking,
+    Begin, Databases, Entry, FileError, FileKind, KdfCeiling, Open, OpenError, Settings,
+    UnlockFailure, Unlocking,
 };
 use kpa::lock_cause::LockCause;
 use zeroize::Zeroizing;
 
 /// The one database, `work`, at `path`, locked.
 fn databases_at(path: &Path, keyfile: Option<PathBuf>) -> Databases {
-    Databases::new(
-        vec![DatabaseConfig {
-            name: "work".to_string(),
-            path: path.to_path_buf(),
-            keyfile,
-            serve_ssh_keys: false,
-            serve_passkeys: false,
-            autofill_passkeys: false,
-            quick_unlock_ttl: None,
-            serve_logins: true,
-            ssh_keys: Vec::new(),
-            passkeys: Vec::new(),
-        }],
-        Duration::from_secs(3600),
-    )
+    Databases::new(Settings {
+        databases: vec![
+            DatabaseConfig {
+                name: "work".to_string(),
+                path: path.to_path_buf(),
+                keyfile,
+                serve_ssh_keys: false,
+                serve_passkeys: false,
+                autofill_passkeys: false,
+                quick_unlock_ttl: None,
+                serve_logins: true,
+                ssh_keys: Vec::new(),
+                passkeys: Vec::new(),
+            }
+            .settings(),
+        ],
+        idle_timeout: Duration::from_secs(3600),
+    })
 }
 
 fn databases() -> Databases {

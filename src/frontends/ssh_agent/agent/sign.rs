@@ -355,10 +355,9 @@ impl Agent {
     /// logged. Never the resolved `ServedKey::name`, which falls back to the
     /// entry's title, database content kpa keeps out of its own output (G-4).
     fn configured_name(&self, db: &str, request: &Request<'_>) -> Option<String> {
-        self.databases
+        self.state
             .configs()
-            .iter()
-            .find(|cfg| cfg.name == db)?
+            .get(db)?
             .ssh_key_settings(request.fingerprint)
             .name
             .map(|name| output::escape_one_line(&name, MAX_LOGGED_NAME_LEN))

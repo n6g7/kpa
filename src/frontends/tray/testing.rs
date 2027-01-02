@@ -8,9 +8,10 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use super::{Changed, Controls};
-use crate::config::{Config, DatabaseConfig};
 use crate::databases::testing::LockCauses;
+use crate::databases::testing::database_for_test;
 use crate::databases::{BeginError, Databases, Snapshot};
+use crate::databases::{DatabaseSettings, Serves};
 use crate::display_session::{self, DisplaySession, DisplayWriter};
 use crate::password_cache::PasswordCache;
 use crate::prompt::{PasswordAsker, PromptOutcome, PromptQueue, Scripted, Step};
@@ -32,12 +33,11 @@ pub(super) fn unlocked(name: &str, entries: usize) -> Snapshot {
     }
 }
 
-pub(super) fn configs(names: &[&str]) -> Vec<DatabaseConfig> {
-    let text: String = names
+pub(super) fn databases(names: &[&str]) -> Vec<DatabaseSettings> {
+    names
         .iter()
-        .map(|name| format!("[[database]]\nname = \"{name}\"\npath = \"{name}.kdbx\"\n"))
-        .collect();
-    Config::parse(&text).expect("valid config").databases
+        .map(|name| database_for_test(name, Serves::LOGINS))
+        .collect()
 }
 
 pub(super) fn display_session(locked: bool) -> DisplaySession {
@@ -65,7 +65,7 @@ pub(super) fn fixture(names: &[&str]) -> Fixture {
 pub(super) fn fixture_with_quick(names: &[&str], password_cache: PasswordCache) -> Fixture {
     let (sender, wake) = mpsc::channel();
     let password_cache = Arc::new(password_cache);
-    let mut core = Databases::for_test(configs(names), Duration::from_secs(3600));
+    let mut core = Databases::for_test(databases(names), Duration::from_secs(3600));
     let causes = Arc::new(LockCauses::default());
     core.observe(causes.clone());
     core.observe(Arc::new(Changed::new(sender)));

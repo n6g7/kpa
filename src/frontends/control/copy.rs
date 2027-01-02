@@ -235,7 +235,7 @@ mod tests {
     use super::*;
     use crate::clipboard::{Backend, ClipboardError, OfferHandles};
     use crate::clock::Moment;
-    use crate::config::Config;
+    use crate::config::{Config, DatabaseConfig};
     use crate::databases::testing::TestEntry;
     use crate::frontends::control::proto::LockRequest;
     use crate::frontends::control::testing::{
@@ -791,7 +791,10 @@ mod tests {
         )
         .expect("valid config")
         .databases;
-        let mut core = Databases::for_test(configs, Duration::from_secs(3600));
+        let mut core = Databases::for_test(
+            configs.iter().map(DatabaseConfig::settings).collect(),
+            Duration::from_secs(3600),
+        );
         core.observe(copies.clone());
         let databases = Arc::new(core);
         for name in ["a", "b"] {

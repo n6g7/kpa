@@ -206,14 +206,16 @@ mod tests {
         use std::sync::Arc;
         use std::time::{Duration, Instant, SystemTime};
 
+        use crate::config::DatabaseConfigs;
         use crate::databases::Databases;
         use crate::frontends::ssh_agent::agent::SshState;
-        use crate::ssh::testing::{database, key_entry};
+        use crate::ssh::testing::{database, key_entry, settings_of};
 
         const IDLE: Duration = Duration::from_secs(3600);
         let keys: Vec<PrivateKey> = (1..=9).map(test_key).collect();
-        let mut databases = Databases::for_test(vec![database("personal", vec![])], IDLE);
-        let state = Arc::new(SshState::new(None, IDLE));
+        let configs = vec![database("personal", vec![])];
+        let mut databases = Databases::for_test(settings_of(&configs), IDLE);
+        let state = Arc::new(SshState::new(None, IDLE, DatabaseConfigs::new(configs)));
         databases.observe(state.clone());
         databases.install_for_test(
             "personal",

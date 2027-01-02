@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 mod common;
 
 use kpa::config::Config;
-use kpa::databases::{Begin, Databases};
+use kpa::databases::{Begin, Databases, Settings};
 use kpa::display_session::{self, DisplaySession};
 use kpa::frontends::auto_lock::logind::{self, Bus, Inhibitor};
 use kpa::frontends::auto_lock::{self, Event, Source};
@@ -815,7 +815,7 @@ fn the_display_session_state_gates_prompts_and_a_lock_ends_them_over_a_bus() {
 /// Unlocks every database in `databases` with the fixture's password.
 fn unlock_all(databases: &Databases) {
     let password = zeroize::Zeroizing::new(common::PASSWORD.to_string());
-    for config in databases.configs() {
+    for config in databases.served() {
         match databases.begin_unlock(&config.name) {
             Ok(Begin::Started(unlocking)) => unlocking.finish(Some(&password)).expect("unlock"),
             _ => panic!("expected to start an unlock of {}", config.name),
@@ -837,7 +837,14 @@ fn auto_locked(address: &str) -> (Arc<Databases>, display_session::DisplayHandle
     let (writer, display) = display_session::channel();
     let (hold, auto_lock) = auto_lock::start(writer, Arc::new(kpa::notify::Notifier::off()));
     let auto_lock = auto_lock.watching(Source::at(address));
-    let mut databases = Databases::new(config.databases.clone(), Duration::from_secs(3600));
+    let mut databases = Databases::new(Settings {
+        databases: config
+            .databases
+            .iter()
+            .map(kpa::config::DatabaseConfig::settings)
+            .collect(),
+        idle_timeout: Duration::from_secs(3600),
+    });
     databases.observe(Arc::new(hold));
     let databases = Arc::new(databases);
     let running = databases.clone();

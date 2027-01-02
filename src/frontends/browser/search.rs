@@ -30,17 +30,17 @@ impl Api {
             return Searched::default();
         };
         let mut hits: Vec<Ranked> = Vec::new();
-        for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
+        for served in self.databases.served().iter().filter(|db| db.serves.logins) {
             // A locked database, or one whose file changed, has nothing to
             // search.
-            let Ok(open) = self.databases.open(&config.name) else {
+            let Ok(open) = self.databases.open(&served.name) else {
                 continue;
             };
             hits.extend(open.entries().filter_map(|entry| {
                 let hit = find(&entry, &request.origin, &query)?;
                 let Shown { icon, note } = shown(&entry);
                 let found = Found {
-                    db: config.name.clone(),
+                    db: served.name.clone(),
                     uuid: entry.uuid(),
                     title: unprotected(&entry, fields::TITLE).map(str::to_owned),
                     username: unprotected(&entry, fields::USERNAME).map(str::to_owned),

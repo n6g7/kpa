@@ -3,6 +3,7 @@
 //! as in production. No test names a `keepass` type.
 
 use std::io::Write;
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepass::DatabaseKey;
@@ -11,8 +12,7 @@ use keepass::db::{Value, fields};
 
 use super::decrypted::Decrypted;
 use super::file;
-use super::{Databases, Observer, Slot};
-use crate::config::DatabaseConfig;
+use super::{DatabaseSettings, Databases, FileSource, Observer, Serves, Settings, Slot};
 use crate::lock_cause::LockCause;
 
 /// Records the cause of every lock it is told of, for a test of a front end
@@ -191,35 +191,35 @@ impl Databases {
     /// A core with one database, `personal`, unlocked and holding `entries`.
     pub(crate) fn with_entries_for_test(entries: Vec<TestEntry>) -> Databases {
         let databases = Databases::for_test(
-            vec![DatabaseConfig {
-                name: "personal".to_string(),
-                path: std::path::PathBuf::new(),
-                keyfile: None,
-                serve_ssh_keys: false,
-                serve_passkeys: false,
-                autofill_passkeys: false,
-                quick_unlock_ttl: None,
-                serve_logins: true,
-                ssh_keys: Vec::new(),
-                passkeys: Vec::new(),
-            }],
+            vec![database_for_test("personal", Serves::LOGINS)],
             Duration::from_secs(3600),
         );
         databases.install_for_test("personal", entries);
         databases
     }
 
-    /// Like `new`, with each path pointed at a placeholder file in a temp
-    /// directory that a field of `Databases` keeps alive.
-    pub(crate) fn for_test(mut configs: Vec<DatabaseConfig>, idle_timeout: Duration) -> Databases {
+    /// Like `new`, with each database's source replaced by a placeholder
+    /// file in a temp directory that a field of `Databases` keeps alive, and
+    /// no keyfile.
+    pub(crate) fn for_test(
+        mut databases: Vec<DatabaseSettings>,
+        idle_timeout: Duration,
+    ) -> Databases {
         let dir = tempfile::tempdir().expect("temp dir");
-        for config in &mut configs {
-            let path = dir.path().join(format!("{}.kdbx", config.name));
+        let mut paths = Vec::new();
+        for database in &mut databases {
+            let path = dir.path().join(format!("{}.kdbx", database.name));
             std::fs::write(&path, b"placeholder").expect("placeholder file");
-            config.path = path;
+            database.source = Arc::new(FileSource::new(path.clone()));
+            database.keyfile = None;
+            paths.push(path);
         }
-        let mut databases = Databases::new(configs, idle_timeout);
+        let mut databases = Databases::new(Settings {
+            databases,
+            idle_timeout,
+        });
         databases.scratch = Some(dir);
+        databases.scratch_paths = paths;
         databases
     }
 
@@ -245,7 +245,7 @@ impl Databases {
         let index = self.index(name).expect("a configured database");
         let mut db = build(entries);
         db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
-        let mut file = std::fs::File::create(&self.configs[index].path).expect("the file");
+        let mut file = std::fs::File::create(&self.scratch_paths[index]).expect("the file");
         db.save(&mut file, DatabaseKey::new().with_password(PASSWORD))
             .expect("saves");
     }
@@ -261,8 +261,28 @@ impl Databases {
         let index = self.index(name).expect("a configured database");
         let mut file = std::fs::OpenOptions::new()
             .append(true)
-            .open(&self.configs[index].path)
+            .open(&self.scratch_paths[index])
             .expect("placeholder file");
         file.write_all(b"changed").expect("write");
     }
+}
+
+/// A database named `name` that serves `serves`. Its source is a path that
+/// doesn't exist, which `Databases::for_test` replaces.
+pub(crate) fn database_for_test(name: &str, serves: Serves) -> DatabaseSettings {
+    DatabaseSettings {
+        name: name.to_string(),
+        source: Arc::new(FileSource::new(std::path::PathBuf::new())),
+        keyfile: None,
+        serves,
+    }
+}
+
+impl Serves {
+    /// A database that serves logins only, which is what a config's
+    /// `[[database]]` does unless it says more.
+    pub(crate) const LOGINS: Serves = Serves {
+        logins: true,
+        passkeys: false,
+    };
 }
