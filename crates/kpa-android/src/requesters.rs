@@ -103,6 +103,17 @@ fn is_listed_browser(package: &str, certificates: &[Vec<u8>]) -> bool {
         })
 }
 
+/// The digests of the certificates `package` is listed with: what the system
+/// reports for the real app.
+#[cfg(test)]
+pub(crate) fn listed_certificates(package: &str) -> Vec<Vec<u8>> {
+    browsers()
+        .iter()
+        .filter(|browser| browser.package == package)
+        .flat_map(|browser| browser.digests.iter().map(|digest| digest.to_vec()))
+        .collect()
+}
+
 /// What a request is for: the page a listed browser names, or the app that
 /// asks.
 #[derive(Debug, Clone, PartialEq, Eq)]

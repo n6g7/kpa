@@ -23,7 +23,9 @@ impl Query {
         (!words.is_empty()).then_some(Query { words })
     }
 
-    fn matches(&self, entry: &Entry<'_>) -> bool {
+    /// Whether the query finds `entry`, whatever page or app it is for: the
+    /// words are in what a login lists of it or in one of its URLs.
+    pub fn matches(&self, entry: &Entry<'_>) -> bool {
         let mut haystack = String::new();
         let shown = [
             unprotected(entry, fields::TITLE),
