@@ -2,7 +2,6 @@
 //! ends over `kpa-core`. UniFFI turns its exported types into the Kotlin
 //! classes the app calls.
 
-pub mod frontends;
 pub mod requesters;
 
 uniffi::setup_scaffolding!();
