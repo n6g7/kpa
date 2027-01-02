@@ -237,8 +237,9 @@ waits on the request screen, where backing out ends it.
 
 Settings live in the app, not in a TOML file: each database's name,
 document, keyfile, and whether it serves logins and passkeys, and the idle
-timeout. They are kept in the app's private storage and left out of
-backups (§ 7).
+timeout, from 1 second to 7 days. They are kept in the app's private
+storage and left out of backups (§ 7). A change to them locks every
+database, because the core builds its set of databases from them whole.
 
 ### 4.2 Reading, and the freshness guard
 
