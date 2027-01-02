@@ -6,7 +6,20 @@ Grouped by the milestones in [`ROADMAP.md`](./ROADMAP.md), in order. Each milest
 
 ### 0.8.0: Android
 
-- [ ] Design: the read-only app, its autofill and its passkeys
+- [ ] Design: the app, its fill service and its credential service, per `docs/android.md` (in review)
+- [ ] `databases` and `passkeys` take settings of their own, not `config`'s and `paths`'
+- [ ] `databases` reads through a `Source`, with the file source beside it
+- [ ] Quick unlock's store below `prompt`: `password_cache` takes the prompt queue's turn from the code that calls it and seals through an `Enclave` another crate can implement, so it moves to `kpa-core` with `lock_cause`
+- [ ] Split the crate into a workspace under `crates/`: `kpa-core`, `kpa` and `kpa-android`, with Android sides for `clock` and `log`, and release-please, the Nix package, the Mac's app bundle and CI reading the workspace
+- [ ] The dev shell (`nix develop .#android`) and `android/dev`: the emulator, its test setup, and the dev build on a phone
+- [ ] `kpa-android`: the document source, the exported API, and the Gradle project that builds the app's three builds
+- [ ] The app: databases and their documents, unlock, lock, and each lock's cause
+- [ ] Quick unlock on Android: the Keystore seal, the biometric dialog before the password field, and its record across process ends
+- [ ] The fill service, and a check of whether the app it fills can end kpa's request screen, which Android starts from that app's window, while the user types the password (`docs/threat-model.md` G-5.10)
+- [ ] The credential service: passwords, then passkeys for listed browsers, then for the apps an entry names
+- [ ] CI: emulator tests, the check that no build asks for the network, and a signed APK that `publish` attaches to each release
+- [ ] Security audit of the Android surface, and the threat model covering it (`docs/android.md` § 10)
+- [ ] Fold docs/android.md into the existing docs, per OS, and Android's words into `GLOSSARY.md`
 
 ### 1.0.0
 

@@ -23,6 +23,22 @@ process hardening and the service manager.
   for the other says so (`SUPPORTED = false`), so that config refuses it.
 - Windows stays out of scope.
 
+### Android
+
+Android is the 0.8.0 milestone, designed in `docs/android.md` on draft PR
+#139 (kept as the reference). It adds a third target beside Linux and macOS;
+the rules above hold for it where they apply.
+
+- Android code goes in two places: a `kpa-android` crate, and the Android
+  sides of the seams a `kpa-core` crate holds (`clock`, `log`), chosen with
+  `#[cfg(target_os = "android")]` at the module boundary like the others.
+- No Android code goes in the `kpa` crate.
+- `kpa-core`, `kpa` and `kpa-android` come with the workspace split, a task
+  in `TODO.md`. Until then kpa is one crate and there is no Android code to
+  write; use the rules as a design constraint on what the split will move.
+- Android's words (fill service, credential service, request screen,
+  sign-in sheet, biometric dialog) are defined in `docs/android.md` § 1.
+
 ## Keep subsystem dependencies a DAG
 
 A subsystem is a top-level module (declared in `src/lib.rs`) with
