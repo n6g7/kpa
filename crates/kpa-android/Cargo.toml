@@ -9,5 +9,15 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[[bin]]
+# Generates the Kotlin bindings from the built library (`android/app/build.gradle.kts`).
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
 [dependencies]
 kpa-core.workspace = true
+uniffi = "0.33"

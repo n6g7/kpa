@@ -200,7 +200,7 @@
             })
             pkgs.cargo-ndk
             pkgs.jdk17
-            (pkgs.gradle.override { java = pkgs.jdk17; })
+            (pkgs.gradle_9.override { java = pkgs.jdk17; })
             androidSdk.sdk
           ];
 
@@ -208,6 +208,8 @@
           ANDROID_HOME = androidSdk.root;
           ANDROID_SDK_ROOT = androidSdk.root;
           ANDROID_NDK_ROOT = "${androidSdk.root}/ndk-bundle";
+          # cargo-ndk reads this one first, and CI runners set it to their own NDK.
+          ANDROID_NDK_HOME = "${androidSdk.root}/ndk-bundle";
           # The ABI of the system images on this OS, for android/dev.
           KPA_ANDROID_ABI = androidSdk.abi;
 

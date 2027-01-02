@@ -38,6 +38,9 @@ the rules above hold for it where they apply.
   no code yet: the Android front ends are later tasks in `TODO.md`.
 - Android's words (fill service, credential service, request screen,
   sign-in sheet, biometric dialog) are defined in `docs/android.md` § 1.
+- The emulator tests run on the oldest Android kpa supports (`minSdk`) and on
+  the one it targets (`targetSdk`), both API 37 today. A change that raises
+  `targetSdk` above `minSdk` adds the other level to CI and to the dev shell.
 
 ## Keep subsystem dependencies a DAG
 

@@ -10,16 +10,43 @@ Usage: android/dev <command> [options]
 Run it in the Android dev shell: nix develop .#android
 
 Commands:
-  emulator [--headless] [--api 34|37]
-      Start an Android emulator with Google Play (default API 37) and wait
+  emulator [--headless]
+      Start an Android 17 (API 37) emulator with Google Play and wait
       until it has booted. With a window unless --headless. The virtual device
       is made on the first run, in $KPA_ANDROID_AVD_HOME (default
       $XDG_DATA_HOME/kpa/android/avd, or ~/.local/share/kpa/android/avd),
       outside the repository. Stop it with: adb -s emulator-<port> emu kill
       The emulator's serial is printed once it is up.
 
-  install, test, phone
-      Not there yet.
+  install [--dev] [--serial emulator-<port>]
+      Build the debug app (with --dev, the dev app) and install it on an
+      emulator. Without --serial, the emulator that is running must be the
+      only one. It never reaches a device that isn't an emulator.
+
+  test [--serial emulator-<port>]
+      Run the instrumented tests of the debug app on an emulator.
+
+  phone [--serial <adb serial>] [--apk <file>]
+      Build the dev app of the checked-out branch and install it on the
+      phone adb reaches, over USB or wireless debugging; without --serial,
+      the only device that isn't an emulator. It builds nothing else, and
+      refuses a debuggable app before it talks to any device: a debug build
+      is for an emulator with test databases, never for a phone that holds
+      real databases. With --apk, it installs that file instead of building
+      one, after the same checks.
+
+  key
+      Make the dev key if it isn't there, and print its path. The dev app is
+      signed with it; it is kept outside the repository, at
+      $KPA_ANDROID_DEV_KEYSTORE (default $XDG_DATA_HOME/kpa/android/dev.keystore,
+      or ~/.local/share/kpa/android/dev.keystore).
+
+  permissions
+      Check that the merged manifest of each build, as the last Gradle build
+      needs, asks for the permission USE_BIOMETRIC and for nothing else
+      (kpa has no network, docs/android.md § 7). Fails on INTERNET, for one.
+      It fails too on a build that allows backup, has no data extraction
+      rules, or (the dev and release builds) is debuggable.
 
 Options:
   -h, --help   Show this help.
@@ -37,15 +64,10 @@ need_shell() {
 }
 
 emulator_cmd() {
-  local headless=false api=37
+  local headless=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --headless) headless=true ;;
-      --api)
-        [ $# -ge 2 ] || die "--api needs 34 or 37"
-        api="$2"
-        shift
-        ;;
       -h | --help)
         usage
         return 0
@@ -54,18 +76,12 @@ emulator_cmd() {
     esac
     shift
   done
-  case "$api" in
-    34 | 37) ;;
-    *) die "--api must be 34 or 37, not $api" ;;
-  esac
   need_shell
 
   local avd_home="${KPA_ANDROID_AVD_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/kpa/android/avd}"
-  local name="kpa-api$api"
+  local name="kpa-api37"
   # The SDK's repository versions Android 17 as 37.0.
-  local level="$api"
-  [ "$api" != 37 ] || level=37.0
-  local image="system-images;android-$level;google_apis_playstore;$KPA_ANDROID_ABI"
+  local image="system-images;android-37.0;google_apis_playstore;$KPA_ANDROID_ABI"
   mkdir -p "$avd_home"
   export ANDROID_AVD_HOME="$avd_home"
 
@@ -126,8 +142,195 @@ emulator_cmd() {
   done
 
   trap - EXIT INT TERM
-  echo "Booted: $serial (API $api, pid $pid)"
+  echo "Booted: $serial (API 37, pid $pid)"
   echo "Stop it with: adb -s $serial emu kill"
+}
+
+repo_root() {
+  cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd
+}
+
+gradle_run() {
+  (cd "$(repo_root)/android" && KPA_ANDROID_DEV_KEYSTORE="$(dev_keystore)" gradle --console=plain "$@")
+}
+
+capitalise() {
+  local word="$1"
+  echo "$(tr '[:lower:]' '[:upper:]' <<<"${word:0:1}")${word:1}"
+}
+
+dev_keystore() {
+  echo "${KPA_ANDROID_DEV_KEYSTORE:-${XDG_DATA_HOME:-$HOME/.local/share}/kpa/android/dev.keystore}"
+}
+
+# Makes the dev key if it isn't there. Prints its path.
+key_cmd() {
+  need_shell
+  local store
+  store="$(dev_keystore)"
+  if [ ! -e "$store" ]; then
+    # Nobody else reads the key, not even for the moment before the chmod.
+    umask 077
+    mkdir -p "$(dirname "$store")"
+    # The password is the one android/app/build.gradle.kts signs with; it
+    # guards nothing the file's permissions don't.
+    keytool -genkeypair -keystore "$store" -storepass kpa-dev -keypass kpa-dev \
+      -alias kpa-dev -keyalg EC -groupname secp256r1 -validity 36500 \
+      -dname "CN=kpa dev" >&2
+    chmod 600 "$store"
+    echo "Made the dev key: $store" >&2
+  fi
+  echo "$store"
+}
+
+# The serial of the one emulator that is running, or of the one named with
+# --serial. Only `emulator-*` serials are looked at, so a phone on USB is
+# never touched.
+emulator_serial() {
+  local wanted="$1" serials
+  if [ -n "$wanted" ]; then
+    case "$wanted" in
+      emulator-*) ;;
+      *) die "$wanted is not an emulator" ;;
+    esac
+    adb devices | awk -v s="$wanted" '$1 == s && $2 == "device" {f=1} END {exit !f}' \
+      || die "$wanted isn't running; start one with: android/dev emulator"
+    echo "$wanted"
+    return
+  fi
+  serials="$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1}')"
+  [ -n "$serials" ] || die "no emulator is running; start one with: android/dev emulator"
+  [ "$(wc -l <<<"$serials")" -eq 1 ] \
+    || die "more than one emulator is running ($(tr '\n' ' ' <<<"$serials")); say which with --serial"
+  echo "$serials"
+}
+
+# Sets serial_arg from `--serial X`.
+serial_option() {
+  serial_arg=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --serial)
+        [ $# -ge 2 ] || die "--serial needs a serial"
+        serial_arg="$2"
+        shift
+        ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
+}
+
+install_cmd() {
+  local build=debug rest=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dev) build=dev ;;
+      *) rest+=("$1") ;;
+    esac
+    shift
+  done
+  serial_option "${rest[@]+"${rest[@]}"}"
+  need_shell
+  [ "$build" != dev ] || key_cmd >/dev/null
+  local serial
+  serial="$(emulator_serial "$serial_arg")"
+  gradle_run ":app:assemble$(capitalise "$build")"
+  adb -s "$serial" install -r "$(repo_root)/android/app/build/outputs/apk/$build/app-$build.apk"
+}
+
+test_cmd() {
+  serial_option "$@"
+  need_shell
+  local serial
+  serial="$(emulator_serial "$serial_arg")"
+  # Gradle runs the tests on every device it sees unless ANDROID_SERIAL says which.
+  ANDROID_SERIAL="$serial" gradle_run :app:connectedDebugAndroidTest
+}
+
+phone_cmd() {
+  local apk="" rest=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --apk)
+        [ $# -ge 2 ] || die "--apk needs a file"
+        apk="$2"
+        shift
+        ;;
+      *) rest+=("$1") ;;
+    esac
+    shift
+  done
+  serial_option "${rest[@]+"${rest[@]}"}"
+  need_shell
+  # The dev build and no other. Its file is checked before adb is asked
+  # anything: the dev app isn't debuggable, and its id ends in .dev.
+  if [ -z "$apk" ]; then
+    key_cmd >/dev/null
+    gradle_run :app:assembleDev
+    apk="$(repo_root)/android/app/build/outputs/apk/dev/app-dev.apk"
+  fi
+  [ -f "$apk" ] || die "no such file: $apk"
+  [ "$(apkanalyzer manifest debuggable "$apk")" = false ] \
+    || die "$apk is a debug build: it never goes to a phone"
+  case "$(apkanalyzer manifest application-id "$apk")" in
+    *.dev) ;;
+    *) die "$apk isn't the dev build: its application id doesn't end in .dev" ;;
+  esac
+
+  local serial="$serial_arg" phones
+  if [ -n "$serial" ]; then
+    case "$serial" in
+      emulator-*) die "$serial is an emulator: use android/dev install" ;;
+    esac
+  else
+    phones="$(adb devices | awk 'NR > 1 && $2 == "device" && $1 !~ /^emulator-/ {print $1}')"
+    [ -n "$phones" ] || die "no phone: enable USB debugging, plug it in and allow this computer"
+    [ "$(wc -l <<<"$phones")" -eq 1 ] \
+      || die "more than one device ($(tr '\n' ' ' <<<"$phones")); say which with --serial"
+    serial="$phones"
+  fi
+  adb -s "$serial" install -r "$apk"
+}
+
+permissions_cmd() {
+  local root bad=0 variant file package name
+  # The merged manifests of the sources as they are now.
+  gradle_run :app:processDebugManifest :app:processDevManifest :app:processReleaseManifest
+  root="$(repo_root)/android/app/build/intermediates/merged_manifests"
+  for variant in debug dev release; do
+    file="$root/$variant/process$(capitalise "$variant")Manifest/AndroidManifest.xml"
+    [ -f "$file" ] || die "no merged manifest for the $variant build: $file (assemble it first)"
+    package="$(tr '\n' ' ' <"$file" | sed -n 's/.*<manifest[^>]* package="\([^"]*\)".*/\1/p')"
+    [ -n "$package" ] || die "no package in $file"
+    while IFS= read -r name; do
+      case "$name" in
+        android.permission.USE_BIOMETRIC) ;;
+        # Android's libraries define it for the app's own broadcasts: the
+        # app's own permission, which no other app holds.
+        "$package.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") ;;
+        *)
+          echo "android/dev: the $variant build asks for $name" >&2
+          bad=1
+          ;;
+      esac
+    done < <(tr '\n' ' ' <"$file" | grep -o '<uses-permission[^>]*>' \
+      | sed 's/.*android:name="\([^"]*\)".*/\1/')
+    grep -q 'android:allowBackup="false"' "$file" || {
+      echo "android/dev: the $variant build allows backup" >&2
+      bad=1
+    }
+    grep -q 'android:dataExtractionRules=' "$file" || {
+      echo "android/dev: the $variant build has no data extraction rules" >&2
+      bad=1
+    }
+    if [ "$variant" != debug ] && grep -q 'android:debuggable="true"' "$file"; then
+      echo "android/dev: the $variant build is debuggable" >&2
+      bad=1
+    fi
+  done
+  [ "$bad" -eq 0 ] || die "a build breaks the rules above"
+  echo "The debug, dev and release builds ask for USE_BIOMETRIC and nothing else, and keep backup off."
 }
 
 case "${1:-}" in
@@ -135,8 +338,23 @@ case "${1:-}" in
     shift
     emulator_cmd "$@"
     ;;
-  install | test | phone)
-    die "$1 is not there yet"
+  install)
+    shift
+    install_cmd "$@"
+    ;;
+  test)
+    shift
+    test_cmd "$@"
+    ;;
+  phone)
+    shift
+    phone_cmd "$@"
+    ;;
+  key)
+    key_cmd
+    ;;
+  permissions)
+    permissions_cmd
     ;;
   -h | --help | help | "")
     usage
