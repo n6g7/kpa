@@ -38,7 +38,7 @@ fn form(u: &mut Unstructured) -> Result<FlatForm> {
         });
     }
     Ok(FlatForm {
-        package: text(u)?,
+        package_name: text(u)?,
         web_scheme: Option::<String>::arbitrary(u)?,
         web_domain: Option::<String>::arbitrary(u)?,
         fields,

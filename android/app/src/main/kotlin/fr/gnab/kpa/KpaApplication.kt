@@ -1,6 +1,7 @@
 package fr.gnab.kpa
 
 import android.app.Application
+import uniffi.kpa_android.Fill
 import uniffi.kpa_android.KpaCore
 
 class KpaApplication : Application() {
@@ -12,6 +13,10 @@ class KpaApplication : Application() {
     lateinit var core: KpaCore
         private set
 
+    /** The fill service's front end. */
+    lateinit var fill: Fill
+        private set
+
     /** The app's screen, which the activity shows. */
     lateinit var model: AppModel
         private set
@@ -21,6 +26,7 @@ class KpaApplication : Application() {
         documents = Documents(this)
         // The no-backup directory: backups leave it out (data_extraction_rules.xml).
         core = KpaCore(noBackupFilesDir.path, documents)
+        fill = core.fill()
         model = AppModel(core.app(), documents)
     }
 }

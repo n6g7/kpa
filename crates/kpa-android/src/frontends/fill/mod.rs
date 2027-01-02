@@ -5,8 +5,11 @@
 
 mod detect;
 mod form;
+mod service;
+mod shown;
 
 pub use form::{DetectedFields, FlatForm, FormField, HtmlAttribute};
+pub use service::{Fill, FillError, FilledField, Offer, Suggestion};
 
 /// Which of the form's fields hold the username, the password and a
 /// one-time code, or `None` for a form with none of them, which the system

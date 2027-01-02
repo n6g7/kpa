@@ -103,6 +103,17 @@ fn is_listed_browser(package: &str, certificates: &[Vec<u8>]) -> bool {
         })
 }
 
+/// The digests of the certificates `package` is listed with: what the system
+/// reports for the real app.
+#[cfg(test)]
+pub(crate) fn listed_certificates(package: &str) -> Vec<Vec<u8>> {
+    browsers()
+        .iter()
+        .filter(|browser| browser.package == package)
+        .flat_map(|browser| browser.digests.iter().map(|digest| digest.to_vec()))
+        .collect()
+}
+
 /// What a request is for: the page a listed browser names, or the app that
 /// asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +211,20 @@ mod tests {
             .count();
         let parsed: usize = browsers().iter().map(|browser| browser.digests.len()).sum();
         assert_eq!(parsed, fingerprints);
+    }
+
+    /// kpa reads a listed browser's certificates only if the manifest's
+    /// `<queries>` shows it the package.
+    #[test]
+    fn the_manifest_declares_every_listed_browser_and_no_other_app() {
+        let manifest = include_str!("../../../android/app/src/main/AndroidManifest.xml");
+        let queried: Vec<&str> = manifest
+            .split("<package android:name=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let listed: Vec<&str> = browsers().iter().map(|b| b.package.as_str()).collect();
+        assert_eq!(queried, listed);
     }
 
     #[test]

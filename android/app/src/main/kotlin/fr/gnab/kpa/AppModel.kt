@@ -91,8 +91,12 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
         refusedAsTooLong.set(true)
     }
 
-    fun unlock(name: String) {
-        if (!unlocking.compareAndSet(false, true)) return
+    /** Unlocks `name` on the secure password screen; `then` hears how it ended, in the unlock's thread. */
+    fun unlock(name: String, then: (UnlockResult) -> Unit = {}) {
+        if (!unlocking.compareAndSet(false, true)) {
+            then(UnlockResult.InProgress)
+            return
+        }
         message = null
         missing = null
         unlocks.execute {
@@ -126,7 +130,10 @@ class AppModel(private val app: App, private val documents: Documents) : AppList
                 UnlockResult.Io -> "The file's provider failed."
                 UnlockResult.Changed -> "The file changed while it was read."
             }
-            refresh()
+            // The screens that hear `then` see the databases as the unlock left them.
+            databases = app.databases()
+            idleTimeoutSeconds = app.idleTimeoutSeconds().toLong()
+            then(result)
         }
     }
 

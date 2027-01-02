@@ -37,6 +37,44 @@ pub(crate) fn database_bytes(title: &str, keyfile: Option<&[u8]>) -> Vec<u8> {
     bytes
 }
 
+/// A database of logins, for the fill service's emulator tests, opened by
+/// [`PASSWORD`]: one entry for the test app (by package), one for a page on
+/// `localhost`, and one with no URL, which only `Search kpa` finds.
+pub(crate) fn logins_database_bytes() -> Vec<u8> {
+    let mut db = Database::new();
+    db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
+    let logins: [(&str, Option<&str>, &str, &str); 3] = [
+        (
+            "Test app",
+            Some("androidapp://fr.gnab.kpa.debug.test"),
+            "alice",
+            "app-secret",
+        ),
+        ("Local page", Some("http://localhost"), "bob", "page-secret"),
+        ("Unrelated", None, "carol", "other-secret"),
+    ];
+    for (title, url, username, password) in logins {
+        let mut root = db.root_mut();
+        let mut entry = root.add_entry();
+        entry.set_unprotected(keepass::db::fields::TITLE, title.to_string());
+        if let Some(url) = url {
+            entry.set_unprotected(keepass::db::fields::URL, url.to_string());
+        }
+        entry.set_unprotected(keepass::db::fields::USERNAME, username.to_string());
+        entry.set_protected(keepass::db::fields::PASSWORD, password.to_string());
+        if title == "Test app" {
+            entry.set_protected(
+                keepass::db::fields::OTP,
+                "otpauth://totp/test?secret=JBSWY3DPEHPK3PXP&digits=6".to_string(),
+            );
+        }
+    }
+    let mut bytes = Vec::new();
+    db.save(&mut bytes, DatabaseKey::new().with_password(PASSWORD))
+        .expect("saves");
+    bytes
+}
+
 /// A core over fake documents: every database `content://docs/<name>`, and
 /// its keyfile `content://docs/<name>.key`.
 pub(crate) struct Fixture {
@@ -103,7 +141,7 @@ impl Fixture {
 
 /// Writes the databases the emulator tests pick through the system's picker
 /// to the directory in `KPA_WRITE_FIXTURES`:
-/// `KPA_WRITE_FIXTURES=android/app/src/androidTest/assets cargo test -p
+/// `KPA_WRITE_FIXTURES=$PWD/android/app/src/androidTest/assets cargo test -p
 /// kpa-android write_emulator_fixtures -- --ignored`. Their password is
 /// [`PASSWORD`].
 #[test]
@@ -119,4 +157,5 @@ fn write_emulator_fixtures() {
     )
     .unwrap();
     std::fs::write(dir.join("vault.key"), KEYFILE).unwrap();
+    std::fs::write(dir.join("logins.kdbx"), logins_database_bytes()).unwrap();
 }

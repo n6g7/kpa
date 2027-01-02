@@ -29,7 +29,7 @@ pub struct HtmlAttribute {
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct FlatForm {
     /// The package of the app whose form it is, as the system reports it.
-    pub package: String,
+    pub package_name: String,
     /// The page's scheme, when the form is a web page's.
     pub web_scheme: Option<String>,
     /// The page's domain, with no port.
@@ -53,6 +53,6 @@ impl FlatForm {
             (Some(scheme), Some(domain)) => Some((scheme.as_str(), domain.as_str())),
             _ => None,
         };
-        requesters::target(&self.package, certificates, web)
+        requesters::target(&self.package_name, certificates, web)
     }
 }

@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use frontends::app::App;
+pub use frontends::fill::Fill;
 pub use master_password::MasterPassword;
 pub use source::{DocumentError, DocumentMetadata, Documents};
 
@@ -45,6 +46,11 @@ impl KpaCore {
     /// app share. Not the version of the database format.
     pub fn kpa_version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
+    }
+
+    /// The fill service's front end.
+    pub fn fill(&self) -> Arc<Fill> {
+        Fill::new(Arc::clone(&self.session))
     }
 
     /// The app's own screen.
