@@ -11,7 +11,8 @@ use serde::Deserialize;
 
 /// The list of browsers Google publishes for credential providers
 /// (`https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json`), as
-/// published.
+/// published. `browsers.source` records where and when it was fetched and its
+/// SHA-256; `android/dev browsers` refreshes both by hand.
 const PUBLISHED: &str = include_str!("browsers.json");
 
 /// The only build of a listed browser kpa trusts: the release one. The
@@ -163,6 +164,25 @@ mod tests {
 
     fn chrome() -> Vec<Vec<u8>> {
         vec![digest(CHROME_DIGEST).unwrap().to_vec()]
+    }
+
+    /// The list is a security boundary, so it changes only through
+    /// `android/dev browsers`, which writes the digest beside it.
+    #[test]
+    fn the_list_is_the_one_browsers_source_records() {
+        use sha2::{Digest, Sha256};
+        let recorded = include_str!("browsers.source")
+            .lines()
+            .find_map(|line| line.strip_prefix("sha256 = "))
+            .expect("browsers.source records a sha256");
+        let actual = Sha256::digest(PUBLISHED.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            actual, recorded,
+            "browsers.json isn't the list browsers.source records: refresh it with `android/dev browsers`, never by hand"
+        );
     }
 
     #[test]
