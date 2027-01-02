@@ -6,6 +6,14 @@ it runs on. A daemon outside a login session on a Mac has no display session,
 as on a Linux machine with none (`docs/headless.md` § 7). Windows is out of
 scope.
 
+Android is a third target of the seams that a `kpa-core` crate holds, the
+idle clock (`clock`) and logging (`log`), each with an Android file chosen
+with `#[cfg(target_os = "android")]`. Android's other code is in a
+`kpa-android` crate, and none of it is in the `kpa` crate. The workspace
+split into `kpa-core`, `kpa` and `kpa-android` is not built yet: today kpa is
+one crate, and neither seam has an Android file. The design is
+`docs/android.md` on draft PR #139.
+
 ## The rule
 
 - **Every interface added or changed must be OS-neutral.** Shape it around
