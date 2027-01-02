@@ -353,22 +353,24 @@ fn a_sealed_password_an_earlier_process_left_is_seeded_within_its_ttl() {
     let quick = fake.password_cache(&[("personal", TTL)]);
     let sealed = fake.seal("personal", &password("hunter2")).unwrap();
 
-    let a_while_ago = Moment::now() - (TTL - Duration::from_secs(60));
+    // A moment a little ago: the clock may have run for little longer.
+    let a_while_ago = Moment::now() - Duration::from_secs(2);
     assert!(quick.seed("personal", sealed, a_while_ago));
 
     assert_eq!(recalled(&quick).as_deref(), Some("hunter2"));
     // The time runs from the seal, and the recall didn't move it.
     let left = quick.expires_in("personal").unwrap();
-    assert!(left <= Duration::from_secs(60), "{left:?}");
+    assert!(left <= TTL - Duration::from_secs(2), "{left:?}");
 }
 
 #[test]
 fn a_sealed_password_past_its_ttl_for_no_ttl_or_over_a_held_one_is_not_seeded() {
     let fake = Fake::new();
-    let quick = fake.password_cache(&[("personal", TTL)]);
+    let short = Duration::from_secs(5);
+    let quick = fake.password_cache(&[("personal", short)]);
     let seal = |text: &str| fake.seal("personal", &password(text)).unwrap();
 
-    let long_ago = Moment::now() - (TTL + Duration::from_secs(1));
+    let long_ago = Moment::now() - Duration::from_secs(6);
     assert!(!quick.seed("personal", seal("old"), long_ago));
     assert!(!quick.seed("other", seal("other"), Moment::now()));
     assert_eq!(recalled(&quick), None);
