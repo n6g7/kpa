@@ -28,7 +28,7 @@ mod search;
 mod testing;
 mod unlock;
 
-pub use passkeys::PasskeyGrants;
+pub use passkeys::{PasskeyGrants, warn_unmatched};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,6 +36,7 @@ use std::sync::Arc;
 use self::proto::{Error, Request, Response, decode_request};
 use crate::authn::Requester;
 use crate::authz;
+use crate::config::DatabaseConfigs;
 use crate::databases::Databases;
 use crate::display_session::DisplayHandle;
 use crate::log;
@@ -55,6 +56,8 @@ pub fn socket_path(runtime_dir: &Path) -> PathBuf {
 /// What the browser socket's handlers share.
 pub struct Api {
     databases: Arc<Databases>,
+    /// The `[[database.passkey]]` overrides, which `databases` doesn't hold.
+    configs: DatabaseConfigs,
     display: DisplayHandle,
     /// How the password prompt asks on screen.
     screen_unlock: Arc<PasswordAsker>,
@@ -78,6 +81,7 @@ impl Api {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         databases: Arc<Databases>,
+        configs: DatabaseConfigs,
         display: DisplayHandle,
         screen_unlock: Arc<PasswordAsker>,
         password_cache: Arc<PasswordCache>,
@@ -88,6 +92,7 @@ impl Api {
     ) -> Api {
         Api {
             databases,
+            configs,
             display,
             screen_unlock,
             password_cache,
@@ -168,9 +173,9 @@ impl Api {
     /// opts out is as unknown to the extension as one that isn't configured.
     fn serves_logins(&self, name: &str) -> bool {
         self.databases
-            .configs()
+            .served()
             .iter()
-            .any(|config| config.name == name && config.serve_logins)
+            .any(|served| served.name == name && served.serves.logins)
     }
 }
 

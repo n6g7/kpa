@@ -21,14 +21,15 @@ mod imp;
 mod imp;
 
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::clipboard;
-use crate::config::Config;
+use crate::config::{Config, DatabaseConfigs};
 use crate::databases::{Databases, Observer};
 use crate::display_session::{self, DisplayHandle};
 use crate::frontends::auto_lock;
-use crate::frontends::browser::{self, PasskeyGrants};
+use crate::frontends::browser::{self, PasskeyGrants, warn_unmatched};
 use crate::frontends::control::{Api, CopyState};
 use crate::frontends::ssh_agent::{self, Agent, SshState};
 use crate::lock_cause::LockCause;
@@ -150,13 +151,16 @@ fn build_with(
     let copies = Arc::new(CopyState::new(backends.clipboard));
     let known_hosts = config.ssh_agent.known_hosts.clone();
     let grants = Arc::new(Grants::new());
+    let configs = DatabaseConfigs::new(config.databases.clone());
     let ssh = Arc::new(SshState::new(
         keys::cache_dir(&paths),
         config.ssh_agent.backoff,
+        configs.clone(),
     ));
-    let passkey_cache = Arc::new(HashCache::new(&paths));
+    let passkey_cache =
+        Arc::new(HashCache::new(passkey_cache_dir(&paths)).reporting(warn_unmatched(&configs)));
     let passkey_grants = Arc::new(PasskeyGrants::new());
-    let mut databases = Databases::new(config.databases.clone(), config.idle_timeout);
+    let mut databases = Databases::new(config.database_settings());
     databases.observe(Arc::new(ForgetOnLock(Arc::clone(&password_cache))));
     databases.observe(copies.clone());
     databases.observe(grants.clone());
@@ -220,6 +224,7 @@ fn build_with(
     ));
     let browser = Arc::new(browser::Api::new(
         Arc::clone(&databases),
+        configs,
         display.clone(),
         Arc::clone(&unlock),
         Arc::clone(&password_cache),
@@ -246,6 +251,12 @@ fn build_with(
         browser,
         os,
     }
+}
+
+/// Where the passkey cache lives: `kpa/passkeys` under `paths`' cache
+/// directory, beside the SSH key cache's `kpa/ssh-keys`. `None` without one.
+fn passkey_cache_dir(paths: &Paths) -> Option<PathBuf> {
+    paths.cache_dir.as_ref().map(|dir| dir.join("kpa/passkeys"))
 }
 
 impl Daemon {

@@ -20,14 +20,14 @@ impl Api {
     pub(super) fn logins(&self, origin: &Origin) -> Logins {
         let mut listed: Vec<(Closeness, String, (Login, Option<Note>))> = Vec::new();
         let mut locked = Vec::new();
-        for config in self.databases.configs().iter().filter(|db| db.serve_logins) {
-            match self.databases.open(&config.name) {
+        for served in self.databases.served().iter().filter(|db| db.serves.logins) {
+            match self.databases.open(&served.name) {
                 Ok(open) => listed.extend(open.entries().filter_map(|entry| {
                     let offered = offered(&entry, origin)?;
                     let title = unprotected(&entry, fields::TITLE).map(str::to_owned);
                     let Shown { icon, note } = shown(&entry);
                     let login = Login {
-                        db: config.name.clone(),
+                        db: served.name.clone(),
                         uuid: entry.uuid(),
                         username: unprotected(&entry, fields::USERNAME).map(str::to_owned),
                         has: offered.has.into_iter().map(Field::from).collect(),
@@ -40,7 +40,7 @@ impl Api {
                         (login, note),
                     ))
                 })),
-                Err(OpenError::Locked | OpenError::Stale) => locked.push(config.name.clone()),
+                Err(OpenError::Locked | OpenError::Stale) => locked.push(served.name.clone()),
                 // The config names it, so the core knows it.
                 Err(OpenError::UnknownDb) => {}
             }

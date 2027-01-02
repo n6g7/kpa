@@ -20,10 +20,8 @@ impl Api {
                 report.not_served.push(name.to_string());
             }
             let config = self
-                .databases
-                .configs()
-                .iter()
-                .find(|config| config.name == name)
+                .configs
+                .get(name)
                 .expect("`read_covered` reads configured databases");
             report.passkeys.extend(scan.found.into_iter().map(|found| {
                 let settings = config.passkey_settings(found.passkey.relying_party());
@@ -59,9 +57,9 @@ impl Api {
     /// Whether `name` is a configured database that sets `serve_passkeys`.
     fn serves_passkeys(&self, name: &str) -> bool {
         self.databases
-            .configs()
+            .served()
             .iter()
-            .any(|config| config.name == name && config.serve_passkeys)
+            .any(|served| served.name == name && served.serves.passkeys)
     }
 }
 

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use ssh_key::{Fingerprint, PrivateKey};
 
 use crate::cancel::CancelToken;
-use crate::config::DatabaseConfig;
+use crate::config::{DatabaseConfig, DatabaseConfigs};
 use crate::databases::{Databases, Observer};
 use crate::log;
 use crate::ssh::keys::{self, ServedKey};
@@ -29,6 +29,9 @@ pub struct SshState {
     /// How long a cancelled or timed-out prompt holds the database's
     /// prompts back (`docs/ssh-agent.md` § 6.6).
     backoff: Duration,
+    /// The databases' `[[database.ssh_key]]` overrides, and which of them
+    /// serve SSH keys.
+    configs: DatabaseConfigs,
     inner: Mutex<Inner>,
 }
 
@@ -64,12 +67,22 @@ pub(super) struct Scanned {
 }
 
 impl SshState {
-    pub fn new(cache_dir: Option<PathBuf>, backoff: Duration) -> SshState {
+    pub fn new(
+        cache_dir: Option<PathBuf>,
+        backoff: Duration,
+        configs: DatabaseConfigs,
+    ) -> SshState {
         SshState {
             cache_dir,
             backoff,
+            configs,
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    /// Every database's table, in config order.
+    pub(super) fn configs(&self) -> &DatabaseConfigs {
+        &self.configs
     }
 
     pub(super) fn backoff(&self) -> Duration {
@@ -118,11 +131,7 @@ impl Observer for SshState {
         // state's lock is released before the core's is taken: `open` can
         // lock a changed file, which tells this observer.
         self.inner().backoff.remove(db);
-        let Some(config) = databases
-            .configs()
-            .iter()
-            .find(|config| config.name == db && config.serve_ssh_keys)
-        else {
+        let Some(config) = self.configs.get(db).filter(|config| config.serve_ssh_keys) else {
             return;
         };
         // A lock since, or a newer unlock, makes this notification late.
@@ -182,7 +191,7 @@ mod tests {
     use super::*;
     use crate::databases::testing::TestEntry;
     use crate::ssh::testing::{
-        database, filler_rsa_key_file, filler_rsa_public_key, key_entry, test_key,
+        database, filler_rsa_key_file, filler_rsa_public_key, key_entry, settings_of, test_key,
     };
 
     const IDLE: Duration = Duration::from_secs(3600);
@@ -192,8 +201,9 @@ mod tests {
     fn fixture(cache: Option<PathBuf>) -> (Databases, Arc<SshState>) {
         let mut work = database("work", vec![]);
         work.serve_ssh_keys = false;
-        let mut databases = Databases::for_test(vec![database("personal", vec![]), work], IDLE);
-        let state = Arc::new(SshState::new(cache, IDLE));
+        let configs = vec![database("personal", vec![]), work];
+        let mut databases = Databases::for_test(settings_of(&configs), IDLE);
+        let state = Arc::new(SshState::new(cache, IDLE, DatabaseConfigs::new(configs)));
         databases.observe(state.clone());
         (databases, state)
     }

@@ -10,12 +10,12 @@ use zeroize::Zeroizing;
 use super::source::{Metadata, Source, SourceError};
 
 /// A file read the way kpa reads every file, with its `stat` as metadata.
-pub(super) struct FileSource {
+pub struct FileSource {
     path: PathBuf,
 }
 
 impl FileSource {
-    pub(super) fn new(path: PathBuf) -> FileSource {
+    pub fn new(path: PathBuf) -> FileSource {
         FileSource { path }
     }
 }

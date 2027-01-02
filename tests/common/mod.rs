@@ -172,21 +172,24 @@ pub fn order_one_db() -> PathBuf {
 /// A `Databases` holding the one fixture at `path`, named `"fixture"`,
 /// unlocked with the fixtures' password.
 pub fn unlocked_fixture(path: &Path) -> kpa::databases::Databases {
-    let databases = kpa::databases::Databases::new(
-        vec![kpa::config::DatabaseConfig {
-            name: "fixture".to_string(),
-            path: path.to_path_buf(),
-            keyfile: None,
-            serve_ssh_keys: true,
-            serve_passkeys: false,
-            autofill_passkeys: false,
-            quick_unlock_ttl: None,
-            serve_logins: true,
-            ssh_keys: Vec::new(),
-            passkeys: Vec::new(),
-        }],
-        std::time::Duration::from_secs(3600),
-    );
+    let databases = kpa::databases::Databases::new(kpa::databases::Settings {
+        databases: vec![
+            kpa::config::DatabaseConfig {
+                name: "fixture".to_string(),
+                path: path.to_path_buf(),
+                keyfile: None,
+                serve_ssh_keys: true,
+                serve_passkeys: false,
+                autofill_passkeys: false,
+                quick_unlock_ttl: None,
+                serve_logins: true,
+                ssh_keys: Vec::new(),
+                passkeys: Vec::new(),
+            }
+            .settings(),
+        ],
+        idle_timeout: std::time::Duration::from_secs(3600),
+    });
     let password = zeroize::Zeroizing::new(PASSWORD.to_string());
     match databases.begin_unlock("fixture") {
         Ok(kpa::databases::Begin::Started(unlocking)) => {

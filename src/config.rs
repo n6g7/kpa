@@ -5,10 +5,12 @@
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::databases::{DatabaseSettings, FileSource, Serves, Settings};
 use crate::host_name;
 use crate::log::Level;
 use crate::notify;
@@ -406,6 +408,24 @@ impl From<&SshKeyConfig> for SshKeySettings {
 }
 
 impl DatabaseConfig {
+    /// What `databases` takes of this database: its name, its file and
+    /// keyfile, and what it serves. The rest of the table (the SSH key and
+    /// passkey site overrides, the quick unlock time) is read from the config.
+    pub fn settings(&self) -> DatabaseSettings {
+        DatabaseSettings {
+            name: self.name.clone(),
+            source: Arc::new(FileSource::new(self.path.clone())),
+            keyfile: self
+                .keyfile
+                .clone()
+                .map(|path| Arc::new(FileSource::new(path)) as _),
+            serves: Serves {
+                logins: self.serve_logins,
+                passkeys: self.serve_passkeys,
+            },
+        }
+    }
+
     /// The settings for the key with `fingerprint` in this database: its
     /// `[[database.ssh_key]]` override, or the defaults if none matches.
     pub fn ssh_key_settings(&self, fingerprint: ssh_key::Fingerprint) -> SshKeySettings {
@@ -431,6 +451,27 @@ impl DatabaseConfig {
                 .and_then(|passkey| passkey.autofill)
                 .unwrap_or(self.autofill_passkeys),
         }
+    }
+}
+
+/// Every `[[database]]` table, in config order, shared by the front ends that
+/// read what `databases` doesn't hold: a database's SSH key and passkey site
+/// overrides.
+#[derive(Debug, Clone, Default)]
+pub struct DatabaseConfigs(Arc<[DatabaseConfig]>);
+
+impl DatabaseConfigs {
+    pub fn new(configs: Vec<DatabaseConfig>) -> DatabaseConfigs {
+        DatabaseConfigs(configs.into())
+    }
+
+    /// The table of the database called `name`.
+    pub fn get(&self, name: &str) -> Option<&DatabaseConfig> {
+        self.0.iter().find(|config| config.name == name)
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, DatabaseConfig> {
+        self.0.iter()
     }
 }
 
@@ -505,6 +546,19 @@ fn default_known_hosts() -> Vec<PathBuf> {
 }
 
 impl Config {
+    /// What `databases` is built from: each `[[database]]` table's
+    /// [`DatabaseConfig::settings`], and the one idle timeout.
+    pub fn database_settings(&self) -> Settings {
+        Settings {
+            databases: self
+                .databases
+                .iter()
+                .map(DatabaseConfig::settings)
+                .collect(),
+            idle_timeout: self.idle_timeout,
+        }
+    }
+
     /// Whether approvals are answered by the device check: `device_check`
     /// if set, else off.
     pub fn device_check(&self) -> bool {

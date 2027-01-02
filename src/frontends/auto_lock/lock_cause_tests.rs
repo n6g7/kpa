@@ -1,8 +1,8 @@
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use super::*;
-use crate::config::DatabaseConfig;
+use crate::databases::testing::database_for_test;
+use crate::databases::{Serves, Settings};
 use crate::display_session::channel;
 
 /// Locked and out of front: the user left for another account's session.
@@ -48,21 +48,6 @@ impl Observer for Causes {
     }
 }
 
-fn config(name: &str) -> DatabaseConfig {
-    DatabaseConfig {
-        name: name.to_string(),
-        path: PathBuf::new(),
-        keyfile: None,
-        serve_ssh_keys: false,
-        serve_passkeys: false,
-        autofill_passkeys: false,
-        quick_unlock_ttl: None,
-        serve_logins: true,
-        ssh_keys: Vec::new(),
-        passkeys: Vec::new(),
-    }
-}
-
 /// Every database is locked for the cause of the event, and an event that
 /// isn't a lock locks nothing, so that a user switch discards at once and a
 /// plain screen lock doesn't.
@@ -78,10 +63,13 @@ fn react_locks_every_database_for_the_cause_of_the_event() {
         Event::Resumed,
     ] {
         let causes = Arc::new(Causes(Mutex::new(Vec::new())));
-        let mut databases = Databases::new(
-            vec![config("personal"), config("work")],
-            Duration::from_secs(3600),
-        );
+        let mut databases = Databases::new(Settings {
+            databases: vec![
+                database_for_test("personal", Serves::LOGINS),
+                database_for_test("work", Serves::LOGINS),
+            ],
+            idle_timeout: Duration::from_secs(3600),
+        });
         databases.observe(causes.clone());
         let (writer, _display) = channel();
 

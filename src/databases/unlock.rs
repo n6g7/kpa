@@ -74,7 +74,7 @@ impl Databases {
 
     /// Logs and tells observers of an unlock that was installed.
     pub(super) fn installed(&self, index: usize, token: &CancelToken) {
-        let name = &self.configs[index].name;
+        let name = &self.served[index].name;
         log::info(format_args!("unlocked {name:?}"));
         self.tell_unlocked(name, token);
     }

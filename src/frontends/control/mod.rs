@@ -30,7 +30,7 @@ use self::proto::{
 };
 use crate::authn::Requester;
 use crate::clock::Moment;
-use crate::config::Config;
+use crate::config::{Config, DatabaseConfigs};
 use crate::databases::{Databases, Entry, Open, UnknownDb, fields};
 use crate::display_session::DisplayHandle;
 use crate::lock_cause::LockCause;
@@ -47,6 +47,8 @@ pub use copy::CopyState;
 /// What the control socket's handlers share.
 pub struct Api {
     databases: Arc<Databases>,
+    /// The SSH key and passkey site overrides, which `databases` doesn't hold.
+    configs: DatabaseConfigs,
     display: DisplayHandle,
     grants: Arc<Grants>,
     copies: Arc<CopyState>,
@@ -79,6 +81,7 @@ impl Api {
     ) -> Api {
         Api {
             databases,
+            configs: DatabaseConfigs::new(config.databases.clone()),
             display,
             grants,
             copies,
@@ -123,9 +126,9 @@ impl Api {
 
     fn names(&self) -> Vec<&str> {
         self.databases
-            .configs()
+            .served()
             .iter()
-            .map(|config| config.name.as_str())
+            .map(|served| served.name.as_str())
             .collect()
     }
 
@@ -182,7 +185,7 @@ impl Api {
     fn ssh_keys(&self, request: &SshKeysRequest) -> Result<SshKeysReport, ReadError> {
         let mut report = SshKeysReport::default();
         report.locked = self.read_covered(request.db.as_deref(), |name, open| {
-            let config = self.databases.configs().iter().find(|c| c.name == name);
+            let config = self.configs.get(name);
             let scan = keys::scan(open);
             open.touch();
             report.keys.extend(scan.found.into_iter().map(|key| {
@@ -220,7 +223,7 @@ impl Api {
     fn ssh_pending(&self) -> Vec<WirePending> {
         let now = SystemTime::now();
         let mut pending = Vec::new();
-        for config in self.databases.configs().iter().filter(|c| c.serve_ssh_keys) {
+        for config in self.configs.iter().filter(|c| c.serve_ssh_keys) {
             if let Ok(open) = self.databases.open(&config.name) {
                 for request in self.grants.pending(&open, now) {
                     let session = self
@@ -252,7 +255,7 @@ impl Api {
     fn ssh_grants(&self) -> Vec<WireGrant> {
         let now = Instant::now();
         let mut grants = Vec::new();
-        for config in self.databases.configs().iter().filter(|c| c.serve_ssh_keys) {
+        for config in self.configs.iter().filter(|c| c.serve_ssh_keys) {
             let Ok(open) = self.databases.open(&config.name) else {
                 continue;
             };
@@ -283,7 +286,7 @@ impl Api {
     /// database holds it.
     fn ssh_approve(&self, request: &SshApproveRequest) -> Result<(), SshApproveError> {
         let (now, wall) = (Instant::now(), SystemTime::now());
-        for config in self.databases.configs().iter().filter(|c| c.serve_ssh_keys) {
+        for config in self.configs.iter().filter(|c| c.serve_ssh_keys) {
             let Ok(open) = self.databases.open(&config.name) else {
                 continue;
             };

@@ -2,7 +2,6 @@
 //! that record what they are told.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -21,27 +20,17 @@ use crate::lock_cause::LockCause;
 
 use crate::cancel::CancelToken;
 use crate::clock::Moment;
-use crate::config::DatabaseConfig;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
-fn config(name: &str) -> DatabaseConfig {
-    DatabaseConfig {
-        name: name.to_string(),
-        path: PathBuf::new(),
-        keyfile: None,
-        serve_ssh_keys: false,
-        serve_passkeys: false,
-        autofill_passkeys: false,
-        quick_unlock_ttl: None,
-        serve_logins: true,
-        ssh_keys: Vec::new(),
-        passkeys: Vec::new(),
-    }
-}
-
 fn databases(names: &[&str]) -> Databases {
-    Databases::for_test(names.iter().map(|name| config(name)).collect(), HOUR)
+    Databases::for_test(
+        names
+            .iter()
+            .map(|name| super::testing::database_for_test(name, super::Serves::LOGINS))
+            .collect(),
+        HOUR,
+    )
 }
 
 fn started<'a>(databases: &'a Databases, name: &str) -> Unlocking<'a> {

@@ -745,7 +745,9 @@ fn without_a_cache_directory_an_override_that_matches_nothing_is_still_a_warning
     use std::time::Duration;
 
     use common::passkeys::{Algorithm, Passkey, write_passkeys_db};
-    use kpa::databases::{Begin, Databases};
+    use kpa::config::DatabaseConfigs;
+    use kpa::databases::{Begin, Databases, Settings};
+    use kpa::frontends::browser::warn_unmatched;
     use kpa::passkeys::HashCache;
     use zeroize::Zeroizing;
 
@@ -768,8 +770,17 @@ fn without_a_cache_directory_an_override_that_matches_nothing_is_still_a_warning
         path.display().to_string()
     ))
     .expect("valid config");
-    let mut databases = Databases::new(config.databases, Duration::from_secs(3600));
-    databases.observe(Arc::new(HashCache::new(&kpa::paths::Paths::default())));
+    let mut databases = Databases::new(Settings {
+        databases: config
+            .databases
+            .iter()
+            .map(kpa::config::DatabaseConfig::settings)
+            .collect(),
+        idle_timeout: Duration::from_secs(3600),
+    });
+    databases.observe(Arc::new(
+        HashCache::new(None).reporting(warn_unmatched(&DatabaseConfigs::new(config.databases))),
+    ));
 
     let log = capture_stderr(|| {
         let Ok(Begin::Started(unlocking)) = databases.begin_unlock("personal") else {

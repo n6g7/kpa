@@ -21,9 +21,11 @@ mod candidates;
 mod client_data;
 mod grants;
 mod locked;
+mod overrides;
 mod prompts;
 mod sign_in;
 #[cfg(test)]
 mod testing;
 
 pub use grants::PasskeyGrants;
+pub use overrides::warn_unmatched;

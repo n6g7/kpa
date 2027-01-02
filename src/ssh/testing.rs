@@ -247,3 +247,8 @@ pub(crate) fn requested(command: &str) -> RequestDetails {
         command: Some(command.to_string()),
     }
 }
+
+/// What `databases` is built from for each of `configs`, in order.
+pub(crate) fn settings_of(configs: &[DatabaseConfig]) -> Vec<crate::databases::DatabaseSettings> {
+    configs.iter().map(DatabaseConfig::settings).collect()
+}

@@ -413,7 +413,7 @@ mod tests {
 
     use super::*;
     use crate::databases::testing::TestEntry;
-    use crate::ssh::testing::{approval, database, host_key, key, requested};
+    use crate::ssh::testing::{approval, database, host_key, key, requested, settings_of};
 
     const WINDOW: Duration = Duration::from_secs(60);
     const IDLE: Duration = Duration::from_secs(3600);
@@ -421,7 +421,7 @@ mod tests {
     /// `personal` and `work`, unlocked, with the state registered.
     fn fixture() -> (Databases, Arc<Grants>) {
         let mut databases = Databases::for_test(
-            vec![database("personal", vec![]), database("work", vec![])],
+            settings_of(&[database("personal", vec![]), database("work", vec![])]),
             IDLE,
         );
         let grants = Arc::new(Grants::new());
@@ -525,9 +525,9 @@ mod tests {
         }
 
         let listed: Vec<_> = databases
-            .configs()
+            .served()
             .iter()
-            .flat_map(|cfg| grants.pending(&databases.open(&cfg.name).unwrap(), now))
+            .flat_map(|served| grants.pending(&databases.open(&served.name).unwrap(), now))
             .map(|pending| pending.request.command.expect("command"))
             .collect();
         assert_eq!(listed, ["git", "ssh"]);

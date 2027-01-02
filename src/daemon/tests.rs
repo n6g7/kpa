@@ -456,7 +456,11 @@ fn a_changed_file_keeps_the_sealed_password() {
     let (daemon, cache, source, _fake) = with_sealed_passwords(dir.path());
     daemon.databases.install_for_test("personal", Vec::new());
     seal(&cache, "personal", &source);
-    daemon.databases.change_file_for_test("personal");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.path().join("personal.kdbx"))
+        .expect("placeholder file");
+    std::io::Write::write_all(&mut file, b"changed").expect("write");
 
     daemon.databases.drop_stale(["personal"]);
 
@@ -486,4 +490,20 @@ fn an_explicit_lock_while_the_sheet_is_up_leaves_nothing_to_recall() {
         cache.recall("personal", "unlock", &source.token()),
         crate::password_cache::Recalled::AskPassword
     ));
+}
+
+/// The passkey cache is `kpa/passkeys` under the cache directory, beside the
+/// SSH key cache's `kpa/ssh-keys`, and there is none without one.
+#[test]
+fn the_passkey_cache_lives_under_the_cache_directory() {
+    let paths = Paths {
+        cache_dir: Some(PathBuf::from("/home/me/.cache")),
+        ..Paths::default()
+    };
+
+    assert_eq!(
+        passkey_cache_dir(&paths),
+        Some(PathBuf::from("/home/me/.cache/kpa/passkeys"))
+    );
+    assert_eq!(passkey_cache_dir(&Paths::default()), None);
 }

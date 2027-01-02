@@ -26,6 +26,7 @@ mod freshness;
 mod kdf;
 mod observer;
 mod secret;
+mod settings;
 mod source;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -40,13 +41,10 @@ use uuid::Uuid;
 
 use crate::cancel::{CancelSource, CancelToken};
 use crate::clock::Moment;
-use crate::config::DatabaseConfig;
 use crate::lock_cause::LockCause;
 use crate::log;
 use decrypted::Decrypted;
 use file::Stamp;
-use file_source::FileSource;
-use source::Source;
 
 pub use entry::{Attachment, Entry, Field, StoredIcon, StoredImage};
 pub use observer::Observer;
@@ -123,13 +121,16 @@ pub mod fields {
     ];
 }
 pub use file::{FileError, FileKind};
+pub use file_source::FileSource;
 pub use kdf::KdfCeiling;
+pub use settings::{DatabaseSettings, Served, Serves, Settings};
+pub use source::{Metadata, Source, SourceError};
 
 /// Every configured database and the lifecycle around it. `Send + Sync`,
 /// built once, shared as an `Arc`.
 pub struct Databases {
-    configs: Vec<DatabaseConfig>,
-    /// What each config's database and keyfile are read through, in config
+    served: Vec<Served>,
+    /// What each database and keyfile are read through, in the settings'
     /// order.
     sources: Vec<Sources>,
     idle_timeout: Duration,
@@ -139,6 +140,9 @@ pub struct Databases {
     /// Keeps the placeholder files of [`Databases::for_test`] alive.
     #[cfg(test)]
     scratch: Option<tempfile::TempDir>,
+    /// The placeholder file of each database, in the settings' order.
+    #[cfg(test)]
+    scratch_paths: Vec<std::path::PathBuf>,
     /// How many freshness checks have run, for tests that count them.
     #[cfg(test)]
     freshness_checks: std::sync::atomic::AtomicUsize,
@@ -148,19 +152,6 @@ pub struct Databases {
 struct Sources {
     database: Arc<dyn Source>,
     keyfile: Option<Arc<dyn Source>>,
-}
-
-impl Sources {
-    /// The files `config` names.
-    fn of_files(config: &DatabaseConfig) -> Sources {
-        Sources {
-            database: Arc::new(FileSource::new(config.path.clone())),
-            keyfile: config
-                .keyfile
-                .clone()
-                .map(|path| Arc::new(FileSource::new(path)) as Arc<dyn Source>),
-        }
-    }
 }
 
 struct Slot {
@@ -217,10 +208,13 @@ struct Covered {
 }
 
 impl Databases {
-    /// One slot per config, all locked. Only the name, path and keyfile of a
-    /// config are used.
-    pub fn new(configs: Vec<DatabaseConfig>, idle_timeout: Duration) -> Databases {
-        let slots = configs
+    /// One slot per database in `settings`, all locked.
+    pub fn new(settings: Settings) -> Databases {
+        let Settings {
+            databases,
+            idle_timeout,
+        } = settings;
+        let slots = databases
             .iter()
             .map(|_| Slot {
                 loaded: None,
@@ -228,14 +222,31 @@ impl Databases {
                 unlocking: false,
             })
             .collect();
+        let (served, sources) = databases
+            .into_iter()
+            .map(|database| {
+                (
+                    Served {
+                        name: database.name,
+                        serves: database.serves,
+                    },
+                    Sources {
+                        database: database.source,
+                        keyfile: database.keyfile,
+                    },
+                )
+            })
+            .unzip();
         Databases {
-            sources: configs.iter().map(Sources::of_files).collect(),
-            configs,
+            served,
+            sources,
             idle_timeout,
             slots: Mutex::new(slots),
             observers: Vec::new(),
             #[cfg(test)]
             scratch: None,
+            #[cfg(test)]
+            scratch_paths: Vec::new(),
             #[cfg(test)]
             freshness_checks: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -246,9 +257,9 @@ impl Databases {
         self.observers.push(observer);
     }
 
-    /// Every configured database, in config order.
-    pub fn configs(&self) -> &[DatabaseConfig] {
-        &self.configs
+    /// Every database, in the settings' order, with what it serves.
+    pub fn served(&self) -> &[Served] {
+        &self.served
     }
 
     /// Holds the core's lock while the guard lives. The freshness guard runs
@@ -277,11 +288,11 @@ impl Databases {
     /// Runs no freshness guard.
     pub fn snapshot(&self) -> Vec<Snapshot> {
         let slots = self.slots();
-        self.configs
+        self.served
             .iter()
             .zip(slots.iter())
-            .map(|(config, slot)| Snapshot {
-                name: config.name.clone(),
+            .map(|(served, slot)| Snapshot {
+                name: served.name.clone(),
                 entries: slot.loaded.as_ref().map(|loaded| entry::count(&loaded.db)),
             })
             .collect()
@@ -357,7 +368,7 @@ impl Databases {
     }
 
     fn index(&self, name: &str) -> Option<usize> {
-        self.configs.iter().position(|config| config.name == name)
+        self.served.iter().position(|served| served.name == name)
     }
 
     /// Locks `slot`, which is slot `index` and is held under the core's lock,
@@ -365,7 +376,7 @@ impl Databases {
     /// released. Every lock goes through here.
     fn lock_slot(&self, slot: &mut Slot, index: usize, cause: LockCause) -> CancelToken {
         let token = slot.lock();
-        let name = &self.configs[index].name;
+        let name = &self.served[index].name;
         for observer in &self.observers {
             observer.during_lock(name, cause);
         }
@@ -374,7 +385,7 @@ impl Databases {
 
     fn covered(&self, index: usize, token: CancelToken) -> Covered {
         Covered {
-            name: self.configs[index].name.clone(),
+            name: self.served[index].name.clone(),
             token,
         }
     }
@@ -427,7 +438,7 @@ impl Open<'_> {
 
     /// The configured name of this database.
     pub fn name(&self) -> &str {
-        &self.databases.configs[self.index].name
+        &self.databases.served[self.index].name
     }
 
     /// The token of the unlock this database is in: the lock that ends the

@@ -5,8 +5,7 @@
 //! its own.
 
 use super::{Passkey, answering};
-use crate::config::DatabaseConfig;
-use crate::databases::Open;
+use crate::databases::{Open, Serves};
 
 /// The most accounts the confirm prompt lists. A longer list is no use to choose from,
 /// and every line goes to the prompt program before it answers. Twenty is a
@@ -14,13 +13,12 @@ use crate::databases::Open;
 /// measurement.
 pub const MAX_ACCOUNTS: usize = 20;
 
-/// Whether the database of `config` is asked about a sign-in to `site`: it
-/// serves passkeys and, for a page that waits for a passkey (`waiting`), has
-/// `autofill` on for `site` (its `autofill_passkeys`, or its override's
-/// `autofill`). Decided from the config alone, so a database that isn't asked
-/// is neither read nor offered for unlock.
-pub fn asks_about(config: &DatabaseConfig, site: &str, waiting: bool) -> bool {
-    config.serve_passkeys && (!waiting || config.passkey_settings(site).autofill)
+/// Whether a database is asked about a sign-in to a site: it serves passkeys
+/// and, for a page that waits for a passkey (`waiting`), has `autofill` on for
+/// the site, which the app's own settings say. Decided from settings alone, so
+/// a database that isn't asked is neither read nor offered for unlock.
+pub fn asks_about(serves: Serves, autofill: bool, waiting: bool) -> bool {
+    serves.passkeys && (!waiting || autofill)
 }
 
 /// The passkeys of `open` that can answer a sign-in to `site` with `allow` as
