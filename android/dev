@@ -15,7 +15,8 @@ Commands:
       until it has booted. With a window unless --headless. The virtual device
       is made on the first run, in $KPA_ANDROID_AVD_HOME (default
       $XDG_DATA_HOME/kpa/android/avd, or ~/.local/share/kpa/android/avd),
-      outside the repository. Stop it with: adb -s emulator-<port> emu kill
+      outside the repository. The host's keyboard types into the emulator
+      (set at the device's next start). Stop it with: adb -s emulator-<port> emu kill
       The emulator's serial is printed once it is up.
 
   install [--dev] [--serial emulator-<port>]
@@ -72,6 +73,20 @@ need_shell() {
     || die "run it in the Android dev shell: nix develop .#android"
 }
 
+# Sets hw.keyboard=yes in an AVD's config.ini and leaves the rest as it is.
+# No `sed -i`: its flags differ between macOS and Linux.
+set_avd_keyboard() {
+  local config="$1" tmp
+  [ -f "$config" ] || die "no such file: $config"
+  tmp="$(mktemp "$config.XXXXXX")"
+  awk '
+    /^hw\.keyboard[ \t]*=/ { print "hw.keyboard=yes"; found = 1; next }
+    { print }
+    END { if (!found) print "hw.keyboard=yes" }
+  ' "$config" >"$tmp" || { rm -f "$tmp"; die "could not edit $config"; }
+  cat "$tmp" >"$config" && rm -f "$tmp"
+}
+
 emulator_cmd() {
   local headless=false
   while [ $# -gt 0 ]; do
@@ -100,6 +115,9 @@ emulator_cmd() {
     echo "Creating the virtual device $name in $avd_home"
     echo no | avdmanager create avd --name "$name" --package "$image" --device pixel_6 >/dev/null
   fi
+  # The device's config says it has no keyboard, so keys typed on the host
+  # reach nothing. Set on every run, for devices made before this was.
+  set_avd_keyboard "$avd_home/$name.avd/config.ini"
 
   local -a flags=(-avd "$name" -no-snapshot -no-boot-anim -no-audio)
   if $headless; then
